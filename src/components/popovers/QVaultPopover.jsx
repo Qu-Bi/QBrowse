@@ -2221,13 +2221,13 @@ export default function QVaultPopover({ isClosing }) {
                             {activePage === 'logins' && (
                                 <div
                                     onMouseLeave={() => setHoveredSubFilter(null)}
-                                    className={`relative grid grid-cols-3 p-1 rounded-xl border mb-0.5 select-none shrink-0 ${
+                                    className={`relative grid grid-cols-3 p-1 rounded-full border mb-0.5 select-none shrink-0 ${
                                         isBright ? 'bg-black/[0.025] border-black/[0.06]' : 'bg-black/20 border-white/[0.06]'
                                     }`}
                                 >
                                     {hoveredSubFilter && hoveredSubFilter !== loginSubFilter && (
                                         <div
-                                            className={`absolute top-1 bottom-1 rounded-lg pointer-events-none ${
+                                            className={`absolute top-1 bottom-1 rounded-full pointer-events-none ${
                                                 isBright ? 'bg-black/[0.04]' : 'bg-white/[0.06]'
                                             }`}
                                             style={{
@@ -2239,7 +2239,7 @@ export default function QVaultPopover({ isClosing }) {
                                         />
                                     )}
                                     <div
-                                        className={`absolute top-1 bottom-1 rounded-lg border pointer-events-none ${
+                                        className={`absolute top-1 bottom-1 rounded-full border pointer-events-none ${
                                             isBright
                                                 ? 'bg-white border-black/10 shadow-xs'
                                                 : 'bg-white/15 border-white/20 shadow-xs'
@@ -2255,7 +2255,7 @@ export default function QVaultPopover({ isClosing }) {
                                         type="button"
                                         onMouseEnter={() => setHoveredSubFilter('all')}
                                         onClick={() => setLoginSubFilter('all')}
-                                        className={`relative z-10 py-1 px-2 rounded-lg text-[10px] font-semibold transition-colors duration-200 active:scale-95 cursor-pointer flex items-center justify-center gap-1 ${
+                                        className={`relative z-10 py-1 px-2 rounded-full text-[10px] font-semibold transition-colors duration-200 active:scale-95 cursor-pointer flex items-center justify-center gap-1 ${
                                             loginSubFilter === 'all'
                                                 ? (isBright ? 'text-zinc-950 font-bold' : 'text-white font-bold')
                                                 : (isBright ? 'text-zinc-600 hover:text-zinc-950' : 'text-white/60 hover:text-white')
@@ -2272,7 +2272,7 @@ export default function QVaultPopover({ isClosing }) {
                                         type="button"
                                         onMouseEnter={() => setHoveredSubFilter('passwords')}
                                         onClick={() => setLoginSubFilter(prev => prev === 'passwords' ? 'all' : 'passwords')}
-                                        className={`relative z-10 py-1 px-2 rounded-lg text-[10px] font-semibold transition-colors duration-200 active:scale-95 cursor-pointer flex items-center justify-center gap-1 ${
+                                        className={`relative z-10 py-1 px-2 rounded-full text-[10px] font-semibold transition-colors duration-200 active:scale-95 cursor-pointer flex items-center justify-center gap-1 ${
                                             loginSubFilter === 'passwords'
                                                 ? (isBright ? 'text-zinc-950 font-bold' : 'text-white font-bold')
                                                 : (isBright ? 'text-zinc-600 hover:text-zinc-950' : 'text-white/60 hover:text-white')
@@ -2290,7 +2290,7 @@ export default function QVaultPopover({ isClosing }) {
                                         type="button"
                                         onMouseEnter={() => setHoveredSubFilter('passkeys')}
                                         onClick={() => setLoginSubFilter(prev => prev === 'passkeys' ? 'all' : 'passkeys')}
-                                        className={`relative z-10 py-1 px-2 rounded-lg text-[10px] font-semibold transition-colors duration-200 active:scale-95 cursor-pointer flex items-center justify-center gap-1 ${
+                                        className={`relative z-10 py-1 px-2 rounded-full text-[10px] font-semibold transition-colors duration-200 active:scale-95 cursor-pointer flex items-center justify-center gap-1 ${
                                             loginSubFilter === 'passkeys'
                                                 ? (isBright ? 'text-zinc-950 font-bold' : 'text-white font-bold')
                                                 : (isBright ? 'text-zinc-600 hover:text-zinc-950' : 'text-white/60 hover:text-white')

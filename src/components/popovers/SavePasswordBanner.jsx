@@ -214,9 +214,6 @@ export default function SavePasswordBanner() {
             } origin-top-right overflow-hidden select-none transition-all duration-300 ${getLiquidGlassSurfaceClasses(isBright)}`}
             onClick={e => e.stopPropagation()}
         >
-            {/* Top Accent Line */}
-            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-accent/80 via-amber-300/70 to-accent/80" />
-
             {/* Header */}
             <div className={`flex items-center justify-between pb-3 border-b ${isBright ? 'border-black/[0.08]' : 'border-white/[0.08]'}`}>
                 <div className="flex items-center gap-2.5 min-w-0">

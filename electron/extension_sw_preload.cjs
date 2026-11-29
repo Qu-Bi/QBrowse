@@ -2,11 +2,38 @@
   'use strict';
 
   let ipcRenderer = null;
+  let contextBridge = null;
   try {
     const electron = require('electron');
     ipcRenderer = electron && electron.ipcRenderer ? electron.ipcRenderer : null;
+    contextBridge = electron && electron.contextBridge ? electron.contextBridge : null;
   } catch (_) {
     ipcRenderer = null;
+    contextBridge = null;
+  }
+
+  if (contextBridge && typeof contextBridge.exposeInMainWorld === 'function' && ipcRenderer) {
+    try {
+      const bridgeListeners = new Set();
+      if (typeof ipcRenderer.on === 'function') {
+        ipcRenderer.on('qbrowse-ext-event', (_event, payload) => {
+          for (const fn of Array.from(bridgeListeners)) {
+            try { fn(payload); } catch (_) {}
+          }
+        });
+      }
+      contextBridge.exposeInMainWorld('__qbrowseExtBridge', {
+        call: (method, args) => ipcRenderer.invoke('qbrowse-ext-api', {
+          method: String(method || ''),
+          args: Array.isArray(args) ? args : []
+        }),
+        onEvent: (cb) => {
+          if (typeof cb !== 'function') return () => {};
+          bridgeListeners.add(cb);
+          return () => bridgeListeners.delete(cb);
+        }
+      });
+    } catch (_) {}
   }
 
   const root = typeof globalThis !== 'undefined' ? globalThis : self;
@@ -202,11 +229,13 @@
   installNamespace(
     'windows',
     {
+      get: 'windows.get',
       getCurrent: 'windows.getCurrent',
       getLastFocused: 'windows.getLastFocused',
       getAll: 'windows.getAll',
       create: 'windows.create',
-      update: 'windows.update'
+      update: 'windows.update',
+      remove: 'windows.remove'
     },
     {
       WINDOW_ID_NONE: -1,

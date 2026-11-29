@@ -784,6 +784,15 @@ const en = {
         instruction: "Click and drag to select an area to snip • Press {key} to cancel",
         snipBtn: "Snip",
         cancelEsc: "Cancel (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "Site Security Check",
+        deepTlsCheck: "Deep TLS & Reputation Check",
+        checkingTls: "Checking TLS & reputation...",
+        levelSafe: "Safe",
+        levelCaution: "Caution",
+        levelSuspicious: "Suspicious",
+        levelDanger: "Dangerous"
     }
 };
 
@@ -1534,6 +1543,15 @@ const pl = {
         instruction: "Kliknij i przeciągnij, aby zaznaczyć obszar • Naciśnij {key}, aby anulować",
         snipBtn: "Wytnij",
         cancelEsc: "Anuluj (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "Kontrola bezpieczeństwa witryny",
+        deepTlsCheck: "Głęboka kontrola TLS i reputacji",
+        checkingTls: "Sprawdzanie TLS i reputacji...",
+        levelSafe: "Bezpieczna",
+        levelCaution: "Ostrożność",
+        levelSuspicious: "Podejrzana",
+        levelDanger: "Niebezpieczna"
     },
     permission: {
         thisSite: "Ta witryna",
@@ -2322,6 +2340,15 @@ const fr = {
         snipBtn: "Capturer",
         cancelEsc: "Annuler (Échap)"
     },
+    siteInfo: {
+        securityCheckTitle: "Vérification de sécurité du site",
+        deepTlsCheck: "Vérification TLS et réputation approfondie",
+        checkingTls: "Vérification TLS et réputation...",
+        levelSafe: "Sûr",
+        levelCaution: "Prudence",
+        levelSuspicious: "Suspect",
+        levelDanger: "Dangereux"
+    },
     permission: {
         thisSite: "Ce site",
         sessionOnly: "Session uniquement",
@@ -3108,6 +3135,15 @@ const de = {
         instruction: "Klicken und ziehen, um einen Bereich auszuwählen • {key} zum Abbrechen drücken",
         snipBtn: "Aufnehmen",
         cancelEsc: "Abbrechen (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "Website-Sicherheitsprüfung",
+        deepTlsCheck: "Tiefe TLS- & Reputationsprüfung",
+        checkingTls: "TLS & Reputation werden geprüft...",
+        levelSafe: "Sicher",
+        levelCaution: "Vorsicht",
+        levelSuspicious: "Verdächtig",
+        levelDanger: "Gefährlich"
     },
     permission: {
         thisSite: "Diese Website",
@@ -3896,6 +3932,15 @@ const es = {
         snipBtn: "Capturar",
         cancelEsc: "Cancelar (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Comprobación de seguridad del sitio",
+        deepTlsCheck: "Comprobación profunda de TLS y reputación",
+        checkingTls: "Comprobando TLS y reputación...",
+        levelSafe: "Seguro",
+        levelCaution: "Precaución",
+        levelSuspicious: "Sospechoso",
+        levelDanger: "Peligroso"
+    },
     permission: {
         thisSite: "Este sitio",
         sessionOnly: "Solo sesión",
@@ -4682,6 +4727,15 @@ const pt = {
         instruction: "Clique e arraste para selecionar uma área • Pressione {key} para cancelar",
         snipBtn: "Capturar",
         cancelEsc: "Cancelar (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "Verificação de segurança do site",
+        deepTlsCheck: "Verificação profunda de TLS e reputação",
+        checkingTls: "Verificando TLS e reputação...",
+        levelSafe: "Seguro",
+        levelCaution: "Atenção",
+        levelSuspicious: "Suspeito",
+        levelDanger: "Perigoso"
     },
     permission: {
         thisSite: "Este site",
@@ -5470,6 +5524,15 @@ const zh = {
         snipBtn: "截图",
         cancelEsc: "取消 (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "网站安全检查",
+        deepTlsCheck: "深度 TLS 与信誉检查",
+        checkingTls: "正在检查 TLS 与信誉...",
+        levelSafe: "安全",
+        levelCaution: "注意",
+        levelSuspicious: "可疑",
+        levelDanger: "危险"
+    },
     permission: {
         thisSite: "此网站",
         sessionOnly: "仅限本次会话",
@@ -6256,6 +6319,15 @@ const ja = {
         instruction: "クリック＆ドラッグで範囲を選択 • {key} でキャンセル",
         snipBtn: "切り取り",
         cancelEsc: "キャンセル (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "サイトセキュリティチェック",
+        deepTlsCheck: "詳細 TLS・レピュテーションチェック",
+        checkingTls: "TLS とレピュテーションを確認中...",
+        levelSafe: "安全",
+        levelCaution: "注意",
+        levelSuspicious: "不審",
+        levelDanger: "危険"
     },
     permission: {
         thisSite: "このサイト",
@@ -7044,6 +7116,15 @@ const ru = {
         snipBtn: "Снять",
         cancelEsc: "Отмена (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Проверка безопасности сайта",
+        deepTlsCheck: "Глубокая проверка TLS и репутации",
+        checkingTls: "Проверка TLS и репутации...",
+        levelSafe: "Безопасно",
+        levelCaution: "Осторожно",
+        levelSuspicious: "Подозрительно",
+        levelDanger: "Опасно"
+    },
     permission: {
         thisSite: "Этот сайт",
         sessionOnly: "Только на сеанс",
@@ -7830,6 +7911,15 @@ const it = {
         instruction: "Clicca e trascina per selezionare un'area • Premi {key} per annullare",
         snipBtn: "Acquisisci",
         cancelEsc: "Annulla (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "Controllo sicurezza del sito",
+        deepTlsCheck: "Controllo approfondito TLS e reputazione",
+        checkingTls: "Verifica TLS e reputazione...",
+        levelSafe: "Sicuro",
+        levelCaution: "Attenzione",
+        levelSuspicious: "Sospetto",
+        levelDanger: "Pericoloso"
     },
     permission: {
         thisSite: "Questo sito",
@@ -8618,6 +8708,15 @@ const uk = {
         snipBtn: "Зняти",
         cancelEsc: "Скасувати (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Перевірка безпеки сайту",
+        deepTlsCheck: "Глибока перевірка TLS і репутації",
+        checkingTls: "Перевірка TLS і репутації...",
+        levelSafe: "Безпечно",
+        levelCaution: "Обережно",
+        levelSuspicious: "Підозріло",
+        levelDanger: "Небезпечно"
+    },
     permission: {
         thisSite: "Цей сайт",
         sessionOnly: "Лише на сеанс",
@@ -9404,6 +9503,15 @@ const ko = {
         instruction: "클릭하고 드래그하여 영역을 선택하세요 • {key} 키를 눌러 취소",
         snipBtn: "캡처",
         cancelEsc: "취소 (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "사이트 보안 검사",
+        deepTlsCheck: "심층 TLS 및 평판 검사",
+        checkingTls: "TLS 및 평판 확인 중...",
+        levelSafe: "안전",
+        levelCaution: "주의",
+        levelSuspicious: "의심스러움",
+        levelDanger: "위험"
     },
     permission: {
         thisSite: "이 사이트",

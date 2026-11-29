@@ -291,9 +291,6 @@ export default function DefaultBrowserBanner() {
                 style={getLiquidGlassInlineStyle(isBright)}
                 className={`relative overflow-hidden p-3 rounded-2xl transition-all duration-300 ${getLiquidGlassSurfaceClasses(isBright)}`}
             >
-                {/* Subtle top accent gradient line */}
-                <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-accent to-transparent opacity-80" />
-
                 <div className="flex items-start gap-2.5">
                     {/* App icon badge */}
                     <div className="w-8 h-8 rounded-xl bg-accent-10 border border-accent-30 flex items-center justify-center flex-shrink-0 shadow-sm shadow-accent/10 p-1 mt-0.5">

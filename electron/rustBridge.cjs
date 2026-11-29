@@ -65,6 +65,36 @@ function extInspectUnpacked(dirPath) {
   return getAddon().extInspectUnpacked(dirPath);
 }
 
+function sysWebAuthnIsSupported() {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnIsSupported === 'function') {
+      return Boolean(addon.sysWebauthnIsSupported());
+    }
+  } catch {}
+  return false;
+}
+
+function sysWebAuthnGetAssertion(hwnd, req) {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnGetAssertion === 'function') {
+      return addon.sysWebauthnGetAssertion(hwnd, req);
+    }
+  } catch {}
+  return { unsupported: true };
+}
+
+function sysWebAuthnMakeCredential(hwnd, req) {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnMakeCredential === 'function') {
+      return addon.sysWebauthnMakeCredential(hwnd, req);
+    }
+  } catch {}
+  return { unsupported: true };
+}
+
 module.exports = new Proxy(
   {
     getAddon,
@@ -72,6 +102,9 @@ module.exports = new Proxy(
     resolveNativeBinaryPath,
     extDownloadAndUnpackCws,
     extInspectUnpacked,
+    sysWebAuthnIsSupported,
+    sysWebAuthnGetAssertion,
+    sysWebAuthnMakeCredential,
   },
   {
     get(target, prop) {

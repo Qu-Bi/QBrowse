@@ -7,6 +7,8 @@ import useTabStore, { isValidSyncTab, getCleanTabTitle } from './useTabStore';
 import { stripEphemeralTabMediaFields } from '../utils/mediaStateHelpers.js';
 import useHistoryStore from './useHistoryStore';
 import useExtensionStore from './useExtensionStore';
+import useAnnotationStore from './useAnnotationStore';
+import useAIStore from './useAIStore';
 import { saveCustomPresetsToStorage, setSavedPresetId } from '../utils/experiencePresets';
 import { auth, db } from '../services/firebase';
 import { 
@@ -644,7 +646,8 @@ let lastSyncedSignatures = {
     pinnedTabs: '',
     history: '',
     presets: '',
-    extensions: ''
+    extensions: '',
+    annotations: ''
 };
 
 let lastObservedTabSig = '';
@@ -652,9 +655,12 @@ let lastObservedSharedTabsMetaSig = '';
 let lastObservedVaultSig = '';
 let lastObservedVaultMap = new Map();
 let lastObservedVaultUnlocked = false;
+let lastObservedVaultPrefsSig = '';
 let lastObservedSettingsSig = '';
 let lastObservedPresetsSig = '';
 let lastObservedPresetIds = new Set();
+let lastObservedAnnotationSig = '';
+let lastObservedHistorySig = '';
 
 function parseTimestampMs(value) {
     if (typeof value === 'number') {
@@ -702,7 +708,7 @@ function getEffectiveSpaceOrder(uiState, tabState) {
 
 function computeTabsWatcherSignature(tabState) {
     if (!tabState) return '';
-    const formatSigTab = (t) => `${t.id}|${t.url || ''}|${getCleanTabTitle(t)}`;
+    const formatSigTab = (t) => `${t.id}|${t.url || ''}|${getCleanTabTitle(t)}|${t.folderId || ''}`;
     const priv = (tabState.privateTabs || []).filter(isValidSyncTab).map(formatSigTab).join(';');
     const work = (tabState.workTabs || []).filter(isValidSyncTab).map(formatSigTab).join(';');
     const customEntries = Object.entries(tabState.customSpaceTabs || {})
@@ -710,16 +716,18 @@ function computeTabsWatcherSignature(tabState) {
         .join('|');
     const uiState = useUIStore.getState();
     const pins = (tabState.pinnedTabs || []).map(p => `${p.id}|${p.domain || ''}|${p.url || ''}|${p.title || ''}`).join(';');
+    const folders = JSON.stringify(Array.isArray(tabState.folders) ? tabState.folders : []);
     const spaces = JSON.stringify(getEffectiveCustomSpaces(uiState, tabState));
     const spaceOrder = JSON.stringify(getEffectiveSpaceOrder(uiState, tabState));
-    return `${priv}::${work}::${customEntries}::${pins}::${spaces}::${spaceOrder}`;
+    return `${priv}::${work}::${customEntries}::${pins}::${folders}::${spaces}::${spaceOrder}`;
 }
 
 function computeSharedTabsMetaSignature(uiState, tabState) {
     const pins = ((tabState && tabState.pinnedTabs) || []).map(p => `${p.id}|${p.domain || ''}|${p.url || ''}|${p.title || ''}`).join(';');
+    const folders = JSON.stringify(Array.isArray(tabState?.folders) ? tabState.folders : []);
     const spaces = JSON.stringify(getEffectiveCustomSpaces(uiState, tabState));
     const spaceOrder = JSON.stringify(getEffectiveSpaceOrder(uiState, tabState));
-    return `${pins}::${spaces}::${spaceOrder}`;
+    return `${pins}::${folders}::${spaces}::${spaceOrder}`;
 }
 
 function computeVaultWatcherSignature(vaultState) {
@@ -729,21 +737,84 @@ function computeVaultWatcherSignature(vaultState) {
         .join(';');
 }
 
+function computeVaultPrefsSignature(vaultState) {
+    if (!vaultState) return '';
+    return JSON.stringify({
+        neverSaveDomains: Array.isArray(vaultState.neverSaveDomains) ? vaultState.neverSaveDomains : [],
+        allowVaultInGhostTor: vaultState.allowVaultInGhostTor !== false
+    });
+}
+
+function buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, deletedPresetIds = null) {
+    const uiSettings = { ...(uiState?.settings || {}) };
+    delete uiSettings.syncedCloudSettings;
+    if (uiSettings.customWallpaperSource !== 'url') {
+        delete uiSettings.customWallpaper;
+        delete uiSettings.customWallpaperOriginalUrl;
+    } else if (uiSettings.customWallpaperOriginalUrl) {
+        uiSettings.customWallpaper = uiSettings.customWallpaperOriginalUrl;
+    }
+    uiSettings._syncActivePresetId = uiState?.activePresetId || uiState?.activePreset || 'default';
+    uiSettings._syncActivePreset = uiSettings._syncActivePresetId;
+    uiSettings._syncCustomPresets = uiState?.customPresets || [];
+    uiSettings._syncPresetOverrides = uiState?.presetOverrides || {};
+    if (deletedPresetIds) {
+        uiSettings._syncDeletedPresetIds = deletedPresetIds;
+    }
+    uiSettings._syncTheme = uiState?.theme || 'dark';
+    uiSettings._syncAccentColor = uiState?.accentColor || '#d4bc94';
+    uiSettings._syncIsForceDark = Boolean(uiState?.isForceDark);
+    uiSettings._syncDarkExclusions = Array.isArray(uiState?.darkExclusions) ? uiState.darkExclusions : [];
+    uiSettings._syncDarkExcludeMedia = uiState?.darkExcludeMedia !== false;
+    uiSettings._syncCustomShortcuts = uiState?.customShortcuts || {};
+    uiSettings._syncIsGlassEnabled = uiState?.isGlassEnabled !== false;
+    uiSettings._syncIsSwipeEnabled = uiState?.isSwipeEnabled !== false;
+    uiSettings._syncIsAdblockEnabled = uiState?.isAdblockEnabled !== false;
+    uiSettings._syncTextHighlightStyle = uiState?.textHighlightStyle || 'tinted';
+    uiSettings._syncTextHighlightColor = uiState?.textHighlightColor || 'accent';
+    uiSettings._syncTextHighlightApplyToWeb = uiState?.textHighlightApplyToWeb !== false;
+    uiSettings._syncHiddenElementsByDomain = uiState?.hiddenElementsByDomain || {};
+    uiSettings._syncSplitOrientation = uiState?.splitOrientation || 'horizontal';
+    uiSettings._syncReduceVisualsOnEco = uiState?.reduceVisualsOnEco !== false;
+    uiSettings._syncSpaceOrder = getEffectiveSpaceOrder(uiState, tabState);
+    uiSettings._syncNeverSaveDomains = Array.isArray(vaultState?.neverSaveDomains) ? vaultState.neverSaveDomains : [];
+    uiSettings._syncAllowVaultInGhostTor = vaultState?.allowVaultInGhostTor !== false;
+    uiSettings._syncAiPrefs = {
+        aiContextEnabled: aiState?.aiContextEnabled !== false,
+        webSearchEnabled: Boolean(aiState?.webSearchEnabled),
+        parsePdfAsImage: aiState?.parsePdfAsImage !== false,
+        temperature: typeof aiState?.temperature === 'number' ? aiState.temperature : 0.7
+    };
+    return uiSettings;
+}
+
+function buildSyncedExtensionsPayload() {
+    const rawExtensions = useExtensionStore.getState()?.extensions || [];
+    return rawExtensions
+        .filter((ext) => ext && (ext.source === 'cws' || /^[a-p]{32}$/i.test(String(ext.id || ''))))
+        .map((ext) => ({
+            id: String(ext.id).toLowerCase(),
+            enabled: ext.enabled !== false,
+            pinned: Boolean(ext.pinned),
+            name: ext.name || '',
+            version: ext.version || ''
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function buildSanitizedAnnotationsPayload() {
+    const list = useAnnotationStore.getState()?.annotations || [];
+    return list
+        .filter(a => a && typeof a === 'object' && a.space !== 'ghost' && a.space !== 'tor' && !String(a.url || '').toLowerCase().includes('.onion'))
+        .slice(0, 300);
+}
+
 function computeSettingsWatcherSignature(uiState) {
     if (!uiState) return '';
-    const s = { ...(uiState.settings || {}) };
-    delete s.syncedCloudSettings;
-    if (s.customWallpaperSource !== 'url') {
-        delete s.customWallpaper;
-        delete s.customWallpaperOriginalUrl;
-    }
-    return JSON.stringify({
-        s,
-        theme: uiState.theme || 'dark',
-        accentColor: uiState.accentColor || '#d4bc94',
-        isForceDark: Boolean(uiState.isForceDark),
-        darkExclusions: Array.isArray(uiState.darkExclusions) ? uiState.darkExclusions : []
-    });
+    const vaultState = useVaultStore.getState();
+    const aiState = useAIStore.getState();
+    const tabState = useTabStore.getState();
+    return JSON.stringify(buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState));
 }
 
 function computePresetsWatcherSignature(uiState) {
@@ -1081,9 +1152,12 @@ function refreshObservedWatcherSignatures() {
         const tabState = useTabStore.getState();
         const vaultState = useVaultStore.getState();
         const uiState = useUIStore.getState();
+        const annList = buildSanitizedAnnotationsPayload();
+        const histList = useHistoryStore.getState()?.history || [];
         lastObservedTabSig = computeTabsWatcherSignature(tabState);
         lastObservedSharedTabsMetaSig = computeSharedTabsMetaSignature(uiState, tabState);
         lastObservedVaultSig = computeVaultWatcherSignature(vaultState);
+        lastObservedVaultPrefsSig = computeVaultPrefsSignature(vaultState);
         lastObservedVaultUnlocked = Boolean(vaultState?.isUnlocked);
         if (lastObservedVaultUnlocked) {
             lastObservedVaultMap = buildLocalVaultSnapshotMap(vaultState?.passwords);
@@ -1091,6 +1165,8 @@ function refreshObservedWatcherSignatures() {
         lastObservedSettingsSig = computeSettingsWatcherSignature(uiState);
         lastObservedPresetsSig = computePresetsWatcherSignature(uiState);
         lastObservedPresetIds = new Set((uiState?.customPresets || []).map(p => p && String(p.id)).filter(Boolean));
+        lastObservedAnnotationSig = JSON.stringify(annList.map(a => `${a.id}|${a.updatedAt || ''}|${a.color || ''}|${a.note || ''}`));
+        lastObservedHistorySig = JSON.stringify(histList.slice(0, 40).map(h => `${h.url}|${h.lastVisit || ''}`));
     } catch (_) {}
 }
 
@@ -1156,7 +1232,12 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
             if (key === 'customSpaces' && (!Array.isArray(decryptedSettings[key]) || decryptedSettings[key].length === 0)) {
                 return;
             }
-            if (key !== 'syncedCloudSettings' && decryptedSettings[key] !== undefined && currentSettings[key] !== decryptedSettings[key]) {
+            const curVal = currentSettings[key];
+            const nextVal = decryptedSettings[key];
+            const isDifferent = (typeof nextVal === 'object' && nextVal !== null)
+                ? JSON.stringify(curVal) !== JSON.stringify(nextVal)
+                : curVal !== nextVal;
+            if (key !== 'syncedCloudSettings' && nextVal !== undefined && isDifferent) {
                 if (key === 'customWallpaper' && decryptedSettings.customWallpaper && decryptedSettings.customWallpaperSource === 'url') {
                     if (window.electronAPI && window.electronAPI.importWallpaperUrl) {
                         window.electronAPI.importWallpaperUrl(decryptedSettings.customWallpaper).then(res => {
@@ -1173,7 +1254,7 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
                         }).catch(() => {});
                     }
                 } else if (typeof uiStore.setSettingValue === 'function') {
-                    uiStore.setSettingValue(key, decryptedSettings[key]);
+                    uiStore.setSettingValue(key, nextVal);
                 }
             }
         });
@@ -1183,6 +1264,16 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
                 settings: {
                     ...(state.settings || {}),
                     customSpaces: decryptedSettings.customSpaces
+                }
+            }));
+            useTabStore.getState().setCustomSpaces?.(decryptedSettings.customSpaces);
+        }
+        if (Array.isArray(decryptedSettings._syncSpaceOrder)) {
+            useUIStore.setState(state => ({
+                spaceOrder: decryptedSettings._syncSpaceOrder,
+                settings: {
+                    ...(state.settings || {}),
+                    spaceOrder: decryptedSettings._syncSpaceOrder
                 }
             }));
         }
@@ -1215,6 +1306,74 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
         if (typeof decryptedSettings._syncDarkExcludeMedia === 'boolean' && decryptedSettings._syncDarkExcludeMedia !== uiStore.darkExcludeMedia && typeof uiStore.setDarkExcludeMedia === 'function') {
             try {
                 uiStore.setDarkExcludeMedia(decryptedSettings._syncDarkExcludeMedia);
+            } catch (_) {}
+        }
+        if (decryptedSettings._syncCustomShortcuts && typeof decryptedSettings._syncCustomShortcuts === 'object' && !Array.isArray(decryptedSettings._syncCustomShortcuts)) {
+            try {
+                if (JSON.stringify(uiStore.customShortcuts || {}) !== JSON.stringify(decryptedSettings._syncCustomShortcuts)) {
+                    localStorage.setItem('qbrowse_custom_shortcuts', JSON.stringify(decryptedSettings._syncCustomShortcuts));
+                    useUIStore.setState({ customShortcuts: decryptedSettings._syncCustomShortcuts });
+                }
+            } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncIsGlassEnabled === 'boolean' && decryptedSettings._syncIsGlassEnabled !== uiStore.isGlassEnabled && typeof uiStore.setIsGlassEnabled === 'function') {
+            try { uiStore.setIsGlassEnabled(decryptedSettings._syncIsGlassEnabled); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncIsSwipeEnabled === 'boolean' && decryptedSettings._syncIsSwipeEnabled !== uiStore.isSwipeEnabled && typeof uiStore.setIsSwipeEnabled === 'function') {
+            try { uiStore.setIsSwipeEnabled(decryptedSettings._syncIsSwipeEnabled); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncIsAdblockEnabled === 'boolean' && decryptedSettings._syncIsAdblockEnabled !== uiStore.isAdblockEnabled && typeof uiStore.setIsAdblockActive === 'function') {
+            try { uiStore.setIsAdblockActive(decryptedSettings._syncIsAdblockEnabled); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncTextHighlightStyle === 'string' && decryptedSettings._syncTextHighlightStyle !== uiStore.textHighlightStyle && typeof uiStore.setTextHighlightStyle === 'function') {
+            try { uiStore.setTextHighlightStyle(decryptedSettings._syncTextHighlightStyle); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncTextHighlightColor === 'string' && decryptedSettings._syncTextHighlightColor !== uiStore.textHighlightColor && typeof uiStore.setTextHighlightColor === 'function') {
+            try { uiStore.setTextHighlightColor(decryptedSettings._syncTextHighlightColor); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncTextHighlightApplyToWeb === 'boolean' && decryptedSettings._syncTextHighlightApplyToWeb !== uiStore.textHighlightApplyToWeb && typeof uiStore.setTextHighlightApplyToWeb === 'function') {
+            try { uiStore.setTextHighlightApplyToWeb(decryptedSettings._syncTextHighlightApplyToWeb); } catch (_) {}
+        }
+        if (decryptedSettings._syncHiddenElementsByDomain && typeof decryptedSettings._syncHiddenElementsByDomain === 'object' && !Array.isArray(decryptedSettings._syncHiddenElementsByDomain)) {
+            try {
+                if (JSON.stringify(uiStore.hiddenElementsByDomain || {}) !== JSON.stringify(decryptedSettings._syncHiddenElementsByDomain)) {
+                    localStorage.setItem('qbrowse_hidden_elements', JSON.stringify(decryptedSettings._syncHiddenElementsByDomain));
+                    useUIStore.setState({ hiddenElementsByDomain: decryptedSettings._syncHiddenElementsByDomain });
+                }
+            } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncSplitOrientation === 'string' && decryptedSettings._syncSplitOrientation !== uiStore.splitOrientation && typeof uiStore.setSplitOrientation === 'function') {
+            try { uiStore.setSplitOrientation(decryptedSettings._syncSplitOrientation); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncReduceVisualsOnEco === 'boolean' && decryptedSettings._syncReduceVisualsOnEco !== uiStore.reduceVisualsOnEco && typeof uiStore.setReduceVisualsOnEco === 'function') {
+            try { uiStore.setReduceVisualsOnEco(decryptedSettings._syncReduceVisualsOnEco); } catch (_) {}
+        }
+        if (Array.isArray(decryptedSettings._syncNeverSaveDomains)) {
+            try {
+                const curVault = useVaultStore.getState();
+                if (JSON.stringify(curVault.neverSaveDomains || []) !== JSON.stringify(decryptedSettings._syncNeverSaveDomains)) {
+                    localStorage.setItem('qbrowse_vault_never_save', JSON.stringify(decryptedSettings._syncNeverSaveDomains));
+                    useVaultStore.setState({ neverSaveDomains: decryptedSettings._syncNeverSaveDomains });
+                }
+            } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncAllowVaultInGhostTor === 'boolean') {
+            try {
+                const curVault = useVaultStore.getState();
+                if (curVault.allowVaultInGhostTor !== decryptedSettings._syncAllowVaultInGhostTor) {
+                    localStorage.setItem('qbrowse_vault_ghost_tor', String(decryptedSettings._syncAllowVaultInGhostTor));
+                    useVaultStore.setState({ allowVaultInGhostTor: decryptedSettings._syncAllowVaultInGhostTor });
+                }
+            } catch (_) {}
+        }
+        if (decryptedSettings._syncAiPrefs && typeof decryptedSettings._syncAiPrefs === 'object') {
+            try {
+                const ai = useAIStore.getState();
+                const ap = decryptedSettings._syncAiPrefs;
+                if (typeof ap.aiContextEnabled === 'boolean' && ap.aiContextEnabled !== ai.aiContextEnabled) ai.setAiContextEnabled?.(ap.aiContextEnabled);
+                if (typeof ap.webSearchEnabled === 'boolean' && ap.webSearchEnabled !== ai.webSearchEnabled) ai.setWebSearchEnabled?.(ap.webSearchEnabled);
+                if (typeof ap.parsePdfAsImage === 'boolean' && ap.parsePdfAsImage !== ai.parsePdfAsImage) ai.setParsePdfAsImage?.(ap.parsePdfAsImage);
+                if (typeof ap.temperature === 'number' && Number.isFinite(ap.temperature) && ap.temperature !== ai.temperature) ai.setTemperature?.(ap.temperature);
             } catch (_) {}
         }
     } finally {
@@ -1270,11 +1429,15 @@ function applyRemoteTabsMetaToStores(tabsData, { pinnedTabsOverride = undefined,
     beginRemoteApply();
     try {
         if (tabsData && typeof tabsData === 'object') {
+            if (Array.isArray(tabsData.folders)) {
+                useTabStore.getState().setFolders?.(tabsData.folders);
+            }
             const uiUpdate = {};
             const settingsPatch = {};
             if (Array.isArray(tabsData.customSpaces) && tabsData.customSpaces.length > 0) {
                 uiUpdate.customSpaces = tabsData.customSpaces;
                 settingsPatch.customSpaces = tabsData.customSpaces;
+                useTabStore.getState().setCustomSpaces?.(tabsData.customSpaces);
             }
             if (Array.isArray(tabsData.spaceOrder)) {
                 uiUpdate.spaceOrder = tabsData.spaceOrder;
@@ -1729,6 +1892,9 @@ async function applySnapshotPayload(get, payloadRoot, passToUse) {
 
         // 4. Restore Tabs (handles both structured object and legacy flat array)
         if (targetTabs) {
+            if (Array.isArray(targetTabs.folders)) {
+                useTabStore.getState().setFolders?.(targetTabs.folders);
+            }
             applyRemoteOpenTabsToTabStore(targetTabs);
             localTabsDirty = true;
             try {
@@ -1748,6 +1914,16 @@ async function applySnapshotPayload(get, payloadRoot, passToUse) {
             try {
                 localStorage.setItem(TABS_UPDATED_AT_KEY, String(Date.now()));
             } catch (_) {}
+        }
+
+        // 7. Restore Annotations / Highlights & Notes
+        if (Array.isArray(payloadRoot.annotations) && payloadRoot.annotations.length > 0) {
+            useAnnotationStore.getState().mergeRemoteAnnotations?.(payloadRoot.annotations);
+        }
+
+        // 8. Restore Extensions
+        if (Array.isArray(payloadRoot.extensions) && payloadRoot.extensions.length > 0) {
+            useExtensionStore.getState().reconcileSyncedExtensions?.(payloadRoot.extensions).catch(() => {});
         }
     } finally {
         endRemoteApply(0);
@@ -1797,6 +1973,7 @@ function setupLocalStoreWatchers() {
         const unsubVault = useVaultStore.subscribe((state) => {
             if (!watchersArmed || isApplyingRemoteSync || isApplyingCloudUpdate) {
                 lastObservedVaultSig = computeVaultWatcherSignature(state);
+                lastObservedVaultPrefsSig = computeVaultPrefsSignature(state);
                 lastObservedVaultUnlocked = Boolean(state?.isUnlocked);
                 if (lastObservedVaultUnlocked) {
                     lastObservedVaultMap = buildLocalVaultSnapshotMap(state?.passwords);
@@ -1821,12 +1998,69 @@ function setupLocalStoreWatchers() {
                 lastObservedVaultMap = nextMap;
             }
 
+            const nextPrefsSig = computeVaultPrefsSignature(state);
+            if (nextPrefsSig !== lastObservedVaultPrefsSig) {
+                lastObservedVaultPrefsSig = nextPrefsSig;
+                localSettingsDirty = true;
+                try { localStorage.setItem(SETTINGS_UPDATED_AT_KEY, String(Date.now())); } catch (_) {}
+                const current = useSyncStore.getState();
+                if (current.autoSyncEnabled && current.user && current.masterPassword) {
+                    current.triggerDebouncedSync(15000);
+                }
+            }
+
             const nextSig = computeVaultWatcherSignature(state);
             if (nextSig !== lastObservedVaultSig) {
                 lastObservedVaultSig = nextSig;
                 const current = useSyncStore.getState();
                 if (current.autoSyncEnabled && current.user && current.masterPassword) {
                     current.triggerDebouncedSync(12000);
+                }
+            }
+        });
+
+        const unsubAnnotations = useAnnotationStore.subscribe(() => {
+            const nextSig = JSON.stringify(
+                buildSanitizedAnnotationsPayload().map(a => `${a.id}|${a.updatedAt || ''}|${a.color || ''}|${a.note || ''}`)
+            );
+            if (!watchersArmed || isApplyingRemoteSync || isApplyingCloudUpdate) {
+                lastObservedAnnotationSig = nextSig;
+                return;
+            }
+            if (nextSig !== lastObservedAnnotationSig) {
+                lastObservedAnnotationSig = nextSig;
+                const current = useSyncStore.getState();
+                if (current.autoSyncEnabled && current.user && current.masterPassword) {
+                    current.triggerDebouncedSync(15000);
+                }
+            }
+        });
+
+        const unsubHistory = useHistoryStore.subscribe((state) => {
+            const nextSig = JSON.stringify((state?.history || []).slice(0, 40).map(h => `${h.url}|${h.lastVisit || ''}`));
+            if (!watchersArmed || isApplyingRemoteSync || isApplyingCloudUpdate) {
+                lastObservedHistorySig = nextSig;
+                return;
+            }
+            if (nextSig !== lastObservedHistorySig) {
+                lastObservedHistorySig = nextSig;
+                const current = useSyncStore.getState();
+                if (current.autoSyncEnabled && current.user && current.masterPassword) {
+                    current.triggerDebouncedSync(60000);
+                }
+            }
+        });
+
+        const unsubAI = useAIStore.subscribe(() => {
+            if (!watchersArmed || isApplyingRemoteSync || isApplyingCloudUpdate) return;
+            const nextSettingsSig = computeSettingsWatcherSignature(useUIStore.getState());
+            if (nextSettingsSig !== lastObservedSettingsSig) {
+                lastObservedSettingsSig = nextSettingsSig;
+                localSettingsDirty = true;
+                try { localStorage.setItem(SETTINGS_UPDATED_AT_KEY, String(Date.now())); } catch (_) {}
+                const current = useSyncStore.getState();
+                if (current.autoSyncEnabled && current.user && current.masterPassword) {
+                    current.triggerDebouncedSync(15000);
                 }
             }
         });
@@ -1892,7 +2126,7 @@ function setupLocalStoreWatchers() {
             }
         });
 
-        storeUnsubscribers.push(unsubTabs, unsubVault, unsubUI);
+        storeUnsubscribers.push(unsubTabs, unsubVault, unsubUI, unsubAnnotations, unsubHistory, unsubAI);
     } catch (e) {
         console.warn('[AutoSync] Notice on store subscribers:', e);
     }
@@ -2634,7 +2868,7 @@ const useSyncStore = create((set, get) => ({
     logout: async () => {
         get().stopListening();
         get().stopAutoSync();
-        lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '' };
+        lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '', annotations: '' };
         lastLocalWriteIso = '';
         hasSyncedThisSession = false;
         sessionSyncedUid = '';
@@ -3023,6 +3257,16 @@ const useSyncStore = create((set, get) => ({
                                 }
                             } catch (_) {}
                         }
+
+                        // 0g. Annotations / Highlights & Notes pull
+                        if ((syncCategories?.settings !== false || syncCategories?.history !== false) && existingData.annotations?.encrypted) {
+                            try {
+                                const remoteAnnotations = await decryptData(existingData.annotations.encrypted, masterPassword);
+                                if (Array.isArray(remoteAnnotations)) {
+                                    useAnnotationStore.getState().mergeRemoteAnnotations?.(remoteAnnotations);
+                                }
+                            } catch (_) {}
+                        }
                     } finally {
                         endRemoteApply(0);
                     }
@@ -3032,26 +3276,11 @@ const useSyncStore = create((set, get) => ({
             // 1. Sync Settings & Presets
             if (syncCategories?.settings !== false) {
                 const uiState = useUIStore.getState();
-                const uiSettings = { ...uiState.settings };
-                delete uiSettings.syncedCloudSettings;
-                if (uiSettings.customWallpaperSource !== 'url') {
-                    delete uiSettings.customWallpaper;
-                    delete uiSettings.customWallpaperOriginalUrl;
-                } else if (uiSettings.customWallpaperOriginalUrl) {
-                    uiSettings.customWallpaper = uiSettings.customWallpaperOriginalUrl;
-                }
+                const tabState = useTabStore.getState();
+                const vaultState = useVaultStore.getState();
+                const aiState = useAIStore.getState();
                 const deletedPresetIds = getLocalDeletedPresetIds();
-                // Include custom presets, overrides, active preset, theme, and accent color in settings payload
-                uiSettings._syncActivePresetId = uiState.activePresetId || uiState.activePreset || 'default';
-                uiSettings._syncActivePreset = uiSettings._syncActivePresetId;
-                uiSettings._syncCustomPresets = uiState.customPresets || [];
-                uiSettings._syncPresetOverrides = uiState.presetOverrides || {};
-                uiSettings._syncDeletedPresetIds = deletedPresetIds;
-                uiSettings._syncTheme = uiState.theme || 'dark';
-                uiSettings._syncAccentColor = uiState.accentColor || '#d4bc94';
-                uiSettings._syncIsForceDark = Boolean(uiState.isForceDark);
-                uiSettings._syncDarkExclusions = Array.isArray(uiState.darkExclusions) ? uiState.darkExclusions : [];
-                uiSettings._syncDarkExcludeMedia = uiState.darkExcludeMedia !== false;
+                const uiSettings = buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, deletedPresetIds);
 
                 const settingsSig = JSON.stringify(uiSettings);
                 totalItems += Object.keys(uiSettings).length;
@@ -3117,12 +3346,14 @@ const useSyncStore = create((set, get) => ({
                     id: t.id,
                     title: getCleanTabTitle(t),
                     url: t.url,
+                    folderId: t.folderId || null,
                     lastActiveAt: t.lastActiveAt || Date.now()
                 });
                 const formatSigTab = (t) => ({
                     id: t.id,
                     title: getCleanTabTitle(t),
-                    url: t.url
+                    url: t.url,
+                    folderId: t.folderId || null
                 });
 
                 const validPrivateTabs = (tabState.privateTabs || [])
@@ -3164,12 +3395,14 @@ const useSyncStore = create((set, get) => ({
 
                 const currentDeviceName = getDeviceName();
 
+                const foldersList = Array.isArray(tabState.folders) ? tabState.folders : [];
                 const tabsPayload = {
                     privateTabs: validPrivateTabs,
                     workTabs: validWorkTabs,
                     customSpaceTabs: validCustomSpaceTabs,
                     tabs: flatTabsList,
                     pinnedTabs: pinnedTabsList,
+                    folders: foldersList,
                     customSpaces: customSpacesList,
                     spaceOrder: spaceOrderList,
                     deviceId: currentDeviceId,
@@ -3181,6 +3414,7 @@ const useSyncStore = create((set, get) => ({
                     work: (tabState.workTabs || []).filter(isValidSyncTab).map(formatSigTab),
                     custom: sigCustomSpaceTabs,
                     pins: pinnedTabsList,
+                    folders: foldersList,
                     customSpaces: customSpacesList,
                     spaceOrder: spaceOrderList
                 });
@@ -3259,23 +3493,25 @@ const useSyncStore = create((set, get) => ({
 
             // 5. Sync CWS Extensions
             if (syncCategories?.extensions !== false) {
-                const rawExtensions = useExtensionStore.getState()?.extensions || [];
-                const extensionsPayload = rawExtensions
-                    .filter((ext) => ext && (ext.source === 'cws' || /^[a-p]{32}$/i.test(String(ext.id || ''))))
-                    .map((ext) => ({
-                        id: String(ext.id).toLowerCase(),
-                        enabled: ext.enabled !== false,
-                        pinned: Boolean(ext.pinned),
-                        name: ext.name || '',
-                        version: ext.version || ''
-                    }))
-                    .sort((a, b) => a.id.localeCompare(b.id));
+                const extensionsPayload = buildSyncedExtensionsPayload();
                 const extensionsSig = JSON.stringify(extensionsPayload.map(e => `${e.id}|${e.enabled ? 1 : 0}|${e.pinned ? 1 : 0}|${e.version || ''}`));
                 totalItems += extensionsPayload.length;
                 if (!silent || extensionsSig !== lastSyncedSignatures.extensions) {
                     const encryptedExtensions = await encryptData(extensionsPayload, masterPassword);
                     rootBatchUpdate.extensions = { encrypted: encryptedExtensions, updatedAt: nowIso };
                     updatedSigs.extensions = extensionsSig;
+                }
+            }
+
+            // 6. Sync Annotations (Highlights & Web Notes)
+            if (syncCategories?.settings !== false || syncCategories?.history !== false) {
+                const annotationsPayload = buildSanitizedAnnotationsPayload();
+                const annotationsSig = JSON.stringify(annotationsPayload.map(a => `${a.id}|${a.updatedAt || ''}|${a.color || ''}|${a.note || ''}`));
+                totalItems += annotationsPayload.length;
+                if (!silent || annotationsSig !== lastSyncedSignatures.annotations) {
+                    const encryptedAnnotations = await encryptData(annotationsPayload, masterPassword);
+                    rootBatchUpdate.annotations = { encrypted: encryptedAnnotations, updatedAt: nowIso };
+                    updatedSigs.annotations = annotationsSig;
                 }
             }
 
@@ -3389,25 +3625,10 @@ const useSyncStore = create((set, get) => ({
 
             // 1. Clean settings to avoid huge base64 wallpaper bloating payload
             const uiState = useUIStore.getState();
-            const cleanSettings = { ...uiState.settings };
-            delete cleanSettings.syncedCloudSettings;
-            if (cleanSettings.customWallpaperSource !== 'url') {
-                delete cleanSettings.customWallpaper;
-                delete cleanSettings.customWallpaperOriginalUrl;
-            } else if (cleanSettings.customWallpaperOriginalUrl) {
-                cleanSettings.customWallpaper = cleanSettings.customWallpaperOriginalUrl;
-            }
-            cleanSettings._syncActivePresetId = uiState.activePresetId || 'default';
-            cleanSettings._syncActivePreset = cleanSettings._syncActivePresetId;
-            cleanSettings._syncCustomPresets = uiState.customPresets || [];
-            cleanSettings._syncPresetOverrides = uiState.presetOverrides || {};
-            cleanSettings._syncTheme = uiState.theme || 'dark';
-            cleanSettings._syncAccentColor = uiState.accentColor || '#d4bc94';
-            cleanSettings._syncIsForceDark = Boolean(uiState.isForceDark);
-            cleanSettings._syncDarkExclusions = Array.isArray(uiState.darkExclusions) ? uiState.darkExclusions : [];
-            cleanSettings._syncDarkExcludeMedia = uiState.darkExcludeMedia !== false;
-
             const tabState = useTabStore.getState();
+            const vaultState = useVaultStore.getState();
+            const aiState = useAIStore.getState();
+            const cleanSettings = buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState);
             const cleanCustomSpaceTabs = {};
             Object.entries(tabState.customSpaceTabs || {}).forEach(([sId, list]) => {
                 const filtered = (list || []).filter(isValidSyncTab).map(t => ({ ...t, title: getCleanTabTitle(t) }));
@@ -3445,11 +3666,14 @@ const useSyncStore = create((set, get) => ({
                         .filter(isValidSyncTab)
                         .map(t => ({ ...t, title: getCleanTabTitle(t) })),
                     customSpaceTabs: cleanCustomSpaceTabs,
+                    folders: Array.isArray(tabState.folders) ? tabState.folders : [],
                     customSpaces: getEffectiveCustomSpaces(uiState, tabState),
                     spaceOrder: getEffectiveSpaceOrder(uiState, tabState)
                 },
                 history: (useHistoryStore.getState().history || []).slice(0, 200),
-                pinnedTabs: tabState.pinnedTabs || []
+                pinnedTabs: tabState.pinnedTabs || [],
+                annotations: buildSanitizedAnnotationsPayload(),
+                extensions: buildSyncedExtensionsPayload()
             };
 
             const customTabsCount = Object.values(cleanCustomSpaceTabs).reduce(
@@ -4124,25 +4348,10 @@ const useSyncStore = create((set, get) => ({
         const vaultPass = masterPassword || useVaultStore.getState().masterPassword || (passToUse !== 'qbrowse_local' ? passToUse : '');
         try {
             const uiState = useUIStore.getState();
-            const cleanSettings = { ...uiState.settings };
-            delete cleanSettings.syncedCloudSettings;
-            if (cleanSettings.customWallpaperSource !== 'url') {
-                delete cleanSettings.customWallpaper;
-                delete cleanSettings.customWallpaperOriginalUrl;
-            } else if (cleanSettings.customWallpaperOriginalUrl) {
-                cleanSettings.customWallpaper = cleanSettings.customWallpaperOriginalUrl;
-            }
-            cleanSettings._syncActivePresetId = uiState.activePresetId || 'default';
-            cleanSettings._syncActivePreset = cleanSettings._syncActivePresetId;
-            cleanSettings._syncCustomPresets = uiState.customPresets || [];
-            cleanSettings._syncPresetOverrides = uiState.presetOverrides || {};
-            cleanSettings._syncTheme = uiState.theme || 'dark';
-            cleanSettings._syncAccentColor = uiState.accentColor || '#d4bc94';
-            cleanSettings._syncIsForceDark = Boolean(uiState.isForceDark);
-            cleanSettings._syncDarkExclusions = Array.isArray(uiState.darkExclusions) ? uiState.darkExclusions : [];
-            cleanSettings._syncDarkExcludeMedia = uiState.darkExcludeMedia !== false;
-
             const tabState = useTabStore.getState();
+            const vaultState = useVaultStore.getState();
+            const aiState = useAIStore.getState();
+            const cleanSettings = buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState);
             const cleanCustomSpaceTabs = {};
             Object.entries(tabState.customSpaceTabs || {}).forEach(([sId, list]) => {
                 const filtered = (list || []).filter(isValidSyncTab).map(t => ({ ...t, title: getCleanTabTitle(t) }));
@@ -4163,11 +4372,14 @@ const useSyncStore = create((set, get) => ({
                         .filter(isValidSyncTab)
                         .map(t => ({ ...t, title: getCleanTabTitle(t) })),
                     customSpaceTabs: cleanCustomSpaceTabs,
+                    folders: Array.isArray(tabState.folders) ? tabState.folders : [],
                     customSpaces: getEffectiveCustomSpaces(uiState, tabState),
                     spaceOrder: getEffectiveSpaceOrder(uiState, tabState)
                 },
                 history: (useHistoryStore.getState().history || []).slice(0, 300),
-                pinnedTabs: tabState.pinnedTabs || []
+                pinnedTabs: tabState.pinnedTabs || [],
+                annotations: buildSanitizedAnnotationsPayload(),
+                extensions: buildSyncedExtensionsPayload()
             };
             const encrypted = await encryptData(payload, passToUse);
             const blob = new Blob([JSON.stringify(encrypted, null, 2)], { type: 'application/json' });
@@ -4457,6 +4669,16 @@ const useSyncStore = create((set, get) => ({
                         const remoteExtensions = await decryptData(data.extensions.encrypted, masterPassword);
                         if (Array.isArray(remoteExtensions)) {
                             await useExtensionStore.getState().reconcileSyncedExtensions?.(remoteExtensions);
+                        }
+                    } catch(e) {}
+                }
+
+                // Sync Annotations (Highlights & Web Notes)
+                if ((syncCategories?.settings !== false || syncCategories?.history !== false) && data.annotations?.encrypted) {
+                    try {
+                        const remoteAnnotations = await decryptData(data.annotations.encrypted, masterPassword);
+                        if (Array.isArray(remoteAnnotations)) {
+                            useAnnotationStore.getState().mergeRemoteAnnotations?.(remoteAnnotations);
                         }
                     } catch(e) {}
                 }

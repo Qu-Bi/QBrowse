@@ -73,7 +73,7 @@ export const SlidingPillSwitcher = ({
             : (isBright ? '1px solid rgba(0,0,0,0.08)' : '1px solid var(--accent-30, rgba(212, 188, 148, 0.4))'),
         boxShadow: isBright
             ? '0 2px 8px rgba(0,0,0,0.10)'
-            : '0 2px 10px rgba(var(--accent-rgb, 212, 188, 148), 0.22), inset 0 1px 0 0 rgba(255, 255, 255, 0.18)'
+            : '0 2px 10px rgba(var(--accent-rgb, 212, 188, 148), 0.22)'
     };
 
     return (

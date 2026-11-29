@@ -121,8 +121,8 @@ export default function OmniboxSuggestionsDropdown({
                 isClosing ? 'animate-pop-out pointer-events-none' : 'animate-pop-in'
             } ${maxHeightClass} ${
                 isBright
-                    ? 'border-black/[0.08] text-zinc-900 shadow-[0_20px_60px_rgba(0,0,0,0.14),inset_0_1px_1px_rgba(255,255,255,0.85)]'
-                    : 'border-white/[0.10] text-white/95 shadow-[0_25px_70px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.16)]'
+                    ? 'border-black/[0.08] text-zinc-900 shadow-[0_20px_60px_rgba(0,0,0,0.14)]'
+                    : 'border-white/[0.10] text-white/95 shadow-[0_25px_70px_rgba(0,0,0,0.65)]'
             } ${
                 isCommandMode ? (isBright ? 'border-yellow-500/40' : 'border-yellow-500/30') : ''
             } ${className}`}

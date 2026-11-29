@@ -262,7 +262,6 @@ h1.text-\[8rem\].font-black.tracking-tighter {
 }
 
 html.is-window-resizing #qbrowse-viewport-frame,
-html.is-window-resizing #qbrowse-sidebar,
 html.is-window-resizing #qbrowse-extensions-hub {
   transition: none !important;
 }
@@ -860,9 +859,7 @@ html.eco-mode .shadow-xl {
 /* Apple Arc & macOS Sonoma Fluid Sidebar System */
 aside#qbrowse-sidebar.sidebar-container,
 .sidebar-container {
-  will-change: width, min-width, max-width, margin-right, opacity, transform;
-  transform: translateZ(0);
-  backface-visibility: hidden;
+  contain: layout style;
 }
 
 .sidebar-inner {
@@ -872,10 +869,6 @@ aside#qbrowse-sidebar.sidebar-container,
 }
 
 aside#qbrowse-sidebar.is-hidden {
-  border: none !important;
-  border-width: 0 !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
   pointer-events: none !important;
 }
 
@@ -1296,7 +1289,7 @@ aside#qbrowse-sidebar.is-hidden {
   backdrop-filter: blur(var(--glass-blur, 24px)) saturate(125%);
   -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(125%);
   border: 1px solid rgba(255, 255, 255, 0.75) !important;
-  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08) !important;
   transform: translateZ(0);
   will-change: transform;
   transition: background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
@@ -2266,7 +2259,7 @@ html.a11y-reduced-motion .animate-tabmap-orb {
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.5), 0 2px 8px -1px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.5), 0 2px 8px -1px rgba(0, 0, 0, 0.35);
   opacity: 0;
   visibility: hidden;
   scale: 0.96;
@@ -2308,7 +2301,7 @@ html.light #q-liquid-tooltip {
   color: rgba(24, 24, 27, 0.92);
   background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(0, 0, 0, 0.12);
-  box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.16), 0 2px 8px -1px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.16), 0 2px 8px -1px rgba(0, 0, 0, 0.08);
 }
 
 html.light #q-liquid-tooltip .q-tooltip-kbd {

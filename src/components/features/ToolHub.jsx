@@ -2,16 +2,19 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
     Puzzle, X, PenTool, ClipboardList, MessageSquare, 
     Copy, Cpu, Download, Zap, Globe, Send, FolderOpen, ExternalLink,
-    Trash2, RefreshCw, Paperclip, FileText, Image as ImageIcon, Play, Square, Sliders,
+    Trash2, RefreshCw, Paperclip, FileText, Image as ImageIcon, Play, Pause, Square, Sliders,
     Mic, Volume2, Loader2, Search, Camera, Crop, Maximize2,
-    Highlighter, StickyNote, ChevronDown, ChevronRight, FileDown, ArrowUpRight, Check,
-    ShieldCheck, AlertTriangle
+    Highlighter, StickyNote, ChevronDown, ChevronUp, ChevronRight, FileDown, ArrowUpRight, Check,
+    ShieldCheck, AlertTriangle, XCircle, Magnet, FilePlus, ArrowUp, ArrowDown, Users, Plus
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import useUIStore from '../../store/useUIStore';
 import useAIStore, { MODEL_PRESETS } from '../../store/useAIStore';
 import useTabStore from '../../store/useTabStore';
+import useTorrentStore from '../../store/useTorrentStore';
+import SlidingPillSwitcher from '../common/SlidingPillSwitcher';
+import DownloadSpeedGraph from '../common/DownloadSpeedGraph';
 import { useAnnotationStore, normalizeAnnotationUrl, deduplicateAnnotationList, HIGHLIGHT_COLORS } from '../../store/useAnnotationStore';
 import { useTranslation } from '../../i18n/index';
 
@@ -36,6 +39,13 @@ export default function ToolHub() {
     const setSettingsTab = useUIStore(state => state.setSettingsTab);
     const currentUrl = useUIStore(state => state.currentUrl);
     const downloads = useUIStore(state => state.downloads) || [];
+    const torrents = useTorrentStore(state => state.torrents) || [];
+    const speedHistoryById = useTorrentStore(state => state.speedHistoryById) || {};
+    const downloadsSubTab = useTorrentStore(state => state.downloadsSubTab);
+    const setDownloadsSubTab = useTorrentStore(state => state.setDownloadsSubTab);
+    const isAddingTorrent = useTorrentStore(state => state.isAdding);
+    const [magnetInput, setMagnetInput] = useState('');
+    const [expandedTorrentIds, setExpandedTorrentIds] = useState({});
 
     // AI Store Hooks
     const { 
@@ -1744,6 +1754,239 @@ export default function ToolHub() {
 
                     {/* DOWNLOADS TAB */}
                     <div className={`absolute inset-0 p-5 overflow-y-auto hide-scroll transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${rightPanelTab === 'downloads' ? 'opacity-100 translate-x-0 z-10' : 'opacity-0 translate-x-4 pointer-events-none z-0'}`}>
+                        <div className="mb-3">
+                            <SlidingPillSwitcher
+                                options={[
+                                    { id: 'files', label: t('tools.toolhub.filesTab', null, 'Files'), icon: Download, badge: downloads.length || null },
+                                    { id: 'torrents', label: t('tools.toolhub.torrentsTab', null, 'Torrents'), icon: Magnet, badge: torrents.length || null }
+                                ]}
+                                value={downloadsSubTab}
+                                onChange={setDownloadsSubTab}
+                                isBright={isBright}
+                                size="sm"
+                            />
+                        </div>
+
+                        {downloadsSubTab === 'torrents' ? (
+                            <div className="flex flex-col gap-2.5">
+                                <form
+                                    onSubmit={async (e) => {
+                                        e.preventDefault();
+                                        const val = magnetInput.trim();
+                                        if (!val || isAddingTorrent) return;
+                                        const res = await useTorrentStore.getState().addMagnet(val);
+                                        if (res?.ok) setMagnetInput('');
+                                    }}
+                                    className="flex items-center gap-1.5"
+                                >
+                                    <div className={`flex-1 min-w-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border ${
+                                        isBright ? 'bg-white/80 border-black/[0.08]' : 'bg-white/[0.04] border-white/[0.08]'
+                                    }`}>
+                                        <Magnet size={12} className="text-accent shrink-0" />
+                                        <input
+                                            type="text"
+                                            value={magnetInput}
+                                            onChange={(e) => setMagnetInput(e.target.value)}
+                                            placeholder={t('tools.toolhub.magnetPlaceholder', null, 'Paste magnet:? link...')}
+                                            className={`flex-1 min-w-0 bg-transparent text-xs outline-none ${
+                                                isBright ? 'text-zinc-900 placeholder:text-zinc-400' : 'text-white placeholder:text-white/35'
+                                            }`}
+                                        />
+                                    </div>
+                                    <button
+                                        type="submit"
+                                        disabled={!magnetInput.trim() || isAddingTorrent}
+                                        className="p-2 rounded-xl bg-accent text-black hover:brightness-110 transition disabled:opacity-40 cursor-pointer shrink-0"
+                                        title={t('tools.toolhub.addMagnet', null, 'Add Magnet Link')}
+                                    >
+                                        {isAddingTorrent ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => useTorrentStore.getState().pickAndAddTorrentFile()}
+                                        disabled={isAddingTorrent}
+                                        className={`p-2 rounded-xl border transition cursor-pointer shrink-0 ${
+                                            isBright ? 'bg-black/[0.04] border-black/[0.08] text-zinc-700 hover:bg-black/[0.08]' : 'bg-white/[0.05] border-white/[0.08] text-white/80 hover:bg-white/10'
+                                        }`}
+                                        title={t('tools.toolhub.openTorrentFile', null, 'Open .torrent File')}
+                                    >
+                                        <FilePlus size={13} />
+                                    </button>
+                                </form>
+
+                                {torrents.length > 0 ? (
+                                    torrents.map((tor) => {
+                                        const pct = tor.total_bytes > 0
+                                            ? Math.min(100, Math.round((tor.progress_bytes / tor.total_bytes) * 100))
+                                            : (tor.finished ? 100 : 0);
+                                        const isActive = !tor.paused && (tor.state === 'downloading' || tor.state === 'initializing' || tor.state === 'seeding');
+                                        const isExpanded = Boolean(expandedTorrentIds[tor.id]);
+                                        const fmtSpeed = (bps) => !bps || bps <= 0 ? '0 B/s' : (bps < 1048576 ? `${(bps / 1024).toFixed(0)} KB/s` : `${(bps / 1048576).toFixed(1)} MB/s`);
+                                        const fmtEta = (sec) => {
+                                            if (sec == null || !Number.isFinite(sec)) return null;
+                                            if (sec < 60) return `${sec}s`;
+                                            if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+                                            return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
+                                        };
+                                        const etaStr = fmtEta(tor.eta_seconds);
+
+                                        return (
+                                            <div
+                                                key={tor.id}
+                                                className={`p-3 border rounded-xl transition ${
+                                                    isBright ? 'bg-white/80 border-black/[0.08]' : 'bg-white/5 border-white/[0.07]'
+                                                }`}
+                                            >
+                                                <div className="flex items-start justify-between gap-2 mb-1">
+                                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                                        <Magnet size={13} className="text-accent shrink-0" />
+                                                        <span className={`text-xs font-semibold truncate ${isBright ? 'text-zinc-900' : 'text-white/95'}`} title={tor.name}>
+                                                            {tor.name}
+                                                        </span>
+                                                    </div>
+                                                    <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+                                                        tor.state === 'error'
+                                                            ? 'bg-rose-500/15 text-rose-400'
+                                                            : tor.paused
+                                                                ? 'bg-amber-500/15 text-amber-400'
+                                                                : tor.finished
+                                                                    ? 'bg-emerald-500/15 text-emerald-400'
+                                                                    : 'bg-accent/15 text-accent'
+                                                    }`}>
+                                                        {tor.state === 'completed' ? 'Done' : tor.state === 'seeding' ? 'Seeding' : tor.paused ? `Paused • ${pct}%` : tor.state === 'error' ? 'Error' : `${pct}%`}
+                                                    </span>
+                                                </div>
+
+                                                {tor.error && (
+                                                    <div className="text-[10px] text-rose-400 mb-1 truncate" title={tor.error}>
+                                                        {tor.error}
+                                                    </div>
+                                                )}
+
+                                                {isActive && (
+                                                    <div className="my-2 flex flex-col gap-1.5">
+                                                        <DownloadSpeedGraph
+                                                            samples={speedHistoryById[tor.id]}
+                                                            isPaused={tor.paused}
+                                                            isBright={isBright}
+                                                            height={56}
+                                                        />
+                                                        <div className={`w-full h-1 rounded-full overflow-hidden ${isBright ? 'bg-black/10' : 'bg-black/40'}`}>
+                                                            <div className="h-full bg-accent transition-all duration-300" style={{ width: `${pct}%` }} />
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {!isActive && !tor.finished && tor.total_bytes > 0 && (
+                                                    <div className={`w-full h-1 rounded-full overflow-hidden my-1.5 ${isBright ? 'bg-black/10' : 'bg-black/40'}`}>
+                                                        <div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${pct}%` }} />
+                                                    </div>
+                                                )}
+
+                                                <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono mt-1 ${isBright ? 'text-zinc-500' : 'text-white/50'}`}>
+                                                    <span>{formatBytes(tor.progress_bytes)} / {formatBytes(tor.total_bytes)}</span>
+                                                    {isActive && (
+                                                        <>
+                                                            <span className="flex items-center gap-0.5 text-accent"><ArrowDown size={9} />{fmtSpeed(tor.download_speed_bps)}</span>
+                                                            <span className="flex items-center gap-0.5"><ArrowUp size={9} />{fmtSpeed(tor.upload_speed_bps)}</span>
+                                                            <span className="flex items-center gap-0.5"><Users size={9} />{tor.peers_live}</span>
+                                                            {etaStr && <span>ETA {etaStr}</span>}
+                                                        </>
+                                                    )}
+                                                </div>
+
+                                                <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-white/[0.05]">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setExpandedTorrentIds((prev) => ({ ...prev, [tor.id]: !prev[tor.id] }))}
+                                                        className={`text-[10px] font-medium flex items-center gap-1 cursor-pointer transition ${
+                                                            isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/55 hover:text-white'
+                                                        }`}
+                                                    >
+                                                        {isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                                                        <span>{tor.files?.length || 0} {tor.files?.length === 1 ? 'file' : 'files'}</span>
+                                                    </button>
+                                                    <div className="flex items-center gap-1">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => tor.paused ? useTorrentStore.getState().resumeTorrent(tor.id) : useTorrentStore.getState().pauseTorrent(tor.id)}
+                                                            className={`p-1 rounded-md transition cursor-pointer ${isBright ? 'text-zinc-600 hover:bg-black/5' : 'text-white/65 hover:text-white hover:bg-white/10'}`}
+                                                            title={tor.paused ? t('chrome.resume', null, 'Resume') : t('chrome.pause', null, 'Pause')}
+                                                        >
+                                                            {tor.paused ? <Play size={12} className="text-accent" /> : <Pause size={12} />}
+                                                        </button>
+                                                        {tor.output_folder && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => window.electronAPI?.openPath?.(tor.output_folder)}
+                                                                className={`p-1 rounded-md transition cursor-pointer ${isBright ? 'text-zinc-500 hover:bg-black/5' : 'text-white/55 hover:text-white hover:bg-white/10'}`}
+                                                                title={t('tools.toolhub.openDownloadsFolderTitle', null, 'Open Downloads Folder')}
+                                                            >
+                                                                <FolderOpen size={12} />
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => useTorrentStore.getState().removeTorrent(tor.id, false)}
+                                                            className={`p-1 rounded-md transition cursor-pointer ${isBright ? 'text-zinc-400 hover:text-rose-600 hover:bg-rose-50' : 'text-white/45 hover:text-rose-400 hover:bg-rose-500/10'}`}
+                                                            title="Remove torrent (keep files)"
+                                                        >
+                                                            <XCircle size={12} />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => useTorrentStore.getState().removeTorrent(tor.id, true)}
+                                                            className={`p-1 rounded-md transition cursor-pointer ${isBright ? 'text-zinc-400 hover:text-rose-600 hover:bg-rose-50' : 'text-white/45 hover:text-rose-400 hover:bg-rose-500/10'}`}
+                                                            title="Delete torrent and files"
+                                                        >
+                                                            <Trash2 size={12} />
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                {isExpanded && Array.isArray(tor.files) && tor.files.length > 0 && (
+                                                    <div className="mt-2 pt-2 border-t border-white/[0.06] flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5">
+                                                        {tor.files.map((f) => {
+                                                            const fpct = f.length > 0 ? Math.min(100, Math.round((f.progress_bytes / f.length) * 100)) : 0;
+                                                            return (
+                                                                <label
+                                                                    key={f.index}
+                                                                    className={`flex items-center gap-2 text-[10px] px-1.5 py-1 rounded-lg cursor-pointer ${
+                                                                        isBright ? 'hover:bg-black/[0.04] text-zinc-700' : 'hover:bg-white/[0.05] text-white/75'
+                                                                    }`}
+                                                                >
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={f.included}
+                                                                        onChange={(e) => {
+                                                                            const checked = e.target.checked;
+                                                                            const nextIndices = tor.files
+                                                                                .filter((item) => item.index === f.index ? checked : item.included)
+                                                                                .map((item) => item.index);
+                                                                            useTorrentStore.getState().setTorrentFiles(tor.id, nextIndices);
+                                                                        }}
+                                                                        className="accent-[var(--accent)] cursor-pointer"
+                                                                    />
+                                                                    <span className="flex-1 truncate" title={f.name}>{f.name}</span>
+                                                                    <span className="font-mono opacity-60 shrink-0">{formatBytes(f.length)} • {fpct}%</span>
+                                                                </label>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })
+                                ) : (
+                                    <div className="flex flex-col items-center justify-center text-center p-6 mt-10">
+                                        <Magnet size={32} className={`${isBright ? 'text-zinc-300' : 'text-white/10'} mb-2`} />
+                                        <p className={`text-xs ${isBright ? 'text-zinc-500' : 'text-white/40'} font-medium`}>No active torrents</p>
+                                        <p className={`text-[10px] ${isBright ? 'text-zinc-400' : 'text-white/20'} mt-1`}>Paste a magnet link, open a .torrent file, or click one on any webpage</p>
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                        <>
                         <div className="flex items-center justify-between mb-3">
                             <span className={`text-[10px] font-bold uppercase tracking-wider ${isBright ? 'text-zinc-500' : 'text-white/40'}`}>
                                 {t('tools.toolhub.downloadsHeader', null, 'Active & Recent Downloads')}
@@ -1792,8 +2035,10 @@ export default function ToolHub() {
                                     const isImg = isScreenshot || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'].includes(ext);
                                     const isCancelled = dl.state === 'cancelled';
                                     const isFailed = dl.state === 'failed' || dl.state === 'interrupted';
+                                    const isPaused = dl.state === 'paused';
                                     const isProgressing = dl.state === 'progressing';
-                                    const progressPct = isProgressing 
+                                    const isActive = isProgressing || isPaused;
+                                    const progressPct = isActive 
                                         ? Math.min(100, Math.round(((dl.receivedBytes || 0) / (dl.totalBytes || 1)) * 100)) 
                                         : (dl.progress || 100);
                                     const sizeStr = (dl.totalBytes || dl.receivedBytes) ? formatBytes(dl.totalBytes || dl.receivedBytes) : '';
@@ -1840,6 +2085,10 @@ export default function ToolHub() {
                                                 </div>
                                                 {isProgressing ? (
                                                     <span className="text-[10px] font-mono text-accent font-bold">{progressPct}%</span>
+                                                ) : isPaused ? (
+                                                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/20 flex items-center gap-0.5">
+                                                        {t('tools.toolhub.paused', null, 'Paused')} • {progressPct}%
+                                                    </span>
                                                 ) : isCancelled ? (
                                                     <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/20 flex items-center gap-0.5">
                                                         {t('tools.toolhub.cancelled', null, 'Cancelled')}
@@ -1863,9 +2112,17 @@ export default function ToolHub() {
                                                 ) : null}
                                             </div>
 
-                                            {isProgressing && (
-                                                <div className={`w-full h-1 ${isBright ? 'bg-black/10' : 'bg-black/40'} rounded-full overflow-hidden my-2`}>
-                                                    <div className="h-full bg-accent transition-all duration-300" style={{ width: `${progressPct}%` }}></div>
+                                            {isActive && (
+                                                <div className="my-2 flex flex-col gap-1.5">
+                                                    <DownloadSpeedGraph
+                                                        samples={dl.speedHistory}
+                                                        isPaused={isPaused}
+                                                        isBright={isBright}
+                                                        height={56}
+                                                    />
+                                                    <div className={`w-full h-1 ${isBright ? 'bg-black/10' : 'bg-black/40'} rounded-full overflow-hidden`}>
+                                                        <div className={`h-full transition-all duration-300 ${isPaused ? 'bg-amber-400' : 'bg-accent'}`} style={{ width: `${progressPct}%` }}></div>
+                                                    </div>
                                                 </div>
                                             )}
 
@@ -1876,10 +2133,40 @@ export default function ToolHub() {
                                                         : isFailed
                                                             ? (dl.error || t('tools.toolhub.failed', null, 'Failed'))
                                                             : (sizeStr || t('tools.toolhub.saved', null, 'Saved'))}
-                                                    {isProgressing && dl.speedBytesPerSec > 0 && ` • ${(dl.speedBytesPerSec / 1024 / 1024).toFixed(1)} MB/s`}
+                                                    {isProgressing && dl.speedBytesPerSec > 0 && (dl.speedBytesPerSec < 1048576
+                                                        ? ` • ${(dl.speedBytesPerSec / 1024).toFixed(0)} KB/s`
+                                                        : ` • ${(dl.speedBytesPerSec / 1024 / 1024).toFixed(1)} MB/s`)}
                                                 </span>
                                                 <div className="flex items-center gap-1.5 opacity-60 group-hover:opacity-100 transition">
-                                                    {!isCancelled && !isFailed && (dl.checksum || dl.savePath) && (
+                                                    {isActive && (
+                                                        <>
+                                                            <button
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    if (isPaused) {
+                                                                        window.electronAPI?.resumeDownload?.(dl.id);
+                                                                    } else {
+                                                                        window.electronAPI?.pauseDownload?.(dl.id);
+                                                                    }
+                                                                }}
+                                                                className={`p-1 rounded-md ${isBright ? 'text-zinc-500 hover:text-zinc-900 hover:bg-black/5' : 'text-white/60 hover:text-white hover:bg-white/10'} transition cursor-pointer`}
+                                                                title={isPaused ? t('chrome.resume', null, 'Resume') : t('chrome.pause', null, 'Pause')}
+                                                            >
+                                                                {isPaused ? <Play size={12} className="text-accent" /> : <Pause size={12} />}
+                                                            </button>
+                                                            <button
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    window.electronAPI?.cancelDownload?.(dl.id);
+                                                                }}
+                                                                className={`p-1 rounded-md ${isBright ? 'text-rose-500 hover:text-rose-700 hover:bg-rose-50' : 'text-rose-400/80 hover:text-rose-300 hover:bg-rose-500/10'} transition cursor-pointer`}
+                                                                title={t('common.cancel', null, 'Cancel')}
+                                                            >
+                                                                <XCircle size={12} />
+                                                            </button>
+                                                        </>
+                                                    )}
+                                                    {!isActive && !isCancelled && !isFailed && (dl.checksum || dl.savePath) && (
                                                         <button
                                                             onClick={async (e) => {
                                                                 e.stopPropagation();
@@ -1959,6 +2246,8 @@ export default function ToolHub() {
                                 </div>
                             )}
                         </div>
+                        </>
+                        )}
                     </div>
                 </div>
             </div>

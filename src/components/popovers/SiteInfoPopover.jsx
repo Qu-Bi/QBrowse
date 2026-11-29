@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     Lock, Unlock, MapPin, Camera, Mic, Bell, Clipboard, Music, Monitor,
-    RotateCcw, Cookie, X, Sparkles, Eye, Shield, Moon, Sun
+    RotateCcw, Cookie, X, Sparkles, Eye, Shield, Moon, Sun,
+    ShieldCheck, ShieldAlert, ShieldX, AlertTriangle, CheckCircle2, RefreshCw
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
@@ -10,6 +11,7 @@ import CustomSelect from '../common/CustomSelect';
 import usePopoverAnchor from '../../hooks/usePopoverAnchor';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses } from '../common/ContextMenuProvider';
 import { findDarkModeExclusionMatch } from '../../utils/darkModeWhitelist';
+import { analyzeSiteSecurity } from '../../utils/siteSecurityCheck';
 import { useTranslation } from '../../i18n/index';
 
 const DEFAULT_SITE_PERMISSIONS = {
@@ -72,6 +74,44 @@ export default function SiteInfoPopover({ isClosing }) {
     const [cookiesCount, setCookiesCount] = useState(0);
     const [permissions, setPermissions] = useState(DEFAULT_SITE_PERMISSIONS);
     const [isClearing, setIsClearing] = useState(false);
+    const [tlsLoading, setTlsLoading] = useState(false);
+    const [tlsResult, setTlsResult] = useState(null);
+    const [tlsError, setTlsError] = useState(null);
+
+    const securityAnalysis = useMemo(
+        () => analyzeSiteSecurity(currentTab?.url),
+        [currentTab?.url]
+    );
+
+    useEffect(() => {
+        setTlsLoading(false);
+        setTlsResult(null);
+        setTlsError(null);
+    }, [currentTab?.url]);
+
+    const handleDeepTlsCheck = async () => {
+        if (!currentTab?.url) return;
+        if (typeof window.electronAPI?.inspectSiteSecurity !== 'function') {
+            setTlsError('Deep TLS inspection is not available in this build.');
+            return;
+        }
+        setTlsLoading(true);
+        setTlsError(null);
+        try {
+            const res = await window.electronAPI.inspectSiteSecurity(currentTab.url);
+            if (res && res.error) {
+                setTlsError(res.error);
+                setTlsResult(null);
+            } else {
+                setTlsResult(res || null);
+            }
+        } catch (err) {
+            setTlsError(err?.message || 'TLS inspection failed.');
+            setTlsResult(null);
+        } finally {
+            setTlsLoading(false);
+        }
+    };
 
     const fetchPermissionsForOrigin = useCallback((targetOrigin) => {
         if (!targetOrigin || !window.electronAPI?.getSitePermissions) {
@@ -235,6 +275,198 @@ export default function SiteInfoPopover({ isClosing }) {
                                 <X size={12} />
                             </button>
                         </div>
+                    </div>
+                );
+            })()}
+
+            {/* Website Security & Scam Check Card */}
+            {currentTab?.url && (() => {
+                const levelConfig = {
+                    safe: {
+                        label: 'Safe',
+                        Icon: ShieldCheck,
+                        badgeClass: 'text-emerald-500 bg-emerald-500/12 border-emerald-500/25',
+                        iconClass: 'text-emerald-500'
+                    },
+                    caution: {
+                        label: 'Caution',
+                        Icon: AlertTriangle,
+                        badgeClass: 'text-amber-500 bg-amber-500/12 border-amber-500/25',
+                        iconClass: 'text-amber-500'
+                    },
+                    suspicious: {
+                        label: 'Suspicious',
+                        Icon: ShieldAlert,
+                        badgeClass: 'text-orange-500 bg-orange-500/12 border-orange-500/25',
+                        iconClass: 'text-orange-500'
+                    },
+                    danger: {
+                        label: 'High Risk',
+                        Icon: ShieldX,
+                        badgeClass: 'text-red-500 bg-red-500/15 border-red-500/30',
+                        iconClass: 'text-red-500'
+                    }
+                }[securityAnalysis.level] || {
+                    label: 'Safe',
+                    Icon: ShieldCheck,
+                    badgeClass: 'text-emerald-500 bg-emerald-500/12 border-emerald-500/25',
+                    iconClass: 'text-emerald-500'
+                };
+
+                const VerdictIcon = levelConfig.Icon;
+                const canDeepCheck = /^https?:\/\//i.test(currentTab.url);
+
+                const computeDaysRemaining = (res) => {
+                    if (!res) return null;
+                    if (typeof res.daysRemaining === 'number') return res.daysRemaining;
+                    const rawExpiry = res.validTo || res.expiresAt || res.valid_to;
+                    if (!rawExpiry) return null;
+                    const ms = new Date(rawExpiry).getTime() - Date.now();
+                    if (Number.isNaN(ms)) return null;
+                    return Math.ceil(ms / (1000 * 60 * 60 * 24));
+                };
+
+                const tlsDaysLeft = computeDaysRemaining(tlsResult);
+                const tlsIssuer =
+                    typeof tlsResult?.issuer === 'string'
+                        ? tlsResult.issuer
+                        : (tlsResult?.issuer?.O || tlsResult?.issuer?.CN || tlsResult?.issuerName || 'Unknown Issuer');
+                const tlsValid = tlsResult?.valid ?? tlsResult?.authorized ?? tlsResult?.isValid;
+
+                return (
+                    <div
+                        className={`rounded-xl p-2.5 border backdrop-blur-xl flex flex-col gap-2 ${
+                            isBright
+                                ? 'bg-black/[0.03] border-black/[0.08]'
+                                : 'bg-white/[0.04] border-white/[0.08]'
+                        }`}
+                    >
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                                <VerdictIcon size={13} className={`${levelConfig.iconClass} flex-shrink-0`} />
+                                <span className={`text-[11px] font-semibold truncate ${isBright ? 'text-zinc-900' : 'text-white/90'}`}>
+                                    Website Security Check
+                                </span>
+                            </div>
+                            <span className={`text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border flex-shrink-0 ${levelConfig.badgeClass}`}>
+                                {levelConfig.label} · {securityAnalysis.score}
+                            </span>
+                        </div>
+
+                        <p className={`text-[10px] leading-snug ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
+                            {securityAnalysis.summary}
+                        </p>
+
+                        {securityAnalysis.checks.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                                {securityAnalysis.checks.slice(0, 4).map((chk) => (
+                                    <span
+                                        key={chk.id}
+                                        title={chk.detail}
+                                        className={`inline-flex items-center gap-1 text-[9px] px-1.5 py-0.5 rounded-md border ${
+                                            chk.status === 'fail'
+                                                ? 'bg-red-500/12 border-red-500/25 text-red-400'
+                                                : chk.status === 'warn'
+                                                ? 'bg-amber-500/12 border-amber-500/25 text-amber-400'
+                                                : isBright
+                                                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-700'
+                                                : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                                        }`}
+                                    >
+                                        {chk.status === 'pass' ? <CheckCircle2 size={9} /> : <AlertTriangle size={9} />}
+                                        {chk.label}
+                                    </span>
+                                ))}
+                            </div>
+                        )}
+
+                        {securityAnalysis.warnings.length > 0 && (
+                            <ul className="space-y-1">
+                                {securityAnalysis.warnings.slice(0, 3).map((warn, idx) => (
+                                    <li
+                                        key={idx}
+                                        className={`text-[10px] leading-snug px-2 py-1 rounded-lg border ${
+                                            securityAnalysis.level === 'danger'
+                                                ? 'bg-red-500/10 border-red-500/20 text-red-300'
+                                                : 'bg-amber-500/10 border-amber-500/20 text-amber-300'
+                                        }`}
+                                    >
+                                        {warn}
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+
+                        {canDeepCheck && (
+                            <div className="pt-0.5 flex flex-col gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={handleDeepTlsCheck}
+                                    disabled={tlsLoading}
+                                    className={`w-full py-1 px-2 rounded-lg text-[10px] font-semibold border flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60 ${
+                                        isBright
+                                            ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/10 text-zinc-800'
+                                            : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-white/85'
+                                    }`}
+                                >
+                                    <RefreshCw size={10} className={tlsLoading ? 'animate-spin' : ''} />
+                                    <span>{tlsLoading ? 'Inspecting TLS...' : 'Deep TLS Check'}</span>
+                                </button>
+
+                                {tlsError && (
+                                    <div className="text-[10px] text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2 py-1">
+                                        {tlsError}
+                                    </div>
+                                )}
+
+                                {tlsResult && (
+                                    <div
+                                        className={`text-[10px] rounded-lg p-2 border space-y-1 ${
+                                            isBright
+                                                ? 'bg-white/70 border-black/10 text-zinc-700'
+                                                : 'bg-black/25 border-white/10 text-white/75'
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-semibold">Certificate</span>
+                                            <span
+                                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                                    tlsValid === false
+                                                        ? 'bg-red-500/15 text-red-400'
+                                                        : 'bg-emerald-500/15 text-emerald-400'
+                                                }`}
+                                            >
+                                                {tlsValid === false ? 'Invalid' : 'Valid'}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="opacity-70">Issuer</span>
+                                            <span className="font-mono truncate max-w-[140px]" title={tlsIssuer}>
+                                                {tlsIssuer}
+                                            </span>
+                                        </div>
+                                        {(tlsResult.protocol || tlsResult.cipher) && (
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="opacity-70">Protocol</span>
+                                                <span className="font-mono truncate max-w-[150px]">
+                                                    {[tlsResult.protocol, tlsResult.cipher?.name || tlsResult.cipher]
+                                                        .filter(Boolean)
+                                                        .join(' · ')}
+                                                </span>
+                                            </div>
+                                        )}
+                                        {tlsDaysLeft !== null && (
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="opacity-70">Expires</span>
+                                                <span className={`font-mono ${tlsDaysLeft <= 14 ? 'text-amber-400 font-semibold' : ''}`}>
+                                                    {tlsDaysLeft > 0 ? `in ${tlsDaysLeft}d` : 'Expired'}
+                                                </span>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 );
             })()}

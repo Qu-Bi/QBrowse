@@ -86,6 +86,23 @@ export default function ExtensionsPopover({ isClosing }) {
     }, [activePopupExt?.id]);
 
     useEffect(() => {
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closePopover();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        const unsubEscape = window.electronAPI?.onExtWebviewEscape?.(() => {
+            closePopover();
+        });
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+            if (typeof unsubEscape === 'function') unsubEscape();
+        };
+    }, [closePopover]);
+
+    useEffect(() => {
         const wv = popupWebviewRef.current;
         if (!wv || !activePopupExt) return undefined;
         const onDomReady = () => {

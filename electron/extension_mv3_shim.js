@@ -6,6 +6,23 @@
   }
   globalThis.__QBROWSE_MV3_SHIM__ = true;
 
+  if (typeof globalThis.addEventListener === 'function') {
+    globalThis.addEventListener('unhandledrejection', (event) => {
+      try {
+        const reason = event && event.reason;
+        const msg = typeof reason === 'string'
+          ? reason
+          : (reason && typeof reason.message === 'string' ? reason.message : '');
+        if (
+          msg.includes('Could not establish connection. Receiving end does not exist.') ||
+          msg.includes('The message port closed before a response was received.')
+        ) {
+          event.preventDefault();
+        }
+      } catch (_) {}
+    });
+  }
+
   if (!globalThis.chrome || typeof globalThis.chrome !== 'object') {
     globalThis.chrome = {};
   }
@@ -41,10 +58,78 @@
     };
   }
 
+  function safeDefine(obj, key, value) {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return false;
+    try {
+      obj[key] = value;
+      if (obj[key] === value) return true;
+    } catch (_) {}
+    try {
+      Object.defineProperty(obj, key, {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: true
+      });
+      return obj[key] === value;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function safeWrapEvent(parentObj, propName, wrapListener) {
+    try {
+      const ev = parentObj && parentObj[propName];
+      if (!ev || typeof ev.addListener !== 'function') return false;
+      if (ev.__qbrowseWrapped) return true;
+      const origAdd = ev.addListener.bind(ev);
+      const origRemove = typeof ev.removeListener === 'function' ? ev.removeListener.bind(ev) : null;
+      const origHas = typeof ev.hasListener === 'function' ? ev.hasListener.bind(ev) : null;
+      const wrappers = new WeakMap();
+
+      const wrappedAdd = function (fn) {
+        if (typeof fn !== 'function') return origAdd(fn);
+        let wrapped = wrappers.get(fn);
+        if (!wrapped) {
+          wrapped = wrapListener(fn);
+          wrappers.set(fn, wrapped);
+        }
+        return origAdd(wrapped);
+      };
+      const wrappedRemove = origRemove ? function (fn) {
+        return origRemove(wrappers.get(fn) || fn);
+      } : undefined;
+      const wrappedHas = origHas ? function (fn) {
+        return origHas(wrappers.get(fn) || fn);
+      } : undefined;
+
+      if (safeDefine(ev, 'addListener', wrappedAdd)) {
+        if (wrappedRemove) safeDefine(ev, 'removeListener', wrappedRemove);
+        if (wrappedHas) safeDefine(ev, 'hasListener', wrappedHas);
+        safeDefine(ev, '__qbrowseWrapped', true);
+        return true;
+      }
+
+      const proxyEvent = {
+        addListener: wrappedAdd,
+        removeListener: wrappedRemove || (() => {}),
+        hasListener: wrappedHas || (() => false),
+        hasListeners: typeof ev.hasListeners === 'function' ? ev.hasListeners.bind(ev) : (() => false),
+        __qbrowseWrapped: true
+      };
+      return safeDefine(parentObj, propName, proxyEvent);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  const hookStatus = { onMsg: false, onConn: false, sendMsg: false, tabsSend: false, regScripts: false };
+
   function ensureProp(obj, key, factory) {
     if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return undefined;
     if (typeof obj[key] === 'undefined') {
-      obj[key] = typeof factory === 'function' ? factory() : factory;
+      const val = typeof factory === 'function' ? factory() : factory;
+      safeDefine(obj, key, val);
     }
     return obj[key];
   }
@@ -113,14 +198,41 @@
 
   function ensureAsyncMethod(ns, methodName, impl) {
     if (typeof ns[methodName] === 'undefined') {
-      ns[methodName] = function () {
+      safeDefine(ns, methodName, function () {
         const args = arguments;
         return resolveWithCallback(() => impl.apply(null, args), args);
-      };
+      });
     }
   }
 
+  const extEventsChannel = (() => {
+    try {
+      return typeof BroadcastChannel === 'function' ? new BroadcastChannel('qbrowse-ext-events') : null;
+    } catch (_) {
+      return null;
+    }
+  })();
+
+  let cachedTabs = [];
+  let cachedActiveWindowId = 1;
+
   async function callBridge(method, args) {
+    const safeArgs = Array.isArray(args) ? args : [];
+    const nativeBridge = globalThis.__qbrowseExtBridge;
+    if (nativeBridge && typeof nativeBridge.call === 'function') {
+      let timer = null;
+      try {
+        return await Promise.race([
+          nativeBridge.call(method, safeArgs),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Bridge IPC timeout: ${method}`)), 5000);
+          })
+        ]);
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    }
+
     if (typeof fetch !== 'function') {
       throw new Error('fetch unavailable');
     }
@@ -128,20 +240,29 @@
     if (chrome.runtime && chrome.runtime.id) {
       headers['x-qbrowse-ext-id'] = String(chrome.runtime.id);
     }
-    const res = await fetch('qbrowse-ext-rpc://bridge/call', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ method, args: Array.isArray(args) ? args : [] })
-    });
-    const data = await res.json();
-    if (!data || data.ok === false) {
-      throw new Error((data && data.error) || 'Bridge call failed');
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => {
+      try { controller.abort(); } catch (_) {}
+    }, 5000) : null;
+    try {
+      const res = await fetch('qbrowse-ext-rpc://bridge/call', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ method, args: safeArgs }),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      const data = await res.json();
+      if (!data || data.ok === false) {
+        throw new Error((data && data.error) || 'Bridge call failed');
+      }
+      return data.result;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
-    return data.result;
   }
 
   function bindBridgeMethod(ns, methodName, rpcMethod, fallbackImpl) {
-    ns[methodName] = function () {
+    safeDefine(ns, methodName, function () {
       const raw = Array.prototype.slice.call(arguments);
       const hasCb = raw.length > 0 && typeof raw[raw.length - 1] === 'function';
       const argsForRpc = hasCb ? raw.slice(0, -1) : raw;
@@ -155,7 +276,7 @@
           throw err;
         }
       }, raw);
-    };
+    });
   }
 
   // chrome.runtime missing events & shims
@@ -173,13 +294,129 @@
     'onConnectExternal'
   ].forEach((ev) => ensureEvent(runtime, ev));
 
+  const findMatchingCachedTab = (senderUrl) => {
+    let origin = '';
+    try { origin = new URL(senderUrl).origin; } catch (_) {}
+    const exact = cachedTabs.find((t) => t && t.url === senderUrl);
+    if (exact) return exact;
+    if (origin) {
+      const byOrigin = cachedTabs.find((t) => {
+        try { return t && t.url && new URL(t.url).origin === origin; } catch (_) { return false; }
+      });
+      if (byOrigin) return byOrigin;
+    }
+    return cachedTabs.find((t) => t && t.active) || cachedTabs[0] || null;
+  };
+
+  const normalizeSender = (sender) => {
+    if (!sender || typeof sender !== 'object') return sender;
+    const senderUrl = typeof sender.url === 'string' ? sender.url : '';
+    if (!/^https?:\/\//i.test(senderUrl)) return sender;
+    const rawTab = sender.tab && typeof sender.tab === 'object' ? sender.tab : null;
+    const needsTabFix = !rawTab || typeof rawTab.id !== 'number' || rawTab.windowId == null || rawTab.windowId < 0;
+    if (!needsTabFix) return sender;
+    const matched = findMatchingCachedTab(senderUrl);
+    const tabId = (rawTab && typeof rawTab.id === 'number' && rawTab.id >= 0)
+      ? rawTab.id
+      : (matched && typeof matched.id === 'number' ? matched.id : 1);
+    const windowId = (rawTab && typeof rawTab.windowId === 'number' && rawTab.windowId > 0)
+      ? rawTab.windowId
+      : (matched && typeof matched.windowId === 'number' && matched.windowId > 0 ? matched.windowId : (cachedActiveWindowId || 1));
+    const normalizedTab = {
+      ...(matched || {}),
+      ...(rawTab || {}),
+      id: tabId,
+      windowId,
+      url: (rawTab && rawTab.url) || senderUrl,
+      active: rawTab && typeof rawTab.active === 'boolean' ? rawTab.active : true,
+      index: rawTab && typeof rawTab.index === 'number' ? rawTab.index : 0,
+      incognito: Boolean(rawTab ? rawTab.incognito : matched?.incognito),
+      status: (rawTab && rawTab.status) || 'complete'
+    };
+    return { ...sender, tab: normalizedTab };
+  };
+
+  hookStatus.onMsg = safeWrapEvent(runtime, 'onMessage', (fn) => function (message, sender, sendResponse) {
+    const hadTab = Boolean(sender && sender.tab);
+    const normSender = normalizeSender(sender);
+    const cmd = message && typeof message === 'object' ? message.command : '';
+    const isFido2Cmd = cmd === 'fido2RegisterCredentialRequest' || cmd === 'fido2GetCredentialRequest' || cmd === 'fido2AbortRequest';
+    if (isFido2Cmd) {
+      let host = '-';
+      try { host = normSender?.url ? new URL(normSender.url).hostname : '-'; } catch (_) {}
+      callBridge('debug.log', ['fido2', `cmd=${cmd} hadTab=${hadTab} tabId=${normSender?.tab?.id ?? '-'} winId=${normSender?.tab?.windowId ?? '-'} host=${host}`]).catch(() => {});
+    }
+    let wrappedSendResponse = sendResponse;
+    if (isFido2Cmd && typeof sendResponse === 'function') {
+      wrappedSendResponse = function (resp) {
+        const outcome = resp === undefined ? 'undefined' : (resp && resp.error ? `error:${resp.error.name || resp.error.message || 'err'}` : 'ok');
+        callBridge('debug.log', ['fido2', `resp=${cmd} outcome=${outcome}`]).catch(() => {});
+        return sendResponse(resp);
+      };
+    }
+    return fn.call(this, message, normSender, wrappedSendResponse);
+  });
+
+  hookStatus.onConn = safeWrapEvent(runtime, 'onConnect', (fn) => function (port) {
+    if (port && port.name === 'fido2-injected-content-script-port') {
+      let host = '-';
+      try { host = port.sender?.url ? new URL(port.sender.url).hostname : '-'; } catch (_) {}
+      const hasTab = Boolean(port.sender && port.sender.tab);
+      callBridge('debug.log', ['fido2', `onConnect port=fido2 host=${host} hasTab=${hasTab}`]).catch(() => {});
+    }
+    return fn.call(this, port);
+  });
+
+  try {
+    if (typeof runtime.sendMessage === 'function' && !runtime.sendMessage.__qbrowseWrapped) {
+      const origSendMessage = runtime.sendMessage.bind(runtime);
+      const BENIGN_LAST_ERRORS = [
+        'The message port closed before a response was received.',
+        'Could not establish connection. Receiving end does not exist.'
+      ];
+      const wrappedSendMessage = function () {
+        const rawArgs = Array.prototype.slice.call(arguments);
+        const lastArg = rawArgs.length > 0 ? rawArgs[rawArgs.length - 1] : null;
+        if (typeof lastArg === 'function') {
+          const origCb = lastArg;
+          rawArgs[rawArgs.length - 1] = function () {
+            try {
+              return origCb.apply(this, arguments);
+            } finally {
+              try {
+                const err = runtime.lastError;
+                if (err && typeof err.message === 'string' && BENIGN_LAST_ERRORS.some((m) => err.message.includes(m))) {
+                  void err.message;
+                }
+              } catch (_) {}
+            }
+          };
+          return origSendMessage.apply(this, rawArgs);
+        }
+        const ret = origSendMessage.apply(this, rawArgs);
+        if (ret && typeof ret.catch === 'function') {
+          return ret.catch((err) => {
+            const msg = err && typeof err.message === 'string' ? err.message : '';
+            if (BENIGN_LAST_ERRORS.some((m) => msg.includes(m))) {
+              return undefined;
+            }
+            throw err;
+          });
+        }
+        return ret;
+      };
+      safeDefine(wrappedSendMessage, '__qbrowseWrapped', true);
+      hookStatus.sendMsg = safeDefine(runtime, 'sendMessage', wrappedSendMessage);
+    }
+  } catch (_) {}
+
   ensureAsyncMethod(runtime, 'openOptionsPage', () => callBridge('runtime.openOptionsPage', []).catch(() => undefined));
   ensureAsyncMethod(runtime, 'setUninstallURL', () => undefined);
   ensureAsyncMethod(runtime, 'getPlatformInfo', () => ({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }));
   ensureAsyncMethod(runtime, 'getBrowserInfo', () => ({ name: 'QBrowse', vendor: 'QBrowse', version: '136.0.0.0', buildID: 'qbrowse' }));
   // Always override getContexts to avoid Electron C++ NOTREACHED hit in runtime_api.cc:904
   // and return realistic BACKGROUND / POPUP / TAB contexts so Bitwarden never throws "No SW".
-  runtime.getContexts = function (filter, cb) {
+  safeDefine(runtime, 'getContexts', function (filter, cb) {
     const actualFilter = typeof filter === 'function' ? {} : (filter || {});
     const actualCb = typeof filter === 'function' ? filter : cb;
     return resolveWithCallback(() => {
@@ -220,7 +457,7 @@
         return true;
       });
     }, typeof actualCb === 'function' ? [actualCb] : []);
-  };
+  });
   if (typeof runtime.connectNative === 'undefined') {
     const connectNativeImpl = function (application) {
       const onMessage = makeEvent();
@@ -267,7 +504,7 @@
     }
   }
   if (typeof runtime.getURL === 'undefined') {
-    runtime.getURL = (p) => `chrome-extension://${runtime.id || 'extension'}/${String(p || '').replace(/^\/+/, '')}`;
+    safeDefine(runtime, 'getURL', (p) => `chrome-extension://${runtime.id || 'extension'}/${String(p || '').replace(/^\/+/, '')}`);
   }
 
   // chrome.webNavigation
@@ -358,12 +595,12 @@
   ensureAsyncMethod(idle, 'queryState', () => 'active');
   ensureAsyncMethod(idle, 'getAutoLockDelay', () => 0);
   if (typeof idle.setDetectionInterval === 'undefined') {
-    idle.setDetectionInterval = (intervalInSeconds) => {
+    safeDefine(idle, 'setDetectionInterval', (intervalInSeconds) => {
       if (typeof intervalInSeconds === 'number' && intervalInSeconds >= 15) {
         idleDetectionInterval = intervalInSeconds;
       }
       return idleDetectionInterval;
-    };
+    });
   }
 
   // chrome.commands
@@ -639,8 +876,10 @@
 
   // chrome.tabs (bridge query/get/create/update/remove/reload to QBrowse; preserve native sendMessage/connect)
   const tabs = ensureNamespace('tabs');
+  ensureProp(tabs, 'TAB_ID_NONE', -1);
   const origTabsQuery = typeof tabs.query === 'function' ? tabs.query.bind(tabs) : null;
   const origTabsGet = typeof tabs.get === 'function' ? tabs.get.bind(tabs) : null;
+  const origTabsSendMessage = typeof tabs.sendMessage === 'function' ? tabs.sendMessage.bind(tabs) : null;
   [
     'onCreated',
     'onUpdated',
@@ -653,7 +892,26 @@
     'onHighlighted',
     'onZoomChange'
   ].forEach((ev) => ensureEvent(tabs, ev));
-  bindBridgeMethod(tabs, 'query', 'tabs.query', (q) => (origTabsQuery ? origTabsQuery(q || {}) : []));
+
+  safeDefine(tabs, 'query', function () {
+    const raw = Array.prototype.slice.call(arguments);
+    const hasCb = raw.length > 0 && typeof raw[raw.length - 1] === 'function';
+    const argsForRpc = hasCb ? raw.slice(0, -1) : raw;
+    return resolveWithCallback(async () => {
+      let res;
+      try {
+        res = await callBridge('tabs.query', argsForRpc);
+      } catch (err) {
+        res = origTabsQuery ? await origTabsQuery(argsForRpc[0] || {}) : [];
+      }
+      if (Array.isArray(res) && (!argsForRpc[0] || Object.keys(argsForRpc[0]).length === 0)) {
+        cachedTabs = res;
+        const activeTab = res.find((t) => t && t.active && typeof t.windowId === 'number' && t.windowId > 0);
+        if (activeTab) cachedActiveWindowId = activeTab.windowId;
+      }
+      return res;
+    }, raw);
+  });
   bindBridgeMethod(tabs, 'get', 'tabs.get', (tabId) => (origTabsGet ? origTabsGet(tabId) : null));
   bindBridgeMethod(tabs, 'create', 'tabs.create', (props) => ({ id: Date.now(), url: props?.url || 'about:blank', active: props?.active !== false }));
   bindBridgeMethod(tabs, 'update', 'tabs.update', (tabId, props) => ({ id: tabId || 1, ...(props || {}) }));
@@ -665,15 +923,63 @@
   ensureAsyncMethod(tabs, 'setZoom', () => undefined);
   ensureAsyncMethod(tabs, 'detectLanguage', () => 'en');
   ensureAsyncMethod(tabs, 'captureVisibleTab', () => '');
-  ensureAsyncMethod(tabs, 'sendMessage', () => undefined);
+  if (origTabsSendMessage) {
+    const wrappedTabsSendMessage = function (tabId, message, optionsOrCb, maybeCb) {
+      const cb = typeof optionsOrCb === 'function' ? optionsOrCb : (typeof maybeCb === 'function' ? maybeCb : null);
+      const opts = (optionsOrCb && typeof optionsOrCb === 'object') ? optionsOrCb : undefined;
+      const isCloseNotif = Boolean(message && typeof message === 'object' && message.command === 'closeNotificationBar');
+
+      const invokeWithSafeCb = (done) => {
+        let settled = false;
+        let timeoutId = null;
+        const finish = (val) => {
+          if (settled) return;
+          settled = true;
+          if (timeoutId !== null) clearTimeout(timeoutId);
+          try {
+            done(val);
+          } catch (_) {}
+        };
+        if (isCloseNotif) {
+          timeoutId = setTimeout(() => finish(undefined), 2500);
+        }
+        try {
+          const invokeCb = (resp) => {
+            try { void chrome.runtime?.lastError?.message; } catch (_) {}
+            finish(resp);
+          };
+          const ret = opts !== undefined
+            ? origTabsSendMessage(tabId, message, opts, invokeCb)
+            : origTabsSendMessage(tabId, message, invokeCb);
+          if (ret && typeof ret.then === 'function') {
+            ret.then(
+              (val) => finish(val),
+              () => finish(undefined)
+            );
+          }
+        } catch (_) {
+          finish(undefined);
+        }
+      };
+
+      if (cb) {
+        invokeWithSafeCb(cb);
+        return undefined;
+      }
+      return new Promise((resolve) => invokeWithSafeCb(resolve));
+    };
+    hookStatus.tabsSend = safeDefine(tabs, 'sendMessage', wrappedTabsSendMessage);
+  } else {
+    ensureAsyncMethod(tabs, 'sendMessage', () => undefined);
+  }
   if (typeof tabs.connect === 'undefined') {
-    tabs.connect = () => ({
+    safeDefine(tabs, 'connect', () => ({
       name: '',
       postMessage() {},
       disconnect() {},
       onMessage: makeEvent(),
       onDisconnect: makeEvent()
-    });
+    }));
   }
 
   // chrome.windows
@@ -681,13 +987,82 @@
   ensureProp(windowsNs, 'WINDOW_ID_NONE', -1);
   ensureProp(windowsNs, 'WINDOW_ID_CURRENT', -2);
   ['onCreated', 'onRemoved', 'onFocusChanged', 'onBoundsChanged'].forEach((ev) => ensureEvent(windowsNs, ev));
-  ensureAsyncMethod(windowsNs, 'get', (id) => ({ id: id || 1, focused: true, type: 'normal', state: 'normal' }));
-  bindBridgeMethod(windowsNs, 'getCurrent', 'windows.getCurrent', () => ({ id: 1, focused: true, type: 'normal', state: 'normal' }));
-  bindBridgeMethod(windowsNs, 'getLastFocused', 'windows.getLastFocused', () => ({ id: 1, focused: true, type: 'normal', state: 'normal' }));
-  bindBridgeMethod(windowsNs, 'getAll', 'windows.getAll', () => [{ id: 1, focused: true, type: 'normal', state: 'normal', tabs: [] }]);
-  bindBridgeMethod(windowsNs, 'create', 'windows.create', () => ({ id: Date.now(), focused: true, type: 'normal', state: 'normal' }));
-  ensureAsyncMethod(windowsNs, 'update', (id) => ({ id: id || 1, focused: true, type: 'normal', state: 'normal' }));
-  ensureAsyncMethod(windowsNs, 'remove', () => undefined);
+
+  const recentlyRemovedWins = new Set();
+  function dispatchWindowRemoved(winId) {
+    if (typeof winId !== 'number') return;
+    if (recentlyRemovedWins.has(winId)) return;
+    recentlyRemovedWins.add(winId);
+    setTimeout(() => recentlyRemovedWins.delete(winId), 500);
+    if (windowsNs.onRemoved && typeof windowsNs.onRemoved.dispatch === 'function') {
+      windowsNs.onRemoved.dispatch(winId);
+    }
+  }
+
+  if (extEventsChannel) {
+    try {
+      extEventsChannel.addEventListener('message', (ev) => {
+        const d = ev && ev.data;
+        if (d && d.type === 'windows.onRemoved' && typeof d.winId === 'number') {
+          dispatchWindowRemoved(d.winId);
+        }
+      });
+    } catch (_) {}
+    try {
+      if (typeof window !== 'undefined' && window.location && window.location.protocol === 'chrome-extension:' && String(window.location.search || '').includes('uilocation=popout')) {
+        let notifiedClose = false;
+        const notifyPopoutClosed = () => {
+          if (notifiedClose) return;
+          if (typeof window.__QBROWSE_POPOUT_WIN_ID__ === 'number') {
+            notifiedClose = true;
+            try { extEventsChannel.postMessage({ type: 'windows.onRemoved', winId: window.__QBROWSE_POPOUT_WIN_ID__ }); } catch (_) {}
+          }
+        };
+        window.addEventListener('pagehide', notifyPopoutClosed);
+        window.addEventListener('beforeunload', notifyPopoutClosed);
+      }
+    } catch (_) {}
+  }
+  bindBridgeMethod(windowsNs, 'get', 'windows.get', (id) => ({ id: id || 1, focused: true, left: 100, top: 100, width: 1280, height: 800, type: 'normal', state: 'normal', tabs: [] }));
+  safeDefine(windowsNs, 'getCurrent', function () {
+    const raw = Array.prototype.slice.call(arguments);
+    const hasCb = raw.length > 0 && typeof raw[raw.length - 1] === 'function';
+    const argsForRpc = hasCb ? raw.slice(0, -1) : raw;
+    return resolveWithCallback(async () => {
+      try {
+        if (typeof window !== 'undefined' && typeof window.__QBROWSE_POPOUT_WIN_ID__ === 'number') {
+          return await callBridge('windows.get', [window.__QBROWSE_POPOUT_WIN_ID__, ...argsForRpc]);
+        }
+        return await callBridge('windows.getCurrent', argsForRpc);
+      } catch (_) {
+        return { id: 1, focused: true, left: 100, top: 100, width: 1280, height: 800, type: 'normal', state: 'normal', tabs: [] };
+      }
+    }, raw);
+  });
+  bindBridgeMethod(windowsNs, 'getLastFocused', 'windows.getLastFocused', () => ({ id: 1, focused: true, left: 100, top: 100, width: 1280, height: 800, type: 'normal', state: 'normal', tabs: [] }));
+  bindBridgeMethod(windowsNs, 'getAll', 'windows.getAll', () => [{ id: 1, focused: true, left: 100, top: 100, width: 1280, height: 800, type: 'normal', state: 'normal', tabs: [] }]);
+  safeDefine(windowsNs, 'create', function () {
+    const args = Array.prototype.slice.call(arguments);
+    const cb = args.length > 0 && typeof args[args.length - 1] === 'function' ? args.pop() : null;
+    const callArgs = cb ? [...args, cb] : args;
+    return resolveWithCallback(async () => {
+      try {
+        const res = await callBridge('windows.create', args);
+        if (res && typeof res.id === 'number' && res.id > 0) {
+          try {
+            if (windowsNs.onCreated && typeof windowsNs.onCreated.dispatch === 'function') {
+              windowsNs.onCreated.dispatch(res);
+            }
+          } catch (_) {}
+        }
+        return res;
+      } catch (_) {
+        return { id: Date.now(), focused: true, left: 100, top: 100, width: 1280, height: 800, type: 'normal', state: 'normal', tabs: [] };
+      }
+    }, callArgs);
+  });
+  bindBridgeMethod(windowsNs, 'update', 'windows.update', (id) => ({ id: id || 1, focused: true, type: 'normal', state: 'normal' }));
+  bindBridgeMethod(windowsNs, 'remove', 'windows.remove', () => undefined);
 
   // chrome.tabGroups
   const tabGroups = ensureNamespace('tabGroups');
@@ -724,7 +1099,7 @@
       const callback = typeof _ruleIds === 'function' ? _ruleIds : cb;
       return resolveWithCallback(() => rules.slice(), typeof callback === 'function' ? [callback] : []);
     };
-    declarativeContent.onPageChanged = base;
+    safeDefine(declarativeContent, 'onPageChanged', base);
   }
   ensureProp(declarativeContent, 'PageStateMatcher', () => function PageStateMatcher(opts) { Object.assign(this, opts); });
   ensureProp(declarativeContent, 'ShowAction', () => function ShowAction() {});
@@ -734,7 +1109,7 @@
   const identity = ensureNamespace('identity');
   ensureEvent(identity, 'onSignInChanged');
   if (typeof identity.getRedirectURL === 'undefined') {
-    identity.getRedirectURL = (p) => `https://${runtime.id || 'extension'}.chromiumapp.org/${String(p || '').replace(/^\/+/, '')}`;
+    safeDefine(identity, 'getRedirectURL', (p) => `https://${runtime.id || 'extension'}.chromiumapp.org/${String(p || '').replace(/^\/+/, '')}`);
   }
   ensureAsyncMethod(identity, 'launchWebAuthFlow', () => '');
   ensureAsyncMethod(identity, 'getProfileUserInfo', () => ({ email: '', id: '' }));
@@ -799,7 +1174,7 @@
   const omnibox = ensureNamespace('omnibox');
   ['onInputStarted', 'onInputChanged', 'onInputEntered', 'onInputCancelled'].forEach((ev) => ensureEvent(omnibox, ev));
   if (typeof omnibox.setDefaultSuggestion === 'undefined') {
-    omnibox.setDefaultSuggestion = () => undefined;
+    safeDefine(omnibox, 'setDefaultSuggestion', () => undefined);
   }
 
   // chrome.webRequest & chrome.webRequestAuthProvider
@@ -822,9 +1197,10 @@
 
   // chrome.scripting
   const scripting = ensureNamespace('scripting');
+  ensureProp(scripting, 'ExecutionWorld', () => ({ ISOLATED: 'ISOLATED', MAIN: 'MAIN' }));
   if (typeof scripting.registerContentScripts === 'function') {
     const origRegisterContentScripts = scripting.registerContentScripts.bind(scripting);
-    scripting.registerContentScripts = function (scripts, cb) {
+    const wrappedRegister = function (scripts, cb) {
       const invokeOrig = () => new Promise((resolve, reject) => {
         try {
           const maybePromise = origRegisterContentScripts(scripts);
@@ -838,16 +1214,29 @@
         }
       });
       return resolveWithCallback(async () => {
+        const hasFido2 = Array.isArray(scripts) && scripts.some((s) => s && typeof s.id === 'string' && s.id.includes('fido2'));
         try {
-          return await invokeOrig();
+          const res = await invokeOrig();
+          if (hasFido2) {
+            callBridge('debug.log', ['fido2', `registerContentScripts ok ids=${scripts.map((s) => s?.id).join(',')}`]).catch(() => {});
+          }
+          return res;
         } catch (err) {
           if (/Duplicate script ID/i.test(err?.message || String(err)) && typeof scripting.updateContentScripts === 'function') {
-            return await scripting.updateContentScripts(scripts);
+            const upd = await scripting.updateContentScripts(scripts);
+            if (hasFido2) {
+              callBridge('debug.log', ['fido2', `updateContentScripts ok ids=${scripts.map((s) => s?.id).join(',')}`]).catch(() => {});
+            }
+            return upd;
+          }
+          if (hasFido2) {
+            callBridge('debug.log', ['fido2', `registerContentScripts err=${err?.message || String(err)}`]).catch(() => {});
           }
           throw err;
         }
       }, typeof cb === 'function' ? [cb] : []);
     };
+    hookStatus.regScripts = safeDefine(scripting, 'registerContentScripts', wrappedRegister);
   }
   ensureAsyncMethod(scripting, 'executeScript', () => []);
   ensureAsyncMethod(scripting, 'insertCSS', () => undefined);
@@ -856,4 +1245,52 @@
   ensureAsyncMethod(scripting, 'unregisterContentScripts', () => undefined);
   ensureAsyncMethod(scripting, 'updateContentScripts', () => undefined);
   ensureAsyncMethod(scripting, 'getRegisteredContentScripts', () => []);
+
+  if (globalThis.__qbrowseExtBridge && typeof globalThis.__qbrowseExtBridge.onEvent === 'function') {
+    try {
+      globalThis.__qbrowseExtBridge.onEvent((payload) => {
+        if (!payload || typeof payload !== 'object') return;
+        const eventName = payload.eventName;
+        const args = Array.isArray(payload.args) ? payload.args : [];
+        if (!eventName) return;
+        if (eventName === 'windows.onRemoved') {
+          dispatchWindowRemoved(args[0]);
+          return;
+        }
+        if (eventName === 'windows.onCreated') {
+          windowsNs.onCreated?.dispatch?.(...args);
+          return;
+        }
+        if (eventName === 'windows.onFocusChanged') {
+          windowsNs.onFocusChanged?.dispatch?.(...args);
+          return;
+        }
+        if (eventName === 'action.onClicked') {
+          chrome.action?.onClicked?.dispatch?.(...args);
+          chrome.browserAction?.onClicked?.dispatch?.(...args);
+          return;
+        }
+        if (eventName === 'contextMenus.onClicked') {
+          contextMenus.onClicked?.dispatch?.(...args);
+          return;
+        }
+        const dotIdx = eventName.indexOf('.');
+        if (dotIdx > 0) {
+          const nsName = eventName.slice(0, dotIdx);
+          const evName = eventName.slice(dotIdx + 1);
+          const targetNs = nsName === 'tabs' ? tabs : (nsName === 'webNavigation' ? webNavigation : chrome[nsName]);
+          if (targetNs && targetNs[evName] && typeof targetNs[evName].dispatch === 'function') {
+            targetNs[evName].dispatch(...args);
+          }
+        }
+      });
+    } catch (_) {}
+  }
+
+  if (typeof window === 'undefined') {
+    callBridge('debug.log', [
+      'shim',
+      `sw-loaded bridge=${globalThis.__qbrowseExtBridge ? 'ipc' : 'fetch'} onMsg=${hookStatus.onMsg} onConn=${hookStatus.onConn} sendMsg=${hookStatus.sendMsg} tabsSend=${hookStatus.tabsSend} regScripts=${hookStatus.regScripts}`
+    ]).catch(() => {});
+  }
 })();

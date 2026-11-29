@@ -42,6 +42,7 @@ pub struct GitHubRelease {
 
 #[derive(Debug, Clone)]
 pub struct ResolvedRelease {
+    #[allow(dead_code)]
     pub version: String,
     pub download_url: String,
     pub file_name: String,

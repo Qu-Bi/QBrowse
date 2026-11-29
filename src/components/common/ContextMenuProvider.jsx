@@ -613,6 +613,7 @@ export default function ContextMenuProvider({ children }) {
     
     const showToast = useUIStore(state => state.showToast);
     const theme = useUIStore(state => state.theme);
+    const selectionToolsMode = useUIStore(state => state.settings?.selectionToolsMode || 'popup');
     const extContextMenus = useExtensionStore(state => state.contextMenus) || [];
 
     // Tab store methods
@@ -1075,21 +1076,25 @@ export default function ContextMenuProvider({ children }) {
                                     }}
                                 />
 
-                                <HighlightSwatches
-                                    onSelectColor={(colorId) => {
-                                        handleContextHighlight(colorId);
-                                        closeContextMenu();
-                                    }}
-                                />
+                                {selectionToolsMode !== 'disabled' && (
+                                    <>
+                                        <HighlightSwatches
+                                            onSelectColor={(colorId) => {
+                                                handleContextHighlight(colorId);
+                                                closeContextMenu();
+                                            }}
+                                        />
 
-                                <MenuItem
-                                    icon={StickyNote}
-                                    label={t('pop.ctx.addNote', null, 'Add Note...')}
-                                    onClick={() => {
-                                        handleContextAddNote();
-                                        closeContextMenu();
-                                    }}
-                                />
+                                        <MenuItem
+                                            icon={StickyNote}
+                                            label={t('pop.ctx.addNote', null, 'Add Note...')}
+                                            onClick={() => {
+                                                handleContextAddNote();
+                                                closeContextMenu();
+                                            }}
+                                        />
+                                    </>
+                                )}
 
                                 {/* AI Actions Submenu */}
                                 <MenuItemWithSubmenu
@@ -2024,7 +2029,7 @@ export default function ContextMenuProvider({ children }) {
                                 icon={Settings}
                                 label={t('pop.ctx.toolbarSettings', null, 'Toolbar Settings...')}
                                 onClick={() => {
-                                    useUIStore.getState().openModal('settings');
+                                    useUIStore.getState().openSettings('layout');
                                     closeTopBarContextMenu();
                                 }}
                             />
@@ -2067,7 +2072,7 @@ export default function ContextMenuProvider({ children }) {
                                 icon={Settings}
                                 label={t('pop.ctx.toolbarSettings', null, 'Toolbar Settings...')}
                                 onClick={() => {
-                                    useUIStore.getState().openModal('settings');
+                                    useUIStore.getState().openSettings('layout');
                                     closeTopBarContextMenu();
                                 }}
                             />

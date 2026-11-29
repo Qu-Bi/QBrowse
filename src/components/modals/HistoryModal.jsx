@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Archive, Search, X, ExternalLink, Copy, Check, Trash2, Globe } from 'lucide-react';
+import { Archive, Search, X, ExternalLink, Copy, Check, Trash2, Globe, ChevronDown } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useHistoryStore from '../../store/useHistoryStore';
 import useTabStore from '../../store/useTabStore';
@@ -25,12 +25,55 @@ export default function HistoryModal() {
 
     const [copiedUrl, setCopiedUrl] = useState(null);
     const [selectedSegment, setSelectedSegment] = useState('all');
+    const [collapsedGroups, setCollapsedGroups] = useState({});
+    const [closingGroups, setClosingGroups] = useState({});
+    const [openingGroups, setOpeningGroups] = useState({});
+    const groupAnimTimersRef = useRef({});
     const [visibleLimit, setVisibleLimit] = useState(60);
     const scrollContainerRef = useRef(null);
     const sentinelRef = useRef(null);
 
+    useEffect(() => {
+        return () => {
+            Object.values(groupAnimTimersRef.current).forEach((tId) => clearTimeout(tId));
+            groupAnimTimersRef.current = {};
+        };
+    }, []);
+
+    const toggleGroupCollapsed = (groupId) => {
+        const currentlyCollapsed = Boolean(collapsedGroups[groupId]);
+        if (groupAnimTimersRef.current[groupId]) {
+            clearTimeout(groupAnimTimersRef.current[groupId]);
+            delete groupAnimTimersRef.current[groupId];
+        }
+        if (currentlyCollapsed) {
+            setClosingGroups(prev => ({ ...prev, [groupId]: false }));
+            setCollapsedGroups(prev => ({ ...prev, [groupId]: false }));
+            if (!isReducedMotion) {
+                setOpeningGroups(prev => ({ ...prev, [groupId]: true }));
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                        setOpeningGroups(prev => ({ ...prev, [groupId]: false }));
+                    });
+                });
+            }
+        } else {
+            if (!isReducedMotion) {
+                setClosingGroups(prev => ({ ...prev, [groupId]: true }));
+                setCollapsedGroups(prev => ({ ...prev, [groupId]: true }));
+                groupAnimTimersRef.current[groupId] = setTimeout(() => {
+                    setClosingGroups(prev => ({ ...prev, [groupId]: false }));
+                    delete groupAnimTimersRef.current[groupId];
+                }, 300);
+            } else {
+                setCollapsedGroups(prev => ({ ...prev, [groupId]: true }));
+            }
+        }
+    };
+
     const shouldRender = isHistoryOpen || isClosingThis;
     const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
+    const isReducedMotion = useUIStore(state => Boolean(state.settings?.a11yReducedMotion || state.isSystemReducedMotion));
 
     const timeFormatter = useMemo(() => {
         try {
@@ -189,14 +232,49 @@ export default function HistoryModal() {
     let totalShown = 0;
     const pagedGroups = [];
     for (const group of displayedGroups) {
-        if (remainingBudget <= 0) break;
-        const slice = group.items.slice(0, remainingBudget);
-        remainingBudget -= slice.length;
-        totalShown += slice.length;
-        pagedGroups.push({ ...group, visibleItems: slice, totalCount: group.items.length });
+        const isCollapsed = Boolean(collapsedGroups[group.id]);
+        const isClosing = Boolean(closingGroups[group.id]);
+        const isOpening = Boolean(openingGroups[group.id]);
+        if (isCollapsed && !isClosing) {
+            pagedGroups.push({
+                ...group,
+                visibleItems: [],
+                totalCount: group.items.length,
+                isCollapsed: true,
+                isVisualCollapsed: true,
+                shouldRenderBody: false
+            });
+            continue;
+        }
+        if (remainingBudget <= 0 && !isClosing) break;
+        const slice = group.items.slice(0, Math.max(remainingBudget, isClosing ? 12 : 0));
+        if (!isCollapsed) {
+            remainingBudget -= slice.length;
+            totalShown += slice.length;
+        }
+        pagedGroups.push({
+            ...group,
+            visibleItems: slice,
+            totalCount: group.items.length,
+            isCollapsed,
+            isVisualCollapsed: isCollapsed || isOpening,
+            shouldRenderBody: true
+        });
     }
-    const totalFilteredInView = displayedGroups.reduce((acc, g) => acc + g.items.length, 0);
+    const totalFilteredInView = displayedGroups.reduce(
+        (acc, g) => acc + (collapsedGroups[g.id] ? 0 : g.items.length),
+        0
+    );
     const hasMoreItems = totalShown < totalFilteredInView;
+    const areAllDisplayedCollapsed = displayedGroups.length > 0 && displayedGroups.every(g => Boolean(collapsedGroups[g.id]));
+    const toggleAllDisplayedGroups = () => {
+        const shouldExpand = areAllDisplayedCollapsed;
+        displayedGroups.forEach(g => {
+            if (Boolean(collapsedGroups[g.id]) === shouldExpand) {
+                toggleGroupCollapsed(g.id);
+            }
+        });
+    };
 
     const renderHistoryRow = (item, animIndex) => {
         const faviconUrl = getSafeFaviconUrl(item.url, settings, 32);
@@ -413,9 +491,10 @@ export default function HistoryModal() {
 
                 {/* Top Segmented Pill Filter Bar */}
                 {availableSegments.length > 1 && (
-                    <div className={`px-6 py-2.5 border-b flex items-center gap-1.5 overflow-x-auto hide-scroll ${
+                    <div className={`px-6 py-2.5 border-b flex items-center justify-between gap-2 ${
                         isBright ? 'border-black/[0.05] bg-black/[0.01]' : 'border-white/[0.05] bg-white/[0.01]'
                     }`}>
+                        <div className="flex items-center gap-1.5 overflow-x-auto hide-scroll">
                         {availableSegments.map(seg => (
                             <button
                                 key={seg.id}
@@ -440,6 +519,22 @@ export default function HistoryModal() {
                                 </span>
                             </button>
                         ))}
+                        </div>
+                        {displayedGroups.length > 1 && (
+                            <button
+                                type="button"
+                                onClick={toggleAllDisplayedGroups}
+                                className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer flex-shrink-0 ${
+                                    isBright
+                                        ? 'bg-black/[0.03] hover:bg-black/[0.06] border-black/10 text-zinc-600 hover:text-zinc-900'
+                                        : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-white/60 hover:text-white'
+                                }`}
+                            >
+                                {areAllDisplayedCollapsed
+                                    ? t('tools.history.expandAll', null, 'Expand All')
+                                    : t('tools.history.collapseAll', null, 'Collapse All')}
+                            </button>
+                        )}
                     </div>
                 )}
 
@@ -468,30 +563,58 @@ export default function HistoryModal() {
                         {pagedGroups.map(group => (
                             <div 
                                 key={group.id}
-                                className={`rounded-2xl border overflow-hidden ${
+                                className={`rounded-2xl border overflow-hidden transition-colors ${
                                     isBright 
                                         ? 'bg-black/[0.02] border-black/[0.08] shadow-xs' 
                                         : 'bg-white/[0.03] border-white/10 shadow-sm'
                                 }`}
                             >
-                                {/* Segment Card Header */}
-                                <div className={`px-4 py-2.5 border-b flex items-center justify-between ${
-                                    isBright ? 'border-black/[0.06] bg-black/[0.02]' : 'border-white/[0.08] bg-white/[0.025]'
-                                }`}>
-                                    <span className={`text-xs font-bold ${isBright ? 'text-zinc-800' : 'text-zinc-200'}`}>
-                                        {group.name}
-                                    </span>
+                                {/* Collapsible Segment Card Header */}
+                                <button
+                                    type="button"
+                                    aria-expanded={!group.isCollapsed}
+                                    onClick={() => toggleGroupCollapsed(group.id)}
+                                    title={group.isCollapsed
+                                        ? t('tools.history.expandPeriod', null, 'Expand period')
+                                        : t('tools.history.collapsePeriod', null, 'Minimize period')}
+                                    className={`w-full px-4 py-2.5 flex items-center justify-between cursor-pointer transition-colors ${
+                                        !group.isCollapsed
+                                            ? (isBright ? 'border-b border-black/[0.06] bg-black/[0.02] hover:bg-black/[0.04]' : 'border-b border-white/[0.08] bg-white/[0.025] hover:bg-white/[0.05]')
+                                            : (isBright ? 'bg-black/[0.015] hover:bg-black/[0.04]' : 'bg-white/[0.02] hover:bg-white/[0.04]')
+                                    }`}
+                                >
+                                    <div className="flex items-center gap-2">
+                                        <ChevronDown
+                                            size={14}
+                                            className={`${isReducedMotion ? '' : 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${
+                                                group.isCollapsed ? '-rotate-90' : 'rotate-0'
+                                            } ${isBright ? 'text-zinc-500' : 'text-white/55'}`}
+                                        />
+                                        <span className={`text-xs font-bold ${isBright ? 'text-zinc-800' : 'text-zinc-200'}`}>
+                                            {group.name}
+                                        </span>
+                                    </div>
                                     <span className={`text-[11px] font-mono ${isBright ? 'text-zinc-400' : 'text-zinc-500'}`}>
                                         {group.totalCount === 1
                                             ? t('tools.history.itemSingular', { count: group.totalCount }, `${group.totalCount} item`)
                                             : t('tools.history.itemPlural', { count: group.totalCount }, `${group.totalCount} items`)}
                                     </span>
-                                </div>
+                                </button>
 
-                                {/* Segment Card Items */}
-                                <div className="p-1.5 flex flex-col gap-0.5">
-                                    {group.visibleItems.map((item, idx) => renderHistoryRow(item, idx))}
-                                </div>
+                                {/* Smooth Animated Segment Card Items */}
+                                {group.shouldRenderBody && (
+                                    <div
+                                        className={`grid ${isReducedMotion ? '' : 'transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${
+                                            group.isVisualCollapsed ? 'grid-rows-[0fr] opacity-0 pointer-events-none' : 'grid-rows-[1fr] opacity-100'
+                                        }`}
+                                    >
+                                        <div className="overflow-hidden min-h-0">
+                                            <div className={`p-1.5 flex flex-col gap-0.5 ${isReducedMotion ? '' : 'transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${group.isVisualCollapsed ? '-translate-y-1.5' : 'translate-y-0'}`}>
+                                                {group.visibleItems.map((item, idx) => renderHistoryRow(item, idx))}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         ))}
                         {hasMoreItems && (

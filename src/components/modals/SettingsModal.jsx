@@ -10,7 +10,7 @@ import {
     Type, Keyboard, VolumeX, ZoomIn, Filter, Minus, GitPullRequest, GitBranch,
     ArrowLeftRight, ListOrdered, User, Briefcase, Code, Bookmark, Coffee, Folder,
     Terminal, Heart, ChevronUp, ChevronDown, Ghost, AlertTriangle, GripVertical, Copy,
-    Layout, Sidebar, Languages, Play, Usb, KeyRound, HelpCircle, FileText, Scale
+    Layout, Sidebar, Languages, Play, Usb, KeyRound, HelpCircle, FileText, Scale, Magnet
 } from 'lucide-react';
 import { EXPERIENCE_PRESETS, applyExperiencePreset, getSavedPresetId, getPresetIcon } from '../../utils/experiencePresets';
 import PresetLayoutWireframe, { PRESET_TAGLINES } from '../common/PresetLayoutWireframe';
@@ -657,6 +657,7 @@ const SettingsModalContent = () => {
     const [searchFilter, setSearchFilter] = useState('');
     const [appearanceSubTab, setAppearanceSubTab] = useState('theme');
     const [layoutSubTab, setLayoutSubTab] = useState('panels');
+    const [privacySubTab, setPrivacySubTab] = useState('protection');
     const searchInputRef = useRef(null);
     const [bangFilter, setBangFilter] = useState('');
     const [isAddingBang, setIsAddingBang] = useState(false);
@@ -893,6 +894,8 @@ const SettingsModalContent = () => {
     const currentAppVersion = updateData?.currentVersion || '1.4.3';
     const [isDefaultBrowser, setIsDefaultBrowser] = useState(false);
     const [isCheckingDefault, setIsCheckingDefault] = useState(false);
+    const [isDefaultPdfViewer, setIsDefaultPdfViewer] = useState(false);
+    const [isCheckingDefaultPdf, setIsCheckingDefaultPdf] = useState(false);
     const [checkDefaultOnStartup, setCheckDefaultOnStartup] = useState(() => {
         return localStorage.getItem('qbrowse_dismiss_default_browser') !== 'true';
     });
@@ -1140,6 +1143,53 @@ const SettingsModalContent = () => {
         }
     };
 
+    const refreshDefaultPdfStatus = async () => {
+        if (window.electronAPI && window.electronAPI.checkDefaultPdfViewer) {
+            setIsCheckingDefaultPdf(true);
+            try {
+                const res = await window.electronAPI.checkDefaultPdfViewer({ force: true });
+                setIsDefaultPdfViewer(!!res?.isDefault);
+            } catch (_) {}
+            setIsCheckingDefaultPdf(false);
+        }
+    };
+
+    const handleSetDefaultPdfViewer = async () => {
+        if (window.electronAPI && window.electronAPI.setDefaultPdfViewer) {
+            try {
+                const res = await window.electronAPI.setDefaultPdfViewer();
+                if (res?.isDefault) {
+                    setIsDefaultPdfViewer(true);
+                    showToast(t('cfg.about.toastSetDefaultPdf', null, 'QBrowse set as default PDF viewer!'));
+                } else {
+                    const defaultPdfToast = osPlatform === 'darwin'
+                        ? t('cfg.about.toastOpenDefaultPdfDarwin', null, 'Opening System Settings. Select QBrowse to open PDF files.')
+                        : osPlatform === 'linux'
+                            ? t('cfg.about.toastOpenDefaultPdfLinux', null, 'Opening Default Applications. Select QBrowse for PDF documents.')
+                            : t('cfg.about.toastOpenDefaultPdfWin', null, 'Opening Windows Default Apps. Select QBrowse for .pdf files.');
+                    showToast(defaultPdfToast);
+                    let attempts = 0;
+                    const pollTimer = setInterval(async () => {
+                        attempts++;
+                        if (window.electronAPI && window.electronAPI.checkDefaultPdfViewer) {
+                            try {
+                                const check = await window.electronAPI.checkDefaultPdfViewer({ force: true });
+                                if (check && check.isDefault) {
+                                    setIsDefaultPdfViewer(true);
+                                    clearInterval(pollTimer);
+                                    showToast(tStatic('cfg.about.toastNowDefaultPdf', null, 'QBrowse is now your default PDF viewer!'));
+                                }
+                            } catch (_) {}
+                        }
+                        if (attempts >= 14) clearInterval(pollTimer);
+                    }, 1500);
+                }
+            } catch (_) {
+                showToast(t('cfg.about.toastFailedDefaultPdf', null, 'Failed to set default PDF viewer.'));
+            }
+        }
+    };
+
     const handleOpenDefaultAppsSettings = () => {
         if (window.electronAPI && window.electronAPI.openDefaultAppsSettings) {
             window.electronAPI.openDefaultAppsSettings();
@@ -1172,10 +1222,12 @@ const SettingsModalContent = () => {
             }
             const timer = setTimeout(() => {
                 refreshDefaultBrowserStatus();
+                refreshDefaultPdfStatus();
             }, 350);
 
             const handleFocus = () => {
                 refreshDefaultBrowserStatus();
+                refreshDefaultPdfStatus();
             };
 
             window.addEventListener('focus', handleFocus);
@@ -1530,6 +1582,18 @@ const SettingsModalContent = () => {
             setLayoutSubTab('behavior');
         } else if (/(sidebar|top bar|bottom bar|toolhub|toolbar|extension hub)/.test(trimmedQuery)) {
             setLayoutSubTab('panels');
+        }
+
+        if (/(dns|doh|resolver|cloudflare|quad9|adguard)/.test(trimmedQuery)) {
+            setPrivacySubTab('dns');
+        } else if (/(offline|background|favicon|auto.?update|filter list|telemetry)/.test(trimmedQuery)) {
+            setPrivacySubTab('network');
+        } else if (/(vault|qvault|bitwarden|passkey|hardware key|fallback|never sav|password manager)/.test(trimmedQuery)) {
+            setPrivacySubTab('vault');
+        } else if (/(tor|onion|sync|cloud|clear|browsing data|history|cache)/.test(trimmedQuery)) {
+            setPrivacySubTab('data');
+        } else if (/(shield|https|isolation|sandbox|webrtc|dnt|do not track)/.test(trimmedQuery)) {
+            setPrivacySubTab('protection');
         }
     }, [trimmedQuery]);
     const filteredNavTabs = trimmedQuery
@@ -1950,6 +2014,42 @@ const SettingsModalContent = () => {
                                         isBright ? 'bg-white/80 border-black/[0.07] text-zinc-700' : 'bg-black/30 border-white/[0.07] text-zinc-300'
                                     }`}>
                                         {t('cfg.appearance.textHighlightPreview', null, 'Drag to select this text and preview your highlight style live.')}
+                                    </div>
+
+                                    {/* Selection Highlights & Notes Toolbar Mode */}
+                                    <div className={`pt-3 border-t space-y-2.5 ${isBright ? 'border-black/[0.07]' : 'border-white/[0.06]'}`}>
+                                        <div className="min-w-0">
+                                            <p className={`font-medium text-xs ${isBright ? 'text-zinc-800 font-semibold' : 'text-zinc-200'}`}>
+                                                {t('cfg.appearance.selectionToolsTitle', null, 'Selection Highlights & Notes')}
+                                            </p>
+                                            <p className={`text-[11px] mt-0.5 leading-snug ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>
+                                                {t('cfg.appearance.selectionToolsDesc', null, 'Choose how highlight and note actions appear when you select text on a webpage.')}
+                                            </p>
+                                        </div>
+                                        <SlidingPillSwitcher
+                                            options={[
+                                                { id: 'popup', label: t('cfg.appearance.selectionToolsPopup', null, 'Floating Popup') },
+                                                { id: 'contextMenu', label: t('cfg.appearance.selectionToolsMenu', null, 'Right-Click Menu') },
+                                                { id: 'disabled', label: t('cfg.appearance.selectionToolsDisabled', null, 'Disabled') }
+                                            ]}
+                                            value={settings.selectionToolsMode || 'popup'}
+                                            onChange={(mode) => {
+                                                setSettingValue('selectionToolsMode', mode);
+                                                const toastKey = mode === 'popup'
+                                                    ? 'cfg.appearance.toastSelectionToolsPopup'
+                                                    : mode === 'contextMenu'
+                                                        ? 'cfg.appearance.toastSelectionToolsMenu'
+                                                        : 'cfg.appearance.toastSelectionToolsDisabled';
+                                                const toastFallback = mode === 'popup'
+                                                    ? 'Selection toolbar: Floating Popup'
+                                                    : mode === 'contextMenu'
+                                                        ? 'Selection toolbar: Right-Click Menu only'
+                                                        : 'Selection highlight & note tools disabled';
+                                                showToast(t(toastKey, null, toastFallback));
+                                            }}
+                                            isBright={isBright}
+                                            size="sm"
+                                        />
                                     </div>
                                 </div>
                             </div>
@@ -4150,8 +4250,23 @@ const SettingsModalContent = () => {
                                 <p className={`text-xs ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>{t('cfg.privacy.subtitle', null, 'Manage encrypted DNS routing, network protection, process sandboxing, and private spaces.')}</p>
                             </div>
 
+                            <SlidingPillSwitcher
+                                options={[
+                                    { id: 'protection', label: t('cfg.privacy.subTabs.protection', null, 'Protection'), icon: Shield },
+                                    { id: 'dns', label: t('cfg.privacy.subTabs.dns', null, 'Encrypted DNS'), icon: Server },
+                                    { id: 'network', label: t('cfg.privacy.subTabs.network', null, 'Network'), icon: WifiOff },
+                                    { id: 'vault', label: t('cfg.privacy.subTabs.vault', null, 'Vault & Passkeys'), icon: KeyRound },
+                                    { id: 'data', label: t('cfg.privacy.subTabs.data', null, 'Spaces & Data'), icon: Ghost }
+                                ]}
+                                value={privacySubTab}
+                                onChange={setPrivacySubTab}
+                                isBright={isBright}
+                                size="sm"
+                            />
+
                             {/* 1. ENCRYPTED DNS & CUSTOM RESOLVER COMMAND CARD */}
-                            <div className="space-y-3">
+                            {privacySubTab === 'dns' && (
+                            <div className="space-y-3 animate-tab-fade">
                                 <SectionHeader
                                     icon={Lock}
                                     title={t('cfg.privacy.dnsSectionTitle', null, 'Encrypted DNS')}
@@ -4361,9 +4476,11 @@ const SettingsModalContent = () => {
                                 )}
                                 </div>
                             </div>
+                            )}
 
                             {/* 2. PROTECTION & NETWORK ISOLATION */}
-                            <div className="space-y-3">
+                            {privacySubTab === 'protection' && (
+                            <div className="space-y-3 animate-tab-fade">
                                 <SectionHeader
                                     icon={Lock}
                                     title={t('cfg.privacy.isolationSectionTitle', null, 'Protection & Network Isolation')}
@@ -4464,13 +4581,14 @@ const SettingsModalContent = () => {
                                 />
                             </SettingCard>
                             </div>
+                            )}
 
                             {/* NETWORK & BACKGROUND SERVICES */}
-                            {(() => {
+                            {privacySubTab === 'network' && (() => {
                                 const { active, total } = countActiveBackgroundServices(settings);
                                 const isStrictOffline = settings.strictOfflineMode === true;
                                 return (
-                                    <div className="space-y-3">
+                                    <div className="space-y-3 animate-tab-fade">
                                         <div className="flex items-start justify-between gap-3 flex-wrap">
                                             <SectionHeader
                                                 icon={WifiOff}
@@ -4562,46 +4680,14 @@ const SettingsModalContent = () => {
                                 );
                             })()}
 
-                            {/* 4. PRIVATE SPACES, SYNC & VAULT */}
-                            <div className="space-y-3">
+                            {/* 4. VAULT & PASSKEYS */}
+                            {privacySubTab === 'vault' && (
+                            <div className="space-y-3 animate-tab-fade">
                                 <SectionHeader
-                                    icon={Ghost}
-                                    title={t('cfg.privacy.vaultSectionTitle', null, 'Private Spaces, Sync & Vault')}
+                                    icon={KeyRound}
+                                    title={applyVaultName(t('cfg.privacy.subTabs.vault', null, 'Vault & Passkeys'))}
                                     description={applyVaultName(t('cfg.privacy.vaultSectionDesc', null, 'Tor routing, encrypted cloud auto-sync, QVault privacy rules, and browsing data cleanup.'))}
                                 />
-
-                                {/* Tor Onion Network Routing */}
-                                <SettingCard 
-                                    icon={Globe} 
-                                    title={t('cfg.privacy.torTitle', null, 'Tor Onion Network Routing')} 
-                                    description={t('cfg.privacy.torDesc', null, 'Route Private space through the Tor network. Onion icon dynamically replaces Ghost in the bottom spaces bar.')}
-                                >
-                                    <SettingToggle 
-                                        isChecked={isTorEnabled} 
-                                        onToggle={() => toggleTorEnabled(undefined, { switchSpace: false, fallbackSpace: 'ghost' })} 
-                                    />
-                                </SettingCard>
-
-                                {/* Encrypted Cloud Auto-Sync */}
-                                <SettingCard 
-                                    icon={RefreshCw} 
-                                    title={t('cfg.privacy.autoSyncTitle', null, 'Encrypted Cloud Auto-Sync')} 
-                                    description={user 
-                                        ? t('cfg.privacy.autoSyncDescSignedIn', { time: lastSyncTime || t('cfg.common.pending', null, 'Pending') }, `Automatically encrypts (AES-256) and syncs tabs, vault, and settings every 5 minutes and on local changes. (Last sync: ${lastSyncTime || 'Pending'})`)
-                                        : t('cfg.privacy.autoSyncDescSignedOut', null, 'Sign in to your account from the user profile popover to enable automatic encrypted cloud sync across devices.')
-                                    }
-                                >
-                                    <SettingToggle 
-                                        isChecked={!!user && autoSyncEnabled} 
-                                        onToggle={() => {
-                                            if (!user) {
-                                                openModal('auth');
-                                            } else {
-                                                toggleAutoSync();
-                                            }
-                                        }} 
-                                    />
-                                </SettingCard>
 
                                 {/* Default Password & Passkey Manager (QVault vs Extension) */}
                                 {(() => {
@@ -4739,7 +4825,6 @@ const SettingsModalContent = () => {
                                     icon={Key} 
                                     title={applyVaultName(t('cfg.privacy.qvaultPrivateTitle', null, 'QVault in Ghost & Tor Spaces'))} 
                                     description={applyVaultName(t('cfg.privacy.qvaultPrivateDesc', null, 'Allow inline autofill of saved passwords while in private spaces. Password save prompts are always suppressed for privacy.'))}
-                                    badge={activeVaultExt ? activeVaultName : null}
                                 >
                                     <SettingToggle 
                                         isChecked={allowVaultInGhostTor} 
@@ -4848,6 +4933,50 @@ const SettingsModalContent = () => {
                                         </div>
                                     )}
                                 </div>
+                            </div>
+                            )}
+
+                            {/* 5. SPACES, SYNC & DATA */}
+                            {privacySubTab === 'data' && (
+                            <div className="space-y-3 animate-tab-fade">
+                                <SectionHeader
+                                    icon={Ghost}
+                                    title={t('cfg.privacy.subTabs.data', null, 'Spaces & Data')}
+                                    description={applyVaultName(t('cfg.privacy.vaultSectionDesc', null, 'Tor routing, encrypted cloud auto-sync, QVault privacy rules, and browsing data cleanup.'))}
+                                />
+
+                                {/* Tor Onion Network Routing */}
+                                <SettingCard 
+                                    icon={Globe} 
+                                    title={t('cfg.privacy.torTitle', null, 'Tor Onion Network Routing')} 
+                                    description={t('cfg.privacy.torDesc', null, 'Route Private space through the Tor network. Onion icon dynamically replaces Ghost in the bottom spaces bar.')}
+                                >
+                                    <SettingToggle 
+                                        isChecked={isTorEnabled} 
+                                        onToggle={() => toggleTorEnabled(undefined, { switchSpace: false, fallbackSpace: 'ghost' })} 
+                                    />
+                                </SettingCard>
+
+                                {/* Encrypted Cloud Auto-Sync */}
+                                <SettingCard 
+                                    icon={RefreshCw} 
+                                    title={t('cfg.privacy.autoSyncTitle', null, 'Encrypted Cloud Auto-Sync')} 
+                                    description={user 
+                                        ? t('cfg.privacy.autoSyncDescSignedIn', { time: lastSyncTime || t('cfg.common.pending', null, 'Pending') }, `Automatically encrypts (AES-256) and syncs tabs, vault, and settings every 5 minutes and on local changes. (Last sync: ${lastSyncTime || 'Pending'})`)
+                                        : t('cfg.privacy.autoSyncDescSignedOut', null, 'Sign in to your account from the user profile popover to enable automatic encrypted cloud sync across devices.')
+                                    }
+                                >
+                                    <SettingToggle 
+                                        isChecked={!!user && autoSyncEnabled} 
+                                        onToggle={() => {
+                                            if (!user) {
+                                                openModal('auth');
+                                            } else {
+                                                toggleAutoSync();
+                                            }
+                                        }} 
+                                    />
+                                </SettingCard>
 
                                 {/* Clear Data Card */}
                                 <div className={`p-4 rounded-2xl flex items-center justify-between border ${isBright ? 'bg-red-500/[0.08] border-red-500/20' : 'bg-red-500/10 border-red-500/20'}`}>
@@ -4869,6 +4998,7 @@ const SettingsModalContent = () => {
                                     </button>
                                 </div>
                             </div>
+                            )}
                         </div>
                     )}
 
@@ -5580,12 +5710,45 @@ const SettingsModalContent = () => {
                                     </button>
                                 </SettingCard>
 
-                                <SettingCard icon={Layers} title={t('cfg.downloads.groupFilesTitle', null, 'Group Files by Category')} description={t('cfg.downloads.groupFilesDesc', null, 'Automatically organize downloads into Images, Documents, and Archives.')}>
+                                <SettingCard icon={Layers} title={t('cfg.downloads.groupFilesTitle', null, 'Group Files by Category')} description={t('cfg.downloads.groupFilesDesc', null, 'Automatically organize downloads into Images, Documents, Archives, Media, and Torrents.')}>
                                     <SettingToggle isChecked={!!settings.groupDownloads} onToggle={() => toggleSetting('groupDownloads')} />
                                 </SettingCard>
 
                                 <SettingCard icon={Bell} title={t('cfg.downloads.completionSoundTitle', null, 'Download Completion Sound')} description={t('cfg.downloads.completionSoundDesc', null, 'Play an audio chime when a file finishes downloading.')}>
                                     <SettingToggle isChecked={!!settings.downloadSound} onToggle={() => toggleSetting('downloadSound')} />
+                                </SettingCard>
+                            </div>
+
+                            <div className="space-y-3 pt-2">
+                                <SectionHeader
+                                    icon={Magnet}
+                                    title={t('cfg.downloads.torrentSectionTitle', null, 'BitTorrent Downloader')}
+                                    description={t('cfg.downloads.torrentSectionDesc', null, 'Choose how QBrowse handles magnet links and .torrent files, and manage seeding behavior.')}
+                                />
+                                <SettingCard
+                                    icon={Magnet}
+                                    title={t('cfg.downloads.torrentHandlerTitle', null, 'Torrent Handler')}
+                                    description={t('cfg.downloads.torrentHandlerDesc', null, 'Use QBrowse’s built-in Rust torrent downloader or hand off magnet links to your system app.')}
+                                >
+                                    <SlidingPillSwitcher
+                                        size="sm"
+                                        value={settings.builtInTorrentEnabled === false ? 'system' : 'qbrowse'}
+                                        onChange={(v) => setSettingValue('builtInTorrentEnabled', v === 'qbrowse')}
+                                        options={[
+                                            { id: 'qbrowse', label: t('cfg.downloads.torrentHandlerOurs', null, 'QBrowse (Built-in)') },
+                                            { id: 'system', label: t('cfg.downloads.torrentHandlerSystem', null, 'System Client') }
+                                        ]}
+                                    />
+                                </SettingCard>
+                                <SettingCard
+                                    icon={Layers}
+                                    title={t('cfg.downloads.torrentStopSeedingTitle', null, 'Stop Seeding When Complete')}
+                                    description={t('cfg.downloads.torrentStopSeedingDesc', null, 'Automatically pause completed torrents once 100% downloaded (you can still resume manually to seed).')}
+                                >
+                                    <SettingToggle
+                                        isChecked={settings.torrentStopSeedingOnComplete !== false}
+                                        onToggle={() => setSettingValue('torrentStopSeedingOnComplete', settings.torrentStopSeedingOnComplete === false)}
+                                    />
                                 </SettingCard>
                             </div>
                         </div>
@@ -7070,6 +7233,82 @@ const SettingsModalContent = () => {
                                             isChecked={settings.restoreTabsOnStartup !== false} 
                                             onToggle={() => toggleSetting('restoreTabsOnStartup')} 
                                         />
+                                    </div>
+                                </div>
+
+                                {/* Default PDF Viewer Card */}
+                                <div className={`p-5 rounded-2xl border space-y-4 transition-all duration-300 ${
+                                    isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'
+                                }`}>
+                                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                                        <div className="flex items-center gap-3">
+                                            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-lg border ${
+                                                isDefaultPdfViewer
+                                                    ? (isBright ? 'bg-emerald-500/10 border-black/[0.07] text-emerald-700' : 'bg-emerald-500/10 border-white/[0.06] text-emerald-300')
+                                                    : (isBright ? 'bg-black/[0.04] border-black/[0.07] text-accent' : 'bg-white/[0.04] border-white/[0.06] text-accent')
+                                            }`}>
+                                                <FileText size={22} />
+                                            </div>
+                                            <div>
+                                                <h4 className={`font-bold text-base flex items-center gap-2 ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                                                    {t('cfg.about.defaultPdfTitle', null, 'Default PDF Viewer')}
+                                                    <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                                                        isDefaultPdfViewer
+                                                            ? (isBright ? 'bg-emerald-500/10 text-emerald-700 border-black/[0.07]' : 'bg-emerald-500/15 text-emerald-300 border-white/[0.06]')
+                                                            : (isBright ? 'bg-amber-500/10 text-amber-700 border-black/[0.07]' : 'bg-amber-500/15 text-amber-300 border-white/[0.06]')
+                                                    }`}>
+                                                        {isDefaultPdfViewer ? t('cfg.about.defaultPdfActive', null, 'Default PDF Viewer') : t('cfg.about.badgeNotDefault', null, 'Not Default')}
+                                                    </span>
+                                                </h4>
+                                                <p className={`text-xs mt-0.5 ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>
+                                                    {isDefaultPdfViewer
+                                                        ? t('cfg.about.defaultPdfActiveDesc', null, 'QBrowse is currently your default PDF viewer for opening .pdf documents.')
+                                                        : t('cfg.about.defaultPdfDesc', null, 'Make QBrowse your default PDF viewer to open PDF documents with dark mode, outlines, search, and AI summaries.')}
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-2">
+                                            {!isDefaultPdfViewer && (
+                                                <button
+                                                    onClick={handleSetDefaultPdfViewer}
+                                                    className="px-4 py-2 bg-accent text-zinc-950 font-bold rounded-xl text-xs transition hover:brightness-105 active:scale-95 cursor-pointer shadow-sm flex items-center gap-1.5"
+                                                >
+                                                    <CheckCircle2 size={14} />
+                                                    {t('cfg.about.setDefaultPdf', null, 'Set as Default PDF Viewer')}
+                                                </button>
+                                            )}
+                                            <button
+                                                onClick={handleOpenDefaultAppsSettings}
+                                                className={`px-3 py-2 border rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                                                    isBright ? 'bg-black/[0.04] hover:bg-black/[0.08] text-zinc-800 border-black/[0.07]' : 'bg-white/[0.05] hover:bg-white/[0.1] text-white border-white/[0.06]'
+                                                }`}
+                                                title={
+                                                    osPlatform === 'darwin'
+                                                        ? t('cfg.about.openDarwinSettingsTitle', null, 'Open macOS System Settings')
+                                                        : osPlatform === 'linux'
+                                                            ? t('cfg.about.openLinuxSettingsTitle', null, 'Open Linux Desktop Default Applications')
+                                                            : t('cfg.about.openWinSettingsTitle', null, 'Open Windows Default Apps Settings')
+                                                }
+                                            >
+                                                <ExternalLink size={13} />
+                                                {osPlatform === 'darwin'
+                                                    ? t('cfg.about.darwinSettingsBtn', null, 'macOS System Settings')
+                                                    : osPlatform === 'linux'
+                                                        ? t('cfg.about.linuxSettingsBtn', null, 'Default Applications')
+                                                        : t('cfg.about.winSettingsBtn', null, 'Windows Settings')}
+                                            </button>
+                                            <button
+                                                onClick={refreshDefaultPdfStatus}
+                                                disabled={isCheckingDefaultPdf}
+                                                className={`p-2 border rounded-xl text-xs transition cursor-pointer ${
+                                                    isBright ? 'bg-black/[0.03] hover:bg-black/[0.07] text-zinc-600 hover:text-zinc-900 border-black/[0.07]' : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/60 hover:text-white border-white/[0.06]'
+                                                }`}
+                                                title={t('cfg.about.refreshStatusTitle', null, 'Refresh status')}
+                                            >
+                                                <RefreshCw size={14} className={isCheckingDefaultPdf ? 'animate-spin text-accent' : ''} />
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
                             </div>

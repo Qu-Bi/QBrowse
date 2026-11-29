@@ -2,9 +2,38 @@ const path = require('path');
 const fs = require('fs/promises');
 const fsSync = require('fs');
 const crypto = require('crypto');
-const { ipcMain, session, Notification, webContents } = require('electron');
+const { ipcMain, session, Notification, webContents, BrowserWindow, screen } = require('electron');
 
 const CWS_ID_RE = /^[a-p]{32}$/;
+
+const SHIM_FILENAME = 'qbrowse_mv3_shim.js';
+const SW_ENTRY_FILENAME = 'qbrowse_sw_entry.js';
+const ORIG_MANIFEST_FILENAME = 'qbrowse_orig_manifest.json';
+const LEGACY_SHIM_FILENAME = '_qbrowse_mv3_shim.js';
+const LEGACY_SW_ENTRY_FILENAME = '_qbrowse_sw_entry.js';
+const LEGACY_ORIG_MANIFEST_FILENAME = '_qbrowse_orig_manifest.json';
+const ELECTRON_UNSUPPORTED_PERMISSIONS = new Set([
+  'contextMenus',
+  'sidePanel',
+  'webNavigation',
+  'notifications',
+  'privacy',
+  'bookmarks',
+  'history',
+  'downloads',
+  'browsingData',
+  'sessions',
+  'tabGroups',
+  'identity',
+  'declarativeContent',
+  'userScripts',
+  'topSites',
+  'readingList',
+  'search',
+  'fontSettings',
+  'contentSettings',
+  'favicon'
+]);
 
 class ExtensionEngine {
   constructor() {
@@ -27,6 +56,187 @@ class ExtensionEngine {
     this.actionStates = new Map(); // `${profileId}:${extId}` -> actionState
     this.contextMenus = new Map(); // `${profileId}:${extId}` -> Map<menuItemId, item>
     this.stagedPaths = new Map(); // extId -> { resolvedDir, stagingParent }
+    this.extensionPopoutWindows = new Map(); // winId -> { inApp?, win?, shellWin?, extId, runtimeId, profileId, url, tabId, webContentsId? }
+    this.attachedServiceWorkers = new WeakSet();
+    this.nextPopoutWinId = 900001;
+    this.nextPopoutTabId = 950001;
+  }
+
+  buildShellWindowInfo(win, populate = false, enrichTab = null) {
+    if (!win || win.isDestroyed()) return null;
+    const bounds = win.getBounds();
+    const info = {
+      id: win.id,
+      focused: win.isFocused(),
+      top: bounds.y,
+      left: bounds.x,
+      width: bounds.width,
+      height: bounds.height,
+      type: 'normal',
+      state: win.isMinimized() ? 'minimized' : (win.isMaximized() ? 'maximized' : 'normal'),
+      incognito: false,
+      alwaysOnTop: win.isAlwaysOnTop()
+    };
+    if (populate) {
+      const mapper = typeof enrichTab === 'function' ? enrichTab : (t) => t;
+      info.tabs = this.getAllTabs().filter((t) => t.windowId === win.id).map(mapper);
+    }
+    return info;
+  }
+
+  buildPopoutTabInfo(rec, active = true) {
+    if (!rec) return null;
+    if (rec.inApp) {
+      if (rec.shellWin && rec.shellWin.isDestroyed()) return null;
+      let liveUrl = rec.url || '';
+      let liveTitle = '';
+      if (rec.webContentsId) {
+        try {
+          const wc = webContents.fromId(rec.webContentsId);
+          if (wc && !wc.isDestroyed()) {
+            liveUrl = wc.getURL() || liveUrl;
+            liveTitle = wc.getTitle() || '';
+          }
+        } catch (_) {}
+      }
+      return {
+        id: rec.webContentsId || rec.tabId,
+        windowId: rec.winId,
+        index: 0,
+        active,
+        highlighted: active,
+        pinned: false,
+        url: liveUrl,
+        title: liveTitle || rec.name || rec.extId || 'Extension',
+        status: 'complete'
+      };
+    }
+    if (!rec.win || rec.win.isDestroyed()) return null;
+    let liveUrl = rec.url || '';
+    let liveTitle = '';
+    try {
+      const wc = rec.win.webContents;
+      if (wc && !wc.isDestroyed()) {
+        liveUrl = wc.getURL() || liveUrl;
+        liveTitle = wc.getTitle() || '';
+      }
+    } catch (_) {}
+    return {
+      id: rec.tabId,
+      windowId: rec.win.id,
+      index: 0,
+      active,
+      highlighted: active,
+      pinned: false,
+      url: liveUrl,
+      title: liveTitle || rec.extId || 'Extension',
+      status: 'complete'
+    };
+  }
+
+  buildPopoutWindowInfo(rec, populate = true) {
+    if (!rec) return null;
+    if (rec.inApp) {
+      if (rec.shellWin && rec.shellWin.isDestroyed()) return null;
+      const width = rec.width || 400;
+      const height = rec.height || 580;
+      let left = rec.left ?? 100;
+      let top = rec.top ?? 100;
+      if (rec.shellWin && !rec.shellWin.isDestroyed()) {
+        try {
+          const b = rec.shellWin.getBounds();
+          left = Math.round(b.x + (b.width - width) / 2);
+          top = Math.round(b.y + (b.height - height) / 2);
+        } catch (_) {}
+      }
+      const info = {
+        id: rec.winId,
+        focused: rec.focused !== false,
+        top,
+        left,
+        width,
+        height,
+        type: 'popup',
+        state: 'normal',
+        incognito: false,
+        alwaysOnTop: true
+      };
+      if (populate) {
+        const tab = this.buildPopoutTabInfo(rec, rec.focused !== false);
+        info.tabs = tab ? [tab] : [];
+      }
+      return info;
+    }
+    if (!rec.win || rec.win.isDestroyed()) return null;
+    const bounds = rec.win.getBounds();
+    const info = {
+      id: rec.win.id,
+      focused: rec.win.isFocused(),
+      top: bounds.y,
+      left: bounds.x,
+      width: bounds.width,
+      height: bounds.height,
+      type: 'popup',
+      state: rec.win.isMinimized() ? 'minimized' : (rec.win.isMaximized() ? 'maximized' : 'normal'),
+      incognito: false,
+      alwaysOnTop: rec.win.isAlwaysOnTop()
+    };
+    if (populate) {
+      const tab = this.buildPopoutTabInfo(rec, true);
+      info.tabs = tab ? [tab] : [];
+    }
+    return info;
+  }
+
+  registerInAppPopoutWebContents(winId, webContentsId) {
+    const rec = this.extensionPopoutWindows.get(Number(winId));
+    if (!rec || !rec.inApp || !webContentsId) return;
+    const wcId = Number(webContentsId);
+    rec.webContentsId = wcId;
+    rec.tabId = wcId;
+    try {
+      const wc = webContents.fromId(wcId);
+      if (wc && !wc.isDestroyed()) {
+        wc.once('destroyed', () => {
+          this.closeInAppPopout(rec.winId, { notifyRenderer: false });
+        });
+      }
+    } catch (_) {}
+  }
+
+  closeInAppPopout(winId, { notifyRenderer = true } = {}) {
+    const numId = Number(winId);
+    const rec = this.extensionPopoutWindows.get(numId);
+    if (!rec || !rec.inApp) return false;
+    this.extensionPopoutWindows.delete(numId);
+
+    if (notifyRenderer) {
+      if (rec.shellWin && !rec.shellWin.isDestroyed()) {
+        try { rec.shellWin.webContents.send('ext-popout-close', { winId: rec.winId }); } catch (_) {}
+      } else {
+        this.broadcastToShells('ext-popout-close', { winId: rec.winId });
+      }
+    }
+
+    this.dispatchEventToExtension(rec.runtimeId, 'windows.onRemoved', [rec.winId]);
+    console.log(`[ExtensionEngine] Closed in-app extension popout winId=${rec.winId} ext=${rec.extId}`);
+    return true;
+  }
+
+  closeExtensionPopouts(extId) {
+    if (!extId) return;
+    for (const [winId, rec] of Array.from(this.extensionPopoutWindows.entries())) {
+      if (rec && rec.extId === extId) {
+        if (rec.inApp) {
+          this.closeInAppPopout(winId, { notifyRenderer: true });
+        } else {
+          try {
+            if (rec.win && !rec.win.isDestroyed()) rec.win.close();
+          } catch (_) {}
+          this.extensionPopoutWindows.delete(winId);
+        }
+      }
+    }
   }
 
   isPathInsideDir(parentDir, childPath) {
@@ -103,6 +313,43 @@ class ExtensionEngine {
       }
     } catch (err) {
       console.warn(`[ExtensionEngine] registerPreloadScript warning for ${partition}:`, err.message);
+    }
+
+    const fallbackProfileId = partition.startsWith('persist:profile_')
+      ? partition.slice('persist:profile_'.length)
+      : 'default';
+
+    try {
+      if (ses.serviceWorkers) {
+        if (typeof ses.serviceWorkers.on === 'function') {
+          ses.serviceWorkers.on('running-status-changed', (details) => {
+            if (details && (details.runningStatus === 'starting' || details.runningStatus === 'running')) {
+              this.attachExtensionServiceWorkerIpc(ses, details.versionId, fallbackProfileId);
+            }
+          });
+          ses.serviceWorkers.on('console-message', (_ev, details) => {
+            if (!details || Number(details.level) < 3) return;
+            const srcUrl = String(details.sourceUrl || '');
+            if (!srcUrl.startsWith('chrome-extension://')) return;
+            const msg = String(details.message || '');
+            if (
+              msg.includes('Could not establish connection. Receiving end does not exist.') ||
+              msg.includes('The message port closed before a response was received.')
+            ) {
+              return;
+            }
+            console.warn(`[ExtensionEngine:SW:err] ${msg}`);
+          });
+        }
+        if (typeof ses.serviceWorkers.getAllRunning === 'function') {
+          const running = ses.serviceWorkers.getAllRunning() || {};
+          for (const vid of Object.keys(running)) {
+            this.attachExtensionServiceWorkerIpc(ses, Number(vid), fallbackProfileId);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`[ExtensionEngine] serviceWorkers setup warning for ${partition}:`, err.message);
     }
 
     try {
@@ -340,15 +587,59 @@ class ExtensionEngine {
   }
 
   async ensureMv3CompatShim(entry) {
-    if (!entry || !entry.installPath || entry.source === 'unpacked') return;
-    if (!this.app) return;
+    const emptyResult = { hasServiceWorker: false, migratedLegacySw: false, shimUpdated: false };
+    if (!entry || !entry.installPath || entry.source === 'unpacked') return emptyResult;
+    if (!this.app) return emptyResult;
 
     const extensionsRoot = path.join(this.app.getPath('userData'), 'extensions');
     const installDir = entry.installPath;
-    if (!this.isPathInsideDir(extensionsRoot, installDir)) return;
+    if (!this.isPathInsideDir(extensionsRoot, installDir)) return emptyResult;
 
+    const origManifestPath = path.join(installDir, ORIG_MANIFEST_FILENAME);
+    const legacyOrigManifestPath = path.join(installDir, LEGACY_ORIG_MANIFEST_FILENAME);
+    const legacyShimPath = path.join(installDir, LEGACY_SHIM_FILENAME);
+    const legacySwEntryPath = path.join(installDir, LEGACY_SW_ENTRY_FILENAME);
+    const manifestPath = path.join(installDir, 'manifest.json');
+
+    const migratedLegacySw = (
+      fsSync.existsSync(legacySwEntryPath) ||
+      fsSync.existsSync(legacyOrigManifestPath) ||
+      fsSync.existsSync(legacyShimPath)
+    );
+    let hasServiceWorker = false;
+
+    // 1. Migrate legacy backup manifest first (before cleaning up legacy files)
+    try {
+      const hasLegacyOrig = fsSync.existsSync(legacyOrigManifestPath);
+      const hasOrig = fsSync.existsSync(origManifestPath);
+      if (hasLegacyOrig && !hasOrig) {
+        try {
+          await fs.rename(legacyOrigManifestPath, origManifestPath);
+        } catch {
+          const rawLegacy = await fs.readFile(legacyOrigManifestPath, 'utf8');
+          await fs.writeFile(origManifestPath, rawLegacy, 'utf8');
+          await fs.rm(legacyOrigManifestPath, { force: true }).catch(() => {});
+        }
+      } else if (hasLegacyOrig && hasOrig) {
+        await fs.rm(legacyOrigManifestPath, { force: true }).catch(() => {});
+      } else if (!hasOrig && fsSync.existsSync(manifestPath)) {
+        const rawCurrent = await fs.readFile(manifestPath, 'utf8');
+        await fs.writeFile(origManifestPath, rawCurrent, 'utf8');
+      }
+    } catch (err) {
+      console.warn(`[ExtensionEngine] Failed to backup/migrate manifest for ${entry.id}:`, err.message);
+    }
+
+    // 2. Clean up legacy underscore-prefixed shim/entry files
+    await Promise.all([
+      fs.rm(legacyShimPath, { force: true }).catch(() => {}),
+      fs.rm(legacySwEntryPath, { force: true }).catch(() => {})
+    ]);
+
+    // 3. Copy shim to non-underscore filename
     const shimSrcPath = path.join(__dirname, 'extension_mv3_shim.js');
-    const shimDestPath = path.join(installDir, '_qbrowse_mv3_shim.js');
+    const shimDestPath = path.join(installDir, SHIM_FILENAME);
+    let shimUpdated = false;
     try {
       const shimContent = await fs.readFile(shimSrcPath, 'utf8');
       let shouldWriteShim = true;
@@ -360,21 +651,11 @@ class ExtensionEngine {
       }
       if (shouldWriteShim) {
         await fs.writeFile(shimDestPath, shimContent, 'utf8');
+        shimUpdated = true;
       }
     } catch (err) {
       console.warn(`[ExtensionEngine] Failed to copy MV3 shim for ${entry.id}:`, err.message);
-      return;
-    }
-
-    const origManifestPath = path.join(installDir, '_qbrowse_orig_manifest.json');
-    const manifestPath = path.join(installDir, 'manifest.json');
-    try {
-      if (!fsSync.existsSync(origManifestPath) && fsSync.existsSync(manifestPath)) {
-        const rawCurrent = await fs.readFile(manifestPath, 'utf8');
-        await fs.writeFile(origManifestPath, rawCurrent, 'utf8');
-      }
-    } catch (err) {
-      console.warn(`[ExtensionEngine] Failed to backup manifest for ${entry.id}:`, err.message);
+      return { hasServiceWorker: false, migratedLegacySw, shimUpdated: false };
     }
 
     let origManifest;
@@ -383,34 +664,63 @@ class ExtensionEngine {
       origManifest = JSON.parse(await fs.readFile(sourcePath, 'utf8'));
     } catch (err) {
       console.warn(`[ExtensionEngine] Failed to parse manifest for ${entry.id}:`, err.message);
-      return;
+      return { hasServiceWorker: false, migratedLegacySw, shimUpdated };
     }
-    if (!origManifest || typeof origManifest !== 'object') return;
+    if (!origManifest || typeof origManifest !== 'object') return { hasServiceWorker: false, migratedLegacySw, shimUpdated };
 
-    // Wrap MV3 service_worker with _qbrowse_mv3_shim.js
+    // 4. Build and write patched manifest.json (strip Electron-unsupported permissions + wrap SW)
+    const patchedManifest = { ...origManifest };
+    if (Array.isArray(origManifest.permissions)) {
+      patchedManifest.permissions = origManifest.permissions.filter((p) => !ELECTRON_UNSUPPORTED_PERMISSIONS.has(p));
+    }
+    if (Array.isArray(origManifest.optional_permissions)) {
+      patchedManifest.optional_permissions = origManifest.optional_permissions.filter((p) => !ELECTRON_UNSUPPORTED_PERMISSIONS.has(p));
+    }
+
     const swPath = origManifest.background && typeof origManifest.background.service_worker === 'string'
       ? origManifest.background.service_worker.trim()
       : '';
-    if (swPath && swPath !== '_qbrowse_sw_entry.js') {
+    if (swPath === SW_ENTRY_FILENAME) {
+      hasServiceWorker = true;
+    } else if (swPath && swPath !== LEGACY_SW_ENTRY_FILENAME) {
+      hasServiceWorker = true;
       const relSw = './' + swPath.replace(/^[./\\]+/, '').replace(/\\/g, '/');
       const isModule = origManifest.background.type === 'module';
       const wrapperCode = isModule
-        ? `import './_qbrowse_mv3_shim.js';\nimport '${relSw}';\n`
-        : `importScripts('./_qbrowse_mv3_shim.js');\nimportScripts('${relSw}');\n`;
-      const wrapperPath = path.join(installDir, '_qbrowse_sw_entry.js');
-      await fs.writeFile(wrapperPath, wrapperCode, 'utf8');
+        ? `import './${SHIM_FILENAME}';\nimport '${relSw}';\n`
+        : `try { importScripts('./${SHIM_FILENAME}'); } catch (e) { console.error('[QBrowse MV3 Shim]', e); }\nimportScripts('${relSw}');\n`;
+      const wrapperPath = path.join(installDir, SW_ENTRY_FILENAME);
+      let shouldWriteWrapper = true;
+      if (fsSync.existsSync(wrapperPath)) {
+        try {
+          const existingWrapper = await fs.readFile(wrapperPath, 'utf8');
+          if (existingWrapper === wrapperCode) shouldWriteWrapper = false;
+        } catch (_) {}
+      }
+      if (shouldWriteWrapper) {
+        await fs.writeFile(wrapperPath, wrapperCode, 'utf8');
+        shimUpdated = true;
+      }
 
-      const patchedManifest = {
-        ...origManifest,
-        background: {
-          ...origManifest.background,
-          service_worker: '_qbrowse_sw_entry.js'
-        }
+      patchedManifest.background = {
+        ...origManifest.background,
+        service_worker: SW_ENTRY_FILENAME
       };
-      await fs.writeFile(manifestPath, JSON.stringify(patchedManifest, null, 2), 'utf8');
     }
 
-    // Inject <script src="/_qbrowse_mv3_shim.js"></script> into extension HTML entrypoints
+    const nextManifestStr = JSON.stringify(patchedManifest, null, 2);
+    let shouldWriteManifest = true;
+    if (fsSync.existsSync(manifestPath)) {
+      try {
+        const existingManifestStr = await fs.readFile(manifestPath, 'utf8');
+        if (existingManifestStr === nextManifestStr) shouldWriteManifest = false;
+      } catch (_) {}
+    }
+    if (shouldWriteManifest) {
+      await fs.writeFile(manifestPath, nextManifestStr, 'utf8');
+    }
+
+    // 5. Migrate & inject <script src="/qbrowse_mv3_shim.js"></script> into extension HTML entrypoints
     const htmlCandidates = [
       origManifest.action?.default_popup,
       origManifest.browser_action?.default_popup,
@@ -424,19 +734,24 @@ class ExtensionEngine {
         const htmlPath = path.resolve(installDir, cleanRel);
         if (!this.isPathInsideDir(installDir, htmlPath) || !fsSync.existsSync(htmlPath)) continue;
         const html = await fs.readFile(htmlPath, 'utf8');
-        if (html.includes('_qbrowse_mv3_shim.js')) continue;
 
-        let patchedHtml = html;
-        if (/<head(?:\s[^>]*)?>/i.test(html)) {
-          patchedHtml = html.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}<script src="/_qbrowse_mv3_shim.js"></script>`);
-        } else if (/<html(?:\s[^>]*)?>/i.test(html)) {
-          patchedHtml = html.replace(/<html(?:\s[^>]*)?>/i, (m) => `${m}<head><script src="/_qbrowse_mv3_shim.js"></script></head>`);
-        } else {
-          patchedHtml = `<script src="/_qbrowse_mv3_shim.js"></script>${html}`;
+        let patchedHtml = html.split(LEGACY_SHIM_FILENAME).join(SHIM_FILENAME);
+        if (!patchedHtml.includes('/' + SHIM_FILENAME)) {
+          if (/<head(?:\s[^>]*)?>/i.test(patchedHtml)) {
+            patchedHtml = patchedHtml.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}<script src="/${SHIM_FILENAME}"></script>`);
+          } else if (/<html(?:\s[^>]*)?>/i.test(patchedHtml)) {
+            patchedHtml = patchedHtml.replace(/<html(?:\s[^>]*)?>/i, (m) => `${m}<head><script src="/${SHIM_FILENAME}"></script></head>`);
+          } else {
+            patchedHtml = `<script src="/${SHIM_FILENAME}"></script>${patchedHtml}`;
+          }
         }
-        await fs.writeFile(htmlPath, patchedHtml, 'utf8');
+        if (patchedHtml !== html) {
+          await fs.writeFile(htmlPath, patchedHtml, 'utf8');
+        }
       } catch (_) {}
     }
+
+    return { hasServiceWorker, migratedLegacySw, shimUpdated };
   }
 
   async loadSingleExtension(entry, profileId) {
@@ -446,21 +761,72 @@ class ExtensionEngine {
       throw new Error(`Extension directory not found: ${entry?.installPath}`);
     }
 
-    await this.ensureMv3CompatShim(entry);
+    const shimInfo = await this.ensureMv3CompatShim(entry);
+
+    const prevRuntimeId = entry.runtimeId || null;
+    const needsSwReset = Boolean(
+      entry.source !== 'unpacked' &&
+      shimInfo?.hasServiceWorker &&
+      (shimInfo.migratedLegacySw || shimInfo.shimUpdated || entry.swEntryScript !== SW_ENTRY_FILENAME)
+    );
+
+    if (needsSwReset && prevRuntimeId && typeof ses.clearStorageData === 'function') {
+      try {
+        await ses.clearStorageData({
+          origin: `chrome-extension://${prevRuntimeId}`,
+          storages: ['serviceworkers']
+        });
+      } catch (err) {
+        console.warn(`[ExtensionEngine] Failed to clear stale SW cache for ${entry.id}:`, err.message);
+      }
+    }
 
     if (entry.runtimeId) {
       this.runtimeIdToEntry.set(entry.runtimeId, { profileId: pid, extId: entry.id });
       this.extKeyToRuntimeId.set(this.extKey(pid, entry.id), entry.runtimeId);
     }
 
-    const loaded = ses.extensions && typeof ses.extensions.loadExtension === 'function'
-      ? await ses.extensions.loadExtension(entry.installPath, { allowFileAccess: false })
-      : await ses.loadExtension(entry.installPath, { allowFileAccess: false });
+    const doLoadExtension = () => (
+      ses.extensions && typeof ses.extensions.loadExtension === 'function'
+        ? ses.extensions.loadExtension(entry.installPath, { allowFileAccess: false })
+        : ses.loadExtension(entry.installPath, { allowFileAccess: false })
+    );
+
+    let loaded = await doLoadExtension();
+
+    if (needsSwReset && loaded?.id && loaded.id !== prevRuntimeId && typeof ses.clearStorageData === 'function') {
+      try {
+        if (ses.extensions && typeof ses.extensions.removeExtension === 'function') {
+          ses.extensions.removeExtension(loaded.id);
+        } else if (typeof ses.removeExtension === 'function') {
+          ses.removeExtension(loaded.id);
+        }
+        await ses.clearStorageData({
+          origin: `chrome-extension://${loaded.id}`,
+          storages: ['serviceworkers']
+        });
+        loaded = await doLoadExtension();
+      } catch (err) {
+        console.warn(`[ExtensionEngine] Failed post-load SW cache reset for ${entry.id}:`, err.message);
+      }
+    }
 
     const runtimeId = loaded.id;
-    entry.runtimeId = runtimeId;
+    let shouldSaveRegistry = false;
+    if (entry.runtimeId !== runtimeId) {
+      entry.runtimeId = runtimeId;
+      shouldSaveRegistry = true;
+    }
+    if (shimInfo?.hasServiceWorker && entry.swEntryScript !== SW_ENTRY_FILENAME) {
+      entry.swEntryScript = SW_ENTRY_FILENAME;
+      shouldSaveRegistry = true;
+    }
     this.runtimeIdToEntry.set(runtimeId, { profileId: pid, extId: entry.id });
     this.extKeyToRuntimeId.set(this.extKey(pid, entry.id), runtimeId);
+
+    if (shouldSaveRegistry) {
+      await this.saveRegistry().catch(() => {});
+    }
 
     const key = this.extKey(pid, entry.id);
     if (!this.actionStates.has(key)) {
@@ -748,7 +1114,8 @@ class ExtensionEngine {
     if (nextEnabled) {
       await this.loadSingleExtension(entry, pid);
     } else {
-      await this.unloadSingleExtension(entry, pid);
+      this.closeExtensionPopouts(extId);
+    await this.unloadSingleExtension(entry, pid);
       entry.runtimeId = null;
     }
 
@@ -777,6 +1144,7 @@ class ExtensionEngine {
     const entry = profileReg[extId];
     if (!entry) throw new Error(`Extension not found: ${extId}`);
 
+    this.closeExtensionPopouts(extId);
     await this.unloadSingleExtension(entry, pid);
     if (entry.enabled !== false) {
       const manifest = await this.readManifest(entry.installPath);
@@ -797,6 +1165,7 @@ class ExtensionEngine {
     const entry = profileReg[extId];
     if (!entry) return { removed: false };
 
+    this.closeExtensionPopouts(extId);
     await this.unloadSingleExtension(entry, pid);
     delete profileReg[extId];
 
@@ -858,10 +1227,15 @@ class ExtensionEngine {
         const ses = this.getProfileSession(mapped.profileId);
         if (ses && ses.serviceWorkers && typeof ses.serviceWorkers.getAllRunning === 'function') {
           const running = ses.serviceWorkers.getAllRunning() || {};
-          for (const sw of Object.values(running)) {
-            const scope = (sw && (sw.scope || sw.scriptUrl)) || '';
-            if (scope.startsWith(prefix) && sw.ipc && typeof sw.ipc.send === 'function') {
-              sw.ipc.send('qbrowse-ext-event', payload);
+          for (const [vid, info] of Object.entries(running)) {
+            const scope = (info && (info.scope || info.scriptUrl)) || '';
+            if (scope.startsWith(prefix)) {
+              const swMain = typeof ses.serviceWorkers.getWorkerFromVersionID === 'function'
+                ? ses.serviceWorkers.getWorkerFromVersionID(Number(vid))
+                : null;
+              if (swMain && !(typeof swMain.isDestroyed === 'function' && swMain.isDestroyed()) && typeof swMain.send === 'function') {
+                swMain.send('qbrowse-ext-event', payload);
+              }
             }
           }
         }
@@ -916,10 +1290,15 @@ class ExtensionEngine {
         const ses = this.getProfileSession(pid);
         if (ses && ses.serviceWorkers && typeof ses.serviceWorkers.getAllRunning === 'function') {
           const running = ses.serviceWorkers.getAllRunning() || {};
-          for (const sw of Object.values(running)) {
-            const scope = (sw && (sw.scope || sw.scriptUrl)) || '';
-            if (matchesRuntime(scope) && sw.ipc && typeof sw.ipc.send === 'function') {
-              sw.ipc.send('qbrowse-ext-event', msg);
+          for (const [vid, info] of Object.entries(running)) {
+            const scope = (info && (info.scope || info.scriptUrl)) || '';
+            if (matchesRuntime(scope)) {
+              const swMain = typeof ses.serviceWorkers.getWorkerFromVersionID === 'function'
+                ? ses.serviceWorkers.getWorkerFromVersionID(Number(vid))
+                : null;
+              if (swMain && !(typeof swMain.isDestroyed === 'function' && swMain.isDestroyed()) && typeof swMain.send === 'function') {
+                swMain.send('qbrowse-ext-event', msg);
+              }
             }
           }
         }
@@ -1071,10 +1450,48 @@ class ExtensionEngine {
     return null;
   }
 
-  resolveSenderExtension(runtimeId) {
+  attachExtensionServiceWorkerIpc(ses, versionId, fallbackProfileId = 'default') {
+    if (!ses || !ses.serviceWorkers || typeof ses.serviceWorkers.getWorkerFromVersionID !== 'function') return;
+    const sw = ses.serviceWorkers.getWorkerFromVersionID(Number(versionId));
+    if (!sw || (typeof sw.isDestroyed === 'function' && sw.isDestroyed()) || this.attachedServiceWorkers.has(sw)) return;
+
+    const scope = String(sw.scope || '');
+    if (!scope.startsWith('chrome-extension://')) return;
+    let runtimeId = null;
+    try {
+      const parsed = new URL(scope);
+      if (parsed.protocol === 'chrome-extension:' && parsed.hostname) {
+        runtimeId = parsed.hostname;
+      }
+    } catch (_) {}
+    if (!runtimeId) return;
+
+    this.attachedServiceWorkers.add(sw);
+    if (sw.ipc && typeof sw.ipc.handle === 'function') {
+      sw.ipc.handle('qbrowse-ext-api', async (_event, payload = {}) => {
+        let isKnownExt = this.runtimeIdToEntry.has(runtimeId);
+        if (!isKnownExt) {
+          try {
+            const loaded = ses.extensions && typeof ses.extensions.getAllExtensions === 'function'
+              ? ses.extensions.getAllExtensions()
+              : [];
+            isKnownExt = Array.isArray(loaded) && loaded.some((e) => e && e.id === runtimeId);
+          } catch (_) {}
+        }
+        if (!isKnownExt) {
+          throw new Error('Unauthorized SW IPC sender');
+        }
+        const method = String(payload?.method || '');
+        const args = Array.isArray(payload?.args) ? payload.args : [];
+        return await this.handleExtensionApiCall(runtimeId, method, args, fallbackProfileId);
+      });
+    }
+  }
+
+  resolveSenderExtension(runtimeId, fallbackProfileId = 'default') {
     const mapped = this.runtimeIdToEntry.get(runtimeId);
     if (mapped) return mapped;
-    return { profileId: 'default', extId: runtimeId };
+    return { profileId: fallbackProfileId || 'default', extId: runtimeId };
   }
 
   sendTabCommand(command) {
@@ -1084,8 +1501,8 @@ class ExtensionEngine {
     }
   }
 
-  async handleExtensionApiCall(runtimeId, method, args = []) {
-    const { profileId, extId } = this.resolveSenderExtension(runtimeId);
+  async handleExtensionApiCall(runtimeId, method, args = [], fallbackProfileId = 'default', senderMeta = null) {
+    const { profileId, extId } = this.resolveSenderExtension(runtimeId, fallbackProfileId);
     const ses = this.getProfileSession(profileId);
     const key = this.extKey(profileId, extId);
     const safeArgs = Array.isArray(args) ? args : [];
@@ -1112,7 +1529,13 @@ class ExtensionEngine {
     switch (String(method || '')) {
       case 'tabs.query': {
         const q = (safeArgs[0] && typeof safeArgs[0] === 'object') ? safeArgs[0] : {};
-        let tabs = this.getAllTabs().map(enrichTab);
+        const popoutTabs = [];
+        for (const rec of this.extensionPopoutWindows.values()) {
+          const isFocused = rec.inApp ? (rec.focused !== false) : (rec.win && !rec.win.isDestroyed() ? rec.win.isFocused() : false);
+          const t = this.buildPopoutTabInfo(rec, isFocused);
+          if (t) popoutTabs.push(t);
+        }
+        let tabs = [...this.getAllTabs().map(enrichTab), ...popoutTabs];
         if (typeof q.active === 'boolean') tabs = tabs.filter((t) => t.active === q.active);
         if (typeof q.pinned === 'boolean') tabs = tabs.filter((t) => t.pinned === q.pinned);
         if (typeof q.windowId === 'number' && q.windowId >= 0) tabs = tabs.filter((t) => t.windowId === q.windowId);
@@ -1129,6 +1552,11 @@ class ExtensionEngine {
       }
       case 'tabs.get': {
         const tabId = safeArgs[0];
+        for (const rec of this.extensionPopoutWindows.values()) {
+          if (rec.tabId === tabId || (rec.webContentsId && rec.webContentsId === tabId)) {
+            return this.buildPopoutTabInfo(rec, true);
+          }
+        }
         const found = this.getAllTabs().find((t) => t.id === tabId);
         return found ? enrichTab(found) : null;
       }
@@ -1141,12 +1569,60 @@ class ExtensionEngine {
       case 'tabs.update': {
         const tabId = typeof safeArgs[0] === 'number' || typeof safeArgs[0] === 'string' ? safeArgs[0] : null;
         const props = (tabId !== null ? safeArgs[1] : safeArgs[0]) || {};
+        for (const rec of this.extensionPopoutWindows.values()) {
+          if (rec.tabId === tabId || (rec.webContentsId && rec.webContentsId === tabId)) {
+            if (rec.inApp) {
+              if (props.url) {
+                rec.url = String(props.url);
+                let navigated = false;
+                if (rec.webContentsId) {
+                  try {
+                    const wc = webContents.fromId(rec.webContentsId);
+                    if (wc && !wc.isDestroyed()) {
+                      wc.loadURL(rec.url).catch(() => {});
+                      navigated = true;
+                    }
+                  } catch (_) {}
+                }
+                if (!navigated && rec.shellWin && !rec.shellWin.isDestroyed()) {
+                  rec.shellWin.webContents.send('ext-popout-update', { winId: rec.winId, url: rec.url });
+                }
+              }
+              return this.buildPopoutTabInfo(rec, true);
+            }
+            if (rec.win && !rec.win.isDestroyed()) {
+              if (props.url) rec.win.loadURL(String(props.url)).catch(() => {});
+              if (props.active) { rec.win.show(); rec.win.focus(); }
+              return this.buildPopoutTabInfo(rec, true);
+            }
+          }
+        }
         this.sendTabCommand({ type: 'update', action: 'update', tabId, ...props, extId });
         return this.getAllTabs().find((t) => t.id === tabId) || { id: tabId, ...props };
       }
       case 'tabs.remove': {
         const tabIds = Array.isArray(safeArgs[0]) ? safeArgs[0] : [safeArgs[0]];
-        this.sendTabCommand({ type: 'remove', action: 'remove', tabIds, extId });
+        const remainingTabIds = [];
+        for (const tid of tabIds) {
+          let handledPopout = false;
+          for (const rec of this.extensionPopoutWindows.values()) {
+            if (rec.tabId === tid || (rec.webContentsId && rec.webContentsId === tid)) {
+              handledPopout = true;
+              if (rec.inApp) {
+                this.closeInAppPopout(rec.winId, { notifyRenderer: true });
+              } else {
+                try {
+                  if (rec.win && !rec.win.isDestroyed()) rec.win.close();
+                } catch (_) {}
+              }
+              break;
+            }
+          }
+          if (!handledPopout) remainingTabIds.push(tid);
+        }
+        if (remainingTabIds.length > 0) {
+          this.sendTabCommand({ type: 'remove', action: 'remove', tabIds: remainingTabIds, extId });
+        }
         return undefined;
       }
       case 'tabs.reload': {
@@ -1156,31 +1632,354 @@ class ExtensionEngine {
         return undefined;
       }
 
-      case 'windows.getCurrent':
-      case 'windows.getLastFocused': {
-        const win = this.getActiveShellWindow();
-        return win ? { id: win.id, focused: win.isFocused(), type: 'normal', state: win.isMaximized() ? 'maximized' : 'normal' } : { id: 1, focused: true, type: 'normal' };
-      }
-      case 'windows.getAll': {
+      case 'windows.get': {
+        const winId = Number(safeArgs[0]);
+        const getInfo = (safeArgs[1] && typeof safeArgs[1] === 'object') ? safeArgs[1] : {};
+        const populate = Boolean(getInfo.populate);
+        const popRec = this.extensionPopoutWindows.get(winId);
+        if (popRec && (popRec.inApp || (popRec.win && !popRec.win.isDestroyed()))) {
+          return this.buildPopoutWindowInfo(popRec, populate);
+        }
         const wins = typeof this.helpers?.getBrowserWindows === 'function'
           ? Array.from(this.helpers.getBrowserWindows() || [])
           : [];
-        return wins.filter((w) => w && !w.isDestroyed()).map((w) => ({
-          id: w.id,
-          focused: w.isFocused(),
+        const shellWin = Number.isFinite(winId) && winId > 0
+          ? wins.find((w) => w && !w.isDestroyed() && w.id === winId)
+          : null;
+        if (shellWin) {
+          return this.buildShellWindowInfo(shellWin, populate, enrichTab);
+        }
+        const fallbackWin = this.getActiveShellWindow() || wins.find((w) => w && !w.isDestroyed()) || null;
+        if (fallbackWin) {
+          return this.buildShellWindowInfo(fallbackWin, populate, enrichTab);
+        }
+        return {
+          id: 1,
+          focused: true,
+          left: 100,
+          top: 100,
+          width: 1280,
+          height: 800,
           type: 'normal',
-          state: w.isMaximized() ? 'maximized' : 'normal'
-        }));
+          state: 'normal',
+          incognito: false,
+          ...(populate ? { tabs: this.getAllTabs().map(enrichTab) } : {})
+        };
+      }
+      case 'windows.getCurrent': {
+        const getInfo = (safeArgs[0] && typeof safeArgs[0] === 'object') ? safeArgs[0] : {};
+        const populate = Boolean(getInfo.populate);
+        if (senderMeta) {
+          for (const rec of this.extensionPopoutWindows.values()) {
+            const matchesWc = Boolean(senderMeta.webContentsId && (rec.webContentsId === senderMeta.webContentsId || rec.tabId === senderMeta.webContentsId));
+            const matchesUrl = Boolean(rec.inApp && rec.runtimeId === runtimeId && senderMeta.url && (senderMeta.url === rec.url || senderMeta.url.includes('uilocation=popout')));
+            if (matchesWc || matchesUrl) {
+              const info = this.buildPopoutWindowInfo(rec, populate);
+              if (info) return info;
+            }
+          }
+        }
+        const win = this.getActiveShellWindow();
+        if (win) {
+          return this.buildShellWindowInfo(win, populate, enrichTab);
+        }
+        return {
+          id: 1,
+          focused: true,
+          left: 100,
+          top: 100,
+          width: 1280,
+          height: 800,
+          type: 'normal',
+          state: 'normal',
+          incognito: false,
+          ...(populate ? { tabs: this.getAllTabs().map(enrichTab) } : {})
+        };
+      }
+      case 'windows.getLastFocused': {
+        const getInfo = (safeArgs[0] && typeof safeArgs[0] === 'object') ? safeArgs[0] : {};
+        const populate = Boolean(getInfo.populate);
+        const win = this.getActiveShellWindow();
+        if (win) {
+          return this.buildShellWindowInfo(win, populate, enrichTab);
+        }
+        return {
+          id: 1,
+          focused: true,
+          left: 100,
+          top: 100,
+          width: 1280,
+          height: 800,
+          type: 'normal',
+          state: 'normal',
+          incognito: false,
+          ...(populate ? { tabs: this.getAllTabs().map(enrichTab) } : {})
+        };
+      }
+      case 'windows.getAll': {
+        const getInfo = (safeArgs[0] && typeof safeArgs[0] === 'object') ? safeArgs[0] : {};
+        const populate = Boolean(getInfo.populate);
+        const wins = typeof this.helpers?.getBrowserWindows === 'function'
+          ? Array.from(this.helpers.getBrowserWindows() || [])
+          : [];
+        const shellList = wins
+          .filter((w) => w && !w.isDestroyed())
+          .map((w) => this.buildShellWindowInfo(w, populate, enrichTab))
+          .filter(Boolean);
+        const popoutList = [];
+        for (const rec of this.extensionPopoutWindows.values()) {
+          const info = this.buildPopoutWindowInfo(rec, populate);
+          if (info) popoutList.push(info);
+        }
+        return [...shellList, ...popoutList];
       }
       case 'windows.create': {
         const createData = (safeArgs[0] && typeof safeArgs[0] === 'object') ? safeArgs[0] : {};
+        const rawUrl = Array.isArray(createData.url) ? createData.url[0] : createData.url;
+        const rawUrlStr = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+        const isExtUrl = rawUrlStr.startsWith('chrome-extension://');
+        const isRelativePopup = Boolean(
+          rawUrlStr &&
+          !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrlStr) &&
+          (createData.type === 'popup' || createData.type === 'panel')
+        );
+
+        if (isExtUrl || isRelativePopup) {
+          const targetUrl = isExtUrl
+            ? rawUrlStr
+            : `chrome-extension://${runtimeId}/${rawUrlStr.replace(/^\/+/, '')}`;
+          const activeShell = this.getActiveShellWindow();
+
+          if (activeShell && !activeShell.isDestroyed()) {
+            const winId = this.nextPopoutWinId++;
+            const tabId = this.nextPopoutTabId++;
+            const width = Math.min(Math.max(Number(createData.width) || 400, 360), 760);
+            const height = Math.min(Math.max(Number(createData.height) || 580, 420), 760);
+
+            let extName = extId;
+            let extIconUrl = null;
+            try {
+              const entry = this.getProfileRegistry(profileId)?.[extId];
+              if (entry) {
+                const view = this.buildExtensionView(entry, profileId);
+                extName = view?.name || entry.name || extId;
+                extIconUrl = view?.iconUrl || null;
+              }
+            } catch (_) {}
+
+            let x = 100;
+            let y = 100;
+            try {
+              const b = activeShell.getBounds();
+              x = Math.round(b.x + (b.width - width) / 2);
+              y = Math.round(b.y + (b.height - height) / 2);
+            } catch (_) {}
+
+            const rec = {
+              inApp: true,
+              winId,
+              shellWin: activeShell,
+              extId,
+              runtimeId,
+              profileId,
+              name: extName,
+              iconUrl: extIconUrl,
+              url: targetUrl,
+              width,
+              height,
+              left: x,
+              top: y,
+              focused: createData.focused !== false,
+              tabId,
+              webContentsId: null
+            };
+            this.extensionPopoutWindows.set(winId, rec);
+
+            activeShell.webContents.send('ext-popout-open', {
+              winId,
+              extId,
+              runtimeId,
+              profileId,
+              name: extName,
+              iconUrl: extIconUrl,
+              url: targetUrl,
+              width,
+              height
+            });
+            if (createData.focused !== false) {
+              try { activeShell.focus(); } catch (_) {}
+            }
+            try {
+              const u = new URL(targetUrl);
+              console.log(`[ExtensionEngine] Opened in-app extension popout winId=${winId} ext=${extId} url=${u.origin}${u.pathname}${u.hash || ''}`);
+            } catch (_) {}
+            return this.buildPopoutWindowInfo(rec, true);
+          }
+
+          const width = Math.min(Math.max(Number(createData.width) || 400, 320), 900);
+          const height = Math.min(Math.max(Number(createData.height) || 600, 420), 900);
+
+          let x;
+          let y;
+          if (typeof createData.left === 'number' && typeof createData.top === 'number' && Number.isFinite(createData.left) && Number.isFinite(createData.top)) {
+            x = Math.round(createData.left);
+            y = Math.round(createData.top);
+          } else if (activeShell && !activeShell.isDestroyed()) {
+            const b = activeShell.getBounds();
+            x = Math.round(b.x + (b.width - width) / 2);
+            y = Math.round(b.y + (b.height - height) / 2);
+          }
+          if (typeof x === 'number' && typeof y === 'number') {
+            try {
+              const disp = screen.getDisplayMatching({ x, y, width, height });
+              const wa = disp?.workArea || { x: 0, y: 0, width: 1280, height: 800 };
+              x = Math.min(Math.max(x, wa.x), Math.max(wa.x, wa.x + wa.width - width));
+              y = Math.min(Math.max(y, wa.y), Math.max(wa.y, wa.y + wa.height - height));
+            } catch (_) {}
+          }
+
+          const popoutWin = new BrowserWindow({
+            width,
+            height,
+            ...(typeof x === 'number' && typeof y === 'number' ? { x, y } : {}),
+            autoHideMenuBar: true,
+            backgroundColor: '#12131a',
+            show: true,
+            focusable: true,
+            minimizable: false,
+            webPreferences: {
+              session: ses,
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: false
+            }
+          });
+
+          const rec = {
+            win: popoutWin,
+            extId,
+            runtimeId,
+            profileId,
+            url: targetUrl,
+            tabId: popoutWin.webContents.id
+          };
+          this.extensionPopoutWindows.set(popoutWin.id, rec);
+
+          const winId = popoutWin.id;
+          popoutWin.webContents.on('dom-ready', () => {
+            try {
+              if (!popoutWin.isDestroyed()) {
+                popoutWin.webContents.executeJavaScript(`try{window.__QBROWSE_POPOUT_WIN_ID__=${winId};}catch(_){}`).catch(() => {});
+              }
+            } catch (_) {}
+          });
+
+          popoutWin.webContents.setWindowOpenHandler(({ url }) => {
+            if (/^https?:\/\//i.test(url)) {
+              this.sendTabCommand({ type: 'create', action: 'create', url, active: true, extId });
+            }
+            return { action: 'deny' };
+          });
+
+          popoutWin.on('closed', () => {
+            this.extensionPopoutWindows.delete(winId);
+            this.dispatchEventToExtension(runtimeId, 'windows.onRemoved', [winId]);
+            console.log(`[ExtensionEngine] Closed extension popout winId=${winId} ext=${extId}`);
+            const shellWin = this.getActiveShellWindow();
+            if (shellWin && !shellWin.isDestroyed()) {
+              try { shellWin.focus(); } catch (_) {}
+            }
+          });
+
+          popoutWin.loadURL(targetUrl).catch(() => {});
+          if (createData.focused !== false) {
+            try { popoutWin.show(); popoutWin.focus(); } catch (_) {}
+          }
+          try {
+            const u = new URL(targetUrl);
+            console.log(`[ExtensionEngine] Opened extension popout winId=${winId} ext=${extId} url=${u.origin}${u.pathname}${u.hash || ''}`);
+          } catch (_) {}
+          return this.buildPopoutWindowInfo(rec, true);
+        }
+
         this.sendTabCommand({ type: 'windows.create', action: 'windows.create', ...createData, extId });
         return { id: Date.now(), type: 'normal', tabs: [] };
       }
       case 'windows.update': {
-        const winId = safeArgs[0];
-        const updateInfo = safeArgs[1] || {};
+        const winId = Number(safeArgs[0]);
+        const updateInfo = (safeArgs[1] && typeof safeArgs[1] === 'object') ? safeArgs[1] : {};
+        const popRec = this.extensionPopoutWindows.get(winId);
+        if (popRec && popRec.inApp) {
+          if (typeof updateInfo.width === 'number') {
+            popRec.width = Math.min(Math.max(Number(updateInfo.width), 360), 760);
+          }
+          if (typeof updateInfo.height === 'number') {
+            popRec.height = Math.min(Math.max(Number(updateInfo.height), 420), 760);
+          }
+          if (typeof updateInfo.focused === 'boolean') {
+            popRec.focused = updateInfo.focused;
+            if (updateInfo.focused && popRec.shellWin && !popRec.shellWin.isDestroyed()) {
+              try { popRec.shellWin.focus(); } catch (_) {}
+            }
+          }
+          if (popRec.shellWin && !popRec.shellWin.isDestroyed()) {
+            try {
+              popRec.shellWin.webContents.send('ext-popout-update', {
+                winId: popRec.winId,
+                width: popRec.width,
+                height: popRec.height
+              });
+            } catch (_) {}
+          }
+          return this.buildPopoutWindowInfo(popRec, true);
+        }
+        if (popRec && popRec.win && !popRec.win.isDestroyed()) {
+          if (typeof updateInfo.width === 'number' || typeof updateInfo.height === 'number') {
+            const cur = popRec.win.getBounds();
+            popRec.win.setSize(
+              Math.min(Math.max(Number(updateInfo.width) || cur.width, 280), 1000),
+              Math.min(Math.max(Number(updateInfo.height) || cur.height, 320), 1000)
+            );
+          }
+          if (typeof updateInfo.left === 'number' && typeof updateInfo.top === 'number') {
+            popRec.win.setPosition(Math.round(updateInfo.left), Math.round(updateInfo.top));
+          }
+          if (updateInfo.focused) {
+            popRec.win.show();
+            popRec.win.focus();
+          }
+          return this.buildPopoutWindowInfo(popRec, true);
+        }
+        const wins = typeof this.helpers?.getBrowserWindows === 'function'
+          ? Array.from(this.helpers.getBrowserWindows() || [])
+          : [];
+        const shellWin = wins.find((w) => w && !w.isDestroyed() && w.id === winId);
+        if (shellWin && updateInfo.focused) {
+          try { shellWin.focus(); } catch (_) {}
+        }
         return { id: winId, ...updateInfo };
+      }
+      case 'windows.remove': {
+        const winId = Number(safeArgs[0]);
+        const popRec = this.extensionPopoutWindows.get(winId);
+        if (popRec && popRec.inApp) {
+          this.closeInAppPopout(winId, { notifyRenderer: true });
+          return undefined;
+        }
+        if (popRec && popRec.win && !popRec.win.isDestroyed()) {
+          popRec.win.close();
+        }
+        return undefined;
+      }
+      case 'debug.log': {
+        const tag = String(safeArgs[0] || 'ext').slice(0, 32);
+        const msg = String(safeArgs[1] || '').slice(0, 300);
+        if (tag === 'fido2') {
+          console.log(`[Passkey:Ext] ${msg}`);
+        } else {
+          console.log(`[ExtensionEngine:${tag}] ${msg}`);
+        }
+        return true;
       }
 
       case 'action.setBadgeText': {
@@ -1350,7 +2149,11 @@ class ExtensionEngine {
 
       const method = String(payload.method || '');
       const args = Array.isArray(payload.args) ? payload.args : [];
-      return await this.handleExtensionApiCall(senderInfo.runtimeId, method, args);
+      const senderMeta = {
+        webContentsId: event?.sender?.id ?? null,
+        url: senderInfo.originUrl
+      };
+      return await this.handleExtensionApiCall(senderInfo.runtimeId, method, args, 'default', senderMeta);
     });
   }
 }

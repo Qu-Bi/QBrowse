@@ -18,6 +18,8 @@ static AI_DOWNLOAD_PROGRESS: Lazy<Arc<dashmap::DashMap<String, qbrowse_ai::Downl
     Lazy::new(|| Arc::new(dashmap::DashMap::new()));
 static AI_DOWNLOAD_CANCELS: Lazy<dashmap::DashMap<String, Arc<AtomicBool>>> =
     Lazy::new(|| dashmap::DashMap::new());
+static TORRENT_ENGINE: Lazy<tokio::sync::RwLock<Option<Arc<qbrowse_torrent::TorrentEngine>>>> =
+    Lazy::new(|| tokio::sync::RwLock::new(None));
 
 fn to_napi_err(err: impl std::fmt::Display) -> Error {
     Error::from_reason(err.to_string())
@@ -47,6 +49,7 @@ pub fn version() -> String {
             qbrowse_sys::ping(),
             qbrowse_ai::ping(),
             qbrowse_tor::ping(),
+            qbrowse_torrent::ping(),
             qbrowse_extensions::ping(),
         ]
         .join(", ")
@@ -825,6 +828,35 @@ pub fn sys_register_default_browser(exe_path: String) -> Result<bool> {
 }
 
 #[napi]
+pub fn sys_webauthn_is_supported() -> bool {
+    qbrowse_sys::webauthn_is_supported()
+}
+
+#[napi]
+pub async fn sys_webauthn_get_assertion(hwnd_isize: i64, req_json: Value) -> Result<Value> {
+    let req: qbrowse_sys::WebAuthnGetRequest =
+        serde_json::from_value(req_json).map_err(to_napi_err)?;
+    let resp = tokio::task::spawn_blocking(move || {
+        qbrowse_sys::webauthn_get_assertion(hwnd_isize, req)
+    })
+    .await
+    .map_err(to_napi_err)?;
+    serde_json::to_value(resp).map_err(to_napi_err)
+}
+
+#[napi]
+pub async fn sys_webauthn_make_credential(hwnd_isize: i64, req_json: Value) -> Result<Value> {
+    let req: qbrowse_sys::WebAuthnCreateRequest =
+        serde_json::from_value(req_json).map_err(to_napi_err)?;
+    let resp = tokio::task::spawn_blocking(move || {
+        qbrowse_sys::webauthn_make_credential(hwnd_isize, req)
+    })
+    .await
+    .map_err(to_napi_err)?;
+    serde_json::to_value(resp).map_err(to_napi_err)
+}
+
+#[napi]
 pub fn sys_parse_latest_yml(yaml_str: String) -> Result<Value> {
     let parsed = qbrowse_sys::parse_latest_yml(&yaml_str).map_err(to_napi_err)?;
     serde_json::to_value(parsed).map_err(to_napi_err)
@@ -1114,4 +1146,117 @@ pub fn ext_inspect_unpacked(dir_path: String) -> Result<Value> {
     let meta = qbrowse_extensions::inspect_extension_dir(Path::new(&dir_path), None)
         .map_err(to_napi_err)?;
     serde_json::to_value(meta).map_err(to_napi_err)
+}
+
+// ==================== BUILT-IN BITTORRENT ENGINE (librqbit) ====================
+
+async fn get_torrent_engine() -> Result<Arc<qbrowse_torrent::TorrentEngine>> {
+    TORRENT_ENGINE
+        .read()
+        .await
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| Error::from_reason("TorrentEngine not initialized. Call torrentInit first."))
+}
+
+#[napi]
+pub async fn torrent_init(download_dir: String, persistence_dir: String) -> Result<bool> {
+    let mut guard = TORRENT_ENGINE.write().await;
+    if guard.is_some() {
+        return Ok(true);
+    }
+    let engine = qbrowse_torrent::TorrentEngine::new(
+        PathBuf::from(&download_dir),
+        PathBuf::from(&persistence_dir),
+    )
+    .await
+    .map_err(to_napi_err)?;
+    *guard = Some(Arc::new(engine));
+    Ok(true)
+}
+
+#[napi]
+pub async fn torrent_add_magnet(
+    uri: String,
+    output_dir: Option<String>,
+    only_files: Option<Vec<u32>>,
+    paused: Option<bool>,
+) -> Result<Value> {
+    let engine = get_torrent_engine().await?;
+    let files = only_files.map(|v| v.into_iter().map(|i| i as usize).collect());
+    let item = engine
+        .add_magnet(&uri, output_dir, files, paused.unwrap_or(false))
+        .await
+        .map_err(to_napi_err)?;
+    serde_json::to_value(item).map_err(to_napi_err)
+}
+
+#[napi]
+pub async fn torrent_add_file(
+    file_path: String,
+    output_dir: Option<String>,
+    only_files: Option<Vec<u32>>,
+    paused: Option<bool>,
+) -> Result<Value> {
+    let engine = get_torrent_engine().await?;
+    let files = only_files.map(|v| v.into_iter().map(|i| i as usize).collect());
+    let item = engine
+        .add_torrent_file(Path::new(&file_path), output_dir, files, paused.unwrap_or(false))
+        .await
+        .map_err(to_napi_err)?;
+    serde_json::to_value(item).map_err(to_napi_err)
+}
+
+#[napi]
+pub async fn torrent_list() -> Result<Value> {
+    let guard = TORRENT_ENGINE.read().await;
+    let items = match guard.as_ref() {
+        Some(engine) => engine.list(),
+        None => Vec::new(),
+    };
+    serde_json::to_value(items).map_err(to_napi_err)
+}
+
+#[napi]
+pub async fn torrent_pause(id: u32) -> Result<bool> {
+    let engine = get_torrent_engine().await?;
+    engine.pause(id as usize).await.map_err(to_napi_err)?;
+    Ok(true)
+}
+
+#[napi]
+pub async fn torrent_resume(id: u32) -> Result<bool> {
+    let engine = get_torrent_engine().await?;
+    engine.resume(id as usize).await.map_err(to_napi_err)?;
+    Ok(true)
+}
+
+#[napi]
+pub async fn torrent_remove(id: u32, delete_files: Option<bool>) -> Result<bool> {
+    let engine = get_torrent_engine().await?;
+    engine
+        .remove(id as usize, delete_files.unwrap_or(false))
+        .await
+        .map_err(to_napi_err)?;
+    Ok(true)
+}
+
+#[napi]
+pub async fn torrent_set_files(id: u32, file_indices: Vec<u32>) -> Result<bool> {
+    let engine = get_torrent_engine().await?;
+    let files = file_indices.into_iter().map(|i| i as usize).collect();
+    engine
+        .update_only_files(id as usize, files)
+        .await
+        .map_err(to_napi_err)?;
+    Ok(true)
+}
+
+#[napi]
+pub async fn torrent_shutdown() -> Result<bool> {
+    let engine = TORRENT_ENGINE.write().await.take();
+    if let Some(eng) = engine {
+        eng.shutdown().await;
+    }
+    Ok(true)
 }

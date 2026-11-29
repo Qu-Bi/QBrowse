@@ -1399,12 +1399,14 @@ export default function Sidebar() {
                     : 'rounded-[2rem]'
             } overflow-hidden relative z-10 ${
             isBright 
-                ? 'liquid-glass-bright text-zinc-900 sidebar-light' 
-                : 'liquid-glass-dark text-white/90 sidebar-dark'
+                ? 'text-zinc-900 sidebar-light' 
+                : 'text-white/90 sidebar-dark'
         } ${
             isFloatingOverlay
-                ? `!fixed ${sidebarPosition === 'right' ? '!right-3' : '!left-3'} ${isChromeHidden ? '!top-3' : '!top-[68px]'} !bottom-3 !z-[99980] shadow-[0_25px_70px_rgba(0,0,0,0.75)] backdrop-blur-3xl`
-                : (isSidebarHidden ? 'is-hidden pointer-events-none' : '')
+                ? `!fixed ${sidebarPosition === 'right' ? '!right-3' : '!left-3'} ${isChromeHidden ? '!top-3' : '!top-[68px]'} !bottom-3 !z-[99980] shadow-[0_25px_70px_rgba(0,0,0,0.75)]`
+                : (isSidebarHidden
+                    ? 'is-hidden pointer-events-none shadow-none'
+                    : (isBright ? 'shadow-[0_12px_36px_rgba(15,23,42,0.08)]' : 'shadow-[0_12px_32px_rgba(0,0,0,0.28)]'))
         }`}
         style={isFloatingOverlay ? {
             position: 'fixed',
@@ -1416,51 +1418,63 @@ export default function Sidebar() {
             maxWidth: clampedSidebarWidth,
             zIndex: 99980,
             transform: isOverlayVisible
-                ? 'translateX(0)' 
-                : (sidebarPosition === 'right' ? 'translateX(calc(100% + 24px))' : 'translateX(calc(-100% - 24px))'),
+                ? 'translate3d(0, 0, 0)' 
+                : (sidebarPosition === 'right' ? 'translate3d(calc(100% + 24px), 0, 0)' : 'translate3d(calc(-100% - 24px), 0, 0)'),
             opacity: isOverlayVisible ? 1 : 0,
             pointerEvents: isOverlayVisible ? 'auto' : 'none',
             transition: isReducedMotion
                 ? 'none'
                 : (isOverlayVisible
-                    ? 'transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease'
-                    : 'transform 0.18s cubic-bezier(0.4, 0, 1, 1), opacity 0.15s ease'),
+                    ? 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease'
+                    : 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease'),
             willChange: 'transform, opacity'
         } : {
-            width: isSidebarHidden ? 0 : (uiScale === 'compact' ? 240 : 256),
+            width: isSidebarHidden ? 0 : clampedSidebarWidth,
             minWidth: 0,
-            maxWidth: isSidebarHidden ? 0 : (uiScale === 'compact' ? 240 : 256),
             marginRight: sidebarPosition === 'right' ? 0 : (isSidebarHidden ? 0 : (uiScale === 'compact' ? 6 : 16)),
             marginLeft: sidebarPosition === 'right' ? (isSidebarHidden ? 0 : (uiScale === 'compact' ? 6 : 16)) : 0,
-            opacity: isSidebarHidden ? 0 : 1,
+            contain: 'layout style',
             pointerEvents: isSidebarHidden ? 'none' : 'auto',
             transition: isReducedMotion ? 'none' : (isSidebarHidden
                 ? (sidebarPosition === 'right'
-                    ? 'width 0.18s cubic-bezier(0.4, 0, 1, 1), max-width 0.18s cubic-bezier(0.4, 0, 1, 1), margin-left 0.18s cubic-bezier(0.4, 0, 1, 1), opacity 0.15s ease'
-                    : 'width 0.18s cubic-bezier(0.4, 0, 1, 1), max-width 0.18s cubic-bezier(0.4, 0, 1, 1), margin-right 0.18s cubic-bezier(0.4, 0, 1, 1), opacity 0.15s ease')
+                    ? 'width 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-left 0.38s cubic-bezier(0.22, 1, 0.36, 1)'
+                    : 'width 0.38s cubic-bezier(0.22, 1, 0.36, 1), margin-right 0.38s cubic-bezier(0.22, 1, 0.36, 1)')
                 : (sidebarPosition === 'right'
-                    ? 'width 0.24s cubic-bezier(0.16, 1, 0.3, 1), max-width 0.24s cubic-bezier(0.16, 1, 0.3, 1), margin-left 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease'
-                    : 'width 0.24s cubic-bezier(0.16, 1, 0.3, 1), max-width 0.24s cubic-bezier(0.16, 1, 0.3, 1), margin-right 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease')),
-            willChange: sidebarPosition === 'right' ? 'width, max-width, margin-left, opacity' : 'width, max-width, margin-right, opacity'
+                    ? 'width 0.42s cubic-bezier(0.22, 1, 0.36, 1), margin-left 0.42s cubic-bezier(0.22, 1, 0.36, 1)'
+                    : 'width 0.42s cubic-bezier(0.22, 1, 0.36, 1), margin-right 0.42s cubic-bezier(0.22, 1, 0.36, 1)'))
         }}
         onMouseEnter={handleSidebarMouseEnter}
         onMouseLeave={handleSidebarMouseLeave}
         >
-            {/* Fixed-Width Inner Container to prevent content squishing and text wrapping */}
+            {/* Fixed-Width Inner Glass Container: prevents backdrop-filter reallocation & content squishing during open/close */}
             <div 
-                className="sidebar-inner h-full flex flex-col flex-shrink-0"
+                className={`sidebar-inner h-full flex flex-col flex-shrink-0 overflow-hidden ${
+                    frameCurvature === 'square'
+                        ? 'rounded-none !rounded-none'
+                        : frameCurvature === 'cohesive'
+                        ? 'rounded-2xl'
+                        : 'rounded-[2rem]'
+                } ${
+                    isBright
+                        ? 'liquid-glass-bright !shadow-none'
+                        : 'liquid-glass-dark !shadow-none'
+                } ${
+                    isFloatingOverlay
+                        ? 'backdrop-blur-3xl'
+                        : ''
+                }`}
                 style={{
                     width: clampedSidebarWidth,
                     minWidth: clampedSidebarWidth,
-                    transform: (!isFloatingOverlay && isSidebarHidden) 
-                        ? (sidebarPosition === 'right' ? 'translateX(100%)' : 'translateX(-100%)') 
-                        : 'translateX(0)',
+                    transform: (!isFloatingOverlay && isSidebarHidden && sidebarPosition !== 'right')
+                        ? 'translate3d(-100%, 0, 0)'
+                        : 'translate3d(0, 0, 0)',
                     opacity: (!isFloatingOverlay && isSidebarHidden) ? 0 : 1,
                     transition: isReducedMotion
                         ? 'none'
                         : ((!isFloatingOverlay && isSidebarHidden)
-                            ? 'transform 0.18s cubic-bezier(0.4, 0, 1, 1), opacity 0.15s ease, width 0.18s cubic-bezier(0.4, 0, 1, 1), min-width 0.18s cubic-bezier(0.4, 0, 1, 1)'
-                            : 'transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, width 0.24s cubic-bezier(0.16, 1, 0.3, 1), min-width 0.24s cubic-bezier(0.16, 1, 0.3, 1)'),
+                            ? 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease'
+                            : 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease'),
                     pointerEvents: (!isFloatingOverlay && isSidebarHidden) ? 'none' : 'auto',
                     willChange: 'transform, opacity'
                 }}
@@ -2283,7 +2297,7 @@ export default function Sidebar() {
                         : 'bg-white/[0.04] border-white/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.15)]'
                 }`}>
                     {/* Inner wrapper for sliding pills that matches content-box dimensions */}
-                    <div className="absolute inset-1 pointer-events-none overflow-hidden">
+                    <div className="absolute inset-1 pointer-events-none rounded-full">
                         {(() => {
                             const activeSpaceIndex = Math.max(0, customSpaces.findIndex(s => s.id === activeSpace));
                             const hoveredSpaceIndex = hoveredSpace ? customSpaces.findIndex(s => s.id === hoveredSpace) : -1;

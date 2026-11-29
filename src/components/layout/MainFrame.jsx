@@ -2,13 +2,14 @@ import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from
 import { createPortal } from 'react-dom';
 import {
     Command, Search, ChevronUp, ChevronDown, X, Moon, Sun, Trash2,
-    ShieldAlert, Download, Cpu, Pause, XCircle, FolderOpen,
+    ShieldAlert, Download, Cpu, Pause, Play, XCircle, FolderOpen,
     Music, SkipBack, SkipForward, ExternalLink, Maximize, WifiOff,
     RefreshCw, Ghost, MonitorPlay, ShieldCheck, Zap, Check, FileText, ArrowLeftRight, Globe,
     ZoomIn, RotateCcw, AlertCircle, Info, Sliders, Camera, Copy,
     Columns, LayoutGrid, SplitSquareHorizontal, SplitSquareVertical, Layers, Sparkles, CornerDownLeft, Plus, Puzzle, Loader2
 } from 'lucide-react';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses, getLiquidGlassCardClasses } from '../common/ContextMenuProvider';
+import DownloadSpeedGraph from '../common/DownloadSpeedGraph';
 import ElementEraserHUD from '../common/ElementEraserHUD';
 import SlidingPillSwitcher from '../common/SlidingPillSwitcher';
 import { findDarkModeExclusionMatch } from '../../utils/darkModeWhitelist';
@@ -136,35 +137,52 @@ const DownloadPopup = () => {
     const { t } = useTranslation();
     const downloads = useUIStore(state => state.downloads);
     const activeDownloadPopup = useUIStore(state => state.activeDownloadPopup);
-    const setActiveDownloadPopup = useUIStore(state => state.setActiveDownloadPopup);
+    const dismissDownloadPopup = useUIStore(state => state.dismissDownloadPopup);
     const theme = useUIStore(state => state.theme);
     const activeSpace = useTabStore(state => state.activeSpace);
     const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
 
     const [popupData, setPopupData] = useState(null);
     const [isClosing, setIsClosing] = useState(false);
+    const closeTimerRef = useRef(null);
 
     const activePopupDownload = downloads.find(d => d.id === activeDownloadPopup);
 
     useEffect(() => {
         if (activePopupDownload) {
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+                closeTimerRef.current = null;
+            }
             setPopupData(activePopupDownload);
             setIsClosing(false);
         } else if (popupData && !isClosing) {
             setIsClosing(true);
-            const timer = setTimeout(() => {
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+            }
+            closeTimerRef.current = setTimeout(() => {
+                closeTimerRef.current = null;
                 setPopupData(null);
                 setIsClosing(false);
             }, 200);
-            return () => clearTimeout(timer);
         }
-    }, [activeDownloadPopup, activePopupDownload]);
+    }, [activeDownloadPopup, activePopupDownload, popupData, isClosing]);
+
+    useEffect(() => {
+        return () => {
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+                closeTimerRef.current = null;
+            }
+        };
+    }, []);
 
     if (!popupData || typeof document === 'undefined') return null;
 
     const handleClose = (e) => {
         if (e) e.stopPropagation();
-        setActiveDownloadPopup(null);
+        dismissDownloadPopup(popupData.id);
     };
 
     return (
@@ -196,7 +214,9 @@ const DownloadPopup = () => {
                                 ? (popupData.verified
                                     ? t('chrome.downloadVerifiedTitle', null, 'Verified Download')
                                     : t('chrome.downloadCompleteTitle', null, 'Download Complete'))
-                                : popupData.state === 'cancelled'
+                                : popupData.state === 'paused'
+                                    ? t('chrome.downloadPausedTitle', null, 'Download Paused')
+                                    : popupData.state === 'cancelled'
                                     ? t('chrome.downloadCancelledTitle', null, 'Download Cancelled')
                                     : popupData.state === 'failed' || popupData.state === 'interrupted'
                                         ? t('chrome.downloadFailedTitle', null, 'Download Failed')
@@ -219,7 +239,7 @@ const DownloadPopup = () => {
                 </div>
                 <div className={`flex items-center gap-2 text-[10px] font-mono mt-0.5 ${isBright ? 'text-zinc-600' : 'text-white/55'}`}>
                     <span>
-                        {popupData.state === 'progressing'
+                        {(popupData.state === 'progressing' || popupData.state === 'paused')
                             ? `${((popupData.receivedBytes || 0) / 1024 / 1024).toFixed(1)} / ${((popupData.totalBytes || 1) / 1024 / 1024).toFixed(1)} MB`
                             : popupData.state === 'cancelled'
                                 ? <span className={isBright ? 'text-rose-600 font-semibold' : 'text-rose-400 font-semibold'}>{t('chrome.downloadCancelled', null, 'Cancelled')}</span>
@@ -234,7 +254,9 @@ const DownloadPopup = () => {
                     </span>
                     {popupData.state === 'progressing' && popupData.speedBytesPerSec > 0 && (
                         <span className="text-accent font-semibold">
-                            • {((popupData.speedBytesPerSec || 0) / 1024 / 1024).toFixed(1)} MB/s
+                            • {popupData.speedBytesPerSec < 1048576
+                                ? `${(popupData.speedBytesPerSec / 1024).toFixed(0)} KB/s`
+                                : `${(popupData.speedBytesPerSec / 1024 / 1024).toFixed(1)} MB/s`}
                         </span>
                     )}
                     {popupData.state === 'completed' && popupData.verified && (
@@ -253,10 +275,59 @@ const DownloadPopup = () => {
                 </div>
             </div>
 
-            {/* Progress Bar (if progressing) */}
-            {popupData.state === 'progressing' && (
-                <div className={`w-full h-1 rounded-full overflow-hidden my-1.5 ${isBright ? 'bg-black/10' : 'bg-white/10'}`}>
-                    <div className="h-full bg-accent transition-all duration-200" style={{ width: `${Math.min(100, Math.max(0, ((popupData.receivedBytes || 0) / (popupData.totalBytes || 1)) * 100))}%` }}></div>
+            {/* Live Speed Sparkline & Progress Bar (if progressing or paused) */}
+            {(popupData.state === 'progressing' || popupData.state === 'paused') && (
+                <div className="my-1.5 flex flex-col gap-1.5">
+                    <DownloadSpeedGraph
+                        samples={popupData.speedHistory}
+                        isPaused={popupData.state === 'paused'}
+                        isBright={isBright}
+                        height={42}
+                    />
+                    <div className={`w-full h-1 rounded-full overflow-hidden ${isBright ? 'bg-black/10' : 'bg-white/10'}`}>
+                        <div className={`h-full transition-all duration-200 ${popupData.state === 'paused' ? 'bg-amber-400' : 'bg-accent'}`} style={{ width: `${Math.min(100, Math.max(0, ((popupData.receivedBytes || 0) / (popupData.totalBytes || 1)) * 100))}%` }}></div>
+                    </div>
+                </div>
+            )}
+
+            {/* Action Buttons for progressing / paused downloads */}
+            {(popupData.state === 'progressing' || popupData.state === 'paused') && (
+                <div className={`flex items-center gap-1 mt-1 pt-1 border-t ${isBright ? 'border-black/[0.08]' : 'border-white/[0.08]'}`}>
+                    <button
+                        onClick={() => {
+                            if (popupData.state === 'paused') {
+                                window.electronAPI?.resumeDownload?.(popupData.id);
+                            } else {
+                                window.electronAPI?.pauseDownload?.(popupData.id);
+                            }
+                        }}
+                        className={`flex items-center justify-center gap-1.5 flex-1 px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer outline-none ${isBright
+                                ? 'text-zinc-800 hover:text-zinc-950 hover:bg-black/[0.06] active:bg-black/10'
+                                : 'text-white/85 hover:text-white hover:bg-white/10 active:bg-white/15'
+                            }`}
+                    >
+                        {popupData.state === 'paused' ? (
+                            <>
+                                <Play size={13} className="text-accent" />
+                                <span>{t('chrome.resume', null, 'Resume')}</span>
+                            </>
+                        ) : (
+                            <>
+                                <Pause size={13} className={isBright ? 'text-zinc-600' : 'text-white/60'} />
+                                <span>{t('chrome.pause', null, 'Pause')}</span>
+                            </>
+                        )}
+                    </button>
+                    <button
+                        onClick={() => window.electronAPI?.cancelDownload?.(popupData.id)}
+                        className={`flex items-center justify-center gap-1.5 flex-1 px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer outline-none ${isBright
+                                ? 'text-rose-700 hover:text-rose-950 hover:bg-rose-500/10 active:bg-rose-500/20'
+                                : 'text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 active:bg-rose-500/20'
+                            }`}
+                    >
+                        <XCircle size={13} className={isBright ? 'text-rose-600' : 'text-rose-400'} />
+                        <span>{t('common.cancel', null, 'Cancel')}</span>
+                    </button>
                 </div>
             )}
 

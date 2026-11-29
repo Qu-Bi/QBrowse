@@ -102,6 +102,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const failedUrlsRef = useRef(new Set());
     const [activeNoteCard, setActiveNoteCard] = useState(null);
     const [selectionPill, setSelectionPill] = useState(null);
+    const selectionToolsMode = useUIStore(state => state.settings?.selectionToolsMode || 'popup');
     const [pillCopied, setPillCopied] = useState(false);
     const [swipeHud, setSwipeHud] = useState(null);
     const swipeClearTimerRef = useRef(null);
@@ -1172,9 +1173,14 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     }
                 }
             } else if (e.channel === 'qbrowse-show-selection-pill') {
-                const pillData = e.args && e.args[0];
-                if (pillData && pillData.rect) {
-                    setSelectionPill(pillData);
+                const mode = useUIStore.getState().settings?.selectionToolsMode || 'popup';
+                if (mode === 'popup') {
+                    const pillData = e.args && e.args[0];
+                    if (pillData && pillData.rect) {
+                        setSelectionPill(pillData);
+                    }
+                } else {
+                    setSelectionPill(null);
                 }
             } else if (e.channel === 'qbrowse-hide-selection-pill') {
                 setSelectionPill(null);
@@ -2068,6 +2074,13 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         }
     };
 
+    // Dismiss selection pill if selectionToolsMode is changed away from 'popup'
+    useEffect(() => {
+        if (selectionToolsMode !== 'popup' && selectionPill) {
+            setSelectionPill(null);
+        }
+    }, [selectionToolsMode, selectionPill]);
+
     // Dismiss selection pill when clicking outside on the host window
     useEffect(() => {
         if (!selectionPill) return;
@@ -2382,7 +2395,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 document.body
             )}
             {/* Floating Selection Highlight Pill */}
-            {selectionPill && shouldShow && typeof document !== 'undefined' && createPortal(
+            {selectionToolsMode === 'popup' && selectionPill && shouldShow && typeof document !== 'undefined' && createPortal(
                 <div
                     id="qbrowse-highlight-pill"
                     className={`fixed z-[99998] flex items-center gap-1.5 px-3 py-1.5 !rounded-full animate-pop-in select-none font-sans ${getLiquidGlassSurfaceClasses(isBright)}`}

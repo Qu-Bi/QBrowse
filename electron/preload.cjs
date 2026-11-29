@@ -51,7 +51,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
         const match = url.trim().match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
         if (!match) return false;
         const proto = match[1].toLowerCase() + ':';
-        const internal = ['http:', 'https:', 'qbrowse:', 'about:', 'chrome:', 'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'];
+        const internal = [
+            'http:', 'https:', 'qbrowse:', 'qbrowse-media:', 'qbrowse-local:', 'qbrowse-thumb:', 'qbrowse-ext-rpc:',
+            'about:', 'chrome:', 'chrome-extension:', 'chrome-untrusted:', 'chrome-search:', 'devtools:', 'view-source:',
+            'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'
+        ];
         const dangerous = ['file:', 'javascript:', 'data:', 'vbscript:', 'powershell:', 'cmd:', 'ms-msdt:', 'search-ms:', 'shell:', 'disk:', 'con:', 'prn:', 'aux:', 'nul:'];
         return !internal.includes(proto) && !dangerous.includes(proto);
     },
@@ -236,10 +240,38 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     openFile: (path) => ipcRenderer.invoke('open-file', path),
     showItemInFolder: (path) => ipcRenderer.invoke('show-item-in-folder', path),
+    cancelDownload: (id) => ipcRenderer.invoke('download-cancel', id),
+    pauseDownload: (id) => ipcRenderer.invoke('download-pause', id),
+    resumeDownload: (id) => ipcRenderer.invoke('download-resume', id),
     verifyDownloadFile: (filePath) => ipcRenderer.invoke('verify-download-file', filePath),
     compareDownloadChecksum: (data) => ipcRenderer.invoke('compare-download-checksum', data),
     getFileChecksum: (data) => ipcRenderer.invoke('get-file-checksum', data),
     deleteDownloadFile: (filePath) => ipcRenderer.invoke('delete-download-file', filePath),
+
+    // Built-in Torrent Downloader
+    torrentList: () => ipcRenderer.invoke('torrent-list'),
+    torrentAddMagnet: (uri, outputDir, onlyFiles, paused) => ipcRenderer.invoke('torrent-add-magnet', { uri, outputDir, onlyFiles, paused }),
+    torrentAddFile: (filePath, outputDir, onlyFiles, paused) => ipcRenderer.invoke('torrent-add-file', { filePath, outputDir, onlyFiles, paused }),
+    torrentPickFile: () => ipcRenderer.invoke('torrent-pick-file'),
+    torrentPause: (id) => ipcRenderer.invoke('torrent-pause', { id }),
+    torrentResume: (id) => ipcRenderer.invoke('torrent-resume', { id }),
+    torrentRemove: (id, deleteFiles) => ipcRenderer.invoke('torrent-remove', { id, deleteFiles }),
+    torrentSetFiles: (id, fileIndices) => ipcRenderer.invoke('torrent-set-files', { id, fileIndices }),
+    onTorrentListUpdated: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-list-updated', handler);
+        return () => ipcRenderer.removeListener('torrent-list-updated', handler);
+    },
+    onTorrentIncoming: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-incoming', handler);
+        return () => ipcRenderer.removeListener('torrent-incoming', handler);
+    },
+    onTorrentTorBlocked: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-tor-blocked', handler);
+        return () => ipcRenderer.removeListener('torrent-tor-blocked', handler);
+    },
 
     // Navigation Shortcuts / Mouse 4 and 5
     onGlobalNavigateBack: (callback) => {
@@ -333,7 +365,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Default Browser & External URLs
     checkDefaultBrowser: (options) => ipcRenderer.invoke('system-check-default-browser', options),
     setDefaultBrowser: () => ipcRenderer.invoke('system-set-default-browser'),
+    checkDefaultPdfViewer: (options) => ipcRenderer.invoke('system-check-default-pdf', options),
+    setDefaultPdfViewer: () => ipcRenderer.invoke('system-set-default-pdf'),
     openDefaultAppsSettings: () => ipcRenderer.invoke('system-open-default-apps-settings'),
+    inspectSiteSecurity: (url) => ipcRenderer.invoke('site-security-inspect', url),
     getInitialLaunchUrl: () => ipcRenderer.invoke('get-initial-launch-url'),
     onOpenUrl: (callback) => {
         const handler = (event, data) => callback(data);
@@ -485,6 +520,28 @@ contextBridge.exposeInMainWorld('electronAPI', {
         const handler = (event, data) => callback(data);
         ipcRenderer.on('ext-tab-command', handler);
         return () => ipcRenderer.removeListener('ext-tab-command', handler);
+    },
+    extPopoutReady: (winId, webContentsId) => ipcRenderer.invoke('ext-popout-ready', { winId, webContentsId }),
+    extPopoutClosed: (winId) => ipcRenderer.invoke('ext-popout-closed', { winId }),
+    onExtPopoutOpen: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-popout-open', handler);
+        return () => ipcRenderer.removeListener('ext-popout-open', handler);
+    },
+    onExtPopoutClose: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-popout-close', handler);
+        return () => ipcRenderer.removeListener('ext-popout-close', handler);
+    },
+    onExtPopoutUpdate: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-popout-update', handler);
+        return () => ipcRenderer.removeListener('ext-popout-update', handler);
+    },
+    onExtWebviewEscape: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-webview-escape', handler);
+        return () => ipcRenderer.removeListener('ext-webview-escape', handler);
     }
 });
 

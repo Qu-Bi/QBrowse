@@ -51,6 +51,7 @@ const useExtensionStore = create((set, get) => ({
     actionStates: {},
     contextMenus: [],
     activePopupExtId: null,
+    activePopout: null,
     pendingInstall: null,
     isInstalling: false,
     installError: null,
@@ -93,6 +94,39 @@ const useExtensionStore = create((set, get) => ({
             const unsub = api.onExtContextMenusChanged((payload) => {
                 const menus = Array.isArray(payload) ? payload : (Array.isArray(payload?.menus) ? payload.menus : []);
                 set({ contextMenus: menus });
+            });
+            if (typeof unsub === 'function') unsubs.push(unsub);
+        }
+
+        if (api?.onExtPopoutOpen) {
+            const unsub = api.onExtPopoutOpen((payload) => {
+                if (payload?.winId) {
+                    set({ activePopout: payload });
+                }
+            });
+            if (typeof unsub === 'function') unsubs.push(unsub);
+        }
+
+        if (api?.onExtPopoutUpdate) {
+            const unsub = api.onExtPopoutUpdate((payload) => {
+                if (!payload?.winId) return;
+                set((state) => {
+                    if (!state.activePopout || state.activePopout.winId !== payload.winId) return state;
+                    return { activePopout: { ...state.activePopout, ...payload } };
+                });
+            });
+            if (typeof unsub === 'function') unsubs.push(unsub);
+        }
+
+        if (api?.onExtPopoutClose) {
+            const unsub = api.onExtPopoutClose((payload) => {
+                set((state) => {
+                    if (!state.activePopout) return state;
+                    if (!payload?.winId || state.activePopout.winId === payload.winId) {
+                        return { activePopout: null };
+                    }
+                    return state;
+                });
             });
             if (typeof unsub === 'function') unsubs.push(unsub);
         }
@@ -355,6 +389,17 @@ const useExtensionStore = create((set, get) => ({
 
     closeExtensionPopup: () => {
         set({ activePopupExtId: null });
+    },
+
+    dismissActivePopout: (winId) => {
+        const cur = get().activePopout;
+        const targetId = winId ?? cur?.winId;
+        if (cur && cur.winId === targetId) {
+            set({ activePopout: null });
+        }
+        if (targetId != null) {
+            window.electronAPI?.extPopoutClosed?.(targetId)?.catch?.(() => {});
+        }
     },
 
     openOptionsPage: (extId) => {

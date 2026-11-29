@@ -145,7 +145,8 @@ const loadInitialDownloads = () => {
 const saveDownloadsToStorage = (downloads) => {
     try {
         if (typeof window !== 'undefined' && window.localStorage) {
-            localStorage.setItem('qbrowse_downloads', JSON.stringify((downloads || []).slice(0, 50)));
+            const sanitized = (downloads || []).slice(0, 50).map(({ speedHistory, ...rest }) => rest);
+            localStorage.setItem('qbrowse_downloads', JSON.stringify(sanitized));
         }
     } catch (_) {}
 };
@@ -216,6 +217,8 @@ const defaultSettings = {
     askSave: false,
     groupDownloads: true,
     downloadSound: true,
+    builtInTorrentEnabled: true,
+    torrentStopSeedingOnComplete: true,
     uiScale: 'comfortable',
     faviconGlow: true,
     doh: 'cloudflare',
@@ -243,6 +246,7 @@ const defaultSettings = {
     tabSwitcherOrder: 'mru', // 'mru' (Recently Used) | 'sidebar' (Sidebar Order)
     touchpadSwipeNavigation: true,
     playStartupSound: false,
+    selectionToolsMode: 'popup', // 'popup' | 'contextMenu' | 'disabled'
 
     // Accessibility (EU European Accessibility Act / EN 301 549 & WCAG 2.1 AA)
     a11yHighContrast: false,
@@ -373,6 +377,9 @@ const loadSettings = () => {
             }
             if (typeof parsed.vaultProvider !== 'string' || (!/^qvault$|^ext:[a-zA-Z0-9_-]{1,64}$/.test(parsed.vaultProvider))) {
                 parsed.vaultProvider = 'qvault';
+            }
+            if (!['popup', 'contextMenu', 'disabled'].includes(parsed.selectionToolsMode)) {
+                parsed.selectionToolsMode = 'popup';
             }
             const merged = { ...defaultSettings, ...parsed };
             try {
@@ -872,9 +879,9 @@ const useUIStore = create((set, get) => ({
       if (window.electronAPI?.getSystemReducedMotion) {
         window.electronAPI.getSystemReducedMotion().then((nativeVal) => {
           if (typeof nativeVal === 'boolean') {
-            set({ isSystemReducedMotion: nativeVal || mediaQueryMatches });
-          } else if (mediaQueryMatches) {
-            set({ isSystemReducedMotion: true });
+            set({ isSystemReducedMotion: nativeVal });
+          } else {
+            set({ isSystemReducedMotion: mediaQueryMatches });
           }
         }).catch(() => {
           set({ isSystemReducedMotion: mediaQueryMatches });
@@ -889,10 +896,7 @@ const useUIStore = create((set, get) => ({
     if (window.electronAPI?.onSystemReducedMotionChanged) {
       window.electronAPI.onSystemReducedMotionChanged((nativeVal) => {
         if (typeof nativeVal === 'boolean') {
-          const mediaQueryMatches = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
-            ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-            : false;
-          set({ isSystemReducedMotion: nativeVal || mediaQueryMatches });
+          set({ isSystemReducedMotion: nativeVal });
         }
       });
     }
@@ -1049,12 +1053,21 @@ const useUIStore = create((set, get) => ({
     set({ downloads });
   },
   addDownload: (download) => set(state => {
-    const next = [download, ...(state.downloads || []).filter(d => d.id !== download.id)];
+    const withHistory = { speedHistory: [0], ...download };
+    const next = [withHistory, ...(state.downloads || []).filter(d => d.id !== download.id)];
     saveDownloadsToStorage(next);
     return { downloads: next };
   }),
   updateDownload: (id, updates) => set(state => {
-    const next = (state.downloads || []).map(d => d.id === id ? { ...d, ...updates } : d);
+    const next = (state.downloads || []).map(d => {
+      if (d.id !== id) return d;
+      let speedHistory = Array.isArray(d.speedHistory) ? d.speedHistory : [];
+      if (typeof updates?.speedBytesPerSec === 'number' && (updates.state === 'progressing' || updates.state === 'paused' || d.state === 'progressing')) {
+        const sample = Math.max(0, Number(updates.speedBytesPerSec) || 0);
+        speedHistory = [...speedHistory.slice(-47), sample];
+      }
+      return { ...d, ...updates, speedHistory };
+    });
     saveDownloadsToStorage(next);
     return { downloads: next };
   }),
@@ -1080,7 +1093,14 @@ const useUIStore = create((set, get) => ({
   }),
 
   activeDownloadPopup: null,
+  dismissedDownloadPopupIds: [],
   setActiveDownloadPopup: (popup) => set({ activeDownloadPopup: popup }),
+  dismissDownloadPopup: (id) => set((state) => ({
+    activeDownloadPopup: null,
+    dismissedDownloadPopupIds: id && !state.dismissedDownloadPopupIds.includes(id)
+      ? [...state.dismissedDownloadPopupIds, id]
+      : state.dismissedDownloadPopupIds
+  })),
 
   registerScreenshotDownload: (res, title, type = 'Screenshot') => {
     if (!res || !res.success || !res.filePath) return;

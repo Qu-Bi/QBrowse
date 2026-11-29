@@ -1279,6 +1279,44 @@ try {
                 return false;
             }
         },
+        nativeGet: async (req) => {
+            try {
+                return await ipcRenderer.invoke('vault-native-webauthn-get', req);
+            } catch (err) {
+                return { ok: false, domError: 'NotAllowedError', error: err?.message || 'Native WebAuthn IPC failed' };
+            }
+        },
+        nativeCreate: async (req) => {
+            try {
+                return await ipcRenderer.invoke('vault-native-webauthn-create', req);
+            } catch (err) {
+                return { ok: false, domError: 'NotAllowedError', error: err?.message || 'Native WebAuthn IPC failed' };
+            }
+        },
+        reportDebug: (entry) => {
+            try {
+                if (entry && typeof entry === 'object') {
+                    const safeEntry = {
+                        action: entry.action ? String(entry.action) : 'unknown',
+                        rpId: entry.rpId ? String(entry.rpId) : '',
+                        host: String(window.location.hostname || '').toLowerCase(),
+                        mediation: entry.mediation ? String(entry.mediation) : '',
+                        allowCredentialsCount: typeof entry.allowCredentialsCount === 'number' ? entry.allowCredentialsCount : 0,
+                        vaultProvider: entry.vaultProvider ? String(entry.vaultProvider) : 'qvault',
+                        passkeyProviderMode: entry.passkeyProviderMode ? String(entry.passkeyProviderMode) : 'qvault',
+                        outcome: entry.outcome ? String(entry.outcome) : '',
+                        error: entry.error ? String(entry.error) : null
+                    };
+                    ipcRenderer.send('vault-passkey-debug-log', safeEntry);
+                    const shouldEmit = DEBUG_LOGS || Boolean(entry.emitHost) || Boolean(typeof window !== 'undefined' && window.__qbrowseDebugLogs);
+                    if (shouldEmit) {
+                        const cleanEntry = { ...entry };
+                        delete cleanEntry.emitHost;
+                        ipcRenderer.sendToHost('webauthn-debug', cleanEntry);
+                    }
+                }
+            } catch (_) {}
+        },
         create: async (data) => {
             try {
                 const hostname = (window.location.hostname || '').toLowerCase().replace(/\.$/, '');
@@ -1502,6 +1540,9 @@ const injectMainWorldPasskeyOverride = () => {
             (function() {
                 if (typeof window === 'undefined' || !window.navigator || !window.navigator.credentials) return;
                 if (window.__qbrowse_passkey_overridden) return;
+                const debugLog = (...args) => {
+                    try { if (window.__qbrowseDebugLogs) console.log(...args); } catch (_) {}
+                };
                 try {
                     Object.defineProperty(window, '__qbrowse_passkey_overridden', {
                         value: true,
@@ -1520,8 +1561,22 @@ const injectMainWorldPasskeyOverride = () => {
                     }
                 } catch (_) {}
 
-                const origGet = navigator.credentials.get.bind(navigator.credentials);
-                const origCreate = navigator.credentials.create.bind(navigator.credentials);
+                const isNativeFn = (fn) => {
+                    try {
+                        return typeof fn === 'function' && Function.prototype.toString.call(fn).includes('[native code]');
+                    } catch (_) {
+                        return false;
+                    }
+                };
+                const credsProto = Object.getPrototypeOf(navigator.credentials);
+                const initialRawGet = navigator.credentials.get;
+                const initialRawCreate = navigator.credentials.create;
+                let extCredentialsGet = (!isNativeFn(initialRawGet) && typeof initialRawGet === 'function') ? initialRawGet : null;
+                let extCredentialsCreate = (!isNativeFn(initialRawCreate) && typeof initialRawCreate === 'function') ? initialRawCreate : null;
+                const nativeProtoGet = (credsProto && typeof credsProto.get === 'function') ? credsProto.get : initialRawGet;
+                const nativeProtoCreate = (credsProto && typeof credsProto.create === 'function') ? credsProto.create : initialRawCreate;
+                const origGet = nativeProtoGet.bind(navigator.credentials);
+                const origCreate = nativeProtoCreate.bind(navigator.credentials);
                 const origGetCapabilities = (typeof window.PublicKeyCredential !== 'undefined' && typeof window.PublicKeyCredential.getClientCapabilities === 'function')
                     ? window.PublicKeyCredential.getClientCapabilities.bind(window.PublicKeyCredential)
                     : null;
@@ -1567,37 +1622,42 @@ const injectMainWorldPasskeyOverride = () => {
                     };
                 };
 
-                const isHardwareOnlyAllowCredentials = (allowCredentials) => {
-                    if (!Array.isArray(allowCredentials) || allowCredentials.length === 0) return false;
-                    let sawAnyTransport = false;
-                    for (let i = 0; i < allowCredentials.length; i++) {
-                        const cred = allowCredentials[i];
-                        const transports = cred && Array.isArray(cred.transports) ? cred.transports : null;
-                        if (!transports || transports.length === 0) return false;
-                        sawAnyTransport = true;
-                        const normalized = transports.map(t => String(t || '').toLowerCase());
-                        if (normalized.includes('internal')) return false;
-                        if (!normalized.some(t => HARDWARE_ONLY_TRANSPORTS.has(t))) return false;
-                    }
-                    return sawAnyTransport;
-                };
-
-                const invokeNativeCreate = async (options) => {
-                    if (options && options.signal && options.signal.aborted) {
-                        throw makeAbortError(options.signal);
-                    }
-                    const nativeCreds = window.__qbrowse_native_credentials;
-                    const fn = (nativeCreds && typeof nativeCreds.create === 'function') ? nativeCreds.create : origCreate;
-                    return await fn.call(navigator.credentials, options);
-                };
-
-                const invokeNativeGet = async (options) => {
-                    if (options && options.signal && options.signal.aborted) {
-                        throw makeAbortError(options.signal);
-                    }
-                    const nativeCreds = window.__qbrowse_native_credentials;
-                    const fn = (nativeCreds && typeof nativeCreds.get === 'function') ? nativeCreds.get : origGet;
-                    return await fn.call(navigator.credentials, options);
+                const recordPasskeyDebug = (entry) => {
+                    try {
+                        const payload = {
+                            timestamp: new Date().toISOString(),
+                            action: entry && entry.action ? String(entry.action) : 'unknown',
+                            rpId: entry && entry.rpId ? String(entry.rpId) : '',
+                            mediation: entry && entry.mediation ? String(entry.mediation) : '',
+                            allowCredentialsCount: typeof entry?.allowCredentialsCount === 'number' ? entry.allowCredentialsCount : 0,
+                            vaultProvider: entry && entry.vaultProvider ? String(entry.vaultProvider) : 'qvault',
+                            passkeyProviderMode: entry && entry.passkeyProviderMode ? String(entry.passkeyProviderMode) : 'qvault',
+                            outcome: entry && entry.outcome ? String(entry.outcome) : '',
+                            error: entry && entry.error ? String(entry.error) : null
+                        };
+                        if (!Array.isArray(window.__qbrowsePasskeyDebug)) {
+                            try {
+                                Object.defineProperty(window, '__qbrowsePasskeyDebug', {
+                                    value: [],
+                                    writable: true,
+                                    configurable: true,
+                                    enumerable: false
+                                });
+                            } catch (_) {
+                                window.__qbrowsePasskeyDebug = [];
+                            }
+                        }
+                        window.__qbrowsePasskeyDebug.push(payload);
+                        if (window.__qbrowsePasskeyDebug.length > 50) {
+                            window.__qbrowsePasskeyDebug.splice(0, window.__qbrowsePasskeyDebug.length - 50);
+                        }
+                        if (window.__qbrowse_passkey_bridge && typeof window.__qbrowse_passkey_bridge.reportDebug === 'function') {
+                            window.__qbrowse_passkey_bridge.reportDebug({
+                                ...payload,
+                                emitHost: Boolean(window.__qbrowseDebugLogs)
+                            });
+                        }
+                    } catch (_) {}
                 };
 
                 // Byte/Buffer conversion helpers (strictly respect ArrayBufferView byteOffset & byteLength!)
@@ -1699,6 +1759,369 @@ const injectMainWorldPasskeyOverride = () => {
                     return new DOMException('The operation was aborted.', 'AbortError');
                 };
 
+                // Build prototype-backed WebAuthn objects so instanceof & Symbol.toStringTag pass without WebIDL Illegal invocation
+                const defineOwnProps = (target, props) => {
+                    const descriptors = {};
+                    const keys = Object.keys(props);
+                    for (let i = 0; i < keys.length; i++) {
+                        const k = keys[i];
+                        descriptors[k] = {
+                            value: props[k],
+                            enumerable: true,
+                            configurable: true,
+                            writable: false
+                        };
+                    }
+                    Object.defineProperties(target, descriptors);
+                    return target;
+                };
+
+                const createAttestationResponseInstance = (props) => {
+                    let obj;
+                    try {
+                        obj = (typeof window.AuthenticatorAttestationResponse === 'function' && window.AuthenticatorAttestationResponse.prototype)
+                            ? Object.create(window.AuthenticatorAttestationResponse.prototype)
+                            : {};
+                    } catch (_) {
+                        obj = {};
+                    }
+                    return defineOwnProps(obj, props);
+                };
+
+                const createAssertionResponseInstance = (props) => {
+                    let obj;
+                    try {
+                        obj = (typeof window.AuthenticatorAssertionResponse === 'function' && window.AuthenticatorAssertionResponse.prototype)
+                            ? Object.create(window.AuthenticatorAssertionResponse.prototype)
+                            : {};
+                    } catch (_) {
+                        obj = {};
+                    }
+                    return defineOwnProps(obj, props);
+                };
+
+                const createPublicKeyCredentialInstance = (props) => {
+                    let obj;
+                    try {
+                        obj = (typeof window.PublicKeyCredential === 'function' && window.PublicKeyCredential.prototype)
+                            ? Object.create(window.PublicKeyCredential.prototype)
+                            : {};
+                    } catch (_) {
+                        obj = {};
+                    }
+                    return defineOwnProps(obj, props);
+                };
+
+                const runWithAbortSignal = (promise, signal, requestId) => {
+                    if (!signal) return promise;
+                    if (signal.aborted) {
+                        if (requestId && window.__qbrowse_passkey_bridge?.cancelVerification) {
+                            window.__qbrowse_passkey_bridge.cancelVerification(requestId).catch(() => {});
+                        }
+                        return Promise.reject(makeAbortError(signal));
+                    }
+                    return new Promise((resolve, reject) => {
+                        const onAbort = () => {
+                            if (requestId && window.__qbrowse_passkey_bridge?.cancelVerification) {
+                                window.__qbrowse_passkey_bridge.cancelVerification(requestId).catch(() => {});
+                            }
+                            reject(makeAbortError(signal));
+                        };
+                        signal.addEventListener('abort', onAbort, { once: true });
+                        promise.then(
+                            (val) => {
+                                signal.removeEventListener('abort', onAbort);
+                                resolve(val);
+                            },
+                            (err) => {
+                                signal.removeEventListener('abort', onAbort);
+                                reject(err);
+                            }
+                        );
+                    });
+                };
+
+                const invokeNativeCreate = async (options) => {
+                    if (options && options.signal && options.signal.aborted) {
+                        throw makeAbortError(options.signal);
+                    }
+                    const pk = options && options.publicKey ? options.publicKey : null;
+                    const bridge = window.__qbrowse_passkey_bridge;
+                    if (pk && bridge && typeof bridge.nativeCreate === 'function') {
+                        const currentHost = String(window.location.hostname || '').trim().toLowerCase().replace(/\\.$/, '');
+                        const effectiveRpId = String((pk.rp && pk.rp.id) || currentHost).trim().toLowerCase().replace(/\\.$/, '');
+                        if (!isValidRpIdForHost(effectiveRpId, currentHost)) {
+                            throw new DOMException("The relying party ID is not a registrable domain suffix of, nor equal to the current domain.", "SecurityError");
+                        }
+                        const challenge = pk.challenge;
+                        const challengeStr = typeof challenge === 'string'
+                            ? challenge
+                            : (challenge ? base64url(challenge) : '');
+                        const clientDataObj = {
+                            type: "webauthn.create",
+                            challenge: challengeStr,
+                            origin: window.location.origin,
+                            crossOrigin: isCrossOriginContext()
+                        };
+                        const clientDataJsonStr = JSON.stringify(clientDataObj);
+                        const clientDataJSON = new TextEncoder().encode(clientDataJsonStr).buffer;
+
+                        const cfg = getPasskeyConfig();
+                        recordPasskeyDebug({
+                            action: 'create',
+                            rpId: effectiveRpId,
+                            mediation: String((pk && pk.mediation) || (options && options.mediation) || ''),
+                            allowCredentialsCount: 0,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'calling_native'
+                        });
+                        const rpName = String((pk.rp && pk.rp.name) || effectiveRpId);
+                        const userName = String((pk.user && (pk.user.name || pk.user.displayName)) || 'user');
+                        const userDisplayName = String((pk.user && (pk.user.displayName || pk.user.name)) || userName);
+                        const userIdHex = pk.user && pk.user.id ? bytesToHex(pk.user.id) : '';
+                        const res = await runWithAbortSignal(
+                            bridge.nativeCreate({
+                            rp: {
+                                id: effectiveRpId,
+                                name: rpName
+                            },
+                            user: {
+                                idHex: userIdHex,
+                                name: userName,
+                                displayName: userDisplayName
+                            },
+                            rpId: effectiveRpId,
+                            rpName,
+                            origin: window.location.origin,
+                            clientDataJson: clientDataJsonStr,
+                            pubKeyCredParams: Array.isArray(pk.pubKeyCredParams)
+                                ? pk.pubKeyCredParams.map(p => ({ type: String((p && p.type) || 'public-key'), alg: Number(p && p.alg) })).filter(p => Number.isFinite(p.alg))
+                                : [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+                            excludeCredentials: Array.isArray(pk.excludeCredentials)
+                                ? pk.excludeCredentials.map(c => ({
+                                    idHex: c && c.id ? bytesToHex(c.id) : '',
+                                    type: (c && c.type) || 'public-key',
+                                    transports: Array.isArray(c && c.transports) ? c.transports.map(String) : []
+                                })).filter(c => c.idHex)
+                                : [],
+                            authenticatorAttachment: pk.authenticatorSelection ? pk.authenticatorSelection.authenticatorAttachment : undefined,
+                            residentKey: pk.authenticatorSelection ? (pk.authenticatorSelection.residentKey || (pk.authenticatorSelection.requireResidentKey ? 'required' : undefined)) : undefined,
+                            requireResidentKey: Boolean(pk.authenticatorSelection && (pk.authenticatorSelection.requireResidentKey || pk.authenticatorSelection.residentKey === 'required')),
+                            userVerification: (pk.authenticatorSelection && pk.authenticatorSelection.userVerification) || 'preferred',
+                            attestation: pk.attestation || 'none',
+                            timeoutMs: (typeof pk.timeout === 'number' && Number.isFinite(pk.timeout)) ? pk.timeout : undefined,
+                            isInPrivate: Boolean(cfg.isEphemeral)
+                            }),
+                            options.signal,
+                            null
+                        );
+
+                        if (options.signal && options.signal.aborted) {
+                            throw makeAbortError(options.signal);
+                        }
+                        if (!res || !res.unsupported) {
+                            if (res && res.domError) {
+                                throw new DOMException(res.error || 'The operation was not allowed.', res.domError);
+                            }
+                            if (!res || res.ok === false || !res.credentialIdHex) {
+                                throw new DOMException((res && res.error) || 'The operation either timed out or was not allowed.', 'NotAllowedError');
+                            }
+                            const rawIdBytes = hexToBytes(res.credentialIdHex);
+                            const attestationObjectBytes = hexToBytes(res.attestationObjectHex || '');
+                            const authDataBytes = res.authenticatorDataHex ? hexToBytes(res.authenticatorDataHex) : new Uint8Array(0);
+                            const spkiBuffer = res.publicKeySpkiHex ? hexToBytes(res.publicKeySpkiHex).buffer : null;
+                            const pubKeyAlg = typeof res.publicKeyAlgorithm === 'number' ? res.publicKeyAlgorithm : -7;
+                            const transports = Array.isArray(res.transports) && res.transports.length > 0 ? res.transports.map(String) : ['internal'];
+                            const id = base64url(rawIdBytes);
+                            const authenticatorAttachment = res.authenticatorAttachment || ((pk.authenticatorSelection && pk.authenticatorSelection.authenticatorAttachment === 'cross-platform') ? 'cross-platform' : 'platform');
+                            const clientExtResults = (res.clientExtensionResults && typeof res.clientExtensionResults === 'object') ? res.clientExtensionResults : {};
+
+                            const responseObj = createAttestationResponseInstance({
+                                clientDataJSON,
+                                attestationObject: attestationObjectBytes.buffer,
+                                getPublicKey: () => spkiBuffer ? spkiBuffer.slice(0) : null,
+                                getPublicKeyAlgorithm: () => pubKeyAlg,
+                                getTransports: () => transports.slice(),
+                                getAuthenticatorData: () => authDataBytes.buffer.slice(0)
+                            });
+
+                            return createPublicKeyCredentialInstance({
+                                id,
+                                rawId: rawIdBytes.buffer,
+                                type: "public-key",
+                                authenticatorAttachment,
+                                response: responseObj,
+                                getClientExtensionResults: () => Object.assign({}, clientExtResults),
+                                toJSON: () => ({
+                                    id,
+                                    rawId: id,
+                                    type: "public-key",
+                                    authenticatorAttachment,
+                                    clientExtensionResults: Object.assign({}, clientExtResults),
+                                    response: {
+                                        clientDataJSON: base64url(clientDataJSON),
+                                        attestationObject: base64url(attestationObjectBytes.buffer),
+                                        authenticatorData: base64url(authDataBytes.buffer),
+                                        transports: transports.slice(),
+                                        publicKey: spkiBuffer ? base64url(spkiBuffer) : null,
+                                        publicKeyAlgorithm: pubKeyAlg
+                                    }
+                                })
+                            });
+                        }
+                    }
+                    const nativeCreds = window.__qbrowse_native_credentials;
+                    const fn = (nativeCreds && typeof nativeCreds.create === 'function') ? nativeCreds.create : origCreate;
+                    return await fn.call(navigator.credentials, options);
+                };
+
+                const invokeNativeGet = async (options) => {
+                    if (options && options.signal && options.signal.aborted) {
+                        throw makeAbortError(options.signal);
+                    }
+                    const pk = options && options.publicKey ? options.publicKey : null;
+                    const isConditional = Boolean((pk && pk.mediation === 'conditional') || (options && options.mediation === 'conditional'));
+                    if (isConditional) {
+                        if (options && options.signal) {
+                            if (options.signal.aborted) {
+                                throw makeAbortError(options.signal);
+                            }
+                            return await new Promise((_, reject) => {
+                                options.signal.addEventListener('abort', () => {
+                                    reject(makeAbortError(options.signal));
+                                }, { once: true });
+                            });
+                        }
+                        throw new DOMException('Conditional passkey mediation is disabled.', 'NotAllowedError');
+                    }
+                    const cfg = getPasskeyConfig();
+                    const bridge = window.__qbrowse_passkey_bridge;
+                    if (pk && bridge && typeof bridge.nativeGet === 'function') {
+                        const currentHost = String(window.location.hostname || '').trim().toLowerCase().replace(/\\.$/, '');
+                        const effectiveRpId = String(pk.rpId || currentHost).trim().toLowerCase().replace(/\\.$/, '');
+                        if (!isValidRpIdForHost(effectiveRpId, currentHost)) {
+                            throw new DOMException("The relying party ID is not a registrable domain suffix of, nor equal to the current domain.", "SecurityError");
+                        }
+                        const challenge = pk.challenge;
+                        const challengeStr = typeof challenge === 'string'
+                            ? challenge
+                            : (challenge ? base64url(challenge) : '');
+                        const clientDataObj = {
+                            type: "webauthn.get",
+                            challenge: challengeStr,
+                            origin: window.location.origin,
+                            crossOrigin: isCrossOriginContext()
+                        };
+                        const clientDataJsonStr = JSON.stringify(clientDataObj);
+                        const clientDataJSON = new TextEncoder().encode(clientDataJsonStr).buffer;
+
+                        const allowCreds = Array.isArray(pk.allowCredentials)
+                            ? pk.allowCredentials.map(c => ({
+                                idHex: c && c.id ? bytesToHex(c.id) : '',
+                                type: (c && c.type) || 'public-key',
+                                transports: Array.isArray(c && c.transports) ? c.transports.map(String) : []
+                            })).filter(c => c.idHex)
+                            : [];
+                        recordPasskeyDebug({
+                            action: 'get',
+                            rpId: effectiveRpId,
+                            mediation: String((pk && pk.mediation) || (options && options.mediation) || ''),
+                            allowCredentialsCount: allowCreds.length,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'calling_native'
+                        });
+
+                        const res = await runWithAbortSignal(
+                            bridge.nativeGet({
+                                rpId: effectiveRpId,
+                                origin: window.location.origin,
+                                clientDataJson: clientDataJsonStr,
+                                allowCredentials: allowCreds,
+                                userVerification: pk.userVerification || 'preferred',
+                                timeoutMs: (typeof pk.timeout === 'number' && Number.isFinite(pk.timeout)) ? pk.timeout : undefined,
+                                mediation: String((pk && pk.mediation) || (options && options.mediation) || ''),
+                                isInPrivate: Boolean(cfg.isEphemeral)
+                            }),
+                            options.signal,
+                            null
+                        );
+
+                        if (options.signal && options.signal.aborted) {
+                            throw makeAbortError(options.signal);
+                        }
+                        if (!res || !res.unsupported) {
+                            if (res && res.domError) {
+                                throw new DOMException(res.error || 'The operation was not allowed.', res.domError);
+                            }
+                            if (!res || res.ok === false || !res.credentialIdHex) {
+                                throw new DOMException((res && res.error) || 'The operation either timed out or was not allowed.', 'NotAllowedError');
+                            }
+                            const rawIdBytes = hexToBytes(res.credentialIdHex);
+                            const authDataBytes = hexToBytes(res.authenticatorDataHex || '');
+                            const sigBytes = hexToBytes(res.signatureHex || '');
+                            const userHandleBuffer = (res.userHandleHex && res.userHandleHex.length > 0)
+                                ? hexToBytes(res.userHandleHex).buffer
+                                : null;
+                            const id = base64url(rawIdBytes);
+                            const authenticatorAttachment = res.authenticatorAttachment || 'platform';
+                            const clientExtResults = (res.clientExtensionResults && typeof res.clientExtensionResults === 'object') ? res.clientExtensionResults : {};
+
+                            const responseObj = createAssertionResponseInstance({
+                                clientDataJSON,
+                                authenticatorData: authDataBytes.buffer,
+                                signature: sigBytes.buffer,
+                                userHandle: userHandleBuffer
+                            });
+
+                            const jsonResponse = {
+                                clientDataJSON: base64url(clientDataJSON),
+                                authenticatorData: base64url(authDataBytes.buffer),
+                                signature: base64url(sigBytes.buffer)
+                            };
+                            if (userHandleBuffer) {
+                                jsonResponse.userHandle = base64url(userHandleBuffer);
+                            }
+
+                            return createPublicKeyCredentialInstance({
+                                id,
+                                rawId: rawIdBytes.buffer,
+                                type: "public-key",
+                                authenticatorAttachment,
+                                response: responseObj,
+                                getClientExtensionResults: () => Object.assign({}, clientExtResults),
+                                toJSON: () => ({
+                                    id,
+                                    rawId: id,
+                                    type: "public-key",
+                                    authenticatorAttachment,
+                                    clientExtensionResults: Object.assign({}, clientExtResults),
+                                    response: jsonResponse
+                                })
+                            });
+                        }
+                    }
+                    const nativeCreds = window.__qbrowse_native_credentials;
+                    const fn = (nativeCreds && typeof nativeCreds.get === 'function') ? nativeCreds.get : origGet;
+                    return await fn.call(navigator.credentials, options);
+                };
+
+                const isHardwareOnlyAllowCredentials = (allowCredentials) => {
+                    if (!Array.isArray(allowCredentials) || allowCredentials.length === 0) return false;
+                    let sawAnyTransport = false;
+                    for (let i = 0; i < allowCredentials.length; i++) {
+                        const cred = allowCredentials[i];
+                        const transports = cred && Array.isArray(cred.transports) ? cred.transports : null;
+                        if (!transports || transports.length === 0) return false;
+                        sawAnyTransport = true;
+                        const normalized = transports.map(t => String(t || '').toLowerCase());
+                        if (normalized.includes('internal')) return false;
+                        if (!normalized.some(t => HARDWARE_ONLY_TRANSPORTS.has(t))) return false;
+                    }
+                    return sawAnyTransport;
+                };
+
                 // Advertise QVault + Hardware/Hybrid authenticator capabilities accurately
                 // and delegate directly to Chromium native WebAuthn when passkeyProviderMode === 'hardware'
                 try {
@@ -1711,10 +2134,6 @@ const injectMainWorldPasskeyOverride = () => {
                             return true;
                         };
                         window.PublicKeyCredential.isConditionalMediationAvailable = async function() {
-                            const cfg = getPasskeyConfig();
-                            if ((cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) && origIsConditionalAvailable) {
-                                try { return await origIsConditionalAvailable(); } catch (_) { return false; }
-                            }
                             return false;
                         };
                         window.PublicKeyCredential.getClientCapabilities = async function() {
@@ -1782,59 +2201,6 @@ const injectMainWorldPasskeyOverride = () => {
                         }
                     }
                 } catch (_) {}
-
-                // Build prototype-backed WebAuthn objects so instanceof & Symbol.toStringTag pass without WebIDL Illegal invocation
-                const defineOwnProps = (target, props) => {
-                    const descriptors = {};
-                    const keys = Object.keys(props);
-                    for (let i = 0; i < keys.length; i++) {
-                        const k = keys[i];
-                        descriptors[k] = {
-                            value: props[k],
-                            enumerable: true,
-                            configurable: true,
-                            writable: false
-                        };
-                    }
-                    Object.defineProperties(target, descriptors);
-                    return target;
-                };
-
-                const createAttestationResponseInstance = (props) => {
-                    let obj;
-                    try {
-                        obj = (typeof window.AuthenticatorAttestationResponse === 'function' && window.AuthenticatorAttestationResponse.prototype)
-                            ? Object.create(window.AuthenticatorAttestationResponse.prototype)
-                            : {};
-                    } catch (_) {
-                        obj = {};
-                    }
-                    return defineOwnProps(obj, props);
-                };
-
-                const createAssertionResponseInstance = (props) => {
-                    let obj;
-                    try {
-                        obj = (typeof window.AuthenticatorAssertionResponse === 'function' && window.AuthenticatorAssertionResponse.prototype)
-                            ? Object.create(window.AuthenticatorAssertionResponse.prototype)
-                            : {};
-                    } catch (_) {
-                        obj = {};
-                    }
-                    return defineOwnProps(obj, props);
-                };
-
-                const createPublicKeyCredentialInstance = (props) => {
-                    let obj;
-                    try {
-                        obj = (typeof window.PublicKeyCredential === 'function' && window.PublicKeyCredential.prototype)
-                            ? Object.create(window.PublicKeyCredential.prototype)
-                            : {};
-                    } catch (_) {
-                        obj = {};
-                    }
-                    return defineOwnProps(obj, props);
-                };
 
                 const buildAttestationObject = async (rpId, credIdBytes, pubJwk, backupEligible = true) => {
                     const rpIdHash = new Uint8Array(await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(rpId)));
@@ -1933,36 +2299,7 @@ const injectMainWorldPasskeyOverride = () => {
                     return der.buffer;
                 };
 
-                const runWithAbortSignal = (promise, signal, requestId) => {
-                    if (!signal) return promise;
-                    if (signal.aborted) {
-                        if (requestId && window.__qbrowse_passkey_bridge?.cancelVerification) {
-                            window.__qbrowse_passkey_bridge.cancelVerification(requestId).catch(() => {});
-                        }
-                        return Promise.reject(makeAbortError(signal));
-                    }
-                    return new Promise((resolve, reject) => {
-                        const onAbort = () => {
-                            if (requestId && window.__qbrowse_passkey_bridge?.cancelVerification) {
-                                window.__qbrowse_passkey_bridge.cancelVerification(requestId).catch(() => {});
-                            }
-                            reject(makeAbortError(signal));
-                        };
-                        signal.addEventListener('abort', onAbort, { once: true });
-                        promise.then(
-                            (val) => {
-                                signal.removeEventListener('abort', onAbort);
-                                resolve(val);
-                            },
-                            (err) => {
-                                signal.removeEventListener('abort', onAbort);
-                                reject(err);
-                            }
-                        );
-                    });
-                };
-
-                navigator.credentials.create = async function(options) {
+                const origCreateImpl = async function(options) {
                     if (options && options.publicKey) {
                         if (options.signal && options.signal.aborted) {
                             throw makeAbortError(options.signal);
@@ -2127,7 +2464,111 @@ const injectMainWorldPasskeyOverride = () => {
                     return await invokeNativeCreate(options);
                 };
 
-                navigator.credentials.get = async function(options) {
+                const getCreateDebugMeta = (options) => {
+                    const pk = options && options.publicKey ? options.publicKey : null;
+                    const currentHost = String(window.location.hostname || '').trim().toLowerCase().replace(/\\.$/, '');
+                    const rpId = pk ? String((pk.rp && pk.rp.id) || currentHost).trim().toLowerCase().replace(/\\.$/, '') : currentHost;
+                    const mediation = String((pk && pk.mediation) || (options && options.mediation) || '');
+                    return { rpId, mediation };
+                };
+
+                const getGetDebugMeta = (options) => {
+                    const pk = options && options.publicKey ? options.publicKey : null;
+                    const currentHost = String(window.location.hostname || '').trim().toLowerCase().replace(/\\.$/, '');
+                    const rpId = pk ? String(pk.rpId || currentHost).trim().toLowerCase().replace(/\\.$/, '') : currentHost;
+                    const mediation = String((pk && pk.mediation) || (options && options.mediation) || '');
+                    const allowCredentialsCount = pk && Array.isArray(pk.allowCredentials) ? pk.allowCredentials.length : 0;
+                    const action = options && options.identity ? 'get.identity' : 'get';
+                    return { rpId, mediation, allowCredentialsCount, action };
+                };
+
+                const activeExtCreateOptions = new WeakSet();
+                const activeExtGetOptions = new WeakSet();
+                let extConditionalInFlight = 0;
+
+                const qbrowseDispatcherCreate = async function(options) {
+                    const cfg = getPasskeyConfig();
+                    const { rpId, mediation } = getCreateDebugMeta(options);
+
+                    // Case 1: Extension fallback re-entry -> route straight to native WebAuthn
+                    if (options && typeof options === 'object' && activeExtCreateOptions.has(options)) {
+                        try {
+                            const res = await invokeNativeCreate(options);
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_fallback_native' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_fallback_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 2: Hardware / System Key mode -> ignore extension override, route straight to native WebAuthn
+                    if (cfg.passkeyProviderMode === 'hardware') {
+                        try {
+                            const res = await invokeNativeCreate(options);
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'hardware_success' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'hardware_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 3: External extension vault active
+                    if ((cfg.vaultProvider || '').startsWith('ext:')) {
+                        if (typeof extCredentialsCreate === 'function') {
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'delegated_to_ext' });
+                            if (options && typeof options === 'object') activeExtCreateOptions.add(options);
+                            try {
+                                const res = await extCredentialsCreate.call(navigator.credentials, options);
+                                recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_success' });
+                                return res;
+                            } catch (err) {
+                                recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                                throw err;
+                            } finally {
+                                if (options && typeof options === 'object') activeExtCreateOptions.delete(options);
+                            }
+                        }
+                        try {
+                            const res = await invokeNativeCreate(options);
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_missing_fallback_native' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_missing_fallback_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 4: QVault mode -> ignore any extension hijack, run QVault + auto hardware fallback
+                    try {
+                        const result = await origCreateImpl(options);
+                        recordPasskeyDebug({
+                            action: 'create',
+                            rpId,
+                            mediation,
+                            allowCredentialsCount: 0,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'success'
+                        });
+                        return result;
+                    } catch (err) {
+                        recordPasskeyDebug({
+                            action: 'create',
+                            rpId,
+                            mediation,
+                            allowCredentialsCount: 0,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'error',
+                            error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error')
+                        });
+                        throw err;
+                    }
+                };
+
+                const origGetImpl = async function(options) {
                     if (options && options.identity) {
                         // FedCM is not supported in desktop Electron: reject with NotSupportedError to trigger immediate popup fallback
                         return Promise.reject(new DOMException('FedCM is not supported in this environment', 'NotSupportedError'));
@@ -2309,10 +2750,130 @@ const injectMainWorldPasskeyOverride = () => {
                     return await invokeNativeGet(options);
                 };
 
+                const qbrowseDispatcherGet = async function(options) {
+                    const cfg = getPasskeyConfig();
+                    const { rpId, mediation, allowCredentialsCount, action } = getGetDebugMeta(options);
+                    const isConditional = mediation === 'conditional';
+
+                    if (options && options.identity) {
+                        recordPasskeyDebug({ action: 'get.identity', rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'rejected_fedcm' });
+                        return Promise.reject(new DOMException('FedCM is not supported in this environment', 'NotSupportedError'));
+                    }
+
+                    // Case 1: Extension fallback re-entry -> route straight to native WebAuthn
+                    if ((options && typeof options === 'object' && activeExtGetOptions.has(options)) || (isConditional && extConditionalInFlight > 0)) {
+                        try {
+                            const res = await invokeNativeGet(options);
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_fallback_native' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_fallback_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 2: Hardware / System Key mode -> ignore extension override, route straight to native WebAuthn
+                    if (cfg.passkeyProviderMode === 'hardware') {
+                        try {
+                            const res = await invokeNativeGet(options);
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'hardware_success' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'hardware_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 3: External extension vault active
+                    if ((cfg.vaultProvider || '').startsWith('ext:')) {
+                        if (typeof extCredentialsGet === 'function') {
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'delegated_to_ext' });
+                            if (options && typeof options === 'object') activeExtGetOptions.add(options);
+                            if (isConditional) extConditionalInFlight++;
+                            try {
+                                const res = await extCredentialsGet.call(navigator.credentials, options);
+                                recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_success' });
+                                return res;
+                            } catch (err) {
+                                recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                                throw err;
+                            } finally {
+                                if (isConditional) extConditionalInFlight = Math.max(0, extConditionalInFlight - 1);
+                                if (options && typeof options === 'object') activeExtGetOptions.delete(options);
+                            }
+                        }
+                        try {
+                            const res = await invokeNativeGet(options);
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_missing_fallback_native' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_missing_fallback_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 4: QVault mode -> ignore any extension hijack, run QVault + auto hardware fallback
+                    try {
+                        const result = await origGetImpl(options);
+                        recordPasskeyDebug({
+                            action,
+                            rpId,
+                            mediation,
+                            allowCredentialsCount,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'success'
+                        });
+                        return result;
+                    } catch (err) {
+                        recordPasskeyDebug({
+                            action,
+                            rpId,
+                            mediation,
+                            allowCredentialsCount,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'error',
+                            error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error')
+                        });
+                        throw err;
+                    }
+                };
+
                 try {
-                    try { Object.defineProperty(navigator.credentials.get, 'name', { value: 'get', configurable: true }); } catch (_) {}
-                    try { Object.defineProperty(navigator.credentials.create, 'name', { value: 'create', configurable: true }); } catch (_) {}
-                } catch(e) {}
+                    Object.defineProperty(qbrowseDispatcherGet, 'name', { value: 'get', configurable: true });
+                    Object.defineProperty(qbrowseDispatcherCreate, 'name', { value: 'create', configurable: true });
+                } catch (_) {}
+
+                try {
+                    Object.defineProperty(navigator.credentials, 'get', {
+                        configurable: true,
+                        enumerable: true,
+                        get() { return qbrowseDispatcherGet; },
+                        set(fn) {
+                            if (typeof fn === 'function' && fn !== qbrowseDispatcherGet && !String(fn.name || '').startsWith('bound ')) {
+                                extCredentialsGet = fn;
+                            } else {
+                                extCredentialsGet = null;
+                            }
+                        }
+                    });
+                    Object.defineProperty(navigator.credentials, 'create', {
+                        configurable: true,
+                        enumerable: true,
+                        get() { return qbrowseDispatcherCreate; },
+                        set(fn) {
+                            if (typeof fn === 'function' && fn !== qbrowseDispatcherCreate && !String(fn.name || '').startsWith('bound ')) {
+                                extCredentialsCreate = fn;
+                            } else {
+                                extCredentialsCreate = null;
+                            }
+                        }
+                    });
+                } catch (_) {
+                    navigator.credentials.get = qbrowseDispatcherGet;
+                    navigator.credentials.create = qbrowseDispatcherCreate;
+                }
             })();
         `;
 
@@ -6685,7 +7246,9 @@ ipcRenderer.on('extract-read-aloud-text', (event) => {
 // Link-to-App Redirect & Custom Protocol Click Interceptor
 (function setupAppProtocolInterceptors() {
     const INTERNAL_SCHEMES = new Set([
-        'http:', 'https:', 'qbrowse:', 'about:', 'chrome:', 'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'
+        'http:', 'https:', 'qbrowse:', 'qbrowse-media:', 'qbrowse-local:', 'qbrowse-thumb:', 'qbrowse-ext-rpc:',
+        'about:', 'chrome:', 'chrome-extension:', 'chrome-untrusted:', 'chrome-search:', 'devtools:', 'view-source:',
+        'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'
     ]);
     const DANGEROUS_SCHEMES = new Set([
         'file:', 'javascript:', 'data:', 'vbscript:', 'powershell:', 'cmd:', 'ms-msdt:', 'search-ms:', 'shell:', 'disk:', 'con:', 'prn:', 'aux:', 'nul:'

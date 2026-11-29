@@ -28,6 +28,8 @@ import DefaultBrowserBanner from './components/common/DefaultBrowserBanner';
 import ToolHubEdgeHandle from './components/features/ToolHubEdgeHandle';
 import { resolveActiveLanguage } from './i18n/index';
 import WallpaperEngine from './components/common/WallpaperEngine';
+import ExtensionPopoutModal from './components/modals/ExtensionPopoutModal';
+import useTorrentStore from './store/useTorrentStore';
 import { isLikelyDownloadUrl } from './utils/downloadHelpers';
 
 const TabMap = React.lazy(() => import('./components/features/TabMap'));
@@ -354,6 +356,7 @@ export default function App() {
             }
 
             if (window.electronAPI.onDownloadStarted) {
+                const downloadPopupTimers = new Map();
                 window.electronAPI.onDownloadStarted((data) => {
                     useUIStore.getState().addDownload({ ...data, state: 'progressing', receivedBytes: 0, speedBytesPerSec: 0 });
                     useUIStore.getState().setActiveDownloadPopup(data.id);
@@ -366,12 +369,13 @@ export default function App() {
                         return;
                     }
                     store.updateDownload(data.id, data);
-                    if (store.activeDownloadPopup !== data.id) {
+                    if (store.activeDownloadPopup !== data.id && !store.dismissedDownloadPopupIds.includes(data.id)) {
                         store.setActiveDownloadPopup(data.id);
                     }
                 });
                 window.electronAPI.onDownloadDone((data) => {
-                    useUIStore.getState().updateDownload(data.id, { 
+                    const store = useUIStore.getState();
+                    store.updateDownload(data.id, { 
                         state: data.state, 
                         savePath: data.savePath,
                         verified: data.verified,
@@ -382,24 +386,40 @@ export default function App() {
                         error: data.error,
                         verifiedAt: data.verifiedAt
                     });
-                    useUIStore.getState().setActiveDownloadPopup(data.id);
-                    if (data.state === 'completed' && data.verified !== false) {
-                        const s = useUIStore.getState().settings;
-                        if (s?.downloadSound !== false) {
-                            playDownloadCompleteChime();
+
+                    const prevTimer = downloadPopupTimers.get(data.id);
+                    if (prevTimer) {
+                        clearTimeout(prevTimer);
+                        downloadPopupTimers.delete(data.id);
+                    }
+
+                    const wasDismissed = store.dismissedDownloadPopupIds.includes(data.id);
+                    const isCancelledAfterDismissal = wasDismissed && data.state === 'cancelled';
+
+                    if (!isCancelledAfterDismissal) {
+                        store.setActiveDownloadPopup(data.id);
+                        if (data.state === 'completed' && data.verified !== false) {
+                            const s = store.settings;
+                            if (s?.downloadSound !== false) {
+                                playDownloadCompleteChime();
+                            }
+                            // Keep popup open for a bit
+                            const timer = setTimeout(() => {
+                                downloadPopupTimers.delete(data.id);
+                                if (useUIStore.getState().activeDownloadPopup === data.id) {
+                                    useUIStore.getState().setActiveDownloadPopup(null);
+                                }
+                            }, 5000);
+                            downloadPopupTimers.set(data.id, timer);
+                        } else if (['cancelled', 'interrupted', 'failed'].includes(data.state)) {
+                            const timer = setTimeout(() => {
+                                downloadPopupTimers.delete(data.id);
+                                if (useUIStore.getState().activeDownloadPopup === data.id) {
+                                    useUIStore.getState().setActiveDownloadPopup(null);
+                                }
+                            }, 3800);
+                            downloadPopupTimers.set(data.id, timer);
                         }
-                        // Keep popup open for a bit
-                        setTimeout(() => {
-                            if (useUIStore.getState().activeDownloadPopup === data.id) {
-                                useUIStore.getState().setActiveDownloadPopup(null);
-                            }
-                        }, 5000);
-                    } else if (['cancelled', 'interrupted', 'failed'].includes(data.state)) {
-                        setTimeout(() => {
-                            if (useUIStore.getState().activeDownloadPopup === data.id) {
-                                useUIStore.getState().setActiveDownloadPopup(null);
-                            }
-                        }, 3800);
                     }
                 });
             }
@@ -536,7 +556,8 @@ export default function App() {
                     }
                 });
             }
-            window.__qbrowsePermUnsubs = [unsubPermissionReq, unsubPermissionDismiss];
+            const unsubTorrents = useTorrentStore.getState().initListeners();
+            window.__qbrowsePermUnsubs = [unsubPermissionReq, unsubPermissionDismiss, unsubTorrents];
         }
 
         return () => {
@@ -943,6 +964,7 @@ export default function App() {
                 <LazyGate when={Boolean(passkeyPrompt)}>
                     <PasskeyVerificationModal />
                 </LazyGate>
+                <ExtensionPopoutModal />
 
                 <Overlays />
                 <TabSwitcherOverlay />

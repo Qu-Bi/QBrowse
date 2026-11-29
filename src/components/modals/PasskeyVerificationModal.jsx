@@ -66,6 +66,9 @@ const PasskeyVerificationModal = () => {
     );
 
     const [passwordInput, setPasswordInput] = useState('');
+    const [pinInput, setPinInput] = useState('');
+    const [unlockMode, setUnlockMode] = useState(pinEnabled ? 'pin' : 'password'); // 'pin' | 'password'
+    const [hoveredUnlockMode, setHoveredUnlockMode] = useState(null);
     const [showPass, setShowPass] = useState(false);
     const [authStatus, setAuthStatus] = useState('idle'); // 'idle' | 'scanning' | 'checking-pass' | 'success'
     const [errorMessage, setErrorMessage] = useState('');
@@ -73,6 +76,8 @@ const PasskeyVerificationModal = () => {
     const [displayedPrompt, setDisplayedPrompt] = useState(null);
     const [isClosing, setIsClosing] = useState(false);
     const closeTimerRef = useRef(null);
+    const passwordRef = useRef('');
+    passwordRef.current = passwordInput;
 
     useEffect(() => {
         if (passkeyPrompt) {
@@ -80,16 +85,23 @@ const PasskeyVerificationModal = () => {
             setDisplayedPrompt(passkeyPrompt);
             setIsClosing(false);
             setPasswordInput('');
+            setPinInput('');
             setErrorMessage('');
             setAuthStatus('idle');
+            setUnlockMode(useVaultStore.getState().pinEnabled ? 'pin' : 'password');
             // Refresh fresh QVault security status (PIN, biometrics, lockout)
-            useVaultStore.getState().syncVaultStatus?.();
+            useVaultStore.getState().syncVaultStatus?.().then((status) => {
+                if (status?.hasPin && !passwordRef.current) {
+                    setUnlockMode('pin');
+                }
+            }).catch(() => {});
         } else if (displayedPrompt && !isClosing) {
             setIsClosing(true);
             closeTimerRef.current = setTimeout(() => {
                 setDisplayedPrompt(null);
                 setIsClosing(false);
                 setPasswordInput('');
+                setPinInput('');
                 setErrorMessage('');
                 setAuthStatus('idle');
             }, 200);
@@ -250,7 +262,8 @@ const PasskeyVerificationModal = () => {
 
     const handlePasswordSubmit = async (e) => {
         e?.preventDefault?.();
-        const trimmed = passwordInput.trim();
+        const isPinMode = pinEnabled && unlockMode === 'pin';
+        const trimmed = (isPinMode ? pinInput : passwordInput).trim();
         if (!trimmed || authStatus !== 'idle') return;
 
         const vaultState = useVaultStore.getState();
@@ -266,27 +279,24 @@ const PasskeyVerificationModal = () => {
         setErrorMessage('');
 
         try {
-            let pinFailedError = null;
-
-            // Step 1 (Quick PIN Check): cryptographically verified against vault.json
-            if (vaultState.pinEnabled && /^\d{4,8}$/.test(trimmed)) {
+            if (isPinMode) {
                 const pinOk = await vaultState.unlockWithPin(trimmed);
                 if (pinOk) {
                     await completeVerification(true);
                     return;
-                } else {
-                    const updatedState = useVaultStore.getState();
-                    pinFailedError = updatedState.error;
-                    if (updatedState.lockoutUntil && Date.now() < updatedState.lockoutUntil) {
-                        setAuthStatus('idle');
-                        const remainingSec = Math.max(1, Math.ceil((updatedState.lockoutUntil - Date.now()) / 1000));
-                        setErrorMessage(t('tools.passkey.vaultLockedOut', { seconds: remainingSec }, `Vault locked due to failed attempts. Try again in ${remainingSec}s.`));
-                        return;
-                    }
                 }
+                const updatedState = useVaultStore.getState();
+                setAuthStatus('idle');
+                if (updatedState.lockoutUntil && Date.now() < updatedState.lockoutUntil) {
+                    const remainingSec = Math.max(1, Math.ceil((updatedState.lockoutUntil - Date.now()) / 1000));
+                    setErrorMessage(t('tools.passkey.vaultLockedOut', { seconds: remainingSec }, `Vault locked due to failed attempts. Try again in ${remainingSec}s.`));
+                    return;
+                }
+                setErrorMessage(updatedState.error || t('pop.vault.incorrectPin', null, 'Incorrect PIN code'));
+                return;
             }
 
-            // Step 2 (Master Password Check): verify password and unlock vault (or initialize if first-time vault setup)
+            // Master Password Check: verify password and unlock vault (or initialize if first-time vault setup)
             if (!vaultState.isInitialized) {
                 const initializedOk = await useVaultStore.getState().unlock(trimmed);
                 if (initializedOk) {
@@ -306,285 +316,324 @@ const PasskeyVerificationModal = () => {
             }
 
             setAuthStatus('idle');
-            setErrorMessage(pinFailedError || useVaultStore.getState().error || t('tools.passkey.incorrectCreds', null, 'Incorrect Master Password or Quick PIN. Please try again.'));
+            setErrorMessage(useVaultStore.getState().error || t('pop.vault.invalidMasterPass', null, 'Invalid Master Password'));
         } catch (e) {
             setAuthStatus('idle');
             setErrorMessage(t('tools.passkey.verificationFailed', { error: e.message || e }, 'Verification failed: ' + (e.message || e)));
         }
     };
 
+    const cardClass = getLiquidGlassCardClasses(isBright);
+    const inputClass = isBright
+        ? 'bg-black/[0.04] border-black/[0.10] focus:border-accent focus:bg-white text-zinc-900 placeholder-zinc-400'
+        : 'bg-black/30 border-white/[0.10] focus:border-accent focus:bg-black/40 text-white placeholder-white/45';
+    const isPinMode = pinEnabled && unlockMode === 'pin';
+    const unlockModeIndex = unlockMode === 'password' ? 1 : 0;
+    const hoveredUnlockIndex = hoveredUnlockMode === 'password' ? 1 : 0;
+    const activeInputValue = isPinMode ? pinInput : passwordInput;
+
     return (
-        <div 
-            className={`fixed inset-0 z-[300] flex items-center justify-center p-6 ${
-                isBright ? 'bg-black/25 backdrop-blur-xl text-zinc-900' : 'bg-black/80 backdrop-blur-2xl text-white'
+        <div
+            className={`fixed inset-0 z-[300] flex items-center justify-center p-4 ${
+                isBright ? 'bg-black/25 backdrop-blur-xl text-zinc-900' : 'bg-black/70 backdrop-blur-2xl text-white'
             } font-sans ${isClosing ? 'animate-fade-out pointer-events-none' : 'animate-fade-in'}`}
             onClick={handleCancel}
         >
-            <div 
+            <style>{`
+                @keyframes qvStaggerIn {
+                    0% { opacity: 0; transform: translateY(6px); }
+                    100% { opacity: 1; transform: translateY(0); }
+                }
+                .qv-stagger-1 { animation: qvStaggerIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+                .qv-stagger-2 { animation: qvStaggerIn 260ms cubic-bezier(0.22, 1, 0.36, 1) 45ms both; }
+                .qv-stagger-3 { animation: qvStaggerIn 280ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both; }
+            `}</style>
+            <div
                 id="passkey-modal"
-                className={`w-full max-w-md rounded-3xl p-7 relative overflow-hidden transition-all duration-500 border ${isClosing ? 'animate-modal-dialog-out' : 'animate-modal-dialog'} ${getLiquidGlassSurfaceClasses(isBright)} ${
-                    authStatus === 'success' 
-                        ? '!border-emerald-500/40 !shadow-[0_0_90px_rgba(16,185,129,0.35)]' 
-                        : ''
-                }`} 
+                className={`w-full max-w-[380px] rounded-3xl p-4 relative overflow-hidden transition-all duration-300 border ${isClosing ? 'animate-modal-dialog-out' : 'animate-modal-dialog'} ${getLiquidGlassSurfaceClasses(isBright)} ${
+                    authStatus === 'success' ? '!border-emerald-500/40' : ''
+                }`}
                 style={getLiquidGlassInlineStyle(isBright)}
                 onClick={e => e.stopPropagation()}
             >
-                {/* Ambient Glows */}
-                <div className={`absolute -top-24 -right-24 w-56 h-56 rounded-full blur-3xl pointer-events-none transition-colors duration-700 ${
-                    authStatus === 'success' ? 'bg-emerald-500/25' : 'bg-accent/15'
-                }`}></div>
-                <div className={`absolute -bottom-24 -left-24 w-56 h-56 rounded-full blur-3xl pointer-events-none transition-colors duration-700 ${
-                    authStatus === 'success' ? 'bg-emerald-500/20' : 'bg-accent/10'
-                }`}></div>
-
-                {/* Close / Cancel Button */}
-                {authStatus !== 'success' && (
-                    <button 
-                        onClick={handleCancel} 
-                        className={`absolute top-5 right-5 w-8 h-8 flex items-center justify-center rounded-full transition cursor-pointer ${
-                            isBright ? 'bg-black/5 hover:bg-black/10 text-zinc-500 hover:text-zinc-900' : 'bg-white/5 hover:bg-white/10 text-white/50 hover:text-white'
-                        }`}
-                        title={t('tools.passkey.cancelDenyTitle', null, 'Cancel & Deny')}
-                    >
-                        <X size={16} />
-                    </button>
-                )}
-
-                {/* Header & Biometric Reticle */}
-                <div className="flex flex-col items-center text-center mb-5">
-                    {/* Apple-style Face ID / Biometric Scanner Frame */}
-                    <div className="relative w-20 h-20 flex items-center justify-center mb-3">
-                        {/* 4 Animated Corner Brackets */}
-                        <div className={`absolute inset-0 pointer-events-none transition-all duration-500 ${
-                            authStatus === 'success' 
-                                ? 'scale-125 opacity-0' 
-                                : authStatus === 'scanning'
-                                    ? 'scale-105 animate-pulse'
-                                    : 'scale-100'
-                        }`}>
-                            <span className={`absolute top-0 left-0 w-3.5 h-3.5 border-t-2 border-l-2 rounded-tl-md transition-colors duration-300 ${authStatus === 'scanning' ? 'border-accent' : (isBright ? 'border-black/20' : 'border-white/30')}`}></span>
-                            <span className={`absolute top-0 right-0 w-3.5 h-3.5 border-t-2 border-r-2 rounded-tr-md transition-colors duration-300 ${authStatus === 'scanning' ? 'border-accent' : (isBright ? 'border-black/20' : 'border-white/30')}`}></span>
-                            <span className={`absolute bottom-0 left-0 w-3.5 h-3.5 border-b-2 border-l-2 rounded-bl-md transition-colors duration-300 ${authStatus === 'scanning' ? 'border-accent' : (isBright ? 'border-black/20' : 'border-white/30')}`}></span>
-                            <span className={`absolute bottom-0 right-0 w-3.5 h-3.5 border-b-2 border-r-2 rounded-br-md transition-colors duration-300 ${authStatus === 'scanning' ? 'border-accent' : (isBright ? 'border-black/20' : 'border-white/30')}`}></span>
-                        </div>
-
-                        {/* Center Core Badge */}
-                        <div className={`relative w-14 h-14 rounded-2xl flex items-center justify-center transition-all duration-500 overflow-hidden ${
-                            authStatus === 'success'
-                                ? 'bg-emerald-500/20 border-2 border-emerald-400 text-emerald-500 shadow-[0_0_40px_rgba(52,211,153,0.5)] scale-110 animate-success-pulse'
-                                : authStatus === 'scanning'
-                                    ? 'bg-accent/15 border-2 border-accent text-accent shadow-[0_0_30px_rgba(212,188,148,0.3)]'
-                                    : 'bg-accent/15 text-accent border border-accent/30 shadow-lg shadow-accent/10'
-                        }`}>
-                            {/* Scanning Laser Bar */}
+                {/* Header */}
+                <div className={`qv-stagger-1 flex items-center justify-between pb-3 mb-3 border-b ${isBright ? 'border-black/[0.06]' : 'border-white/[0.08]'}`}>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="relative shrink-0">
                             {authStatus === 'scanning' && (
-                                <div className="absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-accent to-transparent animate-faceid-laser pointer-events-none shadow-[0_0_8px_var(--accent)]"></div>
+                                <span className="absolute inset-0 rounded-full bg-accent/35 animate-ping pointer-events-none" />
                             )}
-
-                            {/* Dynamic Icon */}
-                            {authStatus === 'success' ? (
-                                <Check size={30} className="animate-checkmark-bloom stroke-[3]" />
-                            ) : authStatus === 'scanning' ? (
-                                <Fingerprint size={30} className="animate-pulse" />
-                            ) : (
-                                <KeyRound size={28} />
-                            )}
+                            <div className={`relative w-8 h-8 rounded-full flex items-center justify-center border transition-all duration-300 ${
+                                authStatus === 'success'
+                                    ? (isBright ? 'bg-emerald-50 text-emerald-600 border-emerald-200 scale-110' : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 scale-110')
+                                    : authStatus === 'scanning'
+                                        ? 'bg-accent/15 text-accent border-accent/40 scale-105'
+                                        : (isBright ? 'bg-black/[0.04] text-zinc-700 border-black/10' : 'bg-white/[0.06] text-accent border-white/[0.08]')
+                            }`}>
+                                {authStatus === 'success' ? (
+                                    <Check size={15} className="stroke-[2.5] animate-checkmark-bloom" />
+                                ) : authStatus === 'scanning' ? (
+                                    <Fingerprint size={15} className="animate-pulse" />
+                                ) : (
+                                    <KeyRound size={15} />
+                                )}
+                            </div>
+                        </div>
+                        <div className="min-w-0">
+                            <h2 className={`text-xs font-bold tracking-tight truncate transition-colors duration-200 ${
+                                authStatus === 'success'
+                                    ? (isBright ? 'text-emerald-700' : 'text-emerald-400')
+                                    : (isBright ? 'text-zinc-950' : 'text-white')
+                            }`}>
+                                {authStatus === 'success'
+                                    ? t('tools.passkey.verifiedTitle', null, 'Identity Verified!')
+                                    : authStatus === 'scanning'
+                                        ? t('tools.passkey.scanningTitle', { biometric: biometricLabel }, `Scanning ${biometricLabel}...`)
+                                        : (activePrompt?.mode === 'autofill'
+                                            ? t('tools.passkey.autofillTitle', null, 'Autofill Saved Password')
+                                            : activePrompt?.mode === 'passkey-create'
+                                                ? t('tools.passkey.passkeyCreateTitle', null, 'Create QVault Passkey')
+                                                : t('tools.passkey.passkeyTitle', null, 'Passkey Authentication'))}
+                            </h2>
+                            <p className={`text-[10px] font-mono truncate ${isBright ? 'text-zinc-600' : 'text-white/65'}`}>
+                                {authStatus === 'success'
+                                    ? (activePrompt?.mode === 'autofill'
+                                        ? t('tools.passkey.verifiedAutofillDesc', null, 'Vault unlocked and credentials autofilled')
+                                        : activePrompt?.mode === 'passkey-create'
+                                            ? t('tools.passkey.verifiedPasskeyCreateDesc', null, 'Identity verified — saving passkey to QVault')
+                                            : t('tools.passkey.verifiedPasskeyDesc', null, 'Passkey released and signed successfully'))
+                                    : authStatus === 'scanning'
+                                        ? biometricPinHint
+                                        : (activePrompt?.mode === 'autofill'
+                                            ? t('tools.passkey.requireAutofillDesc', null, 'Verification required to unlock vault & autofill')
+                                            : activePrompt?.mode === 'passkey-create'
+                                                ? t('tools.passkey.requirePasskeyCreateDesc', null, 'Verification required to create and save this passkey')
+                                                : t('tools.passkey.requirePasskeyDesc', null, 'Verification required to sign in with your passkey'))}
+                            </p>
                         </div>
                     </div>
 
-                    <h2 className={`text-xl font-bold tracking-tight transition-colors duration-300 ${
-                        authStatus === 'success' 
-                            ? 'text-emerald-500' 
-                            : (isBright ? 'text-zinc-900' : 'text-white')
-                    }`}>
-                        {authStatus === 'success' 
-                            ? t('tools.passkey.verifiedTitle', null, 'Identity Verified!')
-                            : authStatus === 'scanning'
-                                ? t('tools.passkey.scanningTitle', { biometric: biometricLabel }, `Scanning ${biometricLabel}...`)
-                                : (activePrompt?.mode === 'autofill'
-                                    ? t('tools.passkey.autofillTitle', null, 'Autofill Saved Password')
-                                    : activePrompt?.mode === 'passkey-create'
-                                        ? t('tools.passkey.passkeyCreateTitle', null, 'Create QVault Passkey')
-                                        : t('tools.passkey.passkeyTitle', null, 'Passkey Authentication'))}
-                    </h2>
-                    <p className={`text-xs mt-1 ${isBright ? 'text-zinc-500' : 'text-white/50'}`}>
-                        {authStatus === 'success'
-                            ? (activePrompt?.mode === 'autofill'
-                                ? t('tools.passkey.verifiedAutofillDesc', null, 'Vault unlocked and credentials autofilled')
-                                : activePrompt?.mode === 'passkey-create'
-                                    ? t('tools.passkey.verifiedPasskeyCreateDesc', null, 'Identity verified — saving passkey to QVault')
-                                    : t('tools.passkey.verifiedPasskeyDesc', null, 'Passkey released and signed successfully'))
-                            : authStatus === 'scanning'
-                                ? biometricPinHint
-                                : (activePrompt?.mode === 'autofill'
-                                    ? t('tools.passkey.requireAutofillDesc', null, 'Verification required to unlock vault & autofill')
-                                    : activePrompt?.mode === 'passkey-create'
-                                        ? t('tools.passkey.requirePasskeyCreateDesc', null, 'Verification required to create and save this passkey')
-                                        : t('tools.passkey.requirePasskeyDesc', null, 'Verification required to sign in with your passkey'))}
-                    </p>
+                    {authStatus !== 'success' && (
+                        <button
+                            type="button"
+                            onClick={handleCancel}
+                            className={`w-8 h-8 rounded-full flex items-center justify-center border shrink-0 transition active:scale-95 cursor-pointer ${
+                                isBright
+                                    ? 'bg-black/[0.03] border-black/10 text-zinc-600 hover:text-zinc-900 hover:bg-black/[0.06]'
+                                    : 'bg-white/[0.06] border-white/[0.08] text-white/70 hover:text-white hover:bg-white/10'
+                            }`}
+                            title={t('tools.passkey.cancelDenyTitle', null, 'Cancel & Deny')}
+                        >
+                            <X size={14} />
+                        </button>
+                    )}
                 </div>
 
-                {/* Website & Account Card */}
-                <div className={`border rounded-2xl p-3.5 mb-5 flex items-center gap-3 ${getLiquidGlassCardClasses(isBright)}`}>
-                    <div className="w-10 h-10 rounded-xl bg-accent/15 text-accent border border-accent/30 flex items-center justify-center shrink-0">
-                        <Globe size={18} />
+                {/* Site & Account Row */}
+                <div className={`qv-stagger-2 p-3 rounded-2xl border mb-3 flex items-center gap-2.5 transition-all duration-200 ${cardClass}`}>
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center border shrink-0 ${
+                        isBright ? 'bg-black/[0.04] text-zinc-700 border-black/10' : 'bg-white/[0.06] text-accent border-white/[0.08]'
+                    }`}>
+                        <Globe size={14} />
                     </div>
                     <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                            <span className={`text-sm font-semibold truncate ${isBright ? 'text-zinc-900' : 'text-white'}`}>
-                                {activePrompt?.rpId || activePrompt?.hostname || t('tools.passkey.websiteFallback', null, 'Website')}
-                            </span>
-                            <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/30">
-                                {activePrompt?.mode === 'autofill'
-                                    ? t('tools.passkey.passwordBadge', null, 'Password')
-                                    : t('tools.passkey.passkeyBadge', null, 'Passkey')}
-                            </span>
+                        <div className={`text-xs font-semibold truncate ${isBright ? 'text-zinc-950' : 'text-white'}`}>
+                            {activePrompt?.rpId || activePrompt?.hostname || t('tools.passkey.websiteFallback', null, 'Website')}
                         </div>
-                        <p className={`text-xs truncate mt-0.5 ${isBright ? 'text-zinc-500' : 'text-white/50'}`}>
-                            {t('tools.passkey.accountLabel', null, 'Account:')} <span className={`font-medium ${isBright ? 'text-zinc-800' : 'text-white/80'}`}>{activePrompt?.username || (activePrompt?.mode === 'autofill' ? t('tools.passkey.savedLogin', null, 'Saved Login') : t('tools.passkey.passkeyUser', null, 'Passkey User'))}</span>
-                        </p>
+                        <div className={`text-[11px] font-mono truncate ${isBright ? 'text-zinc-600' : 'text-white/65'}`}>
+                            {activePrompt?.username || (activePrompt?.mode === 'autofill' ? t('tools.passkey.savedLogin', null, 'Saved Login') : t('tools.passkey.passkeyUser', null, 'Passkey User'))}
+                        </div>
                     </div>
                 </div>
 
                 {/* Error Banner */}
                 {errorMessage && (
-                    <div className={`mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl flex items-center gap-2 text-xs animate-shake ${isBright ? 'text-rose-600' : 'text-rose-300'}`}>
-                        <AlertCircle size={14} className="shrink-0" />
+                    <div className="mb-3 px-3 py-2 bg-red-500/10 border border-red-500/20 rounded-2xl flex items-center gap-2 text-[11px] font-mono font-medium text-red-500 animate-shake">
+                        <AlertCircle size={13} className="shrink-0" />
                         <span className="flex-1">{errorMessage}</span>
                     </div>
                 )}
 
                 {/* Verification Actions */}
-                <div className="space-y-4">
+                <div className="qv-stagger-3 flex flex-col gap-2.5">
                     {supportsBiometrics && (
-                    <>
-                    {/* Method 1: System Biometrics */}
-                    <button
-                        type="button"
-                        onClick={handleWindowsHello}
-                        disabled={authStatus !== 'idle'}
-                        className={`w-full py-3 px-4 rounded-2xl font-bold transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                            authStatus === 'success'
-                                ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/30'
-                                : 'bg-accent text-black hover:brightness-110 active:scale-[0.98] shadow-lg shadow-accent/20'
-                        }`}
-                    >
-                        {authStatus === 'scanning' ? (
-                            <>
-                                <Loader2 size={18} className="animate-spin" />
-                                <span>{t('tools.passkey.verifyingWith', { biometric: biometricLabel }, `Verifying with ${biometricLabel}...`)}</span>
-                            </>
-                        ) : authStatus === 'success' ? (
-                            <>
-                                <Check size={18} className="stroke-[3]" />
-                                <span>{t('tools.passkey.verifiedBtn', null, 'Verified!')}</span>
-                            </>
-                        ) : (
-                            <>
-                                <Fingerprint size={20} />
-                                <span>{t('tools.passkey.verifyWith', { biometric: biometricLabel }, `Verify with ${biometricLabel}`)}</span>
-                            </>
-                        )}
-                    </button>
-
-                    {/* Divider */}
-                    <div className="flex items-center gap-3">
-                        <div className={`flex-1 h-px ${isBright ? 'bg-black/10' : 'bg-white/10'}`}></div>
-                        <span className={`text-[10px] tracking-wider uppercase font-semibold ${isBright ? 'text-zinc-400' : 'text-white/40'}`}>
-                            {pinEnabled
-                                ? t('tools.passkey.orPassPin', null, 'Or with Master Password / PIN')
-                                : t('tools.passkey.orPass', null, 'Or with Master Password')}
-                        </span>
-                        <div className={`flex-1 h-px ${isBright ? 'bg-black/10' : 'bg-white/10'}`}></div>
-                    </div>
-                    </>
+                        <button
+                            type="button"
+                            onClick={handleWindowsHello}
+                            disabled={authStatus !== 'idle'}
+                            className={`w-full h-10 rounded-full font-bold text-xs flex items-center justify-center gap-2 transition-all duration-200 hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed border shadow-xs ${
+                                authStatus === 'success'
+                                    ? 'bg-emerald-500 text-zinc-950 border-emerald-400/50'
+                                    : 'bg-accent hover:brightness-110 text-zinc-950 border-accent/40'
+                            }`}
+                        >
+                            {authStatus === 'scanning' ? (
+                                <>
+                                    <Loader2 size={14} className="animate-spin" />
+                                    <span>{t('tools.passkey.verifyingWith', { biometric: biometricLabel }, `Verifying with ${biometricLabel}...`)}</span>
+                                </>
+                            ) : authStatus === 'success' ? (
+                                <>
+                                    <Check size={15} className="stroke-[2.5] animate-checkmark-bloom" />
+                                    <span>{t('tools.passkey.verifiedBtn', null, 'Verified!')}</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Fingerprint size={15} />
+                                    <span>{t('tools.passkey.verifyWith', { biometric: biometricLabel }, `Verify with ${biometricLabel}`)}</span>
+                                </>
+                            )}
+                        </button>
                     )}
 
-                    {/* Method 2: Master Password / PIN Form */}
-                    <form onSubmit={handlePasswordSubmit} className="space-y-3">
-                        <div className="relative">
-                            <Lock size={15} className={`absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${isBright ? 'text-zinc-400' : 'text-white/40'}`} />
-                            <input
-                                type={showPass ? 'text' : 'password'}
-                                value={passwordInput}
-                                onChange={e => setPasswordInput(e.target.value)}
-                                placeholder={pinEnabled
-                                    ? t('tools.passkey.placeholderPin', null, 'Enter Master Password or 4–8 digit Quick PIN')
-                                    : t('tools.passkey.placeholderPass', null, 'Enter QVault Master Password')}
-                                disabled={authStatus !== 'idle'}
-                                autoFocus
-                                className={`w-full border rounded-xl pl-9 pr-10 py-2.5 text-sm transition disabled:opacity-40 focus:outline-none focus:border-accent ${
-                                    isBright 
-                                        ? 'bg-black/[0.04] border-black/10 text-zinc-900 placeholder:text-zinc-400 focus:bg-white' 
-                                        : 'bg-white/5 border-white/10 text-white placeholder:text-white/30 focus:bg-white/[0.08]'
+                    {/* Quick PIN / Master Password Switcher */}
+                    {pinEnabled && authStatus !== 'success' && (
+                        <div
+                            onMouseLeave={() => setHoveredUnlockMode(null)}
+                            className={`relative grid grid-cols-2 p-1 rounded-full border shadow-xs transition-colors duration-200 select-none ${
+                                isBright ? 'bg-black/[0.03] border-black/[0.05]' : 'bg-black/25 border-white/[0.08]'
+                            }`}
+                        >
+                            {hoveredUnlockMode && hoveredUnlockMode !== unlockMode && (
+                                <div
+                                    className={`absolute top-1 bottom-1 rounded-full pointer-events-none ${
+                                        isBright ? 'bg-black/[0.04]' : 'bg-white/[0.06]'
+                                    }`}
+                                    style={{
+                                        left: '4px',
+                                        width: 'calc((100% - 8px) / 2)',
+                                        transform: `translateX(${hoveredUnlockIndex * 100}%)`,
+                                        transition: 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+                                    }}
+                                />
+                            )}
+                            <div
+                                className={`absolute top-1 bottom-1 rounded-full pointer-events-none ${
+                                    isBright
+                                        ? 'bg-white border border-black/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.08)]'
+                                        : 'bg-white/[0.12] border border-white/20 shadow-xs'
                                 }`}
+                                style={{
+                                    left: '4px',
+                                    width: 'calc((100% - 8px) / 2)',
+                                    transform: `translateX(${unlockModeIndex * 100}%)`,
+                                    transition: 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)'
+                                }}
                             />
                             <button
                                 type="button"
-                                onClick={() => setShowPass(!showPass)}
-                                disabled={authStatus !== 'idle'}
-                                className={`absolute right-3 top-1/2 -translate-y-1/2 transition cursor-pointer disabled:opacity-40 ${
-                                    isBright ? 'text-zinc-400 hover:text-zinc-700' : 'text-white/40 hover:text-white'
+                                onMouseEnter={() => setHoveredUnlockMode('pin')}
+                                onClick={() => { setUnlockMode('pin'); setErrorMessage(''); }}
+                                className={`relative z-10 py-1.5 text-center text-[11px] font-semibold rounded-full transition-colors duration-200 active:scale-95 cursor-pointer ${
+                                    unlockMode === 'pin'
+                                        ? (isBright ? 'text-zinc-950 font-bold' : 'text-accent font-bold')
+                                        : (isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/70 hover:text-white')
                                 }`}
                             >
-                                {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                                {t('pop.vault.quickPin', null, 'Quick PIN')}
+                            </button>
+                            <button
+                                type="button"
+                                onMouseEnter={() => setHoveredUnlockMode('password')}
+                                onClick={() => { setUnlockMode('password'); setErrorMessage(''); }}
+                                className={`relative z-10 py-1.5 text-center text-[11px] font-semibold rounded-full transition-colors duration-200 active:scale-95 cursor-pointer ${
+                                    unlockMode === 'password'
+                                        ? (isBright ? 'text-zinc-950 font-bold' : 'text-accent font-bold')
+                                        : (isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/70 hover:text-white')
+                                }`}
+                            >
+                                {t('pop.vault.masterPassword', null, 'Master Password')}
                             </button>
                         </div>
+                    )}
 
-                        <button
-                            type="submit"
-                            disabled={!passwordInput.trim() || authStatus !== 'idle'}
-                            className={`w-full py-2.5 px-4 rounded-xl font-semibold border transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed text-xs ${
-                                isBright 
-                                    ? 'bg-black/5 hover:bg-black/10 border-black/10 text-zinc-800' 
-                                    : 'bg-white/10 hover:bg-white/15 border-white/10 text-white'
-                            }`}
-                        >
-                            {authStatus === 'checking-pass' ? (
-                                <>
-                                    <Loader2 size={14} className="animate-spin" />
-                                    <span>{t('tools.passkey.checking', null, 'Checking credentials...')}</span>
-                                </>
+                    {/* Quick PIN or Master Password Inline Row */}
+                    {authStatus !== 'success' && (
+                        <form key={isPinMode ? 'pin' : 'password'} onSubmit={handlePasswordSubmit} className="qv-stagger-1 flex items-center gap-2">
+                            {isPinMode ? (
+                                <input
+                                    type="password"
+                                    inputMode="numeric"
+                                    maxLength={8}
+                                    value={pinInput}
+                                    onChange={e => setPinInput(e.target.value.replace(/\D/g, ''))}
+                                    placeholder="••••"
+                                    disabled={authStatus !== 'idle'}
+                                    autoFocus
+                                    className={`flex-1 min-w-0 h-10 border rounded-full px-4 text-center text-base font-mono tracking-[0.45em] outline-none transition-all disabled:opacity-40 ${inputClass}`}
+                                />
                             ) : (
-                                <span>{t('tools.passkey.verifyAuth', null, 'Verify & Authenticate')}</span>
+                                <div className="relative flex-1 min-w-0">
+                                    <Lock size={13} className={`absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${isBright ? 'text-zinc-400' : 'text-white/45'}`} />
+                                    <input
+                                        type={showPass ? 'text' : 'password'}
+                                        value={passwordInput}
+                                        onChange={e => setPasswordInput(e.target.value)}
+                                        placeholder={t('tools.passkey.placeholderPass', null, 'Enter QVault Master Password')}
+                                        disabled={authStatus !== 'idle'}
+                                        autoFocus
+                                        className={`w-full h-10 border rounded-full pl-9 pr-9 text-xs font-mono outline-none transition-all disabled:opacity-40 ${inputClass}`}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPass(!showPass)}
+                                        disabled={authStatus !== 'idle'}
+                                        className={`absolute right-3 top-1/2 -translate-y-1/2 transition cursor-pointer disabled:opacity-40 ${
+                                            isBright ? 'text-zinc-400 hover:text-zinc-700' : 'text-white/45 hover:text-white'
+                                        }`}
+                                    >
+                                        {showPass ? <EyeOff size={13} /> : <Eye size={13} />}
+                                    </button>
+                                </div>
                             )}
-                        </button>
-                    </form>
 
-                    {/* Method 3: Hardware / System Security Key Fallback (YubiKey, FIDO2, Windows Hello, Touch ID, Phone QR) */}
+                            <button
+                                type="submit"
+                                disabled={!activeInputValue.trim() || authStatus !== 'idle'}
+                                className={`px-4 h-10 rounded-full text-xs border transition-all duration-200 hover:-translate-y-[0.5px] active:scale-[0.97] flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    !supportsBiometrics
+                                        ? 'bg-accent hover:brightness-110 text-zinc-950 font-bold border-accent/40 shadow-xs'
+                                        : (isBright
+                                            ? 'bg-black/[0.06] hover:bg-black/[0.10] border-black/10 text-zinc-900 font-semibold'
+                                            : 'bg-white/[0.10] hover:bg-white/[0.15] border-white/15 text-white font-semibold')
+                                }`}
+                            >
+                                {authStatus === 'checking-pass' ? (
+                                    <Loader2 size={13} className="animate-spin" />
+                                ) : (
+                                    <span>{t('tools.passkey.verifyBtn', null, 'Verify')}</span>
+                                )}
+                            </button>
+                        </form>
+                    )}
+
+                    {/* Hardware / System Key Fallback */}
                     {canUseHardwareKey && authStatus !== 'success' && (
                         <button
                             type="button"
                             onClick={handleHardwareFallback}
-                            className={`w-full py-2.5 px-4 rounded-xl border transition flex items-center justify-center gap-2.5 cursor-pointer active:scale-[0.98] ${
+                            title={hardwareKeyHint}
+                            className={`w-full h-9 rounded-full border text-xs font-semibold flex items-center justify-center gap-2 transition-all duration-200 hover:-translate-y-[0.5px] active:scale-[0.97] cursor-pointer ${
                                 isBright
-                                    ? 'bg-black/[0.03] hover:bg-black/[0.07] border-black/10 hover:border-accent/40 text-zinc-800'
-                                    : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 hover:border-accent/40 text-white/90'
+                                    ? 'bg-black/[0.04] hover:bg-black/[0.08] text-zinc-800 border-black/10'
+                                    : 'bg-white/[0.06] hover:bg-white/[0.10] text-white/90 border-white/10'
                             }`}
                         >
-                            <div className="w-7 h-7 rounded-lg bg-accent/15 text-accent border border-accent/30 flex items-center justify-center shrink-0">
-                                <Usb size={14} />
-                            </div>
-                            <div className="flex flex-col items-start text-left min-w-0">
-                                <span className="text-xs font-semibold leading-tight truncate">
-                                    {t('tools.passkey.useHardwareKeyBtn', null, 'Use Hardware / System Key')}
-                                </span>
-                                <span className={`text-[10px] leading-tight truncate mt-0.5 ${isBright ? 'text-zinc-500' : 'text-white/45'}`}>
-                                    {hardwareKeyHint}
-                                </span>
-                            </div>
+                            <Usb size={13} className="text-accent shrink-0" />
+                            <span className="truncate">{t('tools.passkey.useHardwareKeyBtn', null, 'Use Hardware / System Key')}</span>
                         </button>
                     )}
                 </div>
 
-                {/* Footer Cancel */}
+                {/* Minimal Cancel */}
                 {authStatus !== 'success' && (
-                    <div className={`mt-5 pt-3 border-t flex justify-center ${isBright ? 'border-black/10' : 'border-white/5'}`}>
+                    <div className="mt-3 flex justify-center">
                         <button
                             type="button"
                             onClick={handleCancel}
-                            className={`text-xs transition cursor-pointer font-medium ${isBright ? 'text-zinc-500 hover:text-zinc-900' : 'text-white/40 hover:text-white/80'}`}
+                            className={`text-[11px] font-medium transition cursor-pointer ${
+                                isBright ? 'text-zinc-500 hover:text-zinc-900' : 'text-white/45 hover:text-white/85'
+                            }`}
                         >
                             {t('tools.passkey.cancelDenyBtn', null, 'Cancel & Deny Request')}
                         </button>

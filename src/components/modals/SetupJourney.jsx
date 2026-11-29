@@ -713,8 +713,8 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                             <div 
                                 className={`p-3 px-4.5 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4 select-none ${
                                     isBright 
-                                        ? 'border-black/[0.08] shadow-[0_20px_60px_rgba(0,0,0,0.08),inset_0_1px_1px_rgba(255,255,255,0.85)]' 
-                                        : 'border-white/[0.10] shadow-[0_25px_70px_rgba(0,0,0,0.55),inset_0_1px_1px_rgba(255,255,255,0.16)]'
+                                        ? 'border-black/[0.08] shadow-[0_20px_60px_rgba(0,0,0,0.08)]' 
+                                        : 'border-white/[0.10] shadow-[0_25px_70px_rgba(0,0,0,0.55)]'
                                 }`}
                                 style={getLiquidGlassStyle(isBright, 0.58, 0.72)}
                             >
@@ -1750,41 +1750,71 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                     {t('common.back', null, 'Back')}
                 </button>
 
-                <div className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border transition-all duration-300 ${
-                    legalHighlight
-                        ? 'border-rose-500/70 bg-rose-500/15 ring-2 ring-rose-500/30 animate-pulse'
-                        : (isBright ? 'border-black/10 bg-black/[0.03]' : 'border-white/10 bg-white/[0.03]')
-                }`}>
-                    <label className="flex items-center gap-2 cursor-pointer text-[11px] leading-tight">
-                        <input
-                            type="checkbox"
-                            checked={legalAccepted}
-                            onChange={(e) => {
-                                setLegalAccepted(e.target.checked);
-                                if (e.target.checked) setLegalHighlight(false);
-                            }}
-                            className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer shrink-0"
+                <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={legalAccepted}
+                    onClick={() => {
+                        const next = !legalAccepted;
+                        setLegalAccepted(next);
+                        if (next) setLegalHighlight(false);
+                    }}
+                    className={`group flex items-center gap-2.5 px-3.5 py-2 rounded-full border backdrop-blur-md transition-all duration-300 cursor-pointer select-none ${
+                        legalHighlight
+                            ? 'border-rose-500/75 bg-rose-500/15 ring-2 ring-rose-500/30 animate-pulse shadow-[0_0_20px_rgba(244,63,94,0.22)]'
+                            : legalAccepted
+                                ? 'border-accent/60 bg-accent/12 shadow-[0_0_18px_rgba(var(--accent-rgb,212,188,148),0.2)]'
+                                : (isBright
+                                    ? 'border-black/12 bg-white/65 hover:bg-white/85 hover:border-black/25 shadow-sm'
+                                    : 'border-white/12 bg-white/[0.05] hover:bg-white/[0.09] hover:border-white/25')
+                    }`}
+                >
+                    <span className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all duration-300 shrink-0 ${
+                        legalAccepted
+                            ? 'bg-accent border-accent text-zinc-950 scale-100 shadow-sm shadow-accent/30'
+                            : (isBright
+                                ? 'border-black/25 bg-black/[0.04] group-hover:border-accent/60'
+                                : 'border-white/25 bg-white/[0.04] group-hover:border-accent/60')
+                    }`}>
+                        <Check
+                            size={12}
+                            strokeWidth={3}
+                            className={`transition-all duration-200 ${
+                                legalAccepted ? 'opacity-100 scale-100' : 'opacity-0 scale-50'
+                            }`}
                         />
-                        <span className={isBright ? 'text-zinc-700' : 'text-white/75'}>
-                            I accept the{' '}
-                            <button
-                                type="button"
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('terms'); }}
-                                className="text-accent font-semibold hover:underline cursor-pointer"
-                            >
-                                Terms of Service
-                            </button>{' '}
-                            &amp;{' '}
-                            <button
-                                type="button"
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('privacy'); }}
-                                className="text-accent font-semibold hover:underline cursor-pointer"
-                            >
-                                Privacy Policy
-                            </button>
+                    </span>
+                    <span className={`flex items-center flex-wrap gap-1.5 text-xs font-medium ${isBright ? 'text-zinc-800' : 'text-white/85'}`}>
+                        <span>I accept the</span>
+                        <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('terms'); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('terms'); } }}
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                                isBright
+                                    ? 'bg-black/[0.05] border-black/10 text-zinc-900 hover:bg-accent/20 hover:border-accent/50'
+                                    : 'bg-white/[0.08] border-white/12 text-accent hover:bg-accent/20 hover:border-accent/50'
+                            }`}
+                        >
+                            Terms of Service
                         </span>
-                    </label>
-                </div>
+                        <span className={isBright ? 'text-zinc-500' : 'text-white/50'}>&amp;</span>
+                        <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('privacy'); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('privacy'); } }}
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                                isBright
+                                    ? 'bg-black/[0.05] border-black/10 text-zinc-900 hover:bg-accent/20 hover:border-accent/50'
+                                    : 'bg-white/[0.08] border-white/12 text-accent hover:bg-accent/20 hover:border-accent/50'
+                            }`}
+                        >
+                            Privacy Policy
+                        </span>
+                    </span>
+                </button>
 
                 <div className="flex items-center gap-3">
                     {currentStep < steps.length - 1 ? (

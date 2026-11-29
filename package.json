@@ -9,7 +9,7 @@
   },
   "private": false,
   "license": "MIT",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -112,6 +112,13 @@
         "schemes": [
           "https"
         ]
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "role": "Viewer"
       }
     ],
     "directories": {
