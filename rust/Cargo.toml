@@ -15,7 +15,6 @@ members = [
   "crates/qbrowse-extensions",
   "crates/qbrowse-napi",
   "crates/qbrowse-installer",
-  "crates/qbrowse-mobile-ffi",
 ]
 default-members = [
   "crates/qbrowse-storage",
