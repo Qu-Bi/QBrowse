@@ -57,7 +57,7 @@ const isSameOrEquivalentUrl = (a, b) => {
 
 // We extract WebViewItem so we can freeze its initial URL 
 // and use imperative loadURL() to avoid React src update bugs
-const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActive, isFocusedPane, isSpaceActive, setSpaceTabs, zoomLevel, isForceDark, darkExclusions, theme: themeProp, paneRect, slotIndex, disableRectTransition, isReducedMotion }) => {
+const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActive, isFocusedPane, isSpaceActive, setSpaceTabs, zoomLevel, isForceDark, darkExclusions, theme: themeProp, paneRect, slotIndex, disableRectTransition, isReducedMotion, isClosingSecondary }) => {
     const { t } = useTranslation();
     const storeTheme = useUIStore(state => state.theme);
     const theme = themeProp || storeTheme;
@@ -364,6 +364,41 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const isElementEraserActive = useUIStore(state => state.isElementEraserActive);
     const hiddenElementsByDomain = useUIStore(state => state.hiddenElementsByDomain);
     const eraserSessionRules = useUIStore(state => state.eraserSessionRules);
+
+    const isSiteRecolorActive = useUIStore(state => state.isSiteRecolorActive);
+    const isSiteRecolorPicking = useUIStore(state => state.isSiteRecolorPicking);
+    const siteRecolorByDomain = useUIStore(state => state.siteRecolorByDomain);
+    const recolorSessionByTab = useUIStore(state => state.recolorSessionByTab);
+
+    const pushRecolorConfigToWebview = (targetWv = wvRef.current) => {
+        const wv = targetWv;
+        if (!wv || !isDomReadyRef.current || !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://')) return;
+        const isEphemeral = space === 'ghost' || space === 'tor';
+        const cleanDomain = extractDomain(tab.url);
+        const uiState = useUIStore.getState();
+        const config = isEphemeral
+            ? (uiState.recolorSessionByTab?.[tab.id] || null)
+            : (cleanDomain ? (uiState.siteRecolorByDomain?.[cleanDomain] || null) : null);
+        try {
+            wv.send('qbrowse-recolor-apply-config', { config });
+        } catch (_) {}
+    };
+
+    useEffect(() => {
+        pushRecolorConfigToWebview();
+    }, [siteRecolorByDomain, recolorSessionByTab, tab.url, tab.id, space]);
+
+    useEffect(() => {
+        const wv = wvRef.current;
+        if (!wv || !isDomReadyRef.current) return;
+        const shouldPick = Boolean(isSiteRecolorActive && isSiteRecolorPicking && isVisible);
+        try {
+            wv.send('qbrowse-recolor-toggle-picker', { active: shouldPick });
+            if (shouldPick && typeof wv.focus === 'function') {
+                wv.focus();
+            }
+        } catch (_) {}
+    }, [isSiteRecolorActive, isSiteRecolorPicking, isVisible]);
 
     const pushEraserRulesToWebview = (targetWv = wvRef.current) => {
         const wv = targetWv;
@@ -752,8 +787,12 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             sendAnnotationsToWebview();
             sendVaultMatchesToWebview();
             pushEraserRulesToWebview(wv);
+            pushRecolorConfigToWebview(wv);
             if (useUIStore.getState().isElementEraserActive && isVisible) {
                 try { wv.send('qbrowse-eraser-toggle', { active: true }); } catch (_) {}
+            }
+            if (useUIStore.getState().isSiteRecolorActive && useUIStore.getState().isSiteRecolorPicking && isVisible) {
+                try { wv.send('qbrowse-recolor-toggle-picker', { active: true }); } catch (_) {}
             }
             try {
                 wv.send('apply-a11y-settings', {
@@ -1036,6 +1075,26 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 }
             } else if (e.channel === 'qbrowse-eraser-exit-request') {
                 useUIStore.getState().toggleElementEraser(false);
+            } else if (e.channel === 'qbrowse-recolor-exit-picker') {
+                useUIStore.getState().setSiteRecolorPicking(false);
+            } else if (e.channel === 'qbrowse-recolor-undo-request') {
+                const isEphemeral = space === 'ghost' || space === 'tor';
+                const cleanDomain = extractDomain(tab.url);
+                const ok = useUIStore.getState().undoLastSiteRecolorRule(cleanDomain, { ephemeral: isEphemeral, tabId: tab.id });
+                if (ok) {
+                    useUIStore.getState().showToast(tStatic('chrome.recolorUndoToast', null, 'Reverted last element color'));
+                }
+            } else if (e.channel === 'qbrowse-recolor-element-picked') {
+                const payload = e.args && e.args[0];
+                if (payload && payload.selector) {
+                    const cleanDomain = extractDomain(tab.url);
+                    useUIStore.getState().setRecolorPickedCandidate({
+                        tabId: tab.id,
+                        domain: cleanDomain,
+                        ...payload
+                    });
+                    useUIStore.getState().setSiteRecolorPicking(false);
+                }
             } else if (e.channel === 'qbrowse-eraser-undo-request') {
                 const isEphemeral = space === 'ghost' || space === 'tor';
                 const cleanDomain = extractDomain(tab.url);
@@ -1427,7 +1486,15 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             const hasNoOpener = featLower.includes('noopener') || featLower.includes('noreferrer');
             const hasPopupDims = Boolean(featLower && (featLower.includes('width=') || featLower.includes('height=')));
             const isExplicitPopupFlag = Boolean(featLower && (featLower.includes('popup=true') || featLower.includes('popup=1')));
-            const isPopupRequest = !hasNoOpener && (isExplicitPopupFlag || (hasPopupDims && e.disposition === 'new-popup'));
+            let isGoogleOrIdpPopup = false;
+            try {
+                const rawUrl = String(e.url || '');
+                if (rawUrl && rawUrl !== 'about:blank') {
+                    const h = new URL(rawUrl).hostname.toLowerCase();
+                    isGoogleOrIdpPopup = h.startsWith('accounts.google.') || h === 'oauth2.googleapis.com' || h.startsWith('consent.google.') || h === 'appleid.apple.com' || h === 'login.microsoftonline.com' || h === 'login.live.com';
+                }
+            } catch (_) {}
+            const isPopupRequest = !hasNoOpener && (isExplicitPopupFlag || (hasPopupDims && e.disposition === 'new-popup') || (isGoogleOrIdpPopup && e.disposition !== 'background-tab'));
 
             // Let Electron's setWindowOpenHandler open the sleek native child popup window
             if (isPopupRequest) {
@@ -2166,8 +2233,8 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 paddingTop: paneRect ? paneRect.paddingTop : '0px',
                 boxSizing: 'border-box',
                 zIndex: shouldShow ? (slotIndex === 0 ? 12 : 10) : -1,
-                opacity: shouldShow ? 1 : 0,
-                pointerEvents: shouldShow ? 'auto' : 'none',
+                opacity: (shouldShow && !isClosingSecondary) ? 1 : 0,
+                pointerEvents: (shouldShow && !isClosingSecondary) ? 'auto' : 'none',
                 transition: isReducedMotion
                     ? 'none'
                     : disableRectTransition
@@ -2473,7 +2540,7 @@ export default function WebViewContainer({ space }) {
   } = useTabStore();
   const { 
     isSplitView, splitRightTabId, splitPaneTabIds, splitOrientation, focusedPane,
-    isDraggingSplit, isSplitAxisAnimating, isSplitClosing, zoomLevel,
+    isDraggingSplit, isSplitAxisAnimating, isSplitClosing, closingSplitSnapshot, zoomLevel,
     isForceDark, darkExclusions,
     activePopover, isPopoverClosing, activeModal, isModalClosing, 
     isOmniboxOpen, activePinnedStack, isPinnedStackClosing, theme,
@@ -2504,12 +2571,17 @@ export default function WebViewContainer({ space }) {
     setSpaceTabs = (updater) => setTabsForSpace ? setTabsForSpace(space, updater) : null;
   }
 
+  const effectiveSplitActive = isSpaceActive && (isSplitView || isSplitClosing);
+  const effectiveSplitOrientation = isSplitView ? splitOrientation : (closingSplitSnapshot?.orientation || splitOrientation);
+  const effectivePaneTabIds = isSplitView ? splitPaneTabIds : (closingSplitSnapshot?.splitPaneTabIds || splitPaneTabIds);
+  const effectiveRightTabId = isSplitView ? splitRightTabId : (closingSplitSnapshot?.splitRightTabId ?? splitRightTabId);
+
   const { slots, tabSlotMap } = resolveSplitSlotTabs({
     spaceTabs,
-    isSplitView: isSpaceActive && isSplitView,
-    splitOrientation,
-    splitPaneTabIds,
-    splitRightTabId
+    isSplitView: effectiveSplitActive,
+    splitOrientation: effectiveSplitOrientation,
+    splitPaneTabIds: effectivePaneTabIds,
+    splitRightTabId: effectiveRightTabId
   });
   const activeTab = slots[0];
 
@@ -2544,12 +2616,13 @@ export default function WebViewContainer({ space }) {
           const isFocusedPane = isSpaceActive && (isSplitView ? slotIndex === focusedSlotIdx : isActive);
           const paneRect = slotIndex !== undefined
             ? getSlotRectCss({
-                isSplitView: isSpaceActive && (isSplitView || (slotIndex === 0 && isSplitClosing)),
-                splitOrientation,
+                isSplitView: effectiveSplitActive,
+                splitOrientation: effectiveSplitOrientation,
                 isSplitLeft,
                 slotIndex
               })
             : null;
+          const isClosingSecondary = !isSplitView && isSplitClosing && slotIndex > 0;
 
           return (
               <WebViewItem 
@@ -2570,6 +2643,7 @@ export default function WebViewContainer({ space }) {
                   slotIndex={slotIndex}
                   disableRectTransition={isDraggingSplit || isSplitAxisAnimating}
                   isReducedMotion={isReducedMotion}
+                  isClosingSecondary={isClosingSecondary}
               />
           );
       })}

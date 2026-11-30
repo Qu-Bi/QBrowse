@@ -40,6 +40,7 @@ export const SHORTCUT_ACTIONS = [
     { id: 'findNext', label: 'Find Next Match', category: 'Tools', defaultCombo: 'f3' },
     { id: 'findPrev', label: 'Find Previous Match', category: 'Tools', defaultCombo: 'shift+f3' },
     { id: 'toggleElementEraser', label: 'Element Eraser', category: 'Tools', defaultCombo: 'mod+shift+x' },
+    { id: 'toggleSiteRecolor', label: 'Site Recolor Studio', category: 'Tools', defaultCombo: 'mod+shift+p' },
     { id: 'toggleScreenshotBar', label: 'Screenshot & Snipping Bar', category: 'Tools', defaultCombo: 'mod+shift+s' },
     { id: 'toggleReadAloud', label: 'Read Aloud Assistant', category: 'Tools', defaultCombo: 'alt+r' },
     { id: 'printPage', label: 'Print Page', category: 'Tools', defaultCombo: 'mod+p' },

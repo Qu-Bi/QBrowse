@@ -12,7 +12,7 @@ import { useTranslation, t as tStatic } from '../../i18n/index';
 const isBlockedByOtherOverlaySelector = (state) => Boolean(
     state.isOmniboxOpen ||
     state.isTabMapOpen ||
-    state.activeModal ||
+    (state.activeModal && state.activeModal !== 'tutorial' && state.activeModal !== 'tour') ||
     state.activePopover ||
     state.isFindOpen ||
     state.isReaderOpen ||

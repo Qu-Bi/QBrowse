@@ -250,22 +250,43 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
     // Built-in Torrent Downloader
     torrentList: () => ipcRenderer.invoke('torrent-list'),
-    torrentAddMagnet: (uri, outputDir, onlyFiles, paused) => ipcRenderer.invoke('torrent-add-magnet', { uri, outputDir, onlyFiles, paused }),
-    torrentAddFile: (filePath, outputDir, onlyFiles, paused) => ipcRenderer.invoke('torrent-add-file', { filePath, outputDir, onlyFiles, paused }),
+    torrentAddMagnet: (uri, outputDir, onlyFiles, paused, extraOpts) => ipcRenderer.invoke('torrent-add-magnet', { uri, outputDir, onlyFiles, paused, extraOpts }),
+    torrentAddFile: (filePath, outputDir, onlyFiles, paused, extraOpts) => ipcRenderer.invoke('torrent-add-file', { filePath, outputDir, onlyFiles, paused, extraOpts }),
     torrentPickFile: () => ipcRenderer.invoke('torrent-pick-file'),
+    torrentPickFilePath: () => ipcRenderer.invoke('torrent-pick-file-path'),
     torrentPause: (id) => ipcRenderer.invoke('torrent-pause', { id }),
     torrentResume: (id) => ipcRenderer.invoke('torrent-resume', { id }),
+    torrentPauseAll: () => ipcRenderer.invoke('torrent-pause-all'),
+    torrentResumeAll: () => ipcRenderer.invoke('torrent-resume-all'),
     torrentRemove: (id, deleteFiles) => ipcRenderer.invoke('torrent-remove', { id, deleteFiles }),
     torrentSetFiles: (id, fileIndices) => ipcRenderer.invoke('torrent-set-files', { id, fileIndices }),
+    torrentApplyConfig: () => ipcRenderer.invoke('torrent-apply-config'),
+    torrentSessionStats: () => ipcRenderer.invoke('torrent-session-stats'),
+    torrentPeerStats: (id, includeAll) => ipcRenderer.invoke('torrent-peer-stats', { id, includeAll }),
     onTorrentListUpdated: (callback) => {
         const handler = (event, data) => callback(data);
         ipcRenderer.on('torrent-list-updated', handler);
         return () => ipcRenderer.removeListener('torrent-list-updated', handler);
     },
+    onTorrentSessionStatsUpdated: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-session-stats-updated', handler);
+        return () => ipcRenderer.removeListener('torrent-session-stats-updated', handler);
+    },
     onTorrentIncoming: (callback) => {
         const handler = (event, data) => callback(data);
         ipcRenderer.on('torrent-incoming', handler);
         return () => ipcRenderer.removeListener('torrent-incoming', handler);
+    },
+    onTorrentIncomingPrompt: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-incoming-prompt', handler);
+        return () => ipcRenderer.removeListener('torrent-incoming-prompt', handler);
+    },
+    onTorrentCompleted: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-completed', handler);
+        return () => ipcRenderer.removeListener('torrent-completed', handler);
     },
     onTorrentTorBlocked: (callback) => {
         const handler = (event, data) => callback(data);

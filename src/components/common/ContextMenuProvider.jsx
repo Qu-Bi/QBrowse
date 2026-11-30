@@ -8,7 +8,7 @@ import {
     HelpCircle, RotateCcw, RotateCw, Scissors, Clipboard, CheckSquare,
     Code, Terminal, Briefcase, User, EyeOff, Shield, FolderOpen, Plus,
     CornerDownLeft, ChevronRight, ArrowRightLeft, Bookmark, Check, ShieldCheck,
-    SlidersHorizontal, Settings, Rocket, Compass, Coffee, Folder, Heart, GitBranch, Puzzle
+    SlidersHorizontal, Settings, Rocket, Compass, Coffee, Folder, Heart, GitBranch, Puzzle, Palette
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
@@ -199,7 +199,7 @@ function MenuContainer({ x, y, isClosing, onClose, children, className = '' }) {
                 ref={containerRef}
                 data-context-menu
                 tabIndex={-1}
-                className={`fixed z-[30000] flex flex-col max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${getLiquidGlassMenuClasses(isBright)} ${isClosing ? 'animate-pop-out' : 'animate-pop-in'} ${className}`}
+                className={`fixed z-[30000] flex flex-col max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${getLiquidGlassMenuClasses(isBright)} ${isClosing ? 'animate-pop-out pointer-events-none' : 'animate-pop-in'} ${className}`}
                 style={{
                     top: `${pos.y}px`,
                     left: `${pos.x}px`,
@@ -1311,6 +1311,39 @@ export default function ContextMenuProvider({ children }) {
                                     );
                                 })()}
                                 <MenuItem
+                                    icon={Palette}
+                                    label={t('pop.ctx.recolorWebsite', null, 'Recolor Website...')}
+                                    shortcut="Ctrl+Shift+P"
+                                    onClick={() => {
+                                        useUIStore.getState().toggleSiteRecolor(true);
+                                        closeContextMenu();
+                                    }}
+                                />
+                                {(() => {
+                                    const uiState = useUIStore.getState();
+                                    const isEphemeral = activeSpace === 'ghost' || activeSpace === 'tor';
+                                    let cleanHost = '';
+                                    try {
+                                        if (pageURL) cleanHost = new URL(pageURL).hostname.replace(/^www\./i, '').toLowerCase();
+                                    } catch (_) {}
+                                    const cfg = isEphemeral
+                                        ? uiState.recolorSessionByTab?.[activeTab?.id]
+                                        : (cleanHost ? uiState.siteRecolorByDomain?.[cleanHost] : null);
+                                    const hasRecolor = Boolean(cfg && (cfg.autoTheme?.enabled || (cfg.elementRules && cfg.elementRules.length > 0)));
+                                    if (!hasRecolor) return null;
+                                    return (
+                                        <MenuItem
+                                            icon={RotateCcw}
+                                            label={t('pop.ctx.resetSiteColors', null, 'Reset Site Colors')}
+                                            onClick={() => {
+                                                uiState.clearSiteRecolorForDomain(cleanHost, { ephemeral: isEphemeral, tabId: activeTab?.id });
+                                                showToast(t('chrome.recolorResetToast', { domain: cleanHost }, `Reset custom colors for ${cleanHost}`));
+                                                closeContextMenu();
+                                            }}
+                                        />
+                                    );
+                                })()}
+                                <MenuItem
                                     icon={Search}
                                     label={t('pop.ctx.findInPage', null, 'Find in Page...')}
                                     shortcut="Ctrl+F"
@@ -1764,7 +1797,7 @@ export default function ContextMenuProvider({ children }) {
                                                 key={tab.id}
                                                 data-menu-item
                                                 onClick={() => handleSelectTab(tab)}
-                                                className={`group flex items-center justify-between px-2 py-1.5 rounded-xl text-xs transition cursor-pointer ${
+                                                className={`group flex items-center justify-between px-2 py-1.5 rounded-xl text-xs transition cursor-pointer ${tab.isClosing ? 'animate-row-collapse pointer-events-none' : ''} ${
                                                     tab.active
                                                         ? (isBright ? 'bg-accent/20 border border-accent/40 text-zinc-900 font-semibold shadow-xs' : 'bg-accent/20 border border-accent/40 text-white shadow-[0_0_12px_rgba(99,102,241,0.2)]')
                                                         : (isBright ? 'bg-black/[0.03] hover:bg-black/[0.07] text-zinc-700 hover:text-zinc-950 border border-transparent' : 'bg-white/[0.03] hover:bg-white/[0.08] text-white/80 hover:text-white border border-transparent')

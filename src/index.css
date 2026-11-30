@@ -231,6 +231,42 @@ h1.text-\[8rem\].font-black.tracking-tighter {
   animation: colorSwatchPop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes recolorHudIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.93);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes recolorHudOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.91);
+    filter: blur(8px);
+  }
+}
+
+.animate-recolor-hud-in {
+  transform-origin: top right;
+  animation: recolorHudIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-recolor-hud-out {
+  transform-origin: top right;
+  animation: recolorHudOut 0.20s cubic-bezier(0.32, 0, 0.67, 0) forwards !important;
+}
+
 @keyframes extViewEnter {
   0% {
     opacity: 0;
@@ -860,6 +896,38 @@ html.eco-mode .shadow-xl {
 aside#qbrowse-sidebar.sidebar-container,
 .sidebar-container {
   contain: layout style;
+}
+
+aside#qbrowse-sidebar.sidebar-floating-overlay {
+  contain: none;
+}
+
+.sidebar-floating-glass-dark {
+  background-color: rgba(12, 14, 22, 0.80) !important;
+  backdrop-filter: blur(var(--glass-blur, 32px)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 32px)) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+
+.sidebar-floating-glass-bright {
+  background-color: rgba(255, 255, 255, 0.84) !important;
+  backdrop-filter: blur(var(--glass-blur, 32px)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 32px)) saturate(160%);
+  border: 1px solid rgba(0, 0, 0, 0.10) !important;
+}
+
+html.no-glass .sidebar-floating-glass-dark,
+html.eco-mode .sidebar-floating-glass-dark {
+  background-color: rgba(12, 14, 20, 0.94) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.no-glass .sidebar-floating-glass-bright,
+html.eco-mode .sidebar-floating-glass-bright {
+  background-color: rgba(244, 244, 245, 0.96) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 .sidebar-inner {
@@ -1712,6 +1780,8 @@ html.a11y-reduced-motion .animate-settings-sheet,
 html.a11y-reduced-motion .animate-settings-sheet-out,
 html.a11y-reduced-motion .animate-pop-in,
 html.a11y-reduced-motion .animate-pop-out,
+html.a11y-reduced-motion .animate-recolor-hud-in,
+html.a11y-reduced-motion .animate-recolor-hud-out,
 html.a11y-reduced-motion .animate-ext-view-in,
 html.a11y-reduced-motion .animate-ext-item-in,
 html.a11y-reduced-motion .animate-fade-in,

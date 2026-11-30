@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     Lock, Unlock, MapPin, Camera, Mic, Bell, Clipboard, Music, Monitor,
-    RotateCcw, Cookie, X, Sparkles, Eye, Shield, Moon, Sun,
+    RotateCcw, Cookie, X, Sparkles, Eye, Shield, Moon, Sun, Palette,
     ShieldCheck, ShieldAlert, ShieldX, AlertTriangle, CheckCircle2, RefreshCw
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
@@ -34,6 +34,10 @@ export default function SiteInfoPopover({ isClosing }) {
     const hiddenElementsByDomain = useUIStore(state => state.hiddenElementsByDomain);
     const eraserSessionRules = useUIStore(state => state.eraserSessionRules);
     const clearHiddenElementsForDomain = useUIStore(state => state.clearHiddenElementsForDomain);
+    const toggleSiteRecolor = useUIStore(state => state.toggleSiteRecolor);
+    const siteRecolorByDomain = useUIStore(state => state.siteRecolorByDomain);
+    const recolorSessionByTab = useUIStore(state => state.recolorSessionByTab);
+    const clearSiteRecolorForDomain = useUIStore(state => state.clearSiteRecolorForDomain);
     const isForceDark = useUIStore(state => state.isForceDark);
     const smartDarkStatusByTab = useUIStore(state => state.smartDarkStatusByTab);
     const darkExclusions = useUIStore(state => state.darkExclusions);
@@ -575,6 +579,54 @@ export default function SiteInfoPopover({ isClosing }) {
                             >
                                 <Eye size={11} />
                                 <span>{t('pop.site.showHiddenItemsCount', { count: hiddenCount }, `Show Hidden (${hiddenCount})`)}</span>
+                            </button>
+                        )}
+                    </div>
+                );
+            })()}
+
+            {/* Site Recolor Studio (Domain Auto-Theme + Element Colors) */}
+            {domain && (() => {
+                const recolorCfg = isEphemeral
+                    ? recolorSessionByTab?.[currentTab?.id]
+                    : siteRecolorByDomain?.[domain];
+                const hasRecolor = Boolean(recolorCfg && (recolorCfg.autoTheme?.enabled || (recolorCfg.elementRules && recolorCfg.elementRules.length > 0)));
+                const activeColor = recolorCfg?.autoTheme?.color || recolorCfg?.elementRules?.[0]?.bgColor || '#f472b6';
+                return (
+                    <div className={`pt-2.5 border-t flex items-center justify-between text-xs ${isDark ? 'border-white/[0.06]' : 'border-black/[0.06]'}`}>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                closePopover();
+                                toggleSiteRecolor(true);
+                            }}
+                            className={`flex items-center gap-2 py-1 px-2 -ml-1 rounded-lg transition cursor-pointer ${
+                                isBright ? 'text-zinc-800 hover:bg-black/5' : 'text-white/85 hover:bg-white/5'
+                            }`}
+                        >
+                            <Palette size={13} style={hasRecolor ? { color: activeColor } : undefined} className={!hasRecolor ? 'text-pink-400' : ''} />
+                            <span className="text-[11px] font-medium">
+                                {t('pop.site.recolorSite', null, 'Recolor Website')}
+                            </span>
+                            {hasRecolor && (
+                                <span
+                                    className="w-2.5 h-2.5 rounded-full border border-white/30"
+                                    style={{ backgroundColor: activeColor }}
+                                />
+                            )}
+                        </button>
+                        {hasRecolor && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    clearSiteRecolorForDomain(domain, { ephemeral: isEphemeral, tabId: currentTab?.id });
+                                    showToast(t('chrome.recolorResetToast', { domain }, `Reset custom colors for ${domain}`));
+                                }}
+                                className="flex items-center gap-1 text-[10px] font-semibold text-pink-400 hover:underline transition cursor-pointer"
+                                title={t('pop.site.resetRecolorTitle', null, 'Reset custom colors for this site')}
+                            >
+                                <RotateCcw size={11} />
+                                <span>{t('chrome.recolorResetBtn', null, 'Reset Site')}</span>
                             </button>
                         )}
                     </div>

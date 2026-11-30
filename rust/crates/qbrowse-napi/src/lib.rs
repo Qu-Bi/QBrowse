@@ -1160,14 +1160,23 @@ async fn get_torrent_engine() -> Result<Arc<qbrowse_torrent::TorrentEngine>> {
 }
 
 #[napi]
-pub async fn torrent_init(download_dir: String, persistence_dir: String) -> Result<bool> {
+pub async fn torrent_init(
+    download_dir: String,
+    persistence_dir: String,
+    config: Option<Value>,
+) -> Result<bool> {
     let mut guard = TORRENT_ENGINE.write().await;
     if guard.is_some() {
         return Ok(true);
     }
+    let parsed_cfg: Option<qbrowse_torrent::TorrentEngineConfig> = match config {
+        Some(v) if !v.is_null() => Some(serde_json::from_value(v).map_err(to_napi_err)?),
+        _ => None,
+    };
     let engine = qbrowse_torrent::TorrentEngine::new(
         PathBuf::from(&download_dir),
         PathBuf::from(&persistence_dir),
+        parsed_cfg,
     )
     .await
     .map_err(to_napi_err)?;
@@ -1176,16 +1185,63 @@ pub async fn torrent_init(download_dir: String, persistence_dir: String) -> Resu
 }
 
 #[napi]
+pub async fn torrent_reinit(
+    download_dir: String,
+    persistence_dir: String,
+    config: Option<Value>,
+) -> Result<bool> {
+    let prev = {
+        let mut guard = TORRENT_ENGINE.write().await;
+        guard.take()
+    };
+    if let Some(eng) = prev {
+        eng.shutdown().await;
+    }
+    let parsed_cfg: Option<qbrowse_torrent::TorrentEngineConfig> = match config {
+        Some(v) if !v.is_null() => Some(serde_json::from_value(v).map_err(to_napi_err)?),
+        _ => None,
+    };
+    let engine = qbrowse_torrent::TorrentEngine::new(
+        PathBuf::from(&download_dir),
+        PathBuf::from(&persistence_dir),
+        parsed_cfg,
+    )
+    .await
+    .map_err(to_napi_err)?;
+    let mut guard = TORRENT_ENGINE.write().await;
+    *guard = Some(Arc::new(engine));
+    Ok(true)
+}
+
+#[napi]
+pub async fn torrent_set_rate_limits(
+    download_bps: Option<u32>,
+    upload_bps: Option<u32>,
+) -> Result<bool> {
+    let guard = TORRENT_ENGINE.read().await;
+    if let Some(engine) = guard.as_ref() {
+        engine.set_rate_limits(download_bps, upload_bps);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+#[napi]
 pub async fn torrent_add_magnet(
     uri: String,
     output_dir: Option<String>,
     only_files: Option<Vec<u32>>,
     paused: Option<bool>,
+    extra_opts: Option<Value>,
 ) -> Result<Value> {
     let engine = get_torrent_engine().await?;
     let files = only_files.map(|v| v.into_iter().map(|i| i as usize).collect());
+    let extra: Option<qbrowse_torrent::AddTorrentExtraOpts> = match extra_opts {
+        Some(v) if !v.is_null() => Some(serde_json::from_value(v).map_err(to_napi_err)?),
+        _ => None,
+    };
     let item = engine
-        .add_magnet(&uri, output_dir, files, paused.unwrap_or(false))
+        .add_magnet_with_opts(&uri, output_dir, files, paused.unwrap_or(false), extra)
         .await
         .map_err(to_napi_err)?;
     serde_json::to_value(item).map_err(to_napi_err)
@@ -1197,11 +1253,22 @@ pub async fn torrent_add_file(
     output_dir: Option<String>,
     only_files: Option<Vec<u32>>,
     paused: Option<bool>,
+    extra_opts: Option<Value>,
 ) -> Result<Value> {
     let engine = get_torrent_engine().await?;
     let files = only_files.map(|v| v.into_iter().map(|i| i as usize).collect());
+    let extra: Option<qbrowse_torrent::AddTorrentExtraOpts> = match extra_opts {
+        Some(v) if !v.is_null() => Some(serde_json::from_value(v).map_err(to_napi_err)?),
+        _ => None,
+    };
     let item = engine
-        .add_torrent_file(Path::new(&file_path), output_dir, files, paused.unwrap_or(false))
+        .add_torrent_file_with_opts(
+            Path::new(&file_path),
+            output_dir,
+            files,
+            paused.unwrap_or(false),
+            extra,
+        )
         .await
         .map_err(to_napi_err)?;
     serde_json::to_value(item).map_err(to_napi_err)
@@ -1215,6 +1282,23 @@ pub async fn torrent_list() -> Result<Value> {
         None => Vec::new(),
     };
     serde_json::to_value(items).map_err(to_napi_err)
+}
+
+#[napi]
+pub async fn torrent_session_stats() -> Result<Value> {
+    let guard = TORRENT_ENGINE.read().await;
+    match guard.as_ref() {
+        Some(engine) => Ok(engine.session_stats()),
+        None => Ok(serde_json::json!(null)),
+    }
+}
+
+#[napi]
+pub async fn torrent_peer_stats(id: u32, include_all: Option<bool>) -> Result<Value> {
+    let engine = get_torrent_engine().await?;
+    engine
+        .peer_stats(id as usize, include_all.unwrap_or(false))
+        .map_err(to_napi_err)
 }
 
 #[napi]

@@ -503,11 +503,17 @@ export default function SetupJourney({ onFinish, onStartTour }) {
         localStorage.setItem('qbrowse_setup_complete', 'true');
         useUIStore.getState().setSetupComplete(true);
         if (startTour) {
-            useUIStore.getState().openModal('tutorial');
-            if (onStartTour) onStartTour();
+            if (onStartTour) {
+                onStartTour();
+            } else {
+                useUIStore.getState().openModal('tutorial');
+            }
         } else {
-            useUIStore.getState().closeModal();
-            if (onFinish) onFinish();
+            if (onFinish) {
+                onFinish();
+            } else {
+                useUIStore.getState().closeModal();
+            }
         }
     };
 
@@ -830,9 +836,9 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                     {currentStep === 2 && (
                         <div className={`${stepAnimClass} space-y-6`}>
                             <div>
-                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step2Badge', null, 'Step 2 of 5')}</span>
+                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step2Badge', null, 'Step 2 of 6')}</span>
                                 <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-1">{t('tools.setup.step2Title', null, 'Bring Your Data & Vault')}</h2>
-                                <p className="text-white/60 text-sm mt-2 leading-relaxed">
+                                <p className={`text-sm mt-2 leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
                                     {t('tools.setup.step2Desc', null, 'Import your bookmarks and transition your passwords from Bitwarden, Proton Pass, Chrome, or Firefox.')}
                                 </p>
                             </div>
@@ -1049,9 +1055,9 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                         <div className={`${stepAnimClass} space-y-8`}>
                             <div className="flex items-start justify-between gap-4 flex-wrap">
                                 <div>
-                                    <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step3Badge', null, 'Step 3 of 5')}</span>
+                                    <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step3Badge', null, 'Step 3 of 6')}</span>
                                     <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-1">{t('tools.setup.step3Title', null, 'Armor Your Privacy')}</h2>
-                                    <p className="text-white/60 text-sm mt-2 leading-relaxed">
+                                    <p className={`text-sm mt-2 leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
                                         {t('tools.setup.step3Desc', null, 'QBrowse blocks tracking scripts, eliminates intrusive ads, and routes traffic through the Tor network.')}
                                     </p>
                                 </div>
@@ -1139,9 +1145,9 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                     {currentStep === 4 && (
                         <div className={`${stepAnimClass} space-y-8`}>
                             <div>
-                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step4Badge', null, 'Step 4 of 5')}</span>
+                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step4Badge', null, 'Step 4 of 6')}</span>
                                 <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-1">{t('tools.setup.step4Title', null, 'Set as Default Browser')}</h2>
-                                <p className="text-white/60 text-sm mt-2 leading-relaxed">
+                                <p className={`text-sm mt-2 leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
                                     {t('tools.setup.step4Desc', null, 'Open desktop links in isolated spaces, keeping work and personal research separated automatically.')}
                                 </p>
                             </div>
@@ -1216,9 +1222,9 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                     {currentStep === 5 && (
                         <div className={`${stepAnimClass} space-y-6`}>
                             <div>
-                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step5Badge', null, 'Step 5 of 5 • Profile & Cloud Sync')}</span>
+                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step5Badge', null, 'Step 5 of 6 • Profile & Cloud Sync')}</span>
                                 <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-1">{t('tools.setup.step5Title', null, 'Choose How You Browse')}</h2>
-                                <p className="text-white/60 text-sm mt-2 leading-relaxed">
+                                <p className={`text-sm mt-2 leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
                                     {t('tools.setup.step5Desc', null, 'QBrowse gives you total sovereignty. Browse completely offline with local hardware encryption, or create a free Cloud Sync account to sync your vault, spaces, and bookmarks across multiple devices.')}
                                 </p>
                             </div>

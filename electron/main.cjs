@@ -32,6 +32,26 @@ const {
 } = require('./linuxUpdateHelper.cjs');
 
 const APP_EDITION = 'rust';
+
+function resolveWebviewPreloadPath() {
+    const minPreloadPath = path.join(__dirname, 'webview_preload.min.cjs');
+    if (fsSync.existsSync(minPreloadPath)) {
+        return minPreloadPath;
+    }
+    return path.join(__dirname, 'webview_preload.cjs');
+}
+
+function syncPhysicalCtrlToWindowWebviews(targetWin, isPressed) {
+    if (!targetWin || targetWin.isDestroyed()) return;
+    try {
+        const hostId = targetWin.webContents.id;
+        for (const wc of webContents.getAllWebContents()) {
+            if (!wc.isDestroyed() && wc.getType() === 'webview' && wc.hostWebContents && wc.hostWebContents.id === hostId) {
+                wc.send('qbrowse-physical-ctrl', Boolean(isPressed));
+            }
+        }
+    } catch (_) {}
+}
 const DEBUG_LOGS = process.env.QBROWSE_DEBUG_LOGS === '1';
 const debugLog = (...args) => { if (DEBUG_LOGS) console.log(...args); };
 
@@ -2174,7 +2194,7 @@ function createWindow(options = {}) {
             }
 
             // Guarantee our approved preload script is used
-            webPreferences.preload = path.join(__dirname, 'webview_preload.cjs');
+            webPreferences.preload = resolveWebviewPreloadPath();
 
             // Strictly disable Node.js integration and enforce context isolation
             webPreferences.nodeIntegration = false;
@@ -2303,6 +2323,7 @@ function createWindow(options = {}) {
             const featLower = (features || '').toLowerCase();
             const hasNoOpener = featLower.includes('noopener') || featLower.includes('noreferrer');
             const hasPopupFeatures = typeof features === 'string' && /\b(width|height|popup)\s*=/i.test(features);
+            const isAuthPopup = isLikelyAuthOrOAuthPopupUrl(url, frameName);
             const isExplicitPopupDisposition = disposition === 'new-window' || disposition === 'new-popup' || hasPopupFeatures;
             const isTabDisposition = (disposition === 'foreground-tab' || disposition === 'background-tab') && !hasPopupFeatures;
 
@@ -2316,8 +2337,8 @@ function createWindow(options = {}) {
                 return { action: 'deny' };
             };
 
-            // Tab dispositions (and noopener/noreferrer links) without explicit popup features ALWAYS open in a QBrowse tab
-            if (isTabDisposition || hasNoOpener) {
+            // Tab dispositions (and noopener/noreferrer links) route to a QBrowse tab unless this is an active OAuth popup needing window.opener
+            if (hasNoOpener || (isTabDisposition && !isAuthPopup) || disposition === 'background-tab') {
                 return routeToNewTab();
             }
 
@@ -2326,10 +2347,8 @@ function createWindow(options = {}) {
                 return routeToNewTab();
             }
 
-            const isAuthPopup = isLikelyAuthOrOAuthPopupUrl(url, frameName);
-
-            // Only open a separate child popup window for explicit popup intents (explicit popup features or known auth/OAuth popup flows)
-            const shouldOpenAsPopupWindow = isExplicitPopupDisposition && (hasPopupFeatures || isAuthPopup);
+            // Open a separate child popup window for explicit popup intents OR auth/OAuth flows requiring window.opener
+            const shouldOpenAsPopupWindow = (isExplicitPopupDisposition && (hasPopupFeatures || isAuthPopup)) || (isAuthPopup && !hasNoOpener);
 
             if (shouldOpenAsPopupWindow) {
                 let popupWidth = 800;
@@ -2351,6 +2370,25 @@ function createWindow(options = {}) {
                     dimensions: `${popupWidth}x${popupHeight}`,
                     frameName: frameName || '(none)'
                 });
+                const resolvedPreloadPath = resolveWebviewPreloadPath();
+                const sessionRegisteredPreloads = typeof contents.session?.getPreloadScripts === 'function'
+                    ? contents.session.getPreloadScripts()
+                    : [];
+                const sessionLegacyPreloads = typeof contents.session?.getPreloads === 'function'
+                    ? contents.session.getPreloads()
+                    : [];
+                const hasWebviewPreloadOnSession =
+                    (Array.isArray(sessionRegisteredPreloads) && sessionRegisteredPreloads.some(s => s && typeof s.filePath === 'string' && path.basename(s.filePath).startsWith('webview_preload'))) ||
+                    (Array.isArray(sessionLegacyPreloads) && sessionLegacyPreloads.some(p => typeof p === 'string' && path.basename(p).startsWith('webview_preload')));
+                const popupWebPreferences = {
+                    session: contents.session, // CRITICAL: share session with the caller webview for cookies & auth state
+                    contextIsolation: true,
+                    nodeIntegration: false,
+                    additionalArguments: ['--is-oauth-popup']
+                };
+                if (!hasWebviewPreloadOnSession) {
+                    popupWebPreferences.preload = resolvedPreloadPath;
+                }
                 return {
                     action: 'allow',
                     overrideBrowserWindowOptions: {
@@ -2368,13 +2406,7 @@ function createWindow(options = {}) {
                         autoHideMenuBar: true,
                         backgroundColor: '#121214',
                         userAgent: CHROME_USER_AGENT,
-                        webPreferences: {
-                            preload: path.join(__dirname, 'webview_preload.cjs'),
-                            session: contents.session, // CRITICAL: share session with the caller webview for cookies & auth state
-                            contextIsolation: true,
-                            nodeIntegration: false,
-                            additionalArguments: ['--is-oauth-popup']
-                        }
+                        webPreferences: popupWebPreferences
                     }
                 };
             }
@@ -2839,6 +2871,7 @@ function createWindow(options = {}) {
                 const keyLower = String(input.key || '').toLowerCase();
                 const codeLower = String(input.code || '').toLowerCase();
                 if (keyLower === 'control' || keyLower === 'meta' || codeLower.startsWith('control') || codeLower.startsWith('meta')) {
+                    syncPhysicalCtrlToWindowWebviews(targetWin, false);
                     try {
                         targetWin.webContents.send('global-keyup', { key: input.key, code: input.code, control: input.control, meta: input.meta });
                     } catch(e) {}
@@ -2846,6 +2879,14 @@ function createWindow(options = {}) {
                 return;
             }
             if (input.type !== 'keyDown') return;
+
+            if (!input.isAutoRepeat) {
+                const downKeyLower = String(input.key || '').toLowerCase();
+                const downCodeLower = String(input.code || '').toLowerCase();
+                if (downKeyLower === 'control' || downKeyLower === 'meta' || downCodeLower.startsWith('control') || downCodeLower.startsWith('meta')) {
+                    syncPhysicalCtrlToWindowWebviews(targetWin, true);
+                }
+            }
 
             // Shift+Escape -> Task Manager
             if (input.shift && (input.key === 'Escape' || input.key === 'escape')) {
@@ -3236,28 +3277,85 @@ function deleteHeadersCaseInsensitive(headersObj, targetLowerName) {
     }
 }
 
+function getHeaderCaseInsensitive(headersObj, targetLowerName) {
+    if (!headersObj) return { key: null, value: undefined };
+    for (const key of Object.keys(headersObj)) {
+        if (key.toLowerCase() === targetLowerName) {
+            return { key, value: headersObj[key] };
+        }
+    }
+    return { key: null, value: undefined };
+}
+
+function setHeaderCaseInsensitive(headersObj, preferredName, value) {
+    if (!headersObj) return;
+    deleteHeadersCaseInsensitive(headersObj, preferredName.toLowerCase());
+    headersObj[preferredName] = value;
+}
+
+function buildChromeSecChUaHeader(existingHeaderVal, versionStr, defaultGreaseVer) {
+    const raw = Array.isArray(existingHeaderVal) ? existingHeaderVal.join(', ') : String(existingHeaderVal || '');
+    let greaseToken = '';
+    if (raw) {
+        const parts = raw.match(/"[^"]+"\s*;\s*v="[^"]+"/g) || [];
+        for (const part of parts) {
+            const lower = part.toLowerCase();
+            if (lower.includes('not') && lower.includes('brand')) {
+                greaseToken = part.replace(/\s*;\s*v=/, ';v=');
+                break;
+            }
+        }
+    }
+    if (!greaseToken) {
+        greaseToken = `"Not_A Brand";v="${defaultGreaseVer}"`;
+    }
+    return `"Google Chrome";v="${versionStr}", "Chromium";v="${versionStr}", ${greaseToken}`;
+}
+
 function setupHeadersHandler(sess) {
     if (!sess || !sess.webRequest) return;
 
     const secChUaPlatform = process.platform === 'linux' ? '"Linux"' : process.platform === 'darwin' ? '"macOS"' : '"Windows"';
+    const chromeMajor = (process.versions.chrome || '134').split('.')[0];
 
     sess.webRequest.onBeforeSendHeaders((details, callback) => {
-        delete details.requestHeaders['X-Electron-Version'];
+        deleteHeadersCaseInsensitive(details.requestHeaders, 'x-electron-version');
 
         const cookieCtx = resolveCookieRequestContext(details);
 
-        // Provide clean Chrome desktop identity for all web browsing and OAuth
-        details.requestHeaders['User-Agent'] = CHROME_USER_AGENT;
-        const chromeMajor = (process.versions.chrome || '134').split('.')[0];
-        details.requestHeaders['sec-ch-ua'] = `"Google Chrome";v="${chromeMajor}", "Chromium";v="${chromeMajor}", "Not_A Brand";v="24"`;
-        details.requestHeaders['sec-ch-ua-mobile'] = '?0';
-        details.requestHeaders['sec-ch-ua-platform'] = secChUaPlatform;
-        if (details.requestHeaders['sec-ch-ua-full-version-list']) {
-            details.requestHeaders['sec-ch-ua-full-version-list'] = `"Google Chrome";v="${CHROME_VERSION}", "Chromium";v="${CHROME_VERSION}", "Not_A Brand";v="24.0.0.0"`;
+        // Provide clean Chrome desktop identity without duplicate mixed-case headers
+        setHeaderCaseInsensitive(details.requestHeaders, 'User-Agent', CHROME_USER_AGENT);
+
+        const reqUrl = String(details.url || '');
+        const isTrustworthyOrigin = reqUrl.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(reqUrl);
+        const existingChUa = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua');
+        if (existingChUa.key || isTrustworthyOrigin) {
+            const existingMobile = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-mobile');
+            const existingPlatform = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-platform');
+            setHeaderCaseInsensitive(
+                details.requestHeaders,
+                existingChUa.key || 'sec-ch-ua',
+                buildChromeSecChUaHeader(existingChUa.value, chromeMajor, '24')
+            );
+            setHeaderCaseInsensitive(details.requestHeaders, existingMobile.key || 'sec-ch-ua-mobile', '?0');
+            setHeaderCaseInsensitive(details.requestHeaders, existingPlatform.key || 'sec-ch-ua-platform', secChUaPlatform);
+        }
+
+        const existingFullList = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-full-version-list');
+        if (existingFullList.key) {
+            setHeaderCaseInsensitive(
+                details.requestHeaders,
+                existingFullList.key,
+                buildChromeSecChUaHeader(existingFullList.value, CHROME_VERSION, '24.0.0.0')
+            );
+        }
+        const existingFullVer = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-full-version');
+        if (existingFullVer.key) {
+            setHeaderCaseInsensitive(details.requestHeaders, existingFullVer.key, `"${CHROME_VERSION}"`);
         }
 
         if (settingsStore.dnt !== false) {
-            details.requestHeaders['DNT'] = '1';
+            setHeaderCaseInsensitive(details.requestHeaders, 'DNT', '1');
         }
 
         // Top-level document navigations, SSO redirects, and first-party/related families must NEVER have cookies stripped
@@ -3657,11 +3755,23 @@ function setupWebviewSession(sess, explicitPartitionKey) {
 
     permissionManager.registerSession(sess, explicitPartitionKey);
 
+    if (typeof sess.setUserAgent === 'function') {
+        try {
+            sess.setUserAgent(CHROME_USER_AGENT);
+        } catch (_) {}
+    }
+
+    if (typeof sess.clearStorageData === 'function') {
+        try {
+            sess.clearStorageData({
+                origin: 'https://accounts.google.com',
+                storages: ['serviceworkers', 'cachestorage']
+            }).catch(() => {});
+        } catch (_) {}
+    }
+
     if (sess !== session.defaultSession) {
-        const minPreloadPath = path.join(__dirname, 'webview_preload.min.cjs');
-        const preloadScriptPath = fsSync.existsSync(minPreloadPath)
-            ? minPreloadPath
-            : path.join(__dirname, 'webview_preload.cjs');
+        const preloadScriptPath = resolveWebviewPreloadPath();
         if (typeof sess.registerPreloadScript === 'function') {
             try {
                 sess.registerPreloadScript({ type: 'frame', filePath: preloadScriptPath });
@@ -7987,6 +8097,9 @@ ipcMain.handle('save-setting', (event, data) => {
                 if (k === 'vaultProvider' && typeof v === 'string' && VALID_VAULT_PROVIDER_RE.test(v)) {
                     livePasskeyState.vaultProvider = v;
                 }
+                if (k === 'torrentDownloadLimitKbps' || k === 'torrentUploadLimitKbps') {
+                    applyLiveTorrentRateLimits();
+                }
             }
         });
         scheduleSettingsDiskFlush();
@@ -8027,6 +8140,9 @@ ipcMain.handle('save-setting', (event, data) => {
         }
         if (rawKey === 'vaultProvider' && typeof rawValue === 'string' && VALID_VAULT_PROVIDER_RE.test(rawValue)) {
             livePasskeyState.vaultProvider = rawValue;
+        }
+        if (rawKey === 'torrentDownloadLimitKbps' || rawKey === 'torrentUploadLimitKbps') {
+            applyLiveTorrentRateLimits();
         }
         scheduleSettingsDiskFlush();
         if (rawKey === 'isForceDark' || rawKey === 'darkExclusions' || rawKey === 'darkExcludeMedia') {
@@ -9898,8 +10014,18 @@ ipcMain.handle('ext-popout-closed', (event, { winId } = {}) => {
 let torrentInitPromise = null;
 let torrentPollTimer = null;
 const torrentAutoPausedIds = new Set();
+const torrentQueuePausedIds = new Set();
+const torrentWasIncompleteIds = new Set();
+const torrentSeedingStartedAt = new Map();
 
 function getTorrentDownloadDir() {
+    if (typeof settingsStore.torrentDownloadPath === 'string' && settingsStore.torrentDownloadPath.trim()) {
+        const customDir = settingsStore.torrentDownloadPath.trim();
+        try {
+            if (!fsSync.existsSync(customDir)) fsSync.mkdirSync(customDir, { recursive: true });
+        } catch (_) {}
+        return customDir;
+    }
     let defaultDownloads = '';
     try {
         defaultDownloads = app.getPath('downloads');
@@ -9921,6 +10047,46 @@ function getTorrentPersistenceDir() {
     return path.join(app.getPath('userData'), 'torrents');
 }
 
+function getTorrentEngineConfigFromSettings() {
+    const dlKbps = Number(settingsStore.torrentDownloadLimitKbps) || 0;
+    const ulKbps = Number(settingsStore.torrentUploadLimitKbps) || 0;
+    const rawTrackers = settingsStore.torrentDefaultTrackers;
+    const defaultTrackers = Array.isArray(rawTrackers)
+        ? rawTrackers
+        : (typeof rawTrackers === 'string'
+            ? rawTrackers.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean)
+            : []);
+    const portNum = Number(settingsStore.torrentListenPort) || 0;
+    const peerLimitNum = Number(settingsStore.torrentMaxPeers) || 0;
+    const concNum = Number(settingsStore.torrentConcurrentInitLimit) || 0;
+
+    return {
+        downloadLimitBps: dlKbps > 0 ? Math.min(0xFFFFFFFF, Math.round(dlKbps * 1024)) : null,
+        uploadLimitBps: ulKbps > 0 ? Math.min(0xFFFFFFFF, Math.round(ulKbps * 1024)) : null,
+        enableDht: settingsStore.torrentEnableDht !== false,
+        enableLsd: settingsStore.torrentEnableLsd !== false,
+        enableUpnp: Boolean(settingsStore.torrentEnableUpnp),
+        enableUtp: Boolean(settingsStore.torrentEnableUtp),
+        listenPort: portNum > 0 ? Math.min(65535, Math.floor(portNum)) : 0,
+        ipv4Only: Boolean(settingsStore.torrentIpv4Only),
+        peerLimit: peerLimitNum > 0 ? Math.min(2048, Math.floor(peerLimitNum)) : null,
+        concurrentInitLimit: concNum > 0 ? Math.min(16, Math.floor(concNum)) : 4,
+        disableTrackers: Boolean(settingsStore.torrentDisableTrackers),
+        defaultTrackers,
+        blocklistUrl: typeof settingsStore.torrentBlocklistUrl === 'string' ? settingsStore.torrentBlocklistUrl.trim() : '',
+        proxyUrl: typeof settingsStore.torrentProxyUrl === 'string' ? settingsStore.torrentProxyUrl.trim() : '',
+        fastresume: settingsStore.torrentFastresume !== false
+    };
+}
+
+function applyLiveTorrentRateLimits() {
+    try {
+        if (!rustBridge.isAvailable() || typeof rustBridge.torrentSetRateLimits !== 'function') return;
+        const cfg = getTorrentEngineConfigFromSettings();
+        rustBridge.torrentSetRateLimits(cfg.downloadLimitBps, cfg.uploadLimitBps).catch(() => {});
+    } catch (_) {}
+}
+
 async function ensureTorrentEngineInitialized() {
     if (torrentInitPromise) return torrentInitPromise;
     torrentInitPromise = (async () => {
@@ -9928,7 +10094,7 @@ async function ensureTorrentEngineInitialized() {
         const persistDir = getTorrentPersistenceDir();
         await fs.mkdir(dlDir, { recursive: true });
         await fs.mkdir(persistDir, { recursive: true });
-        return await rustBridge.torrentInit(dlDir, persistDir);
+        return await rustBridge.torrentInit(dlDir, persistDir, getTorrentEngineConfigFromSettings());
     })().catch((err) => {
         torrentInitPromise = null;
         throw err;
@@ -9955,11 +10121,62 @@ async function broadcastTorrentList() {
     const list = await rustBridge.torrentList();
     const items = Array.isArray(list) ? list : [];
 
-    if (settingsStore.torrentStopSeedingOnComplete !== false) {
-        for (const item of items) {
-            if (item && item.finished && !item.paused && !torrentAutoPausedIds.has(item.id)) {
-                torrentAutoPausedIds.add(item.id);
-                rustBridge.torrentPause(item.id).catch(() => {});
+    const stopOnComplete = settingsStore.torrentStopSeedingOnComplete !== false;
+    const ratioLimit = Number(settingsStore.torrentSeedRatioLimit) || 0;
+    const timeLimitMin = Number(settingsStore.torrentSeedTimeLimitMinutes) || 0;
+    const maxActiveDl = Number(settingsStore.torrentMaxActiveDownloads) || 0;
+    const nowMs = Date.now();
+
+    for (const item of items) {
+        if (!item) continue;
+        if (!item.finished) {
+            torrentWasIncompleteIds.add(item.id);
+            torrentSeedingStartedAt.delete(item.id);
+        } else {
+            if (torrentWasIncompleteIds.has(item.id)) {
+                torrentWasIncompleteIds.delete(item.id);
+                torrentQueuePausedIds.delete(item.id);
+                for (const win of browserWindows) {
+                    if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+                        win.webContents.send('torrent-completed', { id: item.id, name: item.name, output_folder: item.output_folder });
+                    }
+                }
+            }
+
+            if (!item.paused) {
+                if (!torrentSeedingStartedAt.has(item.id)) {
+                    torrentSeedingStartedAt.set(item.id, nowMs);
+                }
+                const ratioReached = !stopOnComplete && ratioLimit > 0 && item.total_bytes > 0 && (item.uploaded_bytes / item.total_bytes) >= ratioLimit;
+                const timeReached = !stopOnComplete && timeLimitMin > 0 && ((nowMs - (torrentSeedingStartedAt.get(item.id) || nowMs)) >= timeLimitMin * 60000);
+                if ((stopOnComplete || ratioReached || timeReached) && !torrentAutoPausedIds.has(item.id)) {
+                    torrentAutoPausedIds.add(item.id);
+                    rustBridge.torrentPause(item.id).catch(() => {});
+                }
+            } else {
+                torrentSeedingStartedAt.delete(item.id);
+            }
+        }
+    }
+
+    if (maxActiveDl > 0) {
+        const activeDownloads = items.filter((t) => t && !t.paused && !t.finished && (t.state === 'downloading' || t.state === 'initializing'));
+        if (activeDownloads.length > maxActiveDl) {
+            for (const extra of activeDownloads.slice(maxActiveDl)) {
+                torrentQueuePausedIds.add(extra.id);
+                rustBridge.torrentPause(extra.id).catch(() => {});
+            }
+        } else if (activeDownloads.length < maxActiveDl && torrentQueuePausedIds.size > 0) {
+            const slotsFree = maxActiveDl - activeDownloads.length;
+            let resumed = 0;
+            for (const qId of [...torrentQueuePausedIds]) {
+                if (resumed >= slotsFree) break;
+                const match = items.find((t) => t && t.id === qId && t.paused && !t.finished);
+                torrentQueuePausedIds.delete(qId);
+                if (match) {
+                    resumed += 1;
+                    rustBridge.torrentResume(qId).catch(() => {});
+                }
             }
         }
     }
@@ -9971,9 +10188,19 @@ async function broadcastTorrentList() {
         ensureTorrentPoller();
     }
 
+    let sessionStats = null;
+    try {
+        if (typeof rustBridge.torrentSessionStats === 'function') {
+            sessionStats = await rustBridge.torrentSessionStats();
+        }
+    } catch (_) {}
+
     for (const win of browserWindows) {
         if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
             win.webContents.send('torrent-list-updated', items);
+            if (sessionStats) {
+                win.webContents.send('torrent-session-stats-updated', sessionStats);
+            }
         }
     }
     return items;
@@ -9996,9 +10223,22 @@ async function handleIncomingMagnet(uri, sourceWebContents) {
             return false;
         }
     }
+    if (settingsStore.torrentAskOptionsOnAdd === true) {
+        const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed()) {
+            targetWin.webContents.send('torrent-incoming-prompt', { type: 'magnet', uri });
+            return true;
+        }
+    }
     try {
         await ensureTorrentEngineInitialized();
-        const torrent = await rustBridge.torrentAddMagnet(uri, getTorrentDownloadDir(), null, false);
+        const torrent = await rustBridge.torrentAddMagnet(
+            uri,
+            getTorrentDownloadDir(),
+            null,
+            Boolean(settingsStore.torrentStartPaused),
+            null
+        );
         ensureTorrentPoller();
         await broadcastTorrentList();
         const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
@@ -10013,9 +10253,22 @@ async function handleIncomingMagnet(uri, sourceWebContents) {
 }
 
 async function handleIncomingTorrentFile(filePath, fileName, sourceWebContents) {
+    if (settingsStore.torrentAskOptionsOnAdd === true) {
+        const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed()) {
+            targetWin.webContents.send('torrent-incoming-prompt', { type: 'file', filePath, fileName });
+            return true;
+        }
+    }
     try {
         await ensureTorrentEngineInitialized();
-        const torrent = await rustBridge.torrentAddFile(filePath, getTorrentDownloadDir(), null, false);
+        const torrent = await rustBridge.torrentAddFile(
+            filePath,
+            getTorrentDownloadDir(),
+            null,
+            Boolean(settingsStore.torrentStartPaused),
+            null
+        );
         ensureTorrentPoller();
         await broadcastTorrentList();
         const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
@@ -10042,32 +10295,97 @@ ipcMain.handle('torrent-list', async (event) => {
     }
 });
 
-ipcMain.handle('torrent-add-magnet', async (event, { uri, outputDir, onlyFiles, paused } = {}) => {
+ipcMain.handle('torrent-apply-config', async (event) => {
+    assertTrustedAppShell(event, 'torrent-apply-config');
+    try {
+        const dlDir = getTorrentDownloadDir();
+        const persistDir = getTorrentPersistenceDir();
+        await fs.mkdir(dlDir, { recursive: true });
+        await fs.mkdir(persistDir, { recursive: true });
+        const cfg = getTorrentEngineConfigFromSettings();
+        if (torrentInitPromise && typeof rustBridge.torrentReinit === 'function') {
+            stopTorrentPoller();
+            torrentInitPromise = rustBridge.torrentReinit(dlDir, persistDir, cfg);
+            await torrentInitPromise;
+            await broadcastTorrentList();
+        } else {
+            await ensureTorrentEngineInitialized();
+            applyLiveTorrentRateLimits();
+        }
+        return { ok: true };
+    } catch (err) {
+        return { ok: false, error: err?.message || 'Failed to apply torrent config' };
+    }
+});
+
+ipcMain.handle('torrent-session-stats', async (event) => {
+    assertTrustedAppShell(event, 'torrent-session-stats');
+    try {
+        if (!rustBridge.isAvailable() || typeof rustBridge.torrentSessionStats !== 'function') return null;
+        return await rustBridge.torrentSessionStats();
+    } catch (_) {
+        return null;
+    }
+});
+
+ipcMain.handle('torrent-peer-stats', async (event, { id, includeAll } = {}) => {
+    assertTrustedAppShell(event, 'torrent-peer-stats');
+    try {
+        await ensureTorrentEngineInitialized();
+        return await rustBridge.torrentPeerStats(Number(id), Boolean(includeAll));
+    } catch (err) {
+        return { peers: {}, error: err?.message };
+    }
+});
+
+ipcMain.handle('torrent-add-magnet', async (event, { uri, outputDir, onlyFiles, paused, extraOpts } = {}) => {
     assertTrustedAppShell(event, 'torrent-add-magnet');
     await ensureTorrentEngineInitialized();
+    const isListOnly = Boolean(extraOpts && extraOpts.listOnly);
     const torrent = await rustBridge.torrentAddMagnet(
         String(uri || ''),
         outputDir || getTorrentDownloadDir(),
         Array.isArray(onlyFiles) ? onlyFiles : null,
-        Boolean(paused)
+        isListOnly ? false : (paused !== undefined ? Boolean(paused) : Boolean(settingsStore.torrentStartPaused)),
+        extraOpts || null
     );
-    ensureTorrentPoller();
-    await broadcastTorrentList();
+    if (!isListOnly) {
+        ensureTorrentPoller();
+        await broadcastTorrentList();
+    }
     return torrent;
 });
 
-ipcMain.handle('torrent-add-file', async (event, { filePath, outputDir, onlyFiles, paused } = {}) => {
+ipcMain.handle('torrent-add-file', async (event, { filePath, outputDir, onlyFiles, paused, extraOpts } = {}) => {
     assertTrustedAppShell(event, 'torrent-add-file');
     await ensureTorrentEngineInitialized();
+    const isListOnly = Boolean(extraOpts && extraOpts.listOnly);
     const torrent = await rustBridge.torrentAddFile(
         String(filePath || ''),
         outputDir || getTorrentDownloadDir(),
         Array.isArray(onlyFiles) ? onlyFiles : null,
-        Boolean(paused)
+        isListOnly ? false : (paused !== undefined ? Boolean(paused) : Boolean(settingsStore.torrentStartPaused)),
+        extraOpts || null
     );
-    ensureTorrentPoller();
-    await broadcastTorrentList();
+    if (!isListOnly) {
+        ensureTorrentPoller();
+        await broadcastTorrentList();
+    }
     return torrent;
+});
+
+ipcMain.handle('torrent-pick-file-path', async (event) => {
+    assertTrustedAppShell(event, 'torrent-pick-file-path');
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+    const res = await dialog.showOpenDialog(win, {
+        title: 'Open Torrent File - QBrowse',
+        properties: ['openFile'],
+        filters: [{ name: 'Torrent Files (*.torrent)', extensions: ['torrent'] }]
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+        return { canceled: true };
+    }
+    return { canceled: false, filePath: res.filePaths[0], defaultOutputDir: getTorrentDownloadDir() };
 });
 
 ipcMain.handle('torrent-pick-file', async (event) => {
@@ -10082,7 +10400,13 @@ ipcMain.handle('torrent-pick-file', async (event) => {
         return { canceled: true };
     }
     await ensureTorrentEngineInitialized();
-    const torrent = await rustBridge.torrentAddFile(res.filePaths[0], getTorrentDownloadDir(), null, false);
+    const torrent = await rustBridge.torrentAddFile(
+        res.filePaths[0],
+        getTorrentDownloadDir(),
+        null,
+        Boolean(settingsStore.torrentStartPaused),
+        null
+    );
     ensureTorrentPoller();
     await broadcastTorrentList();
     return { canceled: false, torrent };
@@ -10091,6 +10415,7 @@ ipcMain.handle('torrent-pick-file', async (event) => {
 ipcMain.handle('torrent-pause', async (event, { id } = {}) => {
     assertTrustedAppShell(event, 'torrent-pause');
     await ensureTorrentEngineInitialized();
+    torrentQueuePausedIds.delete(Number(id));
     await rustBridge.torrentPause(Number(id));
     await broadcastTorrentList();
     return { ok: true };
@@ -10100,7 +10425,38 @@ ipcMain.handle('torrent-resume', async (event, { id } = {}) => {
     assertTrustedAppShell(event, 'torrent-resume');
     await ensureTorrentEngineInitialized();
     torrentAutoPausedIds.add(Number(id)); // Allow manual seeding after user clicks Resume
+    torrentQueuePausedIds.delete(Number(id));
     await rustBridge.torrentResume(Number(id));
+    ensureTorrentPoller();
+    await broadcastTorrentList();
+    return { ok: true };
+});
+
+ipcMain.handle('torrent-pause-all', async (event) => {
+    assertTrustedAppShell(event, 'torrent-pause-all');
+    await ensureTorrentEngineInitialized();
+    const items = await rustBridge.torrentList();
+    for (const item of (Array.isArray(items) ? items : [])) {
+        if (item && !item.paused) {
+            torrentQueuePausedIds.delete(item.id);
+            await rustBridge.torrentPause(item.id).catch(() => {});
+        }
+    }
+    await broadcastTorrentList();
+    return { ok: true };
+});
+
+ipcMain.handle('torrent-resume-all', async (event) => {
+    assertTrustedAppShell(event, 'torrent-resume-all');
+    await ensureTorrentEngineInitialized();
+    const items = await rustBridge.torrentList();
+    for (const item of (Array.isArray(items) ? items : [])) {
+        if (item && item.paused) {
+            torrentAutoPausedIds.add(item.id);
+            torrentQueuePausedIds.delete(item.id);
+            await rustBridge.torrentResume(item.id).catch(() => {});
+        }
+    }
     ensureTorrentPoller();
     await broadcastTorrentList();
     return { ok: true };
@@ -10110,6 +10466,9 @@ ipcMain.handle('torrent-remove', async (event, { id, deleteFiles } = {}) => {
     assertTrustedAppShell(event, 'torrent-remove');
     await ensureTorrentEngineInitialized();
     torrentAutoPausedIds.delete(Number(id));
+    torrentQueuePausedIds.delete(Number(id));
+    torrentWasIncompleteIds.delete(Number(id));
+    torrentSeedingStartedAt.delete(Number(id));
     await rustBridge.torrentRemove(Number(id), Boolean(deleteFiles));
     await broadcastTorrentList();
     return { ok: true };

@@ -200,6 +200,7 @@ export default function ColorPalettePicker({
 
     useEffect(() => {
         if (!isOpen) return;
+        globalThis.__qbrowseOpenColorPickerCount = (globalThis.__qbrowseOpenColorPickerCount || 0) + 1;
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 e.stopPropagation();
@@ -215,11 +216,17 @@ export default function ColorPalettePicker({
             }
             setIsOpen(false);
         };
+        const handleRemoteDismiss = () => {
+            setIsOpen(false);
+        };
         document.addEventListener('keydown', handleKeyDown, true);
         document.addEventListener('pointerdown', handlePointerDown, true);
+        window.addEventListener('qbrowse-close-color-pickers', handleRemoteDismiss);
         return () => {
+            globalThis.__qbrowseOpenColorPickerCount = Math.max(0, (globalThis.__qbrowseOpenColorPickerCount || 1) - 1);
             document.removeEventListener('keydown', handleKeyDown, true);
             document.removeEventListener('pointerdown', handlePointerDown, true);
+            window.removeEventListener('qbrowse-close-color-pickers', handleRemoteDismiss);
         };
     }, [isOpen]);
 

@@ -1,9 +1,9 @@
 import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { 
-    X, Minus, Maximize2, Square, UserPlus, Clock, Settings, Home, Plus, ChevronRight, 
-    User, Layers, Ghost, PictureInPicture2, VolumeX, Volume2, Pin, Globe, 
-    FolderPlus, Check, Edit2, FolderOpen, Briefcase, Code, Rocket, Compass, 
+import {
+    X, Minus, Maximize2, Square, UserPlus, Clock, Settings, Home, Plus, ChevronRight,
+    User, Layers, Ghost, PictureInPicture2, VolumeX, Volume2, Pin, Globe,
+    FolderPlus, Check, Edit2, FolderOpen, Briefcase, Code, Rocket, Compass,
     Bookmark, Sparkles, Coffee, Folder, Terminal, Shield, Heart,
     Copy, Columns, Moon, Trash2, SplitSquareHorizontal, SplitSquareVertical, LayoutGrid, ArrowLeftRight
 } from 'lucide-react';
@@ -92,8 +92,8 @@ export default function Sidebar() {
     const effectiveControlsOrder = (windowControlsOrder === 'close-first' || windowControlsOrder === 'left')
         ? 'close-first'
         : (windowControlsOrder === 'minimize-first' || windowControlsOrder === 'right')
-        ? 'minimize-first'
-        : (sidebarPosition === 'right' ? 'minimize-first' : 'close-first');
+            ? 'minimize-first'
+            : (sidebarPosition === 'right' ? 'minimize-first' : 'close-first');
     const isHomeActive = useUIStore(state => !state.currentUrl || state.currentUrl === 'about:blank');
     const setHoverPreview = useUIStore(state => state.setHoverPreview);
     const showToast = useUIStore(state => state.showToast);
@@ -220,7 +220,7 @@ export default function Sidebar() {
     const draggedItem = useTabStore(state => state.draggedItem);
     const dragOverItem = useTabStore(state => state.dragOverItem);
     const dragOverPosition = useTabStore(state => state.dragOverPosition);
-    
+
     // Tab Store Actions
     const handleGoHome = useTabStore(state => state.handleGoHome);
     const handleNewTab = useTabStore(state => state.handleNewTab);
@@ -241,14 +241,14 @@ export default function Sidebar() {
     const bulkSuspendTabs = useTabStore(state => state.bulkSuspendTabs);
     const bulkToggleMuteTabs = useTabStore(state => state.bulkToggleMuteTabs);
     const getSelectedTabUrls = useTabStore(state => state.getSelectedTabUrls);
-    
+
     const folders = useTabStore(state => state.folders);
     const createFolder = useTabStore(state => state.createFolder);
     const renameFolder = useTabStore(state => state.renameFolder);
     const toggleFolder = useTabStore(state => state.toggleFolder);
     const renamingFolderId = useTabStore(state => state.renamingFolderId);
     const setRenamingFolderId = useTabStore(state => state.setRenamingFolderId);
-    
+
     const setPrivateTabs = useTabStore(state => state.setPrivateTabs);
     const setWorkTabs = useTabStore(state => state.setWorkTabs);
     const setGhostTabs = useTabStore(state => state.setGhostTabs);
@@ -277,7 +277,7 @@ export default function Sidebar() {
     }, [activeProfileId]);
 
     // Vault Store state for folder open logic (since they belong to folders)
-    const [isPrivateFolderOpen, setIsPrivateFolderOpen] = [true, () => {}]; // TODO: Link from useVaultStore or local state?
+    const [isPrivateFolderOpen, setIsPrivateFolderOpen] = [true, () => { }]; // TODO: Link from useVaultStore or local state?
     // Actually folder state was in App.jsx. I will manage it with local state in Sidebar for now since it's just visual toggle.
     const [localPrivateOpen, setLocalPrivateOpen] = React.useState(true);
     const [localWorkOpen, setLocalWorkOpen] = React.useState(true);
@@ -469,9 +469,9 @@ export default function Sidebar() {
         const commonProps = {
             key: tab.id,
             draggable: true,
-            onDragStart: (e) => { 
-                clearTimeout(hoverTimeout.current); 
-                setHoverPreview(null); 
+            onDragStart: (e) => {
+                clearTimeout(hoverTimeout.current);
+                setHoverPreview(null);
                 initialDragPosRef.current = { x: e.clientX || 0, y: e.clientY || 0 };
                 if (e.dataTransfer) {
                     try {
@@ -481,9 +481,9 @@ export default function Sidebar() {
                         document.body.appendChild(dragBadge);
                         e.dataTransfer.setDragImage(dragBadge, 15, 15);
                         setTimeout(() => dragBadge.remove(), 50);
-                    } catch (_) {}
+                    } catch (_) { }
                 }
-                handleDragStart(e, tab, spaceType); 
+                handleDragStart(e, tab, spaceType);
             },
             onDragEnd: (e) => {
                 initialDragPosRef.current = { x: -9999, y: -9999 };
@@ -552,8 +552,8 @@ export default function Sidebar() {
                 const list = getTabsForSpace ? getTabsForSpace(spaceType) : (spaceType === 'personal' ? privateTabs : (spaceType === 'work' ? workTabs : (spaceType === 'ghost' ? ghostTabs : torTabs)));
                 const setList = (updater) => setTabsForSpace ? setTabsForSpace(spaceType, updater) : (spaceType === 'personal' ? setPrivateTabs(updater) : (spaceType === 'work' ? setWorkTabs(updater) : (spaceType === 'ghost' ? setGhostTabs(updater) : setTorTabs(updater))));
                 const nowTs = Date.now();
-                setList((list || []).map(t => ({ 
-                    ...t, 
+                setList((list || []).map(t => ({
+                    ...t,
                     active: t.id === tab.id,
                     suspended: t.id === tab.id ? false : t.suspended,
                     lastActiveAt: (t.id === tab.id || t.active) ? nowTs : t.lastActiveAt
@@ -580,15 +580,15 @@ export default function Sidebar() {
                     const storeState = useTabStore.getState();
                     const allTabs = storeState.getTabsForSpace ? storeState.getTabsForSpace(spaceType) : (
                         spaceType === 'personal' ? storeState.privateTabs
-                        : spaceType === 'work' ? storeState.workTabs
-                        : spaceType === 'ghost' ? storeState.ghostTabs
-                        : storeState.torTabs
+                            : spaceType === 'work' ? storeState.workTabs
+                                : spaceType === 'ghost' ? storeState.ghostTabs
+                                    : storeState.torTabs
                     );
                     const latestTab = (allTabs || []).find(t => t.id === tab.id) || tab;
-                    setHoverPreview({ 
-                        tab: latestTab, 
-                        top: rect.top, 
-                        left: sidebarPosition === 'right' ? Math.max(12, rect.left - 268) : rect.right + 12 
+                    setHoverPreview({
+                        tab: latestTab,
+                        top: rect.top,
+                        left: sidebarPosition === 'right' ? Math.max(12, rect.left - 268) : rect.right + 12
                     });
 
                     // On-demand live thumbnail capture if missing and webview is active
@@ -601,7 +601,7 @@ export default function Sidebar() {
                                     useTabStore.getState().updateTabThumbnail(tab.id, thumbnail);
                                     setHoverPreview(prev => (prev?.tab?.id === tab.id ? { ...prev, tab: { ...prev.tab, thumbnail } } : prev));
                                 }
-                            }).catch(() => {});
+                            }).catch(() => { });
                         }
                     }
                 }, 400);
@@ -631,21 +631,21 @@ export default function Sidebar() {
             if (spaceType === 'tor') {
                 return (
                     <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={`flex-shrink-0 text-purple-400 opacity-70 transition-colors duration-200 ${tab.suspended ? 'grayscale opacity-30' : ''}`}>
-                        <path d="M12 2C8 2 4 6 4 11c0 5 4 11 8 11s8-6 8-11c0-5-4-9-8-9z"/>
-                        <path d="M12 6c-2.5 0-5 2.5-5 5.5s2.5 6.5 5 6.5 5-3.5 5-6.5S14.5 6 12 6z"/>
-                        <circle cx="12" cy="12" r="1.5"/>
+                        <path d="M12 2C8 2 4 6 4 11c0 5 4 11 8 11s8-6 8-11c0-5-4-9-8-9z" />
+                        <path d="M12 6c-2.5 0-5 2.5-5 5.5s2.5 6.5 5 6.5 5-3.5 5-6.5S14.5 6 12 6z" />
+                        <circle cx="12" cy="12" r="1.5" />
                     </svg>
                 );
             }
             const safeFavicon = getSafeFaviconUrl(tab.url, settings, 64);
             if (safeFavicon) {
                 return (
-                    <img 
-                        src={safeFavicon} 
-                        alt="icon" 
+                    <img
+                        src={safeFavicon}
+                        alt="icon"
                         style={{ width: size, height: size }}
-                        className={`rounded-sm flex-shrink-0 transition-all duration-300 ${tab.suspended ? 'grayscale opacity-50' : ''} ${tab.active && faviconGlow !== false ? 'shadow-[0_0_12px_var(--accent)] shadow-accent/60 scale-105' : ''}`} 
-                        onError={(e) => { e.target.style.display = 'none'; }} 
+                        className={`rounded-sm flex-shrink-0 transition-all duration-300 ${tab.suspended ? 'grayscale opacity-50' : ''} ${tab.active && faviconGlow !== false ? 'shadow-[0_0_12px_var(--accent)] shadow-accent/60 scale-105' : ''}`}
+                        onError={(e) => { e.target.style.display = 'none'; }}
                     />
                 );
             }
@@ -655,31 +655,29 @@ export default function Sidebar() {
         const renderActionButtons = (size = 'normal') => {
             const isCompactSize = size === 'compact';
             return (
-                <div className={`flex opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] absolute ${
-                    isCompactSize ? 'right-1.5 p-0.5' : 'right-2 p-1'
-                } gap-0.5 ${
-                    isBright 
-                        ? 'bg-white/90 border border-black/[0.08] text-zinc-700 shadow-sm' 
+                <div className={`flex opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] absolute ${isCompactSize ? 'right-1.5 p-0.5' : 'right-2 p-1'
+                    } gap-0.5 ${isBright
+                        ? 'bg-white/90 border border-black/[0.08] text-zinc-700 shadow-sm'
                         : 'bg-[#1a1a1c]/95 border border-white/10 text-white shadow-sm'
-                } ${isSquare ? 'rounded-none !rounded-none' : isCompactSize ? 'rounded-md' : 'rounded-xl'} z-20`}>
-                    <button 
-                        onClick={(e) => { e.stopPropagation(); handleToggleMute(tab.id, spaceType); }} 
-                        className={`p-1 ${isSquare ? 'rounded-none' : 'rounded'} transition-all duration-150 hover:scale-115 active:scale-85 ${tab.isMuted ? 'text-red-500 hover:bg-red-500/20' : (isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/5' : 'text-accent opacity-70 hover:opacity-100 hover:bg-accent-10')}`} 
+                    } ${isSquare ? 'rounded-none !rounded-none' : isCompactSize ? 'rounded-md' : 'rounded-xl'} z-20`}>
+                    <button
+                        onClick={(e) => { e.stopPropagation(); handleToggleMute(tab.id, spaceType); }}
+                        className={`p-1 ${isSquare ? 'rounded-none' : 'rounded'} transition-all duration-150 hover:scale-115 active:scale-85 ${tab.isMuted ? 'text-red-500 hover:bg-red-500/20' : (isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/5' : 'text-accent opacity-70 hover:opacity-100 hover:bg-accent-10')}`}
                         title={tab.isMuted ? t('nav.unmuteTab', null, 'Unmute Tab') : t('nav.muteTab', null, 'Mute Tab')}
                     >
                         {tab.isMuted ? <VolumeX size={isCompactSize ? 10 : 12} /> : <Volume2 size={isCompactSize ? 10 : 12} />}
                     </button>
 
                     {!tab.suspended && !tab.isClosing && tab.url && tab.url !== 'about:blank' && (tab.isAudioPlaying || tab.isAudible) && (
-                        <button 
-                            onClick={(e) => { 
-                                e.stopPropagation(); 
-                                const sent = useUIStore.getState().sendMediaCommand('toggle-pip', { targetTabId: tab.id }); 
+                        <button
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                const sent = useUIStore.getState().sendMediaCommand('toggle-pip', { targetTabId: tab.id });
                                 if (sent) {
-                                    showToast(t('chrome.pipToast', null, 'Picture-in-Picture')); 
+                                    showToast(t('chrome.pipToast', null, 'Picture-in-Picture'));
                                 }
-                            }} 
-                            className={`p-1 ${isSquare ? 'rounded-none' : 'rounded'} transition-all duration-150 hover:scale-115 active:scale-85 ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/5' : 'text-accent opacity-70 hover:opacity-100 hover:bg-accent-10'}`} 
+                            }}
+                            className={`p-1 ${isSquare ? 'rounded-none' : 'rounded'} transition-all duration-150 hover:scale-115 active:scale-85 ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/5' : 'text-accent opacity-70 hover:opacity-100 hover:bg-accent-10'}`}
                             title={t('chrome.pipTooltip', null, 'Picture in Picture')}
                         >
                             <PictureInPicture2 size={isCompactSize ? 10 : 12} />
@@ -688,14 +686,14 @@ export default function Sidebar() {
                     {spaceType !== 'ghost' && spaceType !== 'tor' && tab.url && tab.url !== 'about:blank' && (
                         <button onClick={(e) => { e.stopPropagation(); handlePinTab(tab); }} className={`p-1 ${isSquare ? 'rounded-none' : 'rounded'} transition-all duration-150 hover:scale-115 active:scale-85 ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/5' : 'text-accent opacity-70 hover:opacity-100 hover:bg-accent-10'}`} title={t('nav.pinTab', null, 'Pin Tab')}><Pin size={isCompactSize ? 10 : 12} /></button>
                     )}
-                    <button 
-                        onClick={(e) => { 
-                            e.stopPropagation(); 
+                    <button
+                        onClick={(e) => {
+                            e.stopPropagation();
                             clearTimeout(hoverTimeout.current);
                             setHoverPreview(null);
-                            handleCloseTab(tab.id); 
-                        }} 
-                        className={`p-1 ${isSquare ? 'rounded-none' : 'rounded'} transition-all duration-150 hover:scale-115 active:scale-85 ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/5' : 'text-accent opacity-70 hover:opacity-100 hover:bg-accent-10'}`} 
+                            handleCloseTab(tab.id);
+                        }}
+                        className={`p-1 ${isSquare ? 'rounded-none' : 'rounded'} transition-all duration-150 hover:scale-115 active:scale-85 ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/5' : 'text-accent opacity-70 hover:opacity-100 hover:bg-accent-10'}`}
                         title={t('nav.closeTab', null, 'Close Tab')}
                     >
                         <X size={isCompactSize ? 10 : 12} />
@@ -710,9 +708,8 @@ export default function Sidebar() {
             const isAfter = dragOverPosition === 'after';
             return (
                 <div
-                    className={`pointer-events-none absolute left-1 right-1 z-30 flex items-center ${
-                        isAfter ? '-bottom-[5px]' : '-top-[5px]'
-                    }`}
+                    className={`pointer-events-none absolute left-1 right-1 z-30 flex items-center ${isAfter ? '-bottom-[5px]' : '-top-[5px]'
+                        }`}
                 >
                     <div className="w-2 h-2 rounded-full bg-accent shadow-[0_0_10px_var(--accent)] -ml-0.5 shrink-0" />
                     <div className="h-[2.5px] flex-1 bg-accent rounded-full shadow-[0_0_12px_var(--accent)]" />
@@ -723,21 +720,19 @@ export default function Sidebar() {
         // 1. Compact High-Density Row Mode
         if (tabPresentation === 'compact') {
             return (
-                <div 
+                <div
                     {...commonProps}
-                    className={`sidebar-tab-item group relative flex items-center justify-between py-1 px-2.5 ${
-                        isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-lg' : 'rounded-md'
-                    } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-150 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/35' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${
-                        isSelected
+                    className={`sidebar-tab-item group relative flex items-center justify-between py-1 px-2.5 ${isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-lg' : 'rounded-md'
+                        } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-150 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/35' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
                             ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
-                            : tab.active 
-                            ? (isBright 
-                                ? 'bg-white/90 border-black/15 text-zinc-950 font-semibold shadow-xs' 
-                                : 'bg-white/10 border-white/20 text-white font-medium shadow-xs') 
-                            : (isBright 
-                                ? 'bg-transparent hover:bg-black/[0.04] text-zinc-700 hover:text-zinc-950 border-transparent' 
-                                : 'bg-transparent hover:bg-[color:var(--sidebar-bg-hover)] text-[color:var(--sidebar-text-normal)] hover:text-[color:var(--sidebar-text-hover)] border-transparent')
-                    }`}
+                            : tab.active
+                                ? (isBright
+                                    ? 'bg-white/90 border-black/15 text-zinc-950 font-semibold shadow-xs'
+                                    : 'bg-white/10 border-white/20 text-white font-medium shadow-xs')
+                                : (isBright
+                                    ? 'bg-transparent hover:bg-black/[0.04] text-zinc-700 hover:text-zinc-950 border-transparent'
+                                    : 'bg-transparent hover:bg-[color:var(--sidebar-bg-hover)] text-[color:var(--sidebar-text-normal)] hover:text-[color:var(--sidebar-text-hover)] border-transparent')
+                        }`}
                 >
                     {renderDropIndicator()}
                     <div className="flex items-center gap-2 w-full justify-start pointer-events-none pr-7">
@@ -766,21 +761,19 @@ export default function Sidebar() {
         // 2. Rich Card Tile Mode
         if (tabPresentation === 'cards') {
             return (
-                <div 
+                <div
                     {...commonProps}
-                    className={`sidebar-tab-item group relative flex flex-col justify-between p-2.5 ${
-                        isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-2xl' : 'rounded-xl'
-                    } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${
-                        isSelected
+                    className={`sidebar-tab-item group relative flex flex-col justify-between p-2.5 ${isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-2xl' : 'rounded-xl'
+                        } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
                             ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
-                            : tab.active 
-                            ? (isBright 
-                                ? 'bg-white/95 border-accent/40 shadow-sm text-zinc-950' 
-                                : 'bg-white/[0.08] border-accent/40 text-white shadow-[0_4px_20px_rgba(0,0,0,0.3),0_0_15px_var(--accent-20)]') 
-                            : (isBright 
-                                ? 'bg-white/50 hover:bg-white/80 border-black/[0.06] hover:border-black/[0.12] text-zinc-700 hover:text-zinc-950 shadow-xs' 
-                                : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.05] hover:border-white/[0.10] text-[color:var(--sidebar-text-normal)] hover:text-[color:var(--sidebar-text-hover)]')
-                    }`}
+                            : tab.active
+                                ? (isBright
+                                    ? 'bg-white/95 border-accent/40 shadow-sm text-zinc-950'
+                                    : 'bg-white/[0.08] border-accent/40 text-white shadow-[0_4px_20px_rgba(0,0,0,0.3),0_0_15px_var(--accent-20)]')
+                                : (isBright
+                                    ? 'bg-white/50 hover:bg-white/80 border-black/[0.06] hover:border-black/[0.12] text-zinc-700 hover:text-zinc-950 shadow-xs'
+                                    : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.05] hover:border-white/[0.10] text-[color:var(--sidebar-text-normal)] hover:text-[color:var(--sidebar-text-hover)]')
+                        }`}
                 >
                     {renderDropIndicator()}
                     {/* Top row: Favicon in clear container + Title */}
@@ -790,9 +783,8 @@ export default function Sidebar() {
                                 <Check size={10} strokeWidth={3} />
                             </span>
                         )}
-                        <div className={`w-6 h-6 ${isSquare ? 'rounded-none' : 'rounded-lg'} flex items-center justify-center flex-shrink-0 border ${
-                            isBright ? 'bg-black/[0.04] border-black/[0.08]' : 'bg-white/[0.06] border-white/10 shadow-xs'
-                        }`}>
+                        <div className={`w-6 h-6 ${isSquare ? 'rounded-none' : 'rounded-lg'} flex items-center justify-center flex-shrink-0 border ${isBright ? 'bg-black/[0.04] border-black/[0.08]' : 'bg-white/[0.06] border-white/10 shadow-xs'
+                            }`}>
                             {renderTabIcon(13)}
                         </div>
                         <span className={`text-xs truncate block transition-colors duration-200 ${tab.active ? (isBright ? 'font-bold text-zinc-950' : 'font-semibold text-accent') : 'font-medium'}`}>
@@ -802,9 +794,8 @@ export default function Sidebar() {
 
                     {/* Bottom row: Subtle domain badge */}
                     <div className="flex items-center justify-between w-full mt-2 pt-1 border-t border-black/[0.04] dark:border-white/[0.05] pointer-events-none">
-                        <span className={`text-[10px] font-mono px-1.5 py-0.5 ${isSquare ? 'rounded-none' : 'rounded'} border truncate max-w-[130px] ${
-                            isBright ? 'bg-black/[0.03] text-zinc-600 border-black/[0.06]' : 'bg-white/[0.04] text-white/60 border-white/[0.06]'
-                        }`}>
+                        <span className={`text-[10px] font-mono px-1.5 py-0.5 ${isSquare ? 'rounded-none' : 'rounded'} border truncate max-w-[130px] ${isBright ? 'bg-black/[0.03] text-zinc-600 border-black/[0.06]' : 'bg-white/[0.04] text-white/60 border-white/[0.06]'
+                            }`}>
                             {domain || (spaceType === 'ghost'
                                 ? t('chrome.badgeIncognito', null, 'incognito')
                                 : spaceType === 'tor'
@@ -831,25 +822,22 @@ export default function Sidebar() {
 
         // 3. Signature Liquid Glass Pills Mode (Default)
         return (
-            <div 
+            <div
                 {...commonProps}
-                className={`sidebar-tab-item group relative flex items-center justify-between ${
-                    uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
-                } ${
-                    isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
-                } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${
-                    isSelected
+                className={`sidebar-tab-item group relative flex items-center justify-between ${uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
+                    } ${isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
+                    } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
                         ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
-                        : tab.active 
-                        ? (isBright 
-                            ? 'bg-white/80 border-black/[0.08] text-zinc-950 font-bold shadow-[0_2px_8px_rgba(0,0,0,0.06)]' 
-                            : 'text-accent font-semibold') 
-                        : (isBright 
-                            ? 'bg-transparent hover:bg-black/[0.04] text-zinc-700 hover:text-zinc-950 border-transparent' 
-                            : 'bg-transparent hover:bg-[color:var(--sidebar-bg-hover)] text-[color:var(--sidebar-text-normal)] hover:text-[color:var(--sidebar-text-hover)] border-transparent')
-                }`}
-                style={tab.active && !isBright && !isSelected ? { 
-                    borderColor: 'var(--accent-40)', 
+                        : tab.active
+                            ? (isBright
+                                ? 'bg-white/80 border-black/[0.08] text-zinc-950 font-bold shadow-[0_2px_8px_rgba(0,0,0,0.06)]'
+                                : 'text-accent font-semibold')
+                            : (isBright
+                                ? 'bg-transparent hover:bg-black/[0.04] text-zinc-700 hover:text-zinc-950 border-transparent'
+                                : 'bg-transparent hover:bg-[color:var(--sidebar-bg-hover)] text-[color:var(--sidebar-text-normal)] hover:text-[color:var(--sidebar-text-hover)] border-transparent')
+                    }`}
+                style={tab.active && !isBright && !isSelected ? {
+                    borderColor: 'var(--accent-40)',
                     backgroundColor: 'var(--accent-15)',
                     boxShadow: draggedItem?.tab?.id === tab.id ? 'none' : '0 0 18px var(--accent-30)'
                 } : undefined}
@@ -1026,19 +1014,17 @@ export default function Sidebar() {
                                 else if (e.key === 'Escape') cancelGroupRename();
                             }}
                             onBlur={commitGroupRename}
-                            className={`block w-full min-w-0 px-1.5 py-0.5 rounded text-[10px] font-semibold outline-none border ${
-                                isBright
-                                    ? 'bg-white text-zinc-900 border-accent/60 placeholder:text-zinc-400'
-                                    : 'bg-black/40 text-white border-accent/60 placeholder:text-white/35'
-                            }`}
+                            className={`block w-full min-w-0 px-1.5 py-0.5 rounded text-[10px] font-semibold outline-none border ${isBright
+                                ? 'bg-white text-zinc-900 border-accent/60 placeholder:text-zinc-400'
+                                : 'bg-black/40 text-white border-accent/60 placeholder:text-white/35'
+                                }`}
                         />
                     ) : (
                         <span
                             onDoubleClick={startGroupRename}
                             title={isParked ? `${displayGroupLabel} • Click to open • Double-click to rename` : `${displayGroupLabel} • Double-click to rename`}
-                            className={`inline text-[10px] font-bold ${groupName ? 'tracking-normal' : 'uppercase tracking-wider'} truncate ${
-                                isParked ? (isBright ? 'text-zinc-600' : 'text-white/55') : 'text-accent'
-                            }`}
+                            className={`inline text-[10px] font-bold ${groupName ? 'tracking-normal' : 'uppercase tracking-wider'} truncate ${isParked ? (isBright ? 'text-zinc-600' : 'text-white/55') : 'text-accent'
+                                }`}
                         >
                             {displayGroupLabel}
                         </span>
@@ -1049,9 +1035,8 @@ export default function Sidebar() {
                         <button
                             type="button"
                             onClick={startGroupRename}
-                            className={`opacity-0 group-hover/splitgrp:opacity-100 p-0.5 rounded transition-all duration-150 cursor-pointer ${
-                                isBright ? 'text-zinc-500 hover:text-zinc-900 hover:bg-black/5' : 'text-white/45 hover:text-white hover:bg-white/10'
-                            }`}
+                            className={`opacity-0 group-hover/splitgrp:opacity-100 p-0.5 rounded transition-all duration-150 cursor-pointer ${isBright ? 'text-zinc-500 hover:text-zinc-900 hover:bg-black/5' : 'text-white/45 hover:text-white hover:bg-white/10'
+                                }`}
                             title={t('chrome.renameSplitGroupTooltip', null, 'Rename Split Group')}
                         >
                             <Edit2 size={9.5} />
@@ -1093,9 +1078,8 @@ export default function Sidebar() {
                     key={`split-tab-group-compact-${groupId || 'active'}`}
                     style={groupContainerStyle}
                     onClick={handleGroupContainerClick}
-                    className={`group/splitgrp relative flex flex-col gap-0.5 p-1 border border-l-2 ${
-                        isParked ? `cursor-pointer ${isBright ? 'border-l-black/15 hover:border-black/20' : 'border-l-white/15 hover:border-white/20'}` : 'border-l-accent'
-                    } ${groupRadiusClass} ${isReducedMotion ? '' : 'animate-split-group'}`}
+                    className={`group/splitgrp relative flex flex-col gap-0.5 p-1 border border-l-2 ${isParked ? `cursor-pointer ${isBright ? 'border-l-black/15 hover:border-black/20' : 'border-l-white/15 hover:border-white/20'}` : 'border-l-accent'
+                        } ${groupRadiusClass} ${isReducedMotion ? '' : 'animate-split-group'}`}
                 >
                     {renderGroupHeader(true)}
                     {Array.from({ length: slotCount }, (_, slotIdx) => {
@@ -1110,18 +1094,16 @@ export default function Sidebar() {
                                 onContextMenu={(e) => handleSlotContextMenu(e, tabObj)}
                                 onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
                                 onAuxClick={(e) => { if (e.button === 1 && tabObj) handleSlotClose(e, slotIdx, tabObj); }}
-                                className={`group/slot flex items-center justify-between py-1 px-2 ${slotRadius} cursor-pointer transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-[2px] ${
-                                    !tabObj
-                                        ? `border border-dashed ${isSlotFocused ? 'border-accent/60 bg-accent/10' : (isBright ? 'border-black/15 text-zinc-500' : 'border-white/15 text-white/45')}`
-                                        : (isSlotFocused
-                                            ? (isBright ? 'bg-white text-zinc-950 font-semibold shadow-2xs' : 'bg-white/12 text-accent font-semibold')
-                                            : (isBright ? 'hover:bg-black/[0.04] text-zinc-700' : 'hover:bg-white/[0.06] text-white/80'))
-                                }`}
+                                className={`group/slot flex items-center justify-between py-1 px-2 ${slotRadius} cursor-pointer transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-[2px] ${!tabObj
+                                    ? `border border-dashed ${isSlotFocused ? 'border-accent/60 bg-accent/10' : (isBright ? 'border-black/15 text-zinc-500' : 'border-white/15 text-white/45')}`
+                                    : (isSlotFocused
+                                        ? (isBright ? 'bg-white text-zinc-950 font-semibold shadow-2xs' : 'bg-white/12 text-accent font-semibold')
+                                        : (isBright ? 'hover:bg-black/[0.04] text-zinc-700' : 'hover:bg-white/[0.06] text-white/80'))
+                                    }`}
                             >
                                 <div className="flex items-center gap-1.5 min-w-0">
-                                    <span className={`inline-flex items-center justify-center w-3.5 h-3.5 text-[9px] font-mono font-bold rounded shrink-0 ${
-                                        isSlotFocused ? 'bg-accent text-zinc-950' : (isBright ? 'bg-black/[0.06] text-zinc-600' : 'bg-white/[0.08] text-white/55')
-                                    }`}>
+                                    <span className={`inline-flex items-center justify-center w-3.5 h-3.5 text-[9px] font-mono font-bold rounded shrink-0 ${isSlotFocused ? 'bg-accent text-zinc-950' : (isBright ? 'bg-black/[0.06] text-zinc-600' : 'bg-white/[0.08] text-white/55')
+                                        }`}>
                                         {slotIdx + 1}
                                     </span>
                                     {renderMiniFavicon(tabObj, 12)}
@@ -1161,7 +1143,7 @@ export default function Sidebar() {
                             const tabObj = slots[slotIdx];
                             const isSlotFocused = focusedSlotIdx === slotIdx;
                             let domainStr = '';
-                            try { if (tabObj?.url) domainStr = new URL(tabObj.url).hostname.replace(/^www\./, ''); } catch (_) {}
+                            try { if (tabObj?.url) domainStr = new URL(tabObj.url).hostname.replace(/^www\./, ''); } catch (_) { }
                             return (
                                 <div
                                     key={tabObj ? tabObj.id : `empty-card-${slotIdx}`}
@@ -1170,13 +1152,12 @@ export default function Sidebar() {
                                     onContextMenu={(e) => handleSlotContextMenu(e, tabObj)}
                                     onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
                                     onAuxClick={(e) => { if (e.button === 1 && tabObj) handleSlotClose(e, slotIdx, tabObj); }}
-                                    className={`group/slot relative flex flex-col justify-between p-2 ${cardRadius} border cursor-pointer transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] ${
-                                        !tabObj
-                                            ? `border-dashed ${isSlotFocused ? 'border-accent/60 bg-accent/10' : (isBright ? 'border-black/15 bg-black/[0.02] text-zinc-500' : 'border-white/15 bg-white/[0.02] text-white/45')}`
-                                            : (isSlotFocused
-                                                ? (isBright ? 'bg-white border-accent/60 text-zinc-950 shadow-xs' : 'bg-white/[0.10] border-accent/55 text-white shadow-xs')
-                                                : (isBright ? 'bg-white/60 hover:bg-white/90 border-black/[0.06] text-zinc-800' : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.06] text-white/85'))
-                                    }`}
+                                    className={`group/slot relative flex flex-col justify-between p-2 ${cardRadius} border cursor-pointer transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] ${!tabObj
+                                        ? `border-dashed ${isSlotFocused ? 'border-accent/60 bg-accent/10' : (isBright ? 'border-black/15 bg-black/[0.02] text-zinc-500' : 'border-white/15 bg-white/[0.02] text-white/45')}`
+                                        : (isSlotFocused
+                                            ? (isBright ? 'bg-white border-accent/60 text-zinc-950 shadow-xs' : 'bg-white/[0.10] border-accent/55 text-white shadow-xs')
+                                            : (isBright ? 'bg-white/60 hover:bg-white/90 border-black/[0.06] text-zinc-800' : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.06] text-white/85'))
+                                        }`}
                                 >
                                     <div className="flex items-center justify-between gap-1.5 min-w-0">
                                         <div className="flex items-center gap-1.5 min-w-0">
@@ -1185,9 +1166,8 @@ export default function Sidebar() {
                                                 {getTabLabel(tabObj)}
                                             </span>
                                         </div>
-                                        <span className={`inline text-[9px] font-mono font-bold px-1 rounded shrink-0 ${
-                                            isSlotFocused ? 'bg-accent text-zinc-950' : (isBright ? 'bg-black/[0.06] text-zinc-500' : 'bg-white/[0.08] text-white/50')
-                                        }`}>
+                                        <span className={`inline text-[9px] font-mono font-bold px-1 rounded shrink-0 ${isSlotFocused ? 'bg-accent text-zinc-950' : (isBright ? 'bg-black/[0.06] text-zinc-500' : 'bg-white/[0.08] text-white/50')
+                                            }`}>
                                             {renderSplitGroupSlotBadge(slotIdx)}
                                         </span>
                                     </div>
@@ -1223,9 +1203,8 @@ export default function Sidebar() {
                 {renderGroupHeader(false)}
                 <div className="relative flex flex-col gap-1 pl-2">
                     {/* Vertical Accent Connector Rail */}
-                    <div className={`block absolute left-0.5 top-2 bottom-2 w-[2px] rounded-full pointer-events-none ${
-                        isParked ? (isBright ? 'bg-black/15' : 'bg-white/15') : 'bg-accent/65'
-                    }`} />
+                    <div className={`block absolute left-0.5 top-2 bottom-2 w-[2px] rounded-full pointer-events-none ${isParked ? (isBright ? 'bg-black/15' : 'bg-white/15') : 'bg-accent/65'
+                        }`} />
                     {Array.from({ length: slotCount }, (_, slotIdx) => {
                         const tabObj = slots[slotIdx];
                         const isSlotFocused = focusedSlotIdx === slotIdx;
@@ -1237,22 +1216,20 @@ export default function Sidebar() {
                                 onContextMenu={(e) => handleSlotContextMenu(e, tabObj)}
                                 onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
                                 onAuxClick={(e) => { if (e.button === 1 && tabObj) handleSlotClose(e, slotIdx, tabObj); }}
-                                className={`group/slot flex items-center justify-between ${uiScale === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2.5'} ${itemRadius} border cursor-pointer transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-[2px] ${
-                                    !tabObj
-                                        ? `border-dashed ${isSlotFocused ? 'border-accent/60 bg-accent/10 text-accent' : (isBright ? 'border-black/15 text-zinc-500 hover:border-accent/40' : 'border-white/15 text-white/45 hover:border-accent/40')}`
-                                        : (isSlotFocused
-                                            ? (isBright ? 'bg-white border-black/10 text-zinc-950 font-semibold shadow-xs' : 'bg-accent/15 border-accent/40 text-accent font-semibold')
-                                            : (isBright ? 'bg-black/[0.02] hover:bg-white/80 border-transparent text-zinc-800' : 'bg-white/[0.03] hover:bg-white/[0.08] border-transparent text-white/85'))
-                                }`}
+                                className={`group/slot flex items-center justify-between ${uiScale === 'compact' ? 'py-1.5 px-2' : 'py-2 px-2.5'} ${itemRadius} border cursor-pointer transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] hover:translate-x-[2px] ${!tabObj
+                                    ? `border-dashed ${isSlotFocused ? 'border-accent/60 bg-accent/10 text-accent' : (isBright ? 'border-black/15 text-zinc-500 hover:border-accent/40' : 'border-white/15 text-white/45 hover:border-accent/40')}`
+                                    : (isSlotFocused
+                                        ? (isBright ? 'bg-white border-black/10 text-zinc-950 font-semibold shadow-xs' : 'bg-accent/15 border-accent/40 text-accent font-semibold')
+                                        : (isBright ? 'bg-black/[0.02] hover:bg-white/80 border-transparent text-zinc-800' : 'bg-white/[0.03] hover:bg-white/[0.08] border-transparent text-white/85'))
+                                    }`}
                             >
                                 <div className="flex items-center gap-2 min-w-0 pr-1">
                                     {renderMiniFavicon(tabObj, 13)}
                                     <span className="text-xs truncate block">{getTabLabel(tabObj)}</span>
                                 </div>
                                 <div className="flex items-center gap-1 shrink-0">
-                                    <span className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full ${
-                                        isSlotFocused ? 'bg-accent text-zinc-950' : (isBright ? 'bg-black/[0.06] text-zinc-600' : 'bg-white/[0.08] text-white/55')
-                                    }`}>
+                                    <span className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-full ${isSlotFocused ? 'bg-accent text-zinc-950' : (isBright ? 'bg-black/[0.06] text-zinc-600' : 'bg-white/[0.08] text-white/55')
+                                        }`}>
                                         {renderSplitGroupSlotBadge(slotIdx)}
                                     </span>
                                     {tabObj && (
@@ -1376,23 +1353,22 @@ export default function Sidebar() {
 
     return (
         <>
-        {isNarrowViewport && !isChromeHidden && isOverlayVisible && (
-            <div
-                className="fixed inset-0 z-[99979] bg-transparent"
-                onClick={() => useUIStore.getState().setIsSidebarHidden(true)}
-                aria-hidden="true"
-            />
-        )}
-        <aside 
-            id="qbrowse-sidebar"
-            onContextMenu={(e) => {
-                if (!e.target.closest('[data-tab-id], [data-folder-id]')) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                }
-            }}
-            className={`sidebar-container min-w-0 flex-shrink-0 flex flex-col ${
-                frameCurvature === 'square'
+            {isNarrowViewport && !isChromeHidden && isOverlayVisible && (
+                <div
+                    className="fixed inset-0 z-[99979] bg-transparent"
+                    onClick={() => useUIStore.getState().setIsSidebarHidden(true)}
+                    aria-hidden="true"
+                />
+            )}
+            <aside
+                id="qbrowse-sidebar"
+                onContextMenu={(e) => {
+                    if (!e.target.closest('[data-tab-id], [data-folder-id]')) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    }
+                }}
+                className={`sidebar-container min-w-0 flex-shrink-0 flex flex-col ${frameCurvature === 'square'
                     ? 'rounded-none !rounded-none'
                     : frameCurvature === 'cohesive'
                     ? 'rounded-2xl'
@@ -1403,7 +1379,7 @@ export default function Sidebar() {
                 : 'text-white/90 sidebar-dark'
         } ${
             isFloatingOverlay
-                ? `!fixed ${sidebarPosition === 'right' ? '!right-3' : '!left-3'} ${isChromeHidden ? '!top-3' : '!top-[68px]'} !bottom-3 !z-[99980] shadow-[0_25px_70px_rgba(0,0,0,0.75)]`
+                ? `sidebar-floating-overlay ${isBright ? 'sidebar-floating-glass-bright' : 'sidebar-floating-glass-dark'} !fixed ${sidebarPosition === 'right' ? '!right-3' : '!left-3'} ${isChromeHidden ? '!top-3' : '!top-[68px]'} !bottom-3 !z-[99980] shadow-[0_25px_70px_rgba(0,0,0,0.75)]`
                 : (isSidebarHidden
                     ? 'is-hidden pointer-events-none shadow-none'
                     : (isBright ? 'shadow-[0_12px_36px_rgba(15,23,42,0.08)]' : 'shadow-[0_12px_32px_rgba(0,0,0,0.28)]'))
@@ -1455,1115 +1431,1075 @@ export default function Sidebar() {
                         ? 'rounded-2xl'
                         : 'rounded-[2rem]'
                 } ${
-                    isBright
-                        ? 'liquid-glass-bright !shadow-none'
-                        : 'liquid-glass-dark !shadow-none'
-                } ${
                     isFloatingOverlay
-                        ? 'backdrop-blur-3xl'
-                        : ''
+                        ? 'bg-transparent border-0 shadow-none'
+                        : (isBright
+                            ? 'liquid-glass-bright !shadow-none'
+                            : 'liquid-glass-dark !shadow-none')
                 }`}
                 style={{
                     width: clampedSidebarWidth,
                     minWidth: clampedSidebarWidth,
-                    transform: (!isFloatingOverlay && isSidebarHidden && sidebarPosition !== 'right')
-                        ? 'translate3d(-100%, 0, 0)'
-                        : 'translate3d(0, 0, 0)',
-                    opacity: (!isFloatingOverlay && isSidebarHidden) ? 0 : 1,
-                    transition: isReducedMotion
+                    transform: isFloatingOverlay
                         ? 'none'
-                        : ((!isFloatingOverlay && isSidebarHidden)
+                        : ((!isFloatingOverlay && isSidebarHidden && sidebarPosition !== 'right')
+                            ? 'translate3d(-100%, 0, 0)'
+                            : 'translate3d(0, 0, 0)'),
+                    opacity: (!isFloatingOverlay && isSidebarHidden) ? 0 : 1,
+                    transition: isReducedMotion || isFloatingOverlay
+                        ? 'none'
+                        : (isSidebarHidden
                             ? 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease'
                             : 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease'),
                     pointerEvents: (!isFloatingOverlay && isSidebarHidden) ? 'none' : 'auto',
-                    willChange: 'transform, opacity'
+                    willChange: isFloatingOverlay ? 'auto' : 'transform, opacity'
                 }}
             >
 
-            <div 
-                className={`drag-region flex px-4 py-3.5 border-b border-[color:var(--sidebar-border)] items-center justify-between ${
-                    sidebarPosition === 'right' ? 'flex-row-reverse' : 'flex-row'
-                }`}
-                onDoubleClick={(e) => {
-                    if (!e.target.closest('button, input, select, textarea, [data-no-drag]')) {
-                        window.electronAPI?.maximize();
-                    }
-                }}
-            >
-                {(() => {
-                    const isCloseFirst = effectiveControlsOrder === 'close-first';
-
-                    if (windowControlsStyle === 'windows') {
-                        const btnClose = (
-                            <button 
-                                key="win-close"
-                                onClick={() => window.electronAPI?.close?.()} 
-                                className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer hover:bg-red-500 hover:text-white ${
-                                    isBright ? 'text-zinc-600' : 'text-white/70'
-                                }`} 
-                                title={t('common.close', null, 'Close')}
-                            >
-                                <X size={12} strokeWidth={2} />
-                            </button>
-                        );
-                        const btnMin = (
-                            <button 
-                                key="win-min"
-                                onClick={() => window.electronAPI?.minimize?.()} 
-                                className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
-                                    isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'
-                                }`} 
-                                title={t('chrome.windowMinimize', null, 'Minimize')}
-                            >
-                                <Minus size={11} strokeWidth={2} />
-                            </button>
-                        );
-                        const btnMax = (
-                            <button 
-                                key="win-max"
-                                onClick={() => window.electronAPI?.maximize?.()} 
-                                className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
-                                    isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'
-                                }`} 
-                                title={t('chrome.windowMaximize', null, 'Maximize')}
-                            >
-                                <Square size={10} strokeWidth={1.8} />
-                            </button>
-                        );
-
-                        return (
-                            <div className="flex items-center gap-0.5 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
-                                {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
-                            </div>
-                        );
-                    }
-
-                    if (windowControlsStyle === 'minimal') {
-                        const btnClose = (
-                            <button 
-                                key="min-close"
-                                onClick={() => window.electronAPI?.close?.()} 
-                                className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${
-                                    isBright 
-                                        ? 'bg-black/10 border-black/15 hover:bg-red-500/20 hover:border-red-400 hover:shadow-[0_0_10px_rgba(239,68,68,0.4)]' 
-                                        : 'bg-white/15 border-white/20 hover:bg-red-500/30 hover:border-red-400 hover:shadow-[0_0_10px_rgba(239,68,68,0.5)]'
-                                }`} 
-                                title={t('common.close', null, 'Close')}
-                            >
-                                <X size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-red-400 transition-opacity duration-150" />
-                            </button>
-                        );
-                        const btnMin = (
-                            <button 
-                                key="min-min"
-                                onClick={() => window.electronAPI?.minimize?.()} 
-                                className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${
-                                    isBright 
-                                        ? 'bg-black/10 border-black/15 hover:bg-amber-500/20 hover:border-amber-400 hover:shadow-[0_0_10px_rgba(245,158,11,0.4)]' 
-                                        : 'bg-white/15 border-white/20 hover:bg-amber-500/30 hover:border-amber-400 hover:shadow-[0_0_10px_rgba(245,158,11,0.5)]'
-                                }`} 
-                                title={t('chrome.windowMinimize', null, 'Minimize')}
-                            >
-                                <Minus size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-amber-300 transition-opacity duration-150" />
-                            </button>
-                        );
-                        const btnMax = (
-                            <button 
-                                key="min-max"
-                                onClick={() => window.electronAPI?.maximize?.()} 
-                                className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${
-                                    isBright 
-                                        ? 'bg-black/10 border-black/15 hover:bg-emerald-500/20 hover:border-emerald-400 hover:shadow-[0_0_10px_rgba(16,185,129,0.4)]' 
-                                        : 'bg-white/15 border-white/20 hover:bg-emerald-500/30 hover:border-emerald-400 hover:shadow-[0_0_10px_rgba(16,185,129,0.5)]'
-                                }`} 
-                                title={t('chrome.windowMaximize', null, 'Maximize')}
-                            >
-                                <Maximize2 size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-emerald-300 transition-opacity duration-150" />
-                            </button>
-                        );
-
-                        return (
-                            <div className="flex items-center gap-2 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
-                                {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
-                            </div>
-                        );
-                    }
-
-                    // macOS Window Controls (Default)
-                    const btnClose = (
-                        <button 
-                            key="mac-close"
-                            onClick={() => window.electronAPI?.close?.()} 
-                            className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-red-500/80 hover:bg-red-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(239,68,68,0.5)] flex items-center justify-center group/btn cursor-pointer`}
-                            title={t('common.close', null, 'Close')}
-                        >
-                            <X size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
-                        </button>
-                    );
-                    const btnMin = (
-                        <button 
-                            key="mac-min"
-                            onClick={() => window.electronAPI?.minimize?.()} 
-                            className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-yellow-500/80 hover:bg-yellow-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(234,179,8,0.5)] flex items-center justify-center group/btn cursor-pointer`}
-                            title={t('chrome.windowMinimize', null, 'Minimize')}
-                        >
-                            <Minus size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
-                        </button>
-                    );
-                    const btnMax = (
-                        <button 
-                            key="mac-max"
-                            onClick={() => window.electronAPI?.maximize?.()} 
-                            className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-green-500/80 hover:bg-green-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(34,197,94,0.5)] flex items-center justify-center group/btn cursor-pointer`}
-                            title={t('chrome.windowMaximize', null, 'Maximize')}
-                        >
-                            <Maximize2 size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
-                        </button>
-                    );
-
-                    return (
-                        <div className="flex gap-2 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
-                            {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
-                        </div>
-                    );
-                })()}
-                <div className="flex gap-1.5 text-[color:var(--sidebar-text-muted)] items-center flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
-                    <button 
-                        onClick={() => togglePopover('user')} 
-                        className={`w-[25px] h-[25px] rounded-full flex items-center justify-center border transition-all duration-200 hover:scale-110 active:scale-90 cursor-pointer relative ${
-                            activePopover === 'user' || activePopover === 'userProfile'
-                                ? 'bg-accent-20 border-accent text-accent shadow-[0_0_10px_var(--accent)] scale-105'
-                                : (isBright ? 'bg-white/70 border-white/40 text-zinc-700 hover:text-black shadow-xs' : 'bg-white/10 border-white/20 text-white/70 hover:text-white')
-                        }`} 
-                        style={{ borderColor: activeProfile?.color || '#d4bc94' }}
-                        title={t('chrome.profileTooltip', {
-                            name: activeProfile?.name || t('chrome.defaultProfileName', null, 'Default')
-                        }, `Profile: ${activeProfile?.name || 'Default'} & Cloud Sync`)}
-                    >
-                        {localStorage.getItem('qbrowse_profile_avatar_url') ? (
-                            <img src={localStorage.getItem('qbrowse_profile_avatar_url')} alt="Avatar" className="w-full h-full rounded-full object-cover" />
-                        ) : (
-                            renderProfileAvatar(activeProfile?.avatar, 13, isBright ? 'text-zinc-900' : 'text-white')
-                        )}
-                        {syncUser && (
-                            <span className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-black ${
-                                isSyncing ? 'bg-blue-400 animate-ping' :
-                                syncStatus === 'synced' ? 'bg-emerald-400' :
-                                'bg-white/40'
-                            }`} />
-                        )}
-                    </button>
-                    <button onClick={() => setActiveModal('history')} className="hover:text-accent hover:scale-110 active:scale-90 transition-all duration-200 p-1 rounded-md cursor-pointer" title={t('nav.history', null, 'History')}><Clock size={15} strokeWidth={1.85} /></button>
-                    <button onClick={() => setActiveModal('settings')} className="hover:text-accent hover:scale-110 active:scale-90 hover:rotate-45 transition-all duration-200 p-1 rounded-md cursor-pointer" title={t('nav.settings', null, 'Settings')}><Settings size={15} strokeWidth={1.85} /></button>
-                    <button 
-                        onClick={handleGoHome} 
-                        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
-                        onAuxClick={(e) => {
-                            if (e.button === 1) {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                handleNewTab('qbrowse://home', false);
+                    <div
+                        className={`drag-region flex px-4 py-3.5 border-b border-[color:var(--sidebar-border)] items-center justify-between ${sidebarPosition === 'right' ? 'flex-row-reverse' : 'flex-row'
+                            }`}
+                        onDoubleClick={(e) => {
+                            if (!e.target.closest('button, input, select, textarea, [data-no-drag]')) {
+                                window.electronAPI?.maximize();
                             }
                         }}
-                        className={`transition-all duration-200 hover:scale-110 active:scale-90 p-1 rounded-md cursor-pointer ${isHomeActive ? 'text-accent drop-shadow-[0_0_8px_var(--accent)] scale-105' : 'hover:text-accent'}`} 
-                        title={t('chrome.zenDashboardTooltip', null, 'Zen Dashboard (Middle-click to open in background)')}
                     >
-                        <Home size={15} strokeWidth={1.85} />
-                    </button>
-                </div>
-            </div>
+                        {(() => {
+                            const isCloseFirst = effectiveControlsOrder === 'close-first';
 
-            <div className={`px-4 ${uiScale === 'compact' ? 'py-2.5 gap-1.5' : 'py-4 gap-2'} grid grid-cols-4 border-b border-[color:var(--sidebar-border)] relative z-10`}>
-                {(getPinnedTabsForSpace ? getPinnedTabsForSpace(activeSpace) : pinnedTabs).map((pin) => {
-                    const tabs = getTabsForSpace ? getTabsForSpace(activeSpace) : (activeSpace === 'personal' ? privateTabs : activeSpace === 'work' ? workTabs : (activeSpace === 'ghost' ? ghostTabs : torTabs));
-                    const pinTabs = (tabs || []).filter(t => isTabForPin(t, pin));
-                    const activeSplitSlots = isSplitView ? resolveSplitSlotTabs({
-                        spaceTabs: tabs || [],
-                        isSplitView: true,
-                        splitOrientation,
-                        splitPaneTabIds,
-                        splitRightTabId
-                    }).slots : [];
-                    const focusedSlotTab = isSplitView ? (activeSplitSlots[getFocusedSlotIndex(focusedPane)] || activeSplitSlots[0]) : null;
-                    const hasActiveTab = isSplitView
-                        ? Boolean(focusedSlotTab && isTabForPin(focusedSlotTab, pin))
-                        : pinTabs.some(t => t.active);
-                    const isAudible = pinTabs.some(t => t.isAudioPlaying || t.isAudible);
-                    const isPopupOpen = activePinnedStack?.pin?.id === pin.id;
-                    const isGitHubPin = pin.domain && pin.domain.toLowerCase().includes('github.com');
-
-                    return (
-                    <div key={pin.id} className="relative group flex justify-center animate-pin-in">
-                        <button 
-                            onClick={(e) => {
-                                if (isGitHubPin) useGitHubStore.getState().closeHoverGlance();
-                                handlePinnedTabClick(e, pin);
-                            }} 
-                            onContextMenu={(e) => {
-                                if (isGitHubPin) useGitHubStore.getState().closeHoverGlance();
-                                handlePinnedContextMenu(e, pin);
-                            }}
-                            onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
-                            onAuxClick={(e) => {
-                                if (isGitHubPin) useGitHubStore.getState().closeHoverGlance();
-                                handlePinnedAuxClick(e, pin);
-                            }}
-                            onMouseEnter={(e) => {
-                                if (isGitHubPin) {
-                                    useGitHubStore.getState().cancelCloseHoverGlance();
-                                    const rect = e.currentTarget.getBoundingClientRect();
-                                    if (ghHoverTimeoutRef.current) clearTimeout(ghHoverTimeoutRef.current);
-                                    ghHoverTimeoutRef.current = setTimeout(() => {
-                                        openHoverGlance(rect);
-                                    }, 240);
-                                }
-                            }}
-                            onMouseLeave={() => {
-                                if (ghHoverTimeoutRef.current) {
-                                    clearTimeout(ghHoverTimeoutRef.current);
-                                    ghHoverTimeoutRef.current = null;
-                                }
-                                if (isGitHubPin) {
-                                    useGitHubStore.getState().scheduleCloseHoverGlance(180);
-                                }
-                            }}
-                            className={`relative w-10 h-10 flex flex-col items-center justify-center border rounded-xl transition-all duration-200 active:scale-95 shadow-sm overflow-hidden ${
-                                hasActiveTab 
-                                    ? 'bg-[color:var(--sidebar-bg-active)] border-accent/60 shadow-[0_0_12px_var(--accent)] scale-105' 
-                                    : isPopupOpen
-                                    ? 'bg-[color:var(--sidebar-bg-active)] border-white/40 scale-105'
-                                    : 'bg-[color:var(--sidebar-bg-hover)] hover:bg-[color:var(--sidebar-bg-active)] border-[color:var(--sidebar-border)] group-hover:scale-105'
-                            }`} 
-                            title={(() => {
-                                if (pinTabs.length > 0) {
-                                    const countLabel = t(
-                                        selectPluralForm(pinTabs.length, resolvedLanguage, 'chrome.openTabOne', 'chrome.openTabFew', 'chrome.openTabMany'),
-                                        { count: pinTabs.length },
-                                        `${pinTabs.length} open tab${pinTabs.length > 1 ? 's' : ''}`
-                                    );
-                                    return t(
-                                        'chrome.pinnedTabTooltipWithCount',
-                                        { title: pin.title, countLabel },
-                                        `${pin.title} (${countLabel}) • Left-click to cycle open tabs • Middle-click to open in background • Right-click for options & tab list`
-                                    );
-                                }
-                                return t(
-                                    'chrome.pinnedTabTooltipNoCount',
-                                    { title: pin.title },
-                                    `${pin.title} • Left-click to open • Middle-click to open in background • Right-click for options & tab list`
+                            if (windowControlsStyle === 'windows') {
+                                const btnClose = (
+                                    <button
+                                        key="win-close"
+                                        onClick={() => window.electronAPI?.close?.()}
+                                        className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer hover:bg-red-500 hover:text-white ${isBright ? 'text-zinc-600' : 'text-white/70'
+                                            }`}
+                                        title={t('common.close', null, 'Close')}
+                                    >
+                                        <X size={12} strokeWidth={2} />
+                                    </button>
                                 );
-                            })()}
-                        >
-                            {getSafeFaviconUrl(pin.domain, settings, 64) ? (
-                                <img 
-                                    src={getSafeFaviconUrl(pin.domain, settings, 64)} 
-                                    alt={pin.title} 
-                                    className={`w-5 h-5 rounded-md drop-shadow-md transition-transform duration-200 ${pinTabs.length > 0 ? '-translate-y-1' : ''}`} 
-                                    onError={(e) => { e.target.style.display = 'none'; }} 
-                                />
-                            ) : (
-                                <Globe size={16} className={`transition-transform duration-200 ${pinTabs.length > 0 ? '-translate-y-1' : ''} ${isBright ? 'text-zinc-500' : 'text-white/55'}`} />
-                            )}
-
-                            {/* Speaker badge if any tab in this service stack is playing audio */}
-                            {isAudible && (
-                                <div className="absolute top-0.5 left-0.5 p-0.5 rounded-full bg-black/80 text-emerald-400 animate-pulse shadow-sm">
-                                    <Volume2 size={8} />
-                                </div>
-                            )}
-
-                            {/* macOS Dock-Style Indicator Dots */}
-                            {pinTabs.length > 0 && (
-                                <div className="absolute bottom-1 left-0 right-0 flex items-center justify-center gap-0.5 pointer-events-none px-1">
-                                    {pinTabs.length <= 4 ? (
-                                        pinTabs.map((t, idx) => (
-                                             <span 
-                                                key={t.id || idx} 
-                                                className={`rounded-full transition-all duration-300 ${
-                                                    t.active 
-                                                        ? 'w-1.5 h-1.5 bg-accent shadow-[0_0_6px_var(--accent)]' 
-                                                        : 'w-1 h-1 bg-white/40'
-                                                }`} 
-                                            />
-                                        ))
-                                    ) : (
-                                        <>
-                                            {pinTabs.slice(0, 3).map((t, idx) => (
-                                                <span 
-                                                    key={t.id || idx} 
-                                                    className={`rounded-full transition-all duration-300 ${
-                                                        t.active 
-                                                            ? 'w-1.5 h-1.5 bg-accent shadow-[0_0_6px_var(--accent)]' 
-                                                            : 'w-1 h-1 bg-white/40'
-                                                    }`} 
-                                                />
-                                            ))}
-                                            <span className="text-[7px] leading-none font-bold text-accent font-mono">
-                                                +{pinTabs.length - 3}
-                                            </span>
-                                        </>
-                                    )}
-                                </div>
-                            )}
-                        </button>
-                        <button 
-                            onClick={(e) => { e.stopPropagation(); handleUnpinTab(pin); }} 
-                            className={`absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 scale-75 group-hover:scale-100 ${isBright ? 'bg-zinc-100 border border-black/10 text-zinc-700 hover:bg-red-500 hover:text-white' : 'bg-[#2a251e] border-accent-30 text-accent hover:bg-accent hover:text-black'} rounded-full p-0.5 hover:scale-125 active:scale-90 transition-all duration-200 shadow-md z-10`}
-                            title={t('chrome.unpin', null, 'Unpin')}
-                        >
-                            <Minus size={10} />
-                        </button>
-                    </div>
-                )})}
-                <div className="relative group flex justify-center animate-pin-in">
-                    <button onClick={() => setActiveModal('addPin')} className="w-10 h-10 flex flex-col items-center justify-center bg-[color:var(--sidebar-bg-hover)] hover:bg-[color:var(--sidebar-bg-active)] border border-[color:var(--sidebar-border)] border-dashed rounded-xl transition-all duration-200 hover:scale-110 active:scale-90 hover:border-accent/60 shadow-sm text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] cursor-pointer" title={t('chrome.pinNewAppTooltip', null, 'Pin New App / Shortcut')}>
-                        <Plus size={16} />
-                    </button>
-                </div>
-            </div>
-
-            <div className="relative flex-1 w-full overflow-hidden min-w-[64px]">
-                {(() => {
-                    const allSpaces = [...customSpaces, { id: 'ghost', isGhost: true }, { id: 'tor', isTor: true }];
-                    const currentReelIndex = Math.max(0, allSpaces.findIndex(s => s.id === activeSpace));
-
-                    return (
-                        <div 
-                            className="absolute inset-y-0 left-0 flex transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                            style={{ 
-                                width: `${allSpaces.length * 100}%`, 
-                                transform: `translateX(-${currentReelIndex * (100 / allSpaces.length)}%)` 
-                            }}
-                        >
-                            {customSpaces.map((sp) => {
-                                const rawTabs = getTabsForSpace ? getTabsForSpace(sp.id) : (sp.id === 'personal' ? privateTabs : (sp.id === 'work' ? workTabs : []));
-                                const spaceTabs = rawTabs || [];
-                                const spPins = getPinnedTabsForSpace ? getPinnedTabsForSpace(sp.id) : pinnedTabs;
-                                const filtered = spaceTabs.filter(t => !spPins.some(p => isTabForPin(t, p)));
-                                const isDragOverRoot = dragOverItem === `root-${sp.id}`;
+                                const btnMin = (
+                                    <button
+                                        key="win-min"
+                                        onClick={() => window.electronAPI?.minimize?.()}
+                                        className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'
+                                            }`}
+                                        title={t('chrome.windowMinimize', null, 'Minimize')}
+                                    >
+                                        <Minus size={11} strokeWidth={2} />
+                                    </button>
+                                );
+                                const btnMax = (
+                                    <button
+                                        key="win-max"
+                                        onClick={() => window.electronAPI?.maximize?.()}
+                                        className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'
+                                            }`}
+                                        title={t('chrome.windowMaximize', null, 'Maximize')}
+                                    >
+                                        <Square size={10} strokeWidth={1.8} />
+                                    </button>
+                                );
 
                                 return (
-                                    <div 
-                                        key={sp.id}
-                                        className={`h-full flex flex-col ${
-                                            tabPresentation === 'compact' 
-                                                ? 'gap-0.5 p-2 pt-1' 
-                                                : tabPresentation === 'cards' 
-                                                ? 'gap-2 p-3 pt-1.5' 
+                                    <div className="flex items-center gap-0.5 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
+                                        {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
+                                    </div>
+                                );
+                            }
+
+                            if (windowControlsStyle === 'minimal') {
+                                const btnClose = (
+                                    <button
+                                        key="min-close"
+                                        onClick={() => window.electronAPI?.close?.()}
+                                        className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${isBright
+                                            ? 'bg-black/10 border-black/15 hover:bg-red-500/20 hover:border-red-400 hover:shadow-[0_0_10px_rgba(239,68,68,0.4)]'
+                                            : 'bg-white/15 border-white/20 hover:bg-red-500/30 hover:border-red-400 hover:shadow-[0_0_10px_rgba(239,68,68,0.5)]'
+                                            }`}
+                                        title={t('common.close', null, 'Close')}
+                                    >
+                                        <X size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-red-400 transition-opacity duration-150" />
+                                    </button>
+                                );
+                                const btnMin = (
+                                    <button
+                                        key="min-min"
+                                        onClick={() => window.electronAPI?.minimize?.()}
+                                        className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${isBright
+                                            ? 'bg-black/10 border-black/15 hover:bg-amber-500/20 hover:border-amber-400 hover:shadow-[0_0_10px_rgba(245,158,11,0.4)]'
+                                            : 'bg-white/15 border-white/20 hover:bg-amber-500/30 hover:border-amber-400 hover:shadow-[0_0_10px_rgba(245,158,11,0.5)]'
+                                            }`}
+                                        title={t('chrome.windowMinimize', null, 'Minimize')}
+                                    >
+                                        <Minus size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-amber-300 transition-opacity duration-150" />
+                                    </button>
+                                );
+                                const btnMax = (
+                                    <button
+                                        key="min-max"
+                                        onClick={() => window.electronAPI?.maximize?.()}
+                                        className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${isBright
+                                            ? 'bg-black/10 border-black/15 hover:bg-emerald-500/20 hover:border-emerald-400 hover:shadow-[0_0_10px_rgba(16,185,129,0.4)]'
+                                            : 'bg-white/15 border-white/20 hover:bg-emerald-500/30 hover:border-emerald-400 hover:shadow-[0_0_10px_rgba(16,185,129,0.5)]'
+                                            }`}
+                                        title={t('chrome.windowMaximize', null, 'Maximize')}
+                                    >
+                                        <Maximize2 size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-emerald-300 transition-opacity duration-150" />
+                                    </button>
+                                );
+
+                                return (
+                                    <div className="flex items-center gap-2 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
+                                        {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
+                                    </div>
+                                );
+                            }
+
+                            // macOS Window Controls (Default)
+                            const btnClose = (
+                                <button
+                                    key="mac-close"
+                                    onClick={() => window.electronAPI?.close?.()}
+                                    className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-red-500/80 hover:bg-red-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(239,68,68,0.5)] flex items-center justify-center group/btn cursor-pointer`}
+                                    title={t('common.close', null, 'Close')}
+                                >
+                                    <X size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
+                                </button>
+                            );
+                            const btnMin = (
+                                <button
+                                    key="mac-min"
+                                    onClick={() => window.electronAPI?.minimize?.()}
+                                    className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-yellow-500/80 hover:bg-yellow-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(234,179,8,0.5)] flex items-center justify-center group/btn cursor-pointer`}
+                                    title={t('chrome.windowMinimize', null, 'Minimize')}
+                                >
+                                    <Minus size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
+                                </button>
+                            );
+                            const btnMax = (
+                                <button
+                                    key="mac-max"
+                                    onClick={() => window.electronAPI?.maximize?.()}
+                                    className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-green-500/80 hover:bg-green-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(34,197,94,0.5)] flex items-center justify-center group/btn cursor-pointer`}
+                                    title={t('chrome.windowMaximize', null, 'Maximize')}
+                                >
+                                    <Maximize2 size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
+                                </button>
+                            );
+
+                            return (
+                                <div className="flex gap-2 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
+                                    {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
+                                </div>
+                            );
+                        })()}
+                        <div className="flex gap-1.5 text-[color:var(--sidebar-text-muted)] items-center flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
+                            <button
+                                onClick={() => togglePopover('user')}
+                                className={`w-[25px] h-[25px] rounded-full flex items-center justify-center border transition-all duration-200 hover:scale-110 active:scale-90 cursor-pointer relative ${activePopover === 'user' || activePopover === 'userProfile'
+                                    ? 'bg-accent-20 border-accent text-accent shadow-[0_0_10px_var(--accent)] scale-105'
+                                    : (isBright ? 'bg-white/70 border-white/40 text-zinc-700 hover:text-black shadow-xs' : 'bg-white/10 border-white/20 text-white/70 hover:text-white')
+                                    }`}
+                                style={{ borderColor: activeProfile?.color || '#d4bc94' }}
+                                title={t('chrome.profileTooltip', {
+                                    name: activeProfile?.name || t('chrome.defaultProfileName', null, 'Default')
+                                }, `Profile: ${activeProfile?.name || 'Default'} & Cloud Sync`)}
+                            >
+                                {localStorage.getItem('qbrowse_profile_avatar_url') ? (
+                                    <img src={localStorage.getItem('qbrowse_profile_avatar_url')} alt="Avatar" className="w-full h-full rounded-full object-cover" />
+                                ) : (
+                                    renderProfileAvatar(activeProfile?.avatar, 13, isBright ? 'text-zinc-900' : 'text-white')
+                                )}
+                                {syncUser && (
+                                    <span className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-black ${isSyncing ? 'bg-blue-400 animate-ping' :
+                                        syncStatus === 'synced' ? 'bg-emerald-400' :
+                                            'bg-white/40'
+                                        }`} />
+                                )}
+                            </button>
+                            <button onClick={() => setActiveModal('history')} className="hover:text-accent hover:scale-110 active:scale-90 transition-all duration-200 p-1 rounded-md cursor-pointer" title={t('nav.history', null, 'History')}><Clock size={15} strokeWidth={1.85} /></button>
+                            <button onClick={() => setActiveModal('settings')} className="hover:text-accent hover:scale-110 active:scale-90 hover:rotate-45 transition-all duration-200 p-1 rounded-md cursor-pointer" title={t('nav.settings', null, 'Settings')}><Settings size={15} strokeWidth={1.85} /></button>
+                            <button
+                                onClick={handleGoHome}
+                                onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+                                onAuxClick={(e) => {
+                                    if (e.button === 1) {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleNewTab('qbrowse://home', false);
+                                    }
+                                }}
+                                className={`transition-all duration-200 hover:scale-110 active:scale-90 p-1 rounded-md cursor-pointer ${isHomeActive ? 'text-accent drop-shadow-[0_0_8px_var(--accent)] scale-105' : 'hover:text-accent'}`}
+                                title={t('chrome.zenDashboardTooltip', null, 'Zen Dashboard (Middle-click to open in background)')}
+                            >
+                                <Home size={15} strokeWidth={1.85} />
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className={`px-4 ${uiScale === 'compact' ? 'py-2.5 gap-1.5' : 'py-4 gap-2'} grid grid-cols-4 border-b border-[color:var(--sidebar-border)] relative z-10`}>
+                        {(getPinnedTabsForSpace ? getPinnedTabsForSpace(activeSpace) : pinnedTabs).map((pin) => {
+                            const tabs = getTabsForSpace ? getTabsForSpace(activeSpace) : (activeSpace === 'personal' ? privateTabs : activeSpace === 'work' ? workTabs : (activeSpace === 'ghost' ? ghostTabs : torTabs));
+                            const pinTabs = (tabs || []).filter(t => isTabForPin(t, pin));
+                            const activeSplitSlots = isSplitView ? resolveSplitSlotTabs({
+                                spaceTabs: tabs || [],
+                                isSplitView: true,
+                                splitOrientation,
+                                splitPaneTabIds,
+                                splitRightTabId
+                            }).slots : [];
+                            const focusedSlotTab = isSplitView ? (activeSplitSlots[getFocusedSlotIndex(focusedPane)] || activeSplitSlots[0]) : null;
+                            const hasActiveTab = isSplitView
+                                ? Boolean(focusedSlotTab && isTabForPin(focusedSlotTab, pin))
+                                : pinTabs.some(t => t.active);
+                            const isAudible = pinTabs.some(t => t.isAudioPlaying || t.isAudible);
+                            const isPopupOpen = activePinnedStack?.pin?.id === pin.id;
+                            const isGitHubPin = pin.domain && pin.domain.toLowerCase().includes('github.com');
+
+                            return (
+                                <div key={pin.id} className="relative group flex justify-center animate-pin-in">
+                                    <button
+                                        onClick={(e) => {
+                                            if (isGitHubPin) useGitHubStore.getState().closeHoverGlance();
+                                            handlePinnedTabClick(e, pin);
+                                        }}
+                                        onContextMenu={(e) => {
+                                            if (isGitHubPin) useGitHubStore.getState().closeHoverGlance();
+                                            handlePinnedContextMenu(e, pin);
+                                        }}
+                                        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+                                        onAuxClick={(e) => {
+                                            if (isGitHubPin) useGitHubStore.getState().closeHoverGlance();
+                                            handlePinnedAuxClick(e, pin);
+                                        }}
+                                        onMouseEnter={(e) => {
+                                            if (isGitHubPin) {
+                                                useGitHubStore.getState().cancelCloseHoverGlance();
+                                                const rect = e.currentTarget.getBoundingClientRect();
+                                                if (ghHoverTimeoutRef.current) clearTimeout(ghHoverTimeoutRef.current);
+                                                ghHoverTimeoutRef.current = setTimeout(() => {
+                                                    openHoverGlance(rect);
+                                                }, 240);
+                                            }
+                                        }}
+                                        onMouseLeave={() => {
+                                            if (ghHoverTimeoutRef.current) {
+                                                clearTimeout(ghHoverTimeoutRef.current);
+                                                ghHoverTimeoutRef.current = null;
+                                            }
+                                            if (isGitHubPin) {
+                                                useGitHubStore.getState().scheduleCloseHoverGlance(180);
+                                            }
+                                        }}
+                                        className={`relative w-10 h-10 flex flex-col items-center justify-center border rounded-xl transition-all duration-200 active:scale-95 shadow-sm overflow-hidden ${hasActiveTab
+                                            ? 'bg-[color:var(--sidebar-bg-active)] border-accent/60 shadow-[0_0_12px_var(--accent)] scale-105'
+                                            : isPopupOpen
+                                                ? 'bg-[color:var(--sidebar-bg-active)] border-white/40 scale-105'
+                                                : 'bg-[color:var(--sidebar-bg-hover)] hover:bg-[color:var(--sidebar-bg-active)] border-[color:var(--sidebar-border)] group-hover:scale-105'
+                                            }`}
+                                        title={(() => {
+                                            if (pinTabs.length > 0) {
+                                                const countLabel = t(
+                                                    selectPluralForm(pinTabs.length, resolvedLanguage, 'chrome.openTabOne', 'chrome.openTabFew', 'chrome.openTabMany'),
+                                                    { count: pinTabs.length },
+                                                    `${pinTabs.length} open tab${pinTabs.length > 1 ? 's' : ''}`
+                                                );
+                                                return t(
+                                                    'chrome.pinnedTabTooltipWithCount',
+                                                    { title: pin.title, countLabel },
+                                                    `${pin.title} (${countLabel}) • Left-click to cycle open tabs • Middle-click to open in background • Right-click for options & tab list`
+                                                );
+                                            }
+                                            return t(
+                                                'chrome.pinnedTabTooltipNoCount',
+                                                { title: pin.title },
+                                                `${pin.title} • Left-click to open • Middle-click to open in background • Right-click for options & tab list`
+                                            );
+                                        })()}
+                                    >
+                                        {getSafeFaviconUrl(pin.domain, settings, 64) ? (
+                                            <img
+                                                src={getSafeFaviconUrl(pin.domain, settings, 64)}
+                                                alt={pin.title}
+                                                className={`w-5 h-5 rounded-md drop-shadow-md transition-transform duration-200 ${pinTabs.length > 0 ? '-translate-y-1' : ''}`}
+                                                onError={(e) => { e.target.style.display = 'none'; }}
+                                            />
+                                        ) : (
+                                            <Globe size={16} className={`transition-transform duration-200 ${pinTabs.length > 0 ? '-translate-y-1' : ''} ${isBright ? 'text-zinc-500' : 'text-white/55'}`} />
+                                        )}
+
+                                        {/* Speaker badge if any tab in this service stack is playing audio */}
+                                        {isAudible && (
+                                            <div className="absolute top-0.5 left-0.5 p-0.5 rounded-full bg-black/80 text-emerald-400 animate-pulse shadow-sm">
+                                                <Volume2 size={8} />
+                                            </div>
+                                        )}
+
+                                        {/* macOS Dock-Style Indicator Dots */}
+                                        {pinTabs.length > 0 && (
+                                            <div className="absolute bottom-1 left-0 right-0 flex items-center justify-center gap-0.5 pointer-events-none px-1">
+                                                {pinTabs.length <= 4 ? (
+                                                    pinTabs.map((t, idx) => (
+                                                        <span
+                                                            key={t.id || idx}
+                                                            className={`rounded-full transition-all duration-300 ${t.active
+                                                                ? 'w-1.5 h-1.5 bg-accent shadow-[0_0_6px_var(--accent)]'
+                                                                : 'w-1 h-1 bg-white/40'
+                                                                }`}
+                                                        />
+                                                    ))
+                                                ) : (
+                                                    <>
+                                                        {pinTabs.slice(0, 3).map((t, idx) => (
+                                                            <span
+                                                                key={t.id || idx}
+                                                                className={`rounded-full transition-all duration-300 ${t.active
+                                                                    ? 'w-1.5 h-1.5 bg-accent shadow-[0_0_6px_var(--accent)]'
+                                                                    : 'w-1 h-1 bg-white/40'
+                                                                    }`}
+                                                            />
+                                                        ))}
+                                                        <span className="text-[7px] leading-none font-bold text-accent font-mono">
+                                                            +{pinTabs.length - 3}
+                                                        </span>
+                                                    </>
+                                                )}
+                                            </div>
+                                        )}
+                                    </button>
+                                    <button
+                                        onClick={(e) => { e.stopPropagation(); handleUnpinTab(pin); }}
+                                        className={`absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 scale-75 group-hover:scale-100 ${isBright ? 'bg-zinc-100 border border-black/10 text-zinc-700 hover:bg-red-500 hover:text-white' : 'bg-[#2a251e] border-accent-30 text-accent hover:bg-accent hover:text-black'} rounded-full p-0.5 hover:scale-125 active:scale-90 transition-all duration-200 shadow-md z-10`}
+                                        title={t('chrome.unpin', null, 'Unpin')}
+                                    >
+                                        <Minus size={10} />
+                                    </button>
+                                </div>
+                            )
+                        })}
+                        <div className="relative group flex justify-center animate-pin-in">
+                            <button onClick={() => setActiveModal('addPin')} className="w-10 h-10 flex flex-col items-center justify-center bg-[color:var(--sidebar-bg-hover)] hover:bg-[color:var(--sidebar-bg-active)] border border-[color:var(--sidebar-border)] border-dashed rounded-xl transition-all duration-200 hover:scale-110 active:scale-90 hover:border-accent/60 shadow-sm text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] cursor-pointer" title={t('chrome.pinNewAppTooltip', null, 'Pin New App / Shortcut')}>
+                                <Plus size={16} />
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="relative flex-1 w-full overflow-hidden min-w-[64px]">
+                        {(() => {
+                            const allSpaces = [...customSpaces, { id: 'ghost', isGhost: true }, { id: 'tor', isTor: true }];
+                            const currentReelIndex = Math.max(0, allSpaces.findIndex(s => s.id === activeSpace));
+
+                            return (
+                                <div
+                                    className="absolute inset-y-0 left-0 flex transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                                    style={{
+                                        width: `${allSpaces.length * 100}%`,
+                                        transform: `translateX(-${currentReelIndex * (100 / allSpaces.length)}%)`
+                                    }}
+                                >
+                                    {customSpaces.map((sp) => {
+                                        const rawTabs = getTabsForSpace ? getTabsForSpace(sp.id) : (sp.id === 'personal' ? privateTabs : (sp.id === 'work' ? workTabs : []));
+                                        const spaceTabs = rawTabs || [];
+                                        const spPins = getPinnedTabsForSpace ? getPinnedTabsForSpace(sp.id) : pinnedTabs;
+                                        const filtered = spaceTabs.filter(t => !spPins.some(p => isTabForPin(t, p)));
+                                        const isDragOverRoot = dragOverItem === `root-${sp.id}`;
+
+                                        return (
+                                            <div
+                                                key={sp.id}
+                                                className={`h-full flex flex-col ${tabPresentation === 'compact'
+                                                    ? 'gap-0.5 p-2 pt-1'
+                                                    : tabPresentation === 'cards'
+                                                        ? 'gap-2 p-3 pt-1.5'
+                                                        : (uiScale === 'compact' ? 'gap-0.5 p-3 pt-1.5' : 'gap-1 p-4 pt-2')
+                                                    } overflow-y-auto hide-scroll`}
+                                                style={{ width: `${100 / allSpaces.length}%` }}
+                                                onDragOver={(e) => { e.preventDefault(); handleDragOver(`root-${sp.id}`); }}
+                                                onDragLeave={(e) => {
+                                                    if (e.currentTarget.contains(e.relatedTarget)) return;
+                                                    handleDragLeave();
+                                                }}
+                                                onDrop={(e) => handleDropRoot(e, sp.id)}
+                                            >
+                                                {/* GitHub Live Integration (Pull Requests & Issues) if enabled for this workspace */}
+                                                {sp.showGitHub && <GitHubLiveFolder spaceId={sp.id} />}
+
+                                                <div className={`flex items-center justify-between mb-2 pl-2 pr-1 mt-1 transition-all rounded-lg border ${isDragOverRoot
+                                                    ? (sp.id === 'work' ? 'border-blue-400 border-dashed bg-blue-500/10 py-1' : 'border-accent border-dashed bg-accent-10 py-1')
+                                                    : 'border-transparent'
+                                                    }`}>
+                                                    <h3 className="block text-[10px] uppercase font-bold text-[color:var(--sidebar-text-muted)] tracking-widest truncate">
+                                                        {getSpaceDisplayName(sp)}
+                                                    </h3>
+                                                    <button
+                                                        onClick={() => handleNewTab()}
+                                                        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+                                                        onAuxClick={handleNewTabAuxClick}
+                                                        className="flex text-[color:var(--sidebar-text-muted)] hover:text-accent transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-[color:var(--sidebar-bg-hover)] rounded-md shrink-0"
+                                                        title={t('chrome.newTabInSpaceTooltip', { space: getSpaceDisplayName(sp) }, `New Tab in ${getSpaceDisplayName(sp)} (CMD+T) • Middle-click for background`)}
+                                                    >
+                                                        <Plus size={12} strokeWidth={2.5} />
+                                                    </button>
+                                                </div>
+                                                {(() => {
+                                                    const hasSplitInSpace = (isSplitView && sp.id === activeSpace) || parkedSplitGroups.some(pg => pg?.space === sp.id);
+                                                    if (filtered.length === 0 && !hasSplitInSpace) {
+                                                        return (
+                                                            <button
+                                                                onClick={() => handleNewTab()}
+                                                                onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+                                                                onAuxClick={handleNewTabAuxClick}
+                                                                className={`group relative flex items-center justify-between ${uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
+                                                                    } ${frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
+                                                                    } bg-[color:var(--sidebar-bg-hover)] border border-[color:var(--sidebar-border)] hover:border-accent/40 hover:shadow-[0_0_15px_var(--accent-20)] border-dashed text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`}
+                                                                title={t('chrome.newTabBtnTooltip', null, 'New Tab (CMD+T) • Middle-click for background')}
+                                                            >
+                                                                <div className="flex items-center gap-3 w-full justify-start pointer-events-none pr-8">
+                                                                    <Plus size={14} className="flex-shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
+                                                                    <span className="text-sm font-medium truncate block italic">{t('nav.newTab', null, 'New Tab')}</span>
+                                                                </div>
+                                                            </button>
+                                                        );
+                                                    }
+                                                    return renderSpaceTabList(spaceTabs, filtered, sp.id);
+                                                })()}
+                                            </div>
+                                        );
+                                    })}
+
+                                    {/* GHOST TABS */}
+                                    <div
+                                        className={`h-full flex flex-col ${tabPresentation === 'compact'
+                                            ? 'gap-0.5 p-2 pt-1'
+                                            : tabPresentation === 'cards'
+                                                ? 'gap-2 p-3 pt-1.5'
                                                 : (uiScale === 'compact' ? 'gap-0.5 p-3 pt-1.5' : 'gap-1 p-4 pt-2')
-                                        } overflow-y-auto hide-scroll`}
+                                            } overflow-y-auto hide-scroll`}
                                         style={{ width: `${100 / allSpaces.length}%` }}
-                                        onDragOver={(e) => { e.preventDefault(); handleDragOver(`root-${sp.id}`); }}
+                                        onDragOver={(e) => { e.preventDefault(); handleDragOver('root-ghost'); }}
                                         onDragLeave={(e) => {
                                             if (e.currentTarget.contains(e.relatedTarget)) return;
                                             handleDragLeave();
                                         }}
-                                        onDrop={(e) => handleDropRoot(e, sp.id)}
+                                        onDrop={(e) => handleDropRoot(e, 'ghost')}
                                     >
-                                        {/* GitHub Live Integration (Pull Requests & Issues) if enabled for this workspace */}
-                                        {sp.showGitHub && <GitHubLiveFolder spaceId={sp.id} />}
-
-                                        <div className={`flex items-center justify-between mb-2 pl-2 pr-1 mt-1 transition-all rounded-lg border ${
-                                            isDragOverRoot 
-                                                ? (sp.id === 'work' ? 'border-blue-400 border-dashed bg-blue-500/10 py-1' : 'border-accent border-dashed bg-accent-10 py-1') 
-                                                : 'border-transparent'
-                                        }`}>
-                                            <h3 className="block text-[10px] uppercase font-bold text-[color:var(--sidebar-text-muted)] tracking-widest truncate">
-                                                {getSpaceDisplayName(sp)}
-                                            </h3>
-                                            <button 
-                                                onClick={() => handleNewTab()} 
-                                                onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} 
-                                                onAuxClick={handleNewTabAuxClick} 
-                                                className="flex text-[color:var(--sidebar-text-muted)] hover:text-accent transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-[color:var(--sidebar-bg-hover)] rounded-md shrink-0" 
-                                                title={t('chrome.newTabInSpaceTooltip', { space: getSpaceDisplayName(sp) }, `New Tab in ${getSpaceDisplayName(sp)} (CMD+T) • Middle-click for background`)}
-                                            >
-                                                <Plus size={12} strokeWidth={2.5} />
-                                            </button>
+                                        <div className={`flex items-center justify-between mb-2 pl-2 pr-1 mt-1 transition-all rounded-lg border ${dragOverItem === 'root-ghost' ? 'border-[#a855f7] border-dashed bg-[#a855f7]/10 py-1' : 'border-transparent'}`}>
+                                            <div className="flex items-center gap-1.5">
+                                                <h3 className="block text-[10px] uppercase font-bold text-[#a855f7]/60 tracking-widest">{t('chrome.incognitoTabs', null, 'Incognito Tabs')}</h3>
+                                            </div>
+                                            <div className="flex items-center gap-1">
+                                                <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className="flex text-[#a855f7]/50 hover:text-[#a855f7] transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-[#a855f7]/10 rounded-md" title={t('chrome.newIncognitoTabTooltip', null, 'New Incognito Tab (CMD+T) • Middle-click for background')}>
+                                                    <Plus size={12} strokeWidth={2.5} />
+                                                </button>
+                                            </div>
                                         </div>
                                         {(() => {
-                                            const hasSplitInSpace = (isSplitView && sp.id === activeSpace) || parkedSplitGroups.some(pg => pg?.space === sp.id);
-                                            if (filtered.length === 0 && !hasSplitInSpace) {
+                                            const ghostPins = getPinnedTabsForSpace ? getPinnedTabsForSpace('ghost') : [];
+                                            const filtered = ghostTabs.filter(t => !ghostPins.some(p => isTabForPin(t, p)));
+                                            const hasSplitInGhost = (isSplitView && activeSpace === 'ghost') || parkedSplitGroups.some(pg => pg?.space === 'ghost');
+                                            if (filtered.length === 0 && !hasSplitInGhost) {
                                                 return (
-                                                    <button 
-                                                        onClick={() => handleNewTab()} 
-                                                        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} 
-                                                        onAuxClick={handleNewTabAuxClick} 
-                                                        className={`group relative flex items-center justify-between ${
-                                                            uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
-                                                        } ${
-                                                            frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
-                                                        } bg-[color:var(--sidebar-bg-hover)] border border-[color:var(--sidebar-border)] hover:border-accent/40 hover:shadow-[0_0_15px_var(--accent-20)] border-dashed text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`} 
-                                                        title={t('chrome.newTabBtnTooltip', null, 'New Tab (CMD+T) • Middle-click for background')}
-                                                    >
+                                                    <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className={`group relative flex items-center justify-between ${uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
+                                                        } ${frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
+                                                        } bg-[color:var(--sidebar-bg-hover)] border border-[color:var(--sidebar-border)] border-dashed text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`} title={t('chrome.newIncognitoTabTooltip', null, 'New Incognito Tab (CMD+T) • Middle-click for background')}>
                                                         <div className="flex items-center gap-3 w-full justify-start pointer-events-none pr-8">
                                                             <Plus size={14} className="flex-shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
-                                                            <span className="text-sm font-medium truncate block italic">{t('nav.newTab', null, 'New Tab')}</span>
+                                                            <span className="text-sm font-medium truncate block italic">{t('chrome.newIncognitoTab', null, 'New Incognito Tab')}</span>
                                                         </div>
                                                     </button>
                                                 );
                                             }
-                                            return renderSpaceTabList(spaceTabs, filtered, sp.id);
+                                            return renderSpaceTabList(ghostTabs, filtered, 'ghost');
                                         })()}
                                     </div>
-                                );
-                            })}
 
-                            {/* GHOST TABS */}
-                            <div 
-                                className={`h-full flex flex-col ${
-                                    tabPresentation === 'compact' 
-                                        ? 'gap-0.5 p-2 pt-1' 
-                                        : tabPresentation === 'cards' 
-                                        ? 'gap-2 p-3 pt-1.5' 
-                                        : (uiScale === 'compact' ? 'gap-0.5 p-3 pt-1.5' : 'gap-1 p-4 pt-2')
-                                } overflow-y-auto hide-scroll`}
-                                style={{ width: `${100 / allSpaces.length}%` }}
-                                onDragOver={(e) => { e.preventDefault(); handleDragOver('root-ghost'); }}
-                                onDragLeave={(e) => {
-                                    if (e.currentTarget.contains(e.relatedTarget)) return;
-                                    handleDragLeave();
-                                }}
-                                onDrop={(e) => handleDropRoot(e, 'ghost')}
-                            >
-                                <div className={`flex items-center justify-between mb-2 pl-2 pr-1 mt-1 transition-all rounded-lg border ${dragOverItem === 'root-ghost' ? 'border-[#a855f7] border-dashed bg-[#a855f7]/10 py-1' : 'border-transparent'}`}>
-                                    <div className="flex items-center gap-1.5">
-                                        <h3 className="block text-[10px] uppercase font-bold text-[#a855f7]/60 tracking-widest">{t('chrome.incognitoTabs', null, 'Incognito Tabs')}</h3>
-                                    </div>
-                                    <div className="flex items-center gap-1">
-                                        <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className="flex text-[#a855f7]/50 hover:text-[#a855f7] transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-[#a855f7]/10 rounded-md" title={t('chrome.newIncognitoTabTooltip', null, 'New Incognito Tab (CMD+T) • Middle-click for background')}>
-                                            <Plus size={12} strokeWidth={2.5} />
-                                        </button>
-                                    </div>
-                                </div>
-                                {(() => {
-                                    const ghostPins = getPinnedTabsForSpace ? getPinnedTabsForSpace('ghost') : [];
-                                    const filtered = ghostTabs.filter(t => !ghostPins.some(p => isTabForPin(t, p)));
-                                    const hasSplitInGhost = (isSplitView && activeSpace === 'ghost') || parkedSplitGroups.some(pg => pg?.space === 'ghost');
-                                    if (filtered.length === 0 && !hasSplitInGhost) {
-                                        return (
-                                            <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className={`group relative flex items-center justify-between ${
-                                                uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
-                                            } ${
-                                                frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
-                                            } bg-[color:var(--sidebar-bg-hover)] border border-[color:var(--sidebar-border)] border-dashed text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`} title={t('chrome.newIncognitoTabTooltip', null, 'New Incognito Tab (CMD+T) • Middle-click for background')}>
-                                                <div className="flex items-center gap-3 w-full justify-start pointer-events-none pr-8">
-                                                    <Plus size={14} className="flex-shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
-                                                    <span className="text-sm font-medium truncate block italic">{t('chrome.newIncognitoTab', null, 'New Incognito Tab')}</span>
-                                                </div>
-                                            </button>
-                                        );
-                                    }
-                                    return renderSpaceTabList(ghostTabs, filtered, 'ghost');
-                                })()}
-                            </div>
-
-                            {/* TOR TABS */}
-                            <div 
-                                className={`h-full flex flex-col ${
-                                    tabPresentation === 'compact' 
-                                        ? 'gap-0.5 p-2 pt-1' 
-                                        : tabPresentation === 'cards' 
-                                        ? 'gap-2 p-3 pt-1.5' 
-                                        : (uiScale === 'compact' ? 'gap-0.5 p-3 pt-1.5' : 'gap-1 p-4 pt-2')
-                                } overflow-y-auto hide-scroll`}
-                                style={{ width: `${100 / allSpaces.length}%` }}
-                                onDragOver={(e) => { e.preventDefault(); handleDragOver('root-tor'); }}
-                                onDragLeave={(e) => {
-                                    if (e.currentTarget.contains(e.relatedTarget)) return;
-                                    handleDragLeave();
-                                }}
-                                onDrop={(e) => handleDropRoot(e, 'tor')}
-                            >
-                                <div className={`flex items-center justify-between mb-2 pl-2 pr-1 mt-1 transition-all rounded-lg border ${dragOverItem === 'root-tor' ? 'border-purple-400 border-dashed bg-purple-500/10 py-1' : 'border-transparent'}`}>
-                                    <div className="flex items-center gap-1.5">
-                                        <span className={`w-1.5 h-1.5 rounded-full ${torStatus === 'connected' ? 'bg-purple-400 shadow-[0_0_6px_#c084fc]' : 'bg-amber-400'}`}></span>
-                                        <h3 className="block text-[10px] uppercase font-bold text-purple-400/80 tracking-widest">{t('chrome.torTabs', null, 'Tor Tabs')}</h3>
-                                    </div>
-                                    <div className="flex items-center gap-1">
-                                        <button 
-                                            onClick={() => useTorStore.getState().toggleTorEnabled(false, { fallbackSpace: 'ghost' })}
-                                            className="flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium text-white/50 hover:text-white hover:bg-white/10 transition-all duration-200 hover:scale-105 active:scale-95 border border-white/10 cursor-pointer" 
-                                            title={t('chrome.turnOffTorTooltip', null, 'Turn off Tor and return to Ghost mode')}
-                                        >
-                                            <Ghost size={11} /> {t('chrome.ghostShort', null, 'Ghost')}
-                                        </button>
-                                        <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className="flex text-purple-400/60 hover:text-purple-300 transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-purple-500/10 rounded-md" title={t('chrome.newTorTabTooltip', null, 'New Tor Tab (CMD+T) • Middle-click for background')}>
-                                            <Plus size={12} strokeWidth={2.5} />
-                                        </button>
-                                    </div>
-                                </div>
-                                {(() => {
-                                    const torPins = getPinnedTabsForSpace ? getPinnedTabsForSpace('tor') : [];
-                                    const filtered = (torTabs || []).filter(t => !torPins.some(p => isTabForPin(t, p)));
-                                    const hasSplitInTor = (isSplitView && activeSpace === 'tor') || parkedSplitGroups.some(pg => pg?.space === 'tor');
-                                    if (filtered.length === 0 && !hasSplitInTor) {
-                                        return (
-                                            <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className={`group relative flex items-center justify-between p-3 ${
-                                                frameCurvature === 'square' ? 'rounded-none !rounded-none' : 'rounded-xl'
-                                            } bg-purple-500/5 border border-purple-500/20 border-dashed text-purple-300/60 hover:text-purple-200 cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`} title={t('chrome.newTorTabTooltip', null, 'New Tor Tab (CMD+T) • Middle-click for background')}>
-                                                <div className="flex items-center gap-3 w-full justify-start pointer-events-none pr-8">
-                                                    <Plus size={14} className="flex-shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
-                                                    <span className="text-sm font-medium truncate block italic">{t('chrome.newTorTab', null, 'New Tor Tab')}</span>
-                                                </div>
-                                            </button>
-                                        );
-                                    }
-                                    return renderSpaceTabList(torTabs || [], filtered, 'tor');
-                                })()}
-                            </div>
-
-                        </div>
-                    );
-                })()}
-            </div>
-
-            {selectedTabIds.length >= 2 && (() => {
-                const activeTabsList = getTabsForSpace ? (getTabsForSpace(activeSpace) || []) : [];
-                const selectedTabs = activeTabsList.filter(t => selectedTabIds.includes(t.id));
-                const allSelectedMuted = selectedTabs.length > 0 && selectedTabs.every(t => Boolean(t.isMuted));
-
-                const handleBulkCopyUrls = () => {
-                    const joined = getSelectedTabUrls(selectedTabIds);
-                    if (!joined) {
-                        showToast(t('chrome.noCopyableUrls', null, 'No copyable URLs in selected tabs'));
-                        return;
-                    }
-                    const count = joined.split('\n').length;
-                    const copyPromise = navigator.clipboard?.writeText
-                        ? navigator.clipboard.writeText(joined).catch(() => window.electronAPI?.writeClipboardText?.(joined))
-                        : Promise.resolve(window.electronAPI?.writeClipboardText?.(joined));
-                    Promise.resolve(copyPromise).then(() => {
-                        showToast(`Copied ${count} URL${count === 1 ? '' : 's'} to clipboard`);
-                    }).catch(() => {});
-                };
-
-                const handleBulkSplitView = () => {
-                    if (selectedTabIds.length < 2 || selectedTabIds.length > 4) return;
-                    const isBlankTab = (t) => !t || !t.url || t.url === '' || t.url === 'about:blank' || t.url === 'qbrowse://newtab';
-                    const orderedIds = [...selectedTabIds];
-                    // Prefer placing a non-blank tab in secondary slots
-                    const firstNonBlankIdx = orderedIds.findIndex(id => !isBlankTab(activeTabsList.find(t => t.id === id)));
-                    const primaryId = orderedIds[0];
-                    const secondaryRaw = orderedIds.slice(1, 4);
-                    const secondaryResolved = [0, 1, 2].map((i) => {
-                        const cid = secondaryRaw[i];
-                        if (!cid) return null;
-                        const tabObj = activeTabsList.find(t => t.id === cid);
-                        return isBlankTab(tabObj) ? null : cid;
-                    });
-                    const nextOrientation = selectedTabIds.length >= 3 ? 'quad' : 'horizontal';
-                    try { localStorage.setItem('qbrowse_split_orientation', nextOrientation); } catch (_) {}
-                    const setList = (updater) => setTabsForSpace
-                        ? setTabsForSpace(activeSpace, updater)
-                        : (activeSpace === 'personal' ? setPrivateTabs(updater) : (activeSpace === 'work' ? setWorkTabs(updater) : (activeSpace === 'ghost' ? setGhostTabs(updater) : setTorTabs(updater))));
-                    const nowTs = Date.now();
-                    const activeSet = new Set([primaryId, ...secondaryResolved.filter(Boolean)]);
-                    setList(activeTabsList.map(t => ({
-                        ...t,
-                        active: t.id === primaryId,
-                        suspended: activeSet.has(t.id) ? false : t.suspended,
-                        lastActiveAt: activeSet.has(t.id) ? nowTs : t.lastActiveAt
-                    })));
-                    const uiBefore = useUIStore.getState();
-                    if (uiBefore.isSplitView) {
-                        uiBefore.parkOrCloseSplitViewForTabSwitch?.({ instant: true });
-                    }
-                    const nextGroupId = `sg-${nowTs}-${Math.floor(Math.random() * 1000)}`;
-                    const nextParked = pruneTabsFromParkedGroups(useUIStore.getState().parkedSplitGroups, Array.from(activeSet));
-                    useUIStore.setState({
-                        isSplitView: true,
-                        activeSplitGroupId: nextGroupId,
-                        activeSplitGroupName: '',
-                        splitOrientation: nextOrientation,
-                        splitRightTabId: secondaryResolved[0] || null,
-                        splitPaneTabIds: secondaryResolved,
-                        focusedPane: secondaryResolved[0] ? 'left' : 'right',
-                        parkedSplitGroups: nextParked
-                    });
-                    const firstTab = firstNonBlankIdx >= 0 ? activeTabsList.find(t => t.id === primaryId) : null;
-                    if (firstTab) {
-                        useUIStore.getState().setCurrentUrl(firstTab.url || '');
-                    }
-                    clearTabSelection();
-                };
-
-                return (
-                    <div
-                        className={`mx-2 mb-2 p-2 flex flex-col gap-1.5 border shadow-lg animate-pop-in ${
-                            frameCurvature === 'square' ? 'rounded-none' : 'rounded-xl'
-                        } ${getLiquidGlassSurfaceClasses(isBright)}`}
-                        style={getLiquidGlassInlineStyle(isBright)}
-                    >
-                        <div className="flex items-center justify-between px-1">
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-accent/20 text-accent border border-accent/30">
-                                {selectedTabIds.length} selected
-                            </span>
-                            <button
-                                onClick={clearTabSelection}
-                                className="p-1 rounded-md text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] hover:bg-white/10 transition-colors cursor-pointer"
-                                title={t('common.clearSelection', null, 'Clear selection (Esc)')}
-                            >
-                                <X size={12} />
-                            </button>
-                        </div>
-                        <div className="flex items-center gap-1 flex-wrap">
-                            <button
-                                onClick={handleBulkCopyUrls}
-                                className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white/[0.06] hover:bg-accent/20 hover:text-accent border border-white/[0.08] transition-all cursor-pointer"
-                                title={t('chrome.copyUrls', null, 'Copy URLs')}
-                            >
-                                <Copy size={11} />
-                                <span className="inline">Copy</span>
-                            </button>
-                            {selectedTabIds.length >= 2 && selectedTabIds.length <= 4 && (
-                                <button
-                                    onClick={handleBulkSplitView}
-                                    className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white/[0.06] hover:bg-accent/20 hover:text-accent border border-white/[0.08] transition-all cursor-pointer"
-                                    title={selectedTabIds.length >= 3 ? t('chrome.splitQuadSelected', null, 'Open in 2×2 Quad Split') : t('chrome.splitViewSelected', null, 'Open in Split View')}
-                                >
-                                    <Columns size={11} />
-                                    <span className="inline">{selectedTabIds.length >= 3 ? 'Quad' : 'Split'}</span>
-                                </button>
-                            )}
-                            <button
-                                onClick={() => bulkSuspendTabs(selectedTabIds)}
-                                className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white/[0.06] hover:bg-accent/20 hover:text-accent border border-white/[0.08] transition-all cursor-pointer"
-                                title={t('chrome.suspendSelected', null, 'Suspend selected tabs')}
-                            >
-                                <Moon size={11} />
-                                <span className="inline">Sleep</span>
-                            </button>
-                            <button
-                                onClick={() => bulkToggleMuteTabs(selectedTabIds)}
-                                className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white/[0.06] hover:bg-accent/20 hover:text-accent border border-white/[0.08] transition-all cursor-pointer"
-                                title={allSelectedMuted ? t('chrome.unmuteSelected', null, 'Unmute selected tabs') : t('chrome.muteSelected', null, 'Mute selected tabs')}
-                            >
-                                {allSelectedMuted ? <Volume2 size={11} /> : <VolumeX size={11} />}
-                                <span className="inline">{allSelectedMuted ? 'Unmute' : 'Mute'}</span>
-                            </button>
-                            <button
-                                onClick={() => bulkCloseTabs(selectedTabIds)}
-                                className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-red-500/15 hover:bg-red-500/30 text-red-400 border border-red-500/25 transition-all cursor-pointer"
-                                title={t('chrome.closeSelected', null, 'Close selected tabs')}
-                            >
-                                <Trash2 size={11} />
-                                <span className="inline">Close</span>
-                            </button>
-                        </div>
-                    </div>
-                );
-            })()}
-
-            <div ref={footerBarRef} className="relative p-3 border-t border-[color:var(--sidebar-border)] bg-transparent flex gap-1.5 items-center">
-                {/* Anchored Rename Workspace Popover (Portaled to body for true backdrop blur) */}
-                {(activeRenamingSpace || (renamingSpaceId && customSpaces.find(s => s.id === renamingSpaceId))) && typeof document !== 'undefined' && (() => {
-                    const targetSpace = activeRenamingSpace || customSpaces.find(s => s.id === renamingSpaceId);
-                    if (!targetSpace) return null;
-                    const SpaceIcon = (targetSpace.icon && SPACE_ICONS[targetSpace.icon]) ? SPACE_ICONS[targetSpace.icon] : Layers;
-                    const anchorRect = footerBarRef.current?.getBoundingClientRect();
-                    const popW = anchorRect && anchorRect.width > 40 ? Math.max(200, anchorRect.width - 20) : 236;
-                    const popLeft = anchorRect
-                        ? Math.max(12, Math.min(anchorRect.left + 10, window.innerWidth - popW - 12))
-                        : 12;
-                    const popBottom = anchorRect
-                        ? Math.max(12, Math.min(window.innerHeight - anchorRect.top + 8, window.innerHeight - 170))
-                        : 68;
-
-                    return createPortal(
-                        <>
-                            {/* Dismiss Backdrop (transparent like global context menu) */}
-                            <div 
-                                className={`fixed inset-0 z-[99990] bg-transparent cursor-default select-none transition-opacity ${
-                                    isRenamingClosing ? 'pointer-events-none' : ''
-                                }`}
-                                onClick={closeRenamePopover}
-                            />
-
-                            {/* Anchored Glass Popover directly above space pill */}
-                            <div 
-                                className={`fixed z-[99995] p-3 rounded-2xl select-none outline-none ${
-                                    isRenamingClosing ? 'animate-pop-out' : 'animate-pop-in'
-                                } ${getLiquidGlassSurfaceClasses(isBright)}`}
-                                style={{
-                                    bottom: `${popBottom}px`,
-                                    left: `${popLeft}px`,
-                                    width: `${popW}px`,
-                                    ...getLiquidGlassInlineStyle(isBright)
-                                }}
-                                onClick={(e) => e.stopPropagation()}
-                            >
-                                <form
-                                    onSubmit={(e) => {
-                                        e.preventDefault();
-                                        const trimmed = renameValue.trim();
-                                        if (trimmed) {
-                                            updateSpace(targetSpace.id, { name: trimmed });
-                                        }
-                                        closeRenamePopover();
-                                    }}
-                                >
-                                    <div className="flex items-center justify-between mb-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                            <div className={`w-6 h-6 rounded-lg flex items-center justify-center ${
-                                                isBright ? 'bg-black/[0.05] text-zinc-800' : 'bg-white/10 text-accent'
-                                            }`}>
-                                                <SpaceIcon size={13} />
+                                    {/* TOR TABS */}
+                                    <div
+                                        className={`h-full flex flex-col ${tabPresentation === 'compact'
+                                            ? 'gap-0.5 p-2 pt-1'
+                                            : tabPresentation === 'cards'
+                                                ? 'gap-2 p-3 pt-1.5'
+                                                : (uiScale === 'compact' ? 'gap-0.5 p-3 pt-1.5' : 'gap-1 p-4 pt-2')
+                                            } overflow-y-auto hide-scroll`}
+                                        style={{ width: `${100 / allSpaces.length}%` }}
+                                        onDragOver={(e) => { e.preventDefault(); handleDragOver('root-tor'); }}
+                                        onDragLeave={(e) => {
+                                            if (e.currentTarget.contains(e.relatedTarget)) return;
+                                            handleDragLeave();
+                                        }}
+                                        onDrop={(e) => handleDropRoot(e, 'tor')}
+                                    >
+                                        <div className={`flex items-center justify-between mb-2 pl-2 pr-1 mt-1 transition-all rounded-lg border ${dragOverItem === 'root-tor' ? 'border-purple-400 border-dashed bg-purple-500/10 py-1' : 'border-transparent'}`}>
+                                            <div className="flex items-center gap-1.5">
+                                                <span className={`w-1.5 h-1.5 rounded-full ${torStatus === 'connected' ? 'bg-purple-400 shadow-[0_0_6px_#c084fc]' : 'bg-amber-400'}`}></span>
+                                                <h3 className="block text-[10px] uppercase font-bold text-purple-400/80 tracking-widest">{t('chrome.torTabs', null, 'Tor Tabs')}</h3>
                                             </div>
-                                            <span className={`text-xs font-bold truncate ${isBright ? 'text-zinc-900' : 'text-white'}`}>{t('chrome.renameWorkspace', null, 'Rename Workspace')}</span>
+                                            <div className="flex items-center gap-1">
+                                                <button
+                                                    onClick={() => useTorStore.getState().toggleTorEnabled(false, { fallbackSpace: 'ghost' })}
+                                                    className="flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-medium text-white/50 hover:text-white hover:bg-white/10 transition-all duration-200 hover:scale-105 active:scale-95 border border-white/10 cursor-pointer"
+                                                    title={t('chrome.turnOffTorTooltip', null, 'Turn off Tor and return to Ghost mode')}
+                                                >
+                                                    <Ghost size={11} /> {t('chrome.ghostShort', null, 'Ghost')}
+                                                </button>
+                                                <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className="flex text-purple-400/60 hover:text-purple-300 transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-purple-500/10 rounded-md" title={t('chrome.newTorTabTooltip', null, 'New Tor Tab (CMD+T) • Middle-click for background')}>
+                                                    <Plus size={12} strokeWidth={2.5} />
+                                                </button>
+                                            </div>
                                         </div>
-                                        <button
-                                            type="button"
-                                            onClick={closeRenamePopover}
-                                            className={`p-1 rounded-md transition-colors cursor-pointer active:scale-90 ${
-                                                isBright ? 'hover:bg-black/[0.06] text-zinc-600 hover:text-zinc-950' : 'hover:bg-white/10 text-white/55 hover:text-white'
-                                            }`}
-                                        >
-                                            <X size={12} />
-                                        </button>
+                                        {(() => {
+                                            const torPins = getPinnedTabsForSpace ? getPinnedTabsForSpace('tor') : [];
+                                            const filtered = (torTabs || []).filter(t => !torPins.some(p => isTabForPin(t, p)));
+                                            const hasSplitInTor = (isSplitView && activeSpace === 'tor') || parkedSplitGroups.some(pg => pg?.space === 'tor');
+                                            if (filtered.length === 0 && !hasSplitInTor) {
+                                                return (
+                                                    <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className={`group relative flex items-center justify-between p-3 ${frameCurvature === 'square' ? 'rounded-none !rounded-none' : 'rounded-xl'
+                                                        } bg-purple-500/5 border border-purple-500/20 border-dashed text-purple-300/60 hover:text-purple-200 cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`} title={t('chrome.newTorTabTooltip', null, 'New Tor Tab (CMD+T) • Middle-click for background')}>
+                                                        <div className="flex items-center gap-3 w-full justify-start pointer-events-none pr-8">
+                                                            <Plus size={14} className="flex-shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
+                                                            <span className="text-sm font-medium truncate block italic">{t('chrome.newTorTab', null, 'New Tor Tab')}</span>
+                                                        </div>
+                                                    </button>
+                                                );
+                                            }
+                                            return renderSpaceTabList(torTabs || [], filtered, 'tor');
+                                        })()}
                                     </div>
 
-                                    <div className="relative mb-2.5">
-                                        <input
-                                            type="text"
-                                            autoFocus
-                                            value={renameValue}
-                                            onFocus={(e) => e.target.select()}
-                                            onChange={(e) => setRenameValue(e.target.value)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Escape') {
-                                                    e.preventDefault();
-                                                    closeRenamePopover();
-                                                }
-                                            }}
-                                            maxLength={30}
-                                            placeholder={t('chrome.workspaceNamePlaceholder', null, 'Workspace name...')}
-                                            className={`w-full px-2.5 py-1.5 rounded-xl border text-xs font-medium transition outline-none ${
-                                                isBright 
-                                                    ? 'bg-black/[0.04] border-black/12 text-zinc-900 placeholder-zinc-400 focus:border-accent focus:bg-white' 
-                                                    : 'bg-white/[0.06] border-white/[0.10] text-white placeholder-white/35 focus:border-accent/80 focus:bg-white/[0.09]'
-                                            }`}
-                                        />
-                                        <span className={`absolute right-2 top-2 text-[9px] font-mono select-none ${
-                                            isBright ? 'text-zinc-500' : 'text-white/40'
-                                        }`}>
-                                            {renameValue.length}/30
-                                        </span>
-                                    </div>
-
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className={`text-[10px] select-none ${isBright ? 'text-zinc-500' : 'text-white/45'}`}>{t('chrome.enterToSave', null, '↵ to save')}</span>
-                                        <div className="flex items-center gap-1.5">
-                                            <button
-                                                type="button"
-                                                onClick={closeRenamePopover}
-                                                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer active:scale-95 ${
-                                                    isBright ? 'hover:bg-black/[0.06] text-zinc-700 hover:text-zinc-950' : 'hover:bg-white/10 text-white/75 hover:text-white'
-                                                }`}
-                                            >
-                                                {t('common.cancel', null, 'Cancel')}
-                                            </button>
-                                            <button
-                                                type="submit"
-                                                className="px-3 py-1 rounded-lg text-xs font-bold bg-accent text-zinc-950 hover:brightness-110 active:scale-95 transition cursor-pointer shadow-sm"
-                                            >
-                                                {t('common.save', null, 'Save')}
-                                            </button>
-                                        </div>
-                                    </div>
-                                </form>
-                            </div>
-                        </>,
-                        document.body
-                    );
-                })()}
-                <div 
-                    id="tour-spaces-container"
-                    onDragOver={(e) => {
-                        if (draggedSidebarSpaceIdx !== null) {
-                            e.preventDefault();
-                            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-                        }
-                    }}
-                    onMouseLeave={() => setHoveredSpace(null)}
-                    onDoubleClick={(e) => {
-                        if (e.target === e.currentTarget) {
-                            handleQuickAddSpace();
-                        }
-                    }}
-                    className={`relative flex-1 flex p-1 rounded-full border shadow-xs transition-colors duration-200 select-none overflow-hidden ${
-                    isBright 
-                        ? 'bg-black/[0.03] border-black/[0.05]' 
-                        : 'bg-white/[0.04] border-white/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.15)]'
-                }`}>
-                    {/* Inner wrapper for sliding pills that matches content-box dimensions */}
-                    <div className="absolute inset-1 pointer-events-none rounded-full">
-                        {(() => {
-                            const activeSpaceIndex = Math.max(0, customSpaces.findIndex(s => s.id === activeSpace));
-                            const hoveredSpaceIndex = hoveredSpace ? customSpaces.findIndex(s => s.id === hoveredSpace) : -1;
-                            const slotWidthPercent = 100 / customSpaces.length;
-
-                            return (
-                                <>
-                                    {/* Hover Preview Pill */}
-                                    <div 
-                                        className={`absolute top-0 bottom-0 rounded-full transition-all duration-200 pointer-events-none ${
-                                            isBright ? 'bg-black/[0.04]' : 'bg-white/[0.05]'
-                                        }`} 
-                                        style={{ 
-                                            left: `calc(${hoveredSpaceIndex * slotWidthPercent}% + 2px)`,
-                                            width: `calc(${slotWidthPercent}% - 4px)`,
-                                            opacity: hoveredSpace && hoveredSpace !== activeSpace && !isIncognito && !isTor ? 1 : 0
-                                        }}
-                                    />
-
-                                    {/* Signature Liquid Glass Sliding Pill */}
-                                    <div 
-                                        className={`absolute top-0 bottom-0 rounded-full border pointer-events-none ${
-                                            isReducedMotion ? 'transition-none' : 'transition-[left,opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
-                                        } ${
-                                            isIncognito || isTor ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
-                                        } ${
-                                            isBright
-                                                ? 'bg-white border-black/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.08)]'
-                                                : 'shadow-xs'
-                                        }`} 
-                                        style={{ 
-                                            left: `calc(${activeSpaceIndex * slotWidthPercent}% + 2px)`,
-                                            width: `calc(${slotWidthPercent}% - 4px)`,
-                                            ...(!isBright ? {
-                                                borderColor: 'var(--accent-30, rgba(212, 188, 148, 0.4))',
-                                                backgroundColor: 'var(--accent-15, rgba(212, 188, 148, 0.16))',
-                                                boxShadow: '0 2px 10px rgba(212, 188, 148, 0.18), inset 0 1px 0 0 rgba(255, 255, 255, 0.18)'
-                                            } : {})
-                                        }}
-                                    />
-                                </>
+                                </div>
                             );
                         })()}
                     </div>
 
-                    {(() => {
-                        const showSpaceLabels = 
-                            customSpaces.length === 1 
-                                ? getSpaceDisplayName(customSpaces[0]).length <= 18
-                                : customSpaces.length === 2 
-                                    ? customSpaces.every(s => getSpaceDisplayName(s).length <= 10)
-                                    : false;
+                    {selectedTabIds.length >= 2 && (() => {
+                        const activeTabsList = getTabsForSpace ? (getTabsForSpace(activeSpace) || []) : [];
+                        const selectedTabs = activeTabsList.filter(t => selectedTabIds.includes(t.id));
+                        const allSelectedMuted = selectedTabs.length > 0 && selectedTabs.every(t => Boolean(t.isMuted));
 
-                        return customSpaces.map((sp, spIdx) => {
-                            const isActive = activeSpace === sp.id && !isIncognito && !isTor;
-                            const isSpaceDragOver = dragOverSidebarSpaceIdx === spIdx && draggedSidebarSpaceIdx !== null && draggedSidebarSpaceIdx !== spIdx;
+                        const handleBulkCopyUrls = () => {
+                            const joined = getSelectedTabUrls(selectedTabIds);
+                            if (!joined) {
+                                showToast(t('chrome.noCopyableUrls', null, 'No copyable URLs in selected tabs'));
+                                return;
+                            }
+                            const count = joined.split('\n').length;
+                            const copyPromise = navigator.clipboard?.writeText
+                                ? navigator.clipboard.writeText(joined).catch(() => window.electronAPI?.writeClipboardText?.(joined))
+                                : Promise.resolve(window.electronAPI?.writeClipboardText?.(joined));
+                            Promise.resolve(copyPromise).then(() => {
+                                showToast(`Copied ${count} URL${count === 1 ? '' : 's'} to clipboard`);
+                            }).catch(() => { });
+                        };
 
-                            return (
-                                <div 
-                                    key={sp.id}
-                                    role="button"
-                                    tabIndex={0}
-                                    draggable={customSpaces.length > 1}
-                                    onDragStart={(e) => {
-                                        e.stopPropagation();
-                                        setDraggedSidebarSpaceIdx(spIdx);
-                                        if (e.dataTransfer) {
-                                            e.dataTransfer.effectAllowed = 'move';
-                                            e.dataTransfer.setData('text/plain', String(spIdx));
-                                        }
-                                    }}
-                                    onDragOver={(e) => {
-                                        if (draggedSidebarSpaceIdx === null) return;
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-                                        if (dragOverSidebarSpaceIdx !== spIdx) {
-                                            setDragOverSidebarSpaceIdx(spIdx);
-                                        }
-                                    }}
-                                    onDragLeave={(e) => {
-                                        if (e.currentTarget.contains(e.relatedTarget)) return;
-                                        if (dragOverSidebarSpaceIdx === spIdx) {
-                                            setDragOverSidebarSpaceIdx(null);
-                                        }
-                                    }}
-                                    onDrop={(e) => {
-                                        if (draggedSidebarSpaceIdx === null) return;
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        if (draggedSidebarSpaceIdx !== spIdx && reorderSpaces) {
-                                            const next = [...customSpaces];
-                                            const [moved] = next.splice(draggedSidebarSpaceIdx, 1);
-                                            next.splice(spIdx, 0, moved);
-                                            reorderSpaces(next);
-                                        }
-                                        setDraggedSidebarSpaceIdx(null);
-                                        setDragOverSidebarSpaceIdx(null);
-                                    }}
-                                    onDragEnd={() => {
-                                        setDraggedSidebarSpaceIdx(null);
-                                        setDragOverSidebarSpaceIdx(null);
-                                    }}
-                                    onClick={() => setActiveSpace(sp.id)} 
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                            e.preventDefault();
-                                            setActiveSpace(sp.id);
-                                        }
-                                    }}
-                                    onMouseEnter={() => setHoveredSpace(sp.id)}
-                                    onContextMenu={(e) => handleSpaceContextMenu(e, sp)}
-                                    onDoubleClick={(e) => {
-                                        e.stopPropagation();
-                                        setRenamingSpaceId(sp.id);
-                                    }}
-                                    className={`relative z-10 flex-1 flex items-center justify-center gap-1.5 p-1.5 text-xs font-semibold rounded-full transition-all duration-200 active:scale-95 cursor-pointer outline-none min-w-0 ${
-                                        draggedSidebarSpaceIdx === spIdx ? 'opacity-35 scale-[0.98]' : ''
-                                    } ${
-                                        isSpaceDragOver ? 'ring-2 ring-accent bg-accent/20' : ''
-                                    } ${
-                                        isActive 
-                                            ? (isBright ? 'text-zinc-950 font-bold' : 'text-accent font-bold') 
-                                            : 'text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)]'
-                                    }`}
-                                    title={t('chrome.workspaceBtnTooltip', { name: getSpaceDisplayName(sp) }, `${getSpaceDisplayName(sp)} (Drag to reorder • Right-click for options • Double-click to rename)`)}
-                                >
-                                    {getSpaceIcon(sp.icon, { size: showSpaceLabels ? 14 : 15, className: 'shrink-0 pointer-events-none' })}
-                                    {showSpaceLabels && (
-                                        <span className="inline truncate select-none pointer-events-none">{getSpaceDisplayName(sp)}</span>
-                                    )}
-                                </div>
-                            );
-                        });
-                    })()}
-                </div>
+                        const handleBulkSplitView = () => {
+                            if (selectedTabIds.length < 2 || selectedTabIds.length > 4) return;
+                            const isBlankTab = (t) => !t || !t.url || t.url === '' || t.url === 'about:blank' || t.url === 'qbrowse://newtab';
+                            const orderedIds = [...selectedTabIds];
+                            // Prefer placing a non-blank tab in secondary slots
+                            const firstNonBlankIdx = orderedIds.findIndex(id => !isBlankTab(activeTabsList.find(t => t.id === id)));
+                            const primaryId = orderedIds[0];
+                            const secondaryRaw = orderedIds.slice(1, 4);
+                            const secondaryResolved = [0, 1, 2].map((i) => {
+                                const cid = secondaryRaw[i];
+                                if (!cid) return null;
+                                const tabObj = activeTabsList.find(t => t.id === cid);
+                                return isBlankTab(tabObj) ? null : cid;
+                            });
+                            const nextOrientation = selectedTabIds.length >= 3 ? 'quad' : 'horizontal';
+                            try { localStorage.setItem('qbrowse_split_orientation', nextOrientation); } catch (_) { }
+                            const setList = (updater) => setTabsForSpace
+                                ? setTabsForSpace(activeSpace, updater)
+                                : (activeSpace === 'personal' ? setPrivateTabs(updater) : (activeSpace === 'work' ? setWorkTabs(updater) : (activeSpace === 'ghost' ? setGhostTabs(updater) : setTorTabs(updater))));
+                            const nowTs = Date.now();
+                            const activeSet = new Set([primaryId, ...secondaryResolved.filter(Boolean)]);
+                            setList(activeTabsList.map(t => ({
+                                ...t,
+                                active: t.id === primaryId,
+                                suspended: activeSet.has(t.id) ? false : t.suspended,
+                                lastActiveAt: activeSet.has(t.id) ? nowTs : t.lastActiveAt
+                            })));
+                            const uiBefore = useUIStore.getState();
+                            if (uiBefore.isSplitView) {
+                                uiBefore.parkOrCloseSplitViewForTabSwitch?.({ instant: true });
+                            }
+                            const nextGroupId = `sg-${nowTs}-${Math.floor(Math.random() * 1000)}`;
+                            const nextParked = pruneTabsFromParkedGroups(useUIStore.getState().parkedSplitGroups, Array.from(activeSet));
+                            useUIStore.setState({
+                                isSplitView: true,
+                                activeSplitGroupId: nextGroupId,
+                                activeSplitGroupName: '',
+                                splitOrientation: nextOrientation,
+                                splitRightTabId: secondaryResolved[0] || null,
+                                splitPaneTabIds: secondaryResolved,
+                                focusedPane: secondaryResolved[0] ? 'left' : 'right',
+                                parkedSplitGroups: nextParked
+                            });
+                            const firstTab = firstNonBlankIdx >= 0 ? activeTabsList.find(t => t.id === primaryId) : null;
+                            if (firstTab) {
+                                useUIStore.getState().setCurrentUrl(firstTab.url || '');
+                            }
+                            clearTabSelection();
+                        };
 
-                {/* Animated Morphing Ghost <-> Onion Button */}
-                <button
-                    onClick={() => {
-                        const lastNormal = useTabStore.getState().lastNormalSpace;
-                        const returnSpace = (lastNormal && customSpaces.some(s => s.id === lastNormal))
-                            ? lastNormal
-                            : (customSpaces[0]?.id || 'personal');
-                        if (isTorEnabled) {
-                            setActiveSpace(isTor ? returnSpace : 'tor');
-                            showToast(!isTor
-                                ? t('chrome.toastTorActivated', null, 'Tor Space: Activated')
-                                : t('chrome.toastTorDeactivated', null, 'Tor Space: Deactivated'));
-                        } else {
-                            setActiveSpace(isIncognito ? returnSpace : 'ghost');
-                            showToast(!isIncognito
-                                ? t('chrome.toastGhostActivated', null, 'Ghost Mode: Activated')
-                                : t('chrome.toastGhostDeactivated', null, 'Ghost Mode: Deactivated'));
-                        }
-                    }}
-                    onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const currentSpace = useTabStore.getState().activeSpace;
-                        const inPrivateSpace = currentSpace === 'ghost' || currentSpace === 'tor';
-                        useTorStore.getState().toggleTorEnabled(undefined, {
-                            switchSpace: inPrivateSpace,
-                            targetSpace: 'tor',
-                            fallbackSpace: 'ghost'
-                        });
-                    }}
-                    className={`relative p-2 rounded-2xl transition-all duration-300 active:scale-90 hover:scale-105 border flex-shrink-0 overflow-hidden group cursor-pointer ${
-                        (isTorEnabled ? isTor : isIncognito)
-                            ? (isTorEnabled 
-                                ? 'border-purple-500/30 text-purple-300 bg-purple-500/20 shadow-[0_0_15px_rgba(168,85,247,0.35)]' 
-                                : 'border-accent/30 text-accent bg-accent-15 shadow-accent')
-                            : (isTorEnabled
-                                ? 'border-transparent bg-transparent text-purple-400/60 hover:text-purple-300 hover:bg-purple-500/10'
-                                : (isBright ? 'border-transparent bg-transparent text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.05]' : 'border-transparent bg-transparent text-white/50 hover:text-white hover:bg-white/10'))
-                    }`}
-                    title={isTorEnabled 
-                        ? (isTor ? t('chrome.torSpaceActiveTooltip', null, 'Tor Space Active (Click to switch to Personal • Right-click to switch to Ghost)') : t('chrome.enterTorSpaceTooltip', null, 'Enter Tor Space • Right-click to switch to Ghost'))
-                        : (isIncognito ? t('chrome.ghostModeActiveTooltip', null, 'Ghost Mode Active (Click to switch to Personal • Right-click to enable Tor)') : t('chrome.ghostModeTooltip', null, 'Ghost Mode (CMD+Shift+N) • Right-click to enable Tor'))
-                    }
-                >
-                    {/* Dual Layered Icons Container with Spring 3D Rotation */}
-                    <div className="relative w-4 h-4 flex items-center justify-center pointer-events-none">
-                        {/* Ghost Icon */}
-                        <div
-                            className={`absolute inset-0 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
-                                isTorEnabled
-                                    ? 'opacity-0 rotate-90 scale-0 pointer-events-none'
-                                    : 'opacity-100 rotate-0 scale-100'
-                            }`}
-                        >
-                            <Ghost size={16} className={isIncognito ? 'text-accent' : ''} />
-                        </div>
-
-                        {/* Onion Icon */}
-                        <div
-                            className={`absolute inset-0 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
-                                isTorEnabled
-                                    ? 'opacity-100 rotate-0 scale-100'
-                                    : 'opacity-0 -rotate-90 scale-0 pointer-events-none'
-                            }`}
-                        >
-                            <svg 
-                                viewBox="0 0 24 24" 
-                                width="16" 
-                                height="16" 
-                                fill="none" 
-                                stroke="currentColor" 
-                                strokeWidth="2.2" 
-                                strokeLinecap="round" 
-                                strokeLinejoin="round"
-                                className={isTor ? 'text-purple-300' : 'text-purple-400'}
+                        return (
+                            <div
+                                className={`mx-2 mb-2 p-2 flex flex-col gap-1.5 border shadow-lg animate-pop-in ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-xl'
+                                    } ${getLiquidGlassSurfaceClasses(isBright)}`}
+                                style={getLiquidGlassInlineStyle(isBright)}
                             >
-                                <path d="M12 2C8 2 4 6 4 11c0 5 4 11 8 11s8-6 8-11c0-5-4-9-8-9z"/>
-                                <path d="M12 6c-2.5 0-5 2.5-5 5.5s2.5 6.5 5 6.5 5-3.5 5-6.5S14.5 6 12 6z"/>
-                                <circle cx="12" cy="12" r="1.5"/>
-                            </svg>
-                        </div>
-                    </div>
+                                <div className="flex items-center justify-between px-1">
+                                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-accent/20 text-accent border border-accent/30">
+                                        {selectedTabIds.length} selected
+                                    </span>
+                                    <button
+                                        onClick={clearTabSelection}
+                                        className="p-1 rounded-md text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] hover:bg-white/10 transition-colors cursor-pointer"
+                                        title={t('common.clearSelection', null, 'Clear selection (Esc)')}
+                                    >
+                                        <X size={12} />
+                                    </button>
+                                </div>
+                                <div className="flex items-center gap-1 flex-wrap">
+                                    <button
+                                        onClick={handleBulkCopyUrls}
+                                        className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white/[0.06] hover:bg-accent/20 hover:text-accent border border-white/[0.08] transition-all cursor-pointer"
+                                        title={t('chrome.copyUrls', null, 'Copy URLs')}
+                                    >
+                                        <Copy size={11} />
+                                        <span className="inline">Copy</span>
+                                    </button>
+                                    {selectedTabIds.length >= 2 && selectedTabIds.length <= 4 && (
+                                        <button
+                                            onClick={handleBulkSplitView}
+                                            className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white/[0.06] hover:bg-accent/20 hover:text-accent border border-white/[0.08] transition-all cursor-pointer"
+                                            title={selectedTabIds.length >= 3 ? t('chrome.splitQuadSelected', null, 'Open in 2×2 Quad Split') : t('chrome.splitViewSelected', null, 'Open in Split View')}
+                                        >
+                                            <Columns size={11} />
+                                            <span className="inline">{selectedTabIds.length >= 3 ? 'Quad' : 'Split'}</span>
+                                        </button>
+                                    )}
+                                    <button
+                                        onClick={() => bulkSuspendTabs(selectedTabIds)}
+                                        className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white/[0.06] hover:bg-accent/20 hover:text-accent border border-white/[0.08] transition-all cursor-pointer"
+                                        title={t('chrome.suspendSelected', null, 'Suspend selected tabs')}
+                                    >
+                                        <Moon size={11} />
+                                        <span className="inline">Sleep</span>
+                                    </button>
+                                    <button
+                                        onClick={() => bulkToggleMuteTabs(selectedTabIds)}
+                                        className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-white/[0.06] hover:bg-accent/20 hover:text-accent border border-white/[0.08] transition-all cursor-pointer"
+                                        title={allSelectedMuted ? t('chrome.unmuteSelected', null, 'Unmute selected tabs') : t('chrome.muteSelected', null, 'Mute selected tabs')}
+                                    >
+                                        {allSelectedMuted ? <Volume2 size={11} /> : <VolumeX size={11} />}
+                                        <span className="inline">{allSelectedMuted ? 'Unmute' : 'Mute'}</span>
+                                    </button>
+                                    <button
+                                        onClick={() => bulkCloseTabs(selectedTabIds)}
+                                        className="flex-1 min-w-[60px] flex items-center justify-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-red-500/15 hover:bg-red-500/30 text-red-400 border border-red-500/25 transition-all cursor-pointer"
+                                        title={t('chrome.closeSelected', null, 'Close selected tabs')}
+                                    >
+                                        <Trash2 size={11} />
+                                        <span className="inline">Close</span>
+                                    </button>
+                                </div>
+                            </div>
+                        );
+                    })()}
 
-                    {/* Tor Active / Bootstrapping Status Dot */}
-                    {isTorEnabled && torStatus === 'connected' && (
-                        <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-purple-400 shadow-[0_0_6px_#c084fc] animate-pulse"></span>
-                    )}
-                    {isTorEnabled && (torStatus === 'starting' || torStatus === 'downloading') && (
-                        <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24] animate-ping"></span>
-                    )}
-                </button>
-            </div>
-            </div>
-        </aside>
-        {draggedItem && (
-            <div
-                ref={dragGhostRef}
-                className={`fixed left-0 top-0 pointer-events-none z-[999999] flex items-center justify-between px-3 py-2.5 border select-none shadow-2xl backdrop-blur-2xl transition-none will-change-transform ${
-                    isBright 
-                        ? 'bg-white/95 border-black/15 text-zinc-950 shadow-[0_12px_28px_rgba(0,0,0,0.18)]' 
-                        : 'bg-[#18191f]/95 border-accent/40 text-accent shadow-[0_16px_36px_rgba(0,0,0,0.8),0_0_15px_var(--accent-20)]'
-                }`}
-                style={{
-                    transform: initialDragPosRef.current.x > 0
-                        ? `translate3d(${initialDragPosRef.current.x + 12}px, ${initialDragPosRef.current.y - 18}px, 0)`
-                        : 'translate3d(-9999px, -9999px, 0)',
-                    opacity: initialDragPosRef.current.x > 0 ? 1 : 0,
-                    width: uiScale === 'compact' ? '200px' : '220px',
-                    borderRadius: uiScale === 'compact' ? '8px' : '12px'
-                }}
-            >
-                <div className="flex items-center gap-2.5 truncate">
-                    {getSafeFaviconUrl(draggedItem.tab.url, settings, 64) ? (
-                        <img 
-                            src={getSafeFaviconUrl(draggedItem.tab.url, settings, 64)} 
-                            className="w-4 h-4 rounded-sm shrink-0" 
-                            onError={(e) => e.target.style.display = 'none'} 
-                        />
-                    ) : (
-                        <Globe size={14} className={`shrink-0 ${isBright ? 'text-zinc-800' : 'text-accent'}`} />
-                    )}
-                    <span className="text-xs font-semibold truncate">
-                        {draggedItem.tab.title || t('nav.newTab', null, 'New Tab')}
-                    </span>
+                    <div ref={footerBarRef} className="relative p-3 border-t border-[color:var(--sidebar-border)] bg-transparent flex gap-1.5 items-center">
+                        {/* Anchored Rename Workspace Popover (Portaled to body for true backdrop blur) */}
+                        {(activeRenamingSpace || (renamingSpaceId && customSpaces.find(s => s.id === renamingSpaceId))) && typeof document !== 'undefined' && (() => {
+                            const targetSpace = activeRenamingSpace || customSpaces.find(s => s.id === renamingSpaceId);
+                            if (!targetSpace) return null;
+                            const SpaceIcon = (targetSpace.icon && SPACE_ICONS[targetSpace.icon]) ? SPACE_ICONS[targetSpace.icon] : Layers;
+                            const anchorRect = footerBarRef.current?.getBoundingClientRect();
+                            const popW = anchorRect && anchorRect.width > 40 ? Math.max(200, anchorRect.width - 20) : 236;
+                            const popLeft = anchorRect
+                                ? Math.max(12, Math.min(anchorRect.left + 10, window.innerWidth - popW - 12))
+                                : 12;
+                            const popBottom = anchorRect
+                                ? Math.max(12, Math.min(window.innerHeight - anchorRect.top + 8, window.innerHeight - 170))
+                                : 68;
+
+                            return createPortal(
+                                <>
+                                    {/* Dismiss Backdrop (transparent like global context menu) */}
+                                    <div
+                                        className={`fixed inset-0 z-[99990] bg-transparent cursor-default select-none transition-opacity ${isRenamingClosing ? 'pointer-events-none' : ''
+                                            }`}
+                                        onClick={closeRenamePopover}
+                                    />
+
+                                    {/* Anchored Glass Popover directly above space pill */}
+                                    <div
+                                        className={`fixed z-[99995] p-3 rounded-2xl select-none outline-none ${isRenamingClosing ? 'animate-pop-out' : 'animate-pop-in'
+                                            } ${getLiquidGlassSurfaceClasses(isBright)}`}
+                                        style={{
+                                            bottom: `${popBottom}px`,
+                                            left: `${popLeft}px`,
+                                            width: `${popW}px`,
+                                            ...getLiquidGlassInlineStyle(isBright)
+                                        }}
+                                        onClick={(e) => e.stopPropagation()}
+                                    >
+                                        <form
+                                            onSubmit={(e) => {
+                                                e.preventDefault();
+                                                const trimmed = renameValue.trim();
+                                                if (trimmed) {
+                                                    updateSpace(targetSpace.id, { name: trimmed });
+                                                }
+                                                closeRenamePopover();
+                                            }}
+                                        >
+                                            <div className="flex items-center justify-between mb-2">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <div className={`w-6 h-6 rounded-lg flex items-center justify-center ${isBright ? 'bg-black/[0.05] text-zinc-800' : 'bg-white/10 text-accent'
+                                                        }`}>
+                                                        <SpaceIcon size={13} />
+                                                    </div>
+                                                    <span className={`text-xs font-bold truncate ${isBright ? 'text-zinc-900' : 'text-white'}`}>{t('chrome.renameWorkspace', null, 'Rename Workspace')}</span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={closeRenamePopover}
+                                                    className={`p-1 rounded-md transition-colors cursor-pointer active:scale-90 ${isBright ? 'hover:bg-black/[0.06] text-zinc-600 hover:text-zinc-950' : 'hover:bg-white/10 text-white/55 hover:text-white'
+                                                        }`}
+                                                >
+                                                    <X size={12} />
+                                                </button>
+                                            </div>
+
+                                            <div className="relative mb-2.5">
+                                                <input
+                                                    type="text"
+                                                    autoFocus
+                                                    value={renameValue}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onChange={(e) => setRenameValue(e.target.value)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Escape') {
+                                                            e.preventDefault();
+                                                            closeRenamePopover();
+                                                        }
+                                                    }}
+                                                    maxLength={30}
+                                                    placeholder={t('chrome.workspaceNamePlaceholder', null, 'Workspace name...')}
+                                                    className={`w-full px-2.5 py-1.5 rounded-xl border text-xs font-medium transition outline-none ${isBright
+                                                        ? 'bg-black/[0.04] border-black/12 text-zinc-900 placeholder-zinc-400 focus:border-accent focus:bg-white'
+                                                        : 'bg-white/[0.06] border-white/[0.10] text-white placeholder-white/35 focus:border-accent/80 focus:bg-white/[0.09]'
+                                                        }`}
+                                                />
+                                                <span className={`absolute right-2 top-2 text-[9px] font-mono select-none ${isBright ? 'text-zinc-500' : 'text-white/40'
+                                                    }`}>
+                                                    {renameValue.length}/30
+                                                </span>
+                                            </div>
+
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className={`text-[10px] select-none ${isBright ? 'text-zinc-500' : 'text-white/45'}`}>{t('chrome.enterToSave', null, '↵ to save')}</span>
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={closeRenamePopover}
+                                                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer active:scale-95 ${isBright ? 'hover:bg-black/[0.06] text-zinc-700 hover:text-zinc-950' : 'hover:bg-white/10 text-white/75 hover:text-white'
+                                                            }`}
+                                                    >
+                                                        {t('common.cancel', null, 'Cancel')}
+                                                    </button>
+                                                    <button
+                                                        type="submit"
+                                                        className="px-3 py-1 rounded-lg text-xs font-bold bg-accent text-zinc-950 hover:brightness-110 active:scale-95 transition cursor-pointer shadow-sm"
+                                                    >
+                                                        {t('common.save', null, 'Save')}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </form>
+                                    </div>
+                                </>,
+                                document.body
+                            );
+                        })()}
+                        <div
+                            id="tour-spaces-container"
+                            onDragOver={(e) => {
+                                if (draggedSidebarSpaceIdx !== null) {
+                                    e.preventDefault();
+                                    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                                }
+                            }}
+                            onMouseLeave={() => setHoveredSpace(null)}
+                            onDoubleClick={(e) => {
+                                if (e.target === e.currentTarget) {
+                                    handleQuickAddSpace();
+                                }
+                            }}
+                            className={`relative flex-1 flex p-1 rounded-full border shadow-xs transition-colors duration-200 select-none overflow-hidden ${isBright
+                                ? 'bg-black/[0.03] border-black/[0.05]'
+                                : 'bg-white/[0.04] border-white/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.15)]'
+                                }`}>
+                            {/* Inner wrapper for sliding pills that matches content-box dimensions */}
+                            <div className="absolute inset-1 pointer-events-none rounded-full">
+                                {(() => {
+                                    const activeSpaceIndex = Math.max(0, customSpaces.findIndex(s => s.id === activeSpace));
+                                    const hoveredSpaceIndex = hoveredSpace ? customSpaces.findIndex(s => s.id === hoveredSpace) : -1;
+                                    const slotWidthPercent = 100 / customSpaces.length;
+
+                                    return (
+                                        <>
+                                            {/* Hover Preview Pill */}
+                                            <div
+                                                className={`absolute top-0 bottom-0 rounded-full transition-all duration-200 pointer-events-none ${isBright ? 'bg-black/[0.04]' : 'bg-white/[0.05]'
+                                                    }`}
+                                                style={{
+                                                    left: `calc(${hoveredSpaceIndex * slotWidthPercent}% + 2px)`,
+                                                    width: `calc(${slotWidthPercent}% - 4px)`,
+                                                    opacity: hoveredSpace && hoveredSpace !== activeSpace && !isIncognito && !isTor ? 1 : 0
+                                                }}
+                                            />
+
+                                            {/* Signature Liquid Glass Sliding Pill */}
+                                            <div
+                                                className={`absolute top-0 bottom-0 rounded-full border pointer-events-none ${isReducedMotion ? 'transition-none' : 'transition-[left,opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                                                    } ${isIncognito || isTor ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
+                                                    } ${isBright
+                                                        ? 'bg-white border-black/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.08)]'
+                                                        : 'shadow-xs'
+                                                    }`}
+                                                style={{
+                                                    left: `calc(${activeSpaceIndex * slotWidthPercent}% + 2px)`,
+                                                    width: `calc(${slotWidthPercent}% - 4px)`,
+                                                    ...(!isBright ? {
+                                                        borderColor: 'var(--accent-30, rgba(212, 188, 148, 0.4))',
+                                                        backgroundColor: 'var(--accent-15, rgba(212, 188, 148, 0.16))',
+                                                        boxShadow: '0 2px 10px rgba(212, 188, 148, 0.18), inset 0 1px 0 0 rgba(255, 255, 255, 0.18)'
+                                                    } : {})
+                                                }}
+                                            />
+                                        </>
+                                    );
+                                })()}
+                            </div>
+
+                            {(() => {
+                                const showSpaceLabels =
+                                    customSpaces.length === 1
+                                        ? getSpaceDisplayName(customSpaces[0]).length <= 18
+                                        : customSpaces.length === 2
+                                            ? customSpaces.every(s => getSpaceDisplayName(s).length <= 10)
+                                            : false;
+
+                                return customSpaces.map((sp, spIdx) => {
+                                    const isActive = activeSpace === sp.id && !isIncognito && !isTor;
+                                    const isSpaceDragOver = dragOverSidebarSpaceIdx === spIdx && draggedSidebarSpaceIdx !== null && draggedSidebarSpaceIdx !== spIdx;
+
+                                    return (
+                                        <div
+                                            key={sp.id}
+                                            role="button"
+                                            tabIndex={0}
+                                            draggable={customSpaces.length > 1}
+                                            onDragStart={(e) => {
+                                                e.stopPropagation();
+                                                setDraggedSidebarSpaceIdx(spIdx);
+                                                if (e.dataTransfer) {
+                                                    e.dataTransfer.effectAllowed = 'move';
+                                                    e.dataTransfer.setData('text/plain', String(spIdx));
+                                                }
+                                            }}
+                                            onDragOver={(e) => {
+                                                if (draggedSidebarSpaceIdx === null) return;
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                                                if (dragOverSidebarSpaceIdx !== spIdx) {
+                                                    setDragOverSidebarSpaceIdx(spIdx);
+                                                }
+                                            }}
+                                            onDragLeave={(e) => {
+                                                if (e.currentTarget.contains(e.relatedTarget)) return;
+                                                if (dragOverSidebarSpaceIdx === spIdx) {
+                                                    setDragOverSidebarSpaceIdx(null);
+                                                }
+                                            }}
+                                            onDrop={(e) => {
+                                                if (draggedSidebarSpaceIdx === null) return;
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                if (draggedSidebarSpaceIdx !== spIdx && reorderSpaces) {
+                                                    const next = [...customSpaces];
+                                                    const [moved] = next.splice(draggedSidebarSpaceIdx, 1);
+                                                    next.splice(spIdx, 0, moved);
+                                                    reorderSpaces(next);
+                                                }
+                                                setDraggedSidebarSpaceIdx(null);
+                                                setDragOverSidebarSpaceIdx(null);
+                                            }}
+                                            onDragEnd={() => {
+                                                setDraggedSidebarSpaceIdx(null);
+                                                setDragOverSidebarSpaceIdx(null);
+                                            }}
+                                            onClick={() => setActiveSpace(sp.id)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
+                                                    setActiveSpace(sp.id);
+                                                }
+                                            }}
+                                            onMouseEnter={() => setHoveredSpace(sp.id)}
+                                            onContextMenu={(e) => handleSpaceContextMenu(e, sp)}
+                                            onDoubleClick={(e) => {
+                                                e.stopPropagation();
+                                                setRenamingSpaceId(sp.id);
+                                            }}
+                                            className={`relative z-10 flex-1 flex items-center justify-center gap-1.5 p-1.5 text-xs font-semibold rounded-full transition-all duration-200 active:scale-95 cursor-pointer outline-none min-w-0 ${draggedSidebarSpaceIdx === spIdx ? 'opacity-35 scale-[0.98]' : ''
+                                                } ${isSpaceDragOver ? 'ring-2 ring-accent bg-accent/20' : ''
+                                                } ${isActive
+                                                    ? (isBright ? 'text-zinc-950 font-bold' : 'text-accent font-bold')
+                                                    : 'text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)]'
+                                                }`}
+                                            title={t('chrome.workspaceBtnTooltip', { name: getSpaceDisplayName(sp) }, `${getSpaceDisplayName(sp)} (Drag to reorder • Right-click for options • Double-click to rename)`)}
+                                        >
+                                            {getSpaceIcon(sp.icon, { size: showSpaceLabels ? 14 : 15, className: 'shrink-0 pointer-events-none' })}
+                                            {showSpaceLabels && (
+                                                <span className="inline truncate select-none pointer-events-none">{getSpaceDisplayName(sp)}</span>
+                                            )}
+                                        </div>
+                                    );
+                                });
+                            })()}
+                        </div>
+
+                        {/* Animated Morphing Ghost <-> Onion Button */}
+                        <button
+                            onClick={() => {
+                                const lastNormal = useTabStore.getState().lastNormalSpace;
+                                const returnSpace = (lastNormal && customSpaces.some(s => s.id === lastNormal))
+                                    ? lastNormal
+                                    : (customSpaces[0]?.id || 'personal');
+                                if (isTorEnabled) {
+                                    setActiveSpace(isTor ? returnSpace : 'tor');
+                                    showToast(!isTor
+                                        ? t('chrome.toastTorActivated', null, 'Tor Space: Activated')
+                                        : t('chrome.toastTorDeactivated', null, 'Tor Space: Deactivated'));
+                                } else {
+                                    setActiveSpace(isIncognito ? returnSpace : 'ghost');
+                                    showToast(!isIncognito
+                                        ? t('chrome.toastGhostActivated', null, 'Ghost Mode: Activated')
+                                        : t('chrome.toastGhostDeactivated', null, 'Ghost Mode: Deactivated'));
+                                }
+                            }}
+                            onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const currentSpace = useTabStore.getState().activeSpace;
+                                const inPrivateSpace = currentSpace === 'ghost' || currentSpace === 'tor';
+                                useTorStore.getState().toggleTorEnabled(undefined, {
+                                    switchSpace: inPrivateSpace,
+                                    targetSpace: 'tor',
+                                    fallbackSpace: 'ghost'
+                                });
+                            }}
+                            className={`relative p-2 rounded-2xl transition-all duration-300 active:scale-90 hover:scale-105 border flex-shrink-0 overflow-hidden group cursor-pointer ${(isTorEnabled ? isTor : isIncognito)
+                                ? (isTorEnabled
+                                    ? 'border-purple-500/30 text-purple-300 bg-purple-500/20 shadow-[0_0_15px_rgba(168,85,247,0.35)]'
+                                    : 'border-accent/30 text-accent bg-accent-15 shadow-accent')
+                                : (isTorEnabled
+                                    ? 'border-transparent bg-transparent text-purple-400/60 hover:text-purple-300 hover:bg-purple-500/10'
+                                    : (isBright ? 'border-transparent bg-transparent text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.05]' : 'border-transparent bg-transparent text-white/50 hover:text-white hover:bg-white/10'))
+                                }`}
+                            title={isTorEnabled
+                                ? (isTor ? t('chrome.torSpaceActiveTooltip', null, 'Tor Space Active (Click to switch to Personal • Right-click to switch to Ghost)') : t('chrome.enterTorSpaceTooltip', null, 'Enter Tor Space • Right-click to switch to Ghost'))
+                                : (isIncognito ? t('chrome.ghostModeActiveTooltip', null, 'Ghost Mode Active (Click to switch to Personal • Right-click to enable Tor)') : t('chrome.ghostModeTooltip', null, 'Ghost Mode (CMD+Shift+N) • Right-click to enable Tor'))
+                            }
+                        >
+                            {/* Dual Layered Icons Container with Spring 3D Rotation */}
+                            <div className="relative w-4 h-4 flex items-center justify-center pointer-events-none">
+                                {/* Ghost Icon */}
+                                <div
+                                    className={`absolute inset-0 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isTorEnabled
+                                        ? 'opacity-0 rotate-90 scale-0 pointer-events-none'
+                                        : 'opacity-100 rotate-0 scale-100'
+                                        }`}
+                                >
+                                    <Ghost size={16} className={isIncognito ? 'text-accent' : ''} />
+                                </div>
+
+                                {/* Onion Icon */}
+                                <div
+                                    className={`absolute inset-0 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isTorEnabled
+                                        ? 'opacity-100 rotate-0 scale-100'
+                                        : 'opacity-0 -rotate-90 scale-0 pointer-events-none'
+                                        }`}
+                                >
+                                    <svg
+                                        viewBox="0 0 24 24"
+                                        width="16"
+                                        height="16"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="2.2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        className={isTor ? 'text-purple-300' : 'text-purple-400'}
+                                    >
+                                        <path d="M12 2C8 2 4 6 4 11c0 5 4 11 8 11s8-6 8-11c0-5-4-9-8-9z" />
+                                        <path d="M12 6c-2.5 0-5 2.5-5 5.5s2.5 6.5 5 6.5 5-3.5 5-6.5S14.5 6 12 6z" />
+                                        <circle cx="12" cy="12" r="1.5" />
+                                    </svg>
+                                </div>
+                            </div>
+
+                            {/* Tor Active / Bootstrapping Status Dot */}
+                            {isTorEnabled && torStatus === 'connected' && (
+                                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-purple-400 shadow-[0_0_6px_#c084fc] animate-pulse"></span>
+                            )}
+                            {isTorEnabled && (torStatus === 'starting' || torStatus === 'downloading') && (
+                                <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24] animate-ping"></span>
+                            )}
+                        </button>
+                    </div>
                 </div>
-            </div>
-        )}
-        <PinnedStackPopup />
-        <GitHubGlancePopover />
+            </aside>
+            {draggedItem && (
+                <div
+                    ref={dragGhostRef}
+                    className={`fixed left-0 top-0 pointer-events-none z-[999999] flex items-center justify-between px-3 py-2.5 border select-none shadow-2xl backdrop-blur-2xl transition-none will-change-transform ${isBright
+                        ? 'bg-white/95 border-black/15 text-zinc-950 shadow-[0_12px_28px_rgba(0,0,0,0.18)]'
+                        : 'bg-[#18191f]/95 border-accent/40 text-accent shadow-[0_16px_36px_rgba(0,0,0,0.8),0_0_15px_var(--accent-20)]'
+                        }`}
+                    style={{
+                        transform: initialDragPosRef.current.x > 0
+                            ? `translate3d(${initialDragPosRef.current.x + 12}px, ${initialDragPosRef.current.y - 18}px, 0)`
+                            : 'translate3d(-9999px, -9999px, 0)',
+                        opacity: initialDragPosRef.current.x > 0 ? 1 : 0,
+                        width: uiScale === 'compact' ? '200px' : '220px',
+                        borderRadius: uiScale === 'compact' ? '8px' : '12px'
+                    }}
+                >
+                    <div className="flex items-center gap-2.5 truncate">
+                        {getSafeFaviconUrl(draggedItem.tab.url, settings, 64) ? (
+                            <img
+                                src={getSafeFaviconUrl(draggedItem.tab.url, settings, 64)}
+                                className="w-4 h-4 rounded-sm shrink-0"
+                                onError={(e) => e.target.style.display = 'none'}
+                            />
+                        ) : (
+                            <Globe size={14} className={`shrink-0 ${isBright ? 'text-zinc-800' : 'text-accent'}`} />
+                        )}
+                        <span className="text-xs font-semibold truncate">
+                            {draggedItem.tab.title || t('nav.newTab', null, 'New Tab')}
+                        </span>
+                    </div>
+                </div>
+            )}
+            <PinnedStackPopup />
+            <GitHubGlancePopover />
         </>
     );
 }

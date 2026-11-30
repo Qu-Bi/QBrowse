@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+
+let globalSplitCloseTimer = null;
 import { parseArticle } from '../utils/readerExtractor.js';
 import { playDownloadCompleteChime } from '../utils/bootAudio.js';
 import { 
@@ -174,6 +176,53 @@ const saveCustomShortcutsToStorage = (shortcuts) => {
     } catch (_) {}
 };
 
+let globalRecolorPersistTimer = null;
+const scheduleRecolorPersist = (map) => {
+    try {
+        if (globalRecolorPersistTimer) clearTimeout(globalRecolorPersistTimer);
+        globalRecolorPersistTimer = setTimeout(() => {
+            globalRecolorPersistTimer = null;
+            try {
+                localStorage.setItem('qbrowse_site_recolor', JSON.stringify(map));
+            } catch (_) {}
+        }, 280);
+    } catch (_) {}
+};
+
+const ctxCloseTimers = new Map();
+const clearContextMenuTimer = (key) => {
+    const tid = ctxCloseTimers.get(key);
+    if (tid) {
+        clearTimeout(tid);
+        ctxCloseTimers.delete(key);
+    }
+};
+const clearAllContextMenuTimers = () => {
+    ctxCloseTimers.forEach((tid) => clearTimeout(tid));
+    ctxCloseTimers.clear();
+};
+const scheduleContextMenuClose = (key, stateKey, closingKey, get, set) => {
+    const cur = get();
+    if (!cur[stateKey]) {
+        clearContextMenuTimer(key);
+        if (cur[closingKey]) set({ [closingKey]: false });
+        return;
+    }
+    if (cur[closingKey]) return;
+    clearContextMenuTimer(key);
+    const isReduced = Boolean(cur.settings?.a11yReducedMotion || cur.isSystemReducedMotion);
+    if (isReduced) {
+        set({ [stateKey]: null, [closingKey]: false });
+        return;
+    }
+    set({ [closingKey]: true });
+    const tid = setTimeout(() => {
+        ctxCloseTimers.delete(key);
+        set({ [stateKey]: null, [closingKey]: false });
+    }, 220);
+    ctxCloseTimers.set(key, tid);
+};
+
 const defaultSettings = {
     sidebarPosition: 'left', // 'left' | 'right'
     topBarPosition: 'top',    // 'top' | 'bottom'
@@ -219,6 +268,27 @@ const defaultSettings = {
     downloadSound: true,
     builtInTorrentEnabled: true,
     torrentStopSeedingOnComplete: true,
+    torrentDownloadPath: '',
+    torrentAskOptionsOnAdd: false,
+    torrentStartPaused: false,
+    torrentDownloadLimitKbps: 0,
+    torrentUploadLimitKbps: 0,
+    torrentMaxActiveDownloads: 0,
+    torrentSeedRatioLimit: 0,
+    torrentSeedTimeLimitMinutes: 0,
+    torrentEnableDht: true,
+    torrentEnableLsd: true,
+    torrentEnableUtp: false,
+    torrentEnableUpnp: false,
+    torrentListenPort: 0,
+    torrentIpv4Only: false,
+    torrentMaxPeers: 128,
+    torrentConcurrentInitLimit: 4,
+    torrentDisableTrackers: false,
+    torrentDefaultTrackers: '',
+    torrentBlocklistUrl: '',
+    torrentProxyUrl: '',
+    torrentFastresume: true,
     uiScale: 'comfortable',
     faviconGlow: true,
     doh: 'cloudflare',
@@ -453,6 +523,7 @@ const useUIStore = create((set, get) => ({
   isDraggingSplit: false,
   isSplitAxisAnimating: false,
   isSplitClosing: false,
+  closingSplitSnapshot: null,
   splitTransitionMode: 'animate', // 'animate' | 'instant'
   activeSplitGroupId: null,
   activeSplitGroupName: '',
@@ -487,9 +558,15 @@ const useUIStore = create((set, get) => ({
     };
 
     if (!state.isSplitView) {
+      if (globalSplitCloseTimer) {
+        clearTimeout(globalSplitCloseTimer);
+        globalSplitCloseTimer = null;
+      }
       // Enable Split View cleanly with the tab-selection launcher instead of corrupting layout
       set({
         isSplitView: true,
+        isSplitClosing: false,
+        closingSplitSnapshot: null,
         splitOrientation: next,
         splitTransitionMode: 'animate',
         splitRightTabId: null,
@@ -608,8 +685,14 @@ const useUIStore = create((set, get) => ({
       } catch (_) {}
     }
 
+    if (globalSplitCloseTimer) {
+      clearTimeout(globalSplitCloseTimer);
+      globalSplitCloseTimer = null;
+    }
     set({
       isSplitView: false,
+      isSplitClosing: false,
+      closingSplitSnapshot: null,
       activeSplitGroupId: null,
       activeSplitGroupName: '',
       splitTransitionMode: instant ? 'instant' : 'animate',
@@ -703,10 +786,16 @@ const useUIStore = create((set, get) => ({
       lastActiveAt: activeSet.has(t.id) ? nowTs : t.lastActiveAt
     })));
 
+    if (globalSplitCloseTimer) {
+      clearTimeout(globalSplitCloseTimer);
+      globalSplitCloseTimer = null;
+    }
     const focusedPaneMap = { 0: 'left', 1: 'right', 2: 'pane-2', 3: 'pane-3' };
     const focusedTabObj = (list || []).find(t => t.id === (resolvedSlotIdx === 0 ? primaryId : (paneIds[resolvedSlotIdx - 1] || primaryId)));
     set({
       isSplitView: true,
+      isSplitClosing: false,
+      closingSplitSnapshot: null,
       activeSplitGroupId: pg.id,
       activeSplitGroupName: pg.name || '',
       splitTransitionMode: useInstant ? 'instant' : 'animate',
@@ -786,9 +875,25 @@ const useUIStore = create((set, get) => ({
     const currentState = useUIStore.getState();
     const nextState = !currentState.isSplitView;
 
+    if (globalSplitCloseTimer) {
+      clearTimeout(globalSplitCloseTimer);
+      globalSplitCloseTimer = null;
+    }
+
     if (!nextState) {
+      const isReduced = Boolean(currentState.settings?.a11yReducedMotion || currentState.isSystemReducedMotion);
+      const snapshotSlots = [...(currentState.splitPaneTabIds || [currentState.splitRightTabId || null, null, null])];
+      const snapshot = isReduced ? null : {
+        orientation: currentState.splitOrientation || 'horizontal',
+        splitRightTabId: currentState.splitRightTabId || snapshotSlots[0] || null,
+        splitPaneTabIds: snapshotSlots
+      };
+
       useUIStore.setState({
         isSplitView: false,
+        isSplitClosing: !isReduced,
+        isSplitAxisAnimating: !isReduced,
+        closingSplitSnapshot: snapshot,
         activeSplitGroupId: null,
         activeSplitGroupName: '',
         splitTransitionMode: 'animate',
@@ -796,6 +901,21 @@ const useUIStore = create((set, get) => ({
         splitPaneTabIds: [null, null, null],
         focusedPane: 'left'
       });
+
+      if (!isReduced) {
+        globalSplitCloseTimer = setTimeout(() => {
+          globalSplitCloseTimer = null;
+          const live = useUIStore.getState();
+          if (!live.isSplitView && live.isSplitClosing) {
+            useUIStore.setState({
+              isSplitClosing: false,
+              isSplitAxisAnimating: false,
+              closingSplitSnapshot: null
+            });
+          }
+        }, 520);
+      }
+
       useUIStore.getState().showToast(tr('stores.ui.splitDisabled', 'Split View: Disabled'));
       return;
     }
@@ -832,6 +952,8 @@ const useUIStore = create((set, get) => ({
     // always open the Split Screen tab-selection launcher instead of auto-picking a tab.
     useUIStore.setState({
       isSplitView: true,
+      isSplitClosing: false,
+      closingSplitSnapshot: null,
       activeSplitGroupId: nextGroupId,
       activeSplitGroupName: '',
       splitTransitionMode: 'animate',
@@ -1147,107 +1269,67 @@ const useUIStore = create((set, get) => ({
 
   contextMenu: null,
   isContextMenuClosing: false,
-  setContextMenu: (menu) => set({ contextMenu: menu, isContextMenuClosing: false }),
-  closeContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ contextMenu: null, isContextMenuClosing: false });
-      return;
-    }
-    set({ isContextMenuClosing: true });
-    setTimeout(() => set({ contextMenu: null, isContextMenuClosing: false }), 200);
+  setContextMenu: (menu) => {
+    clearContextMenuTimer('context');
+    set({ contextMenu: menu, isContextMenuClosing: false });
   },
+  closeContextMenu: () => scheduleContextMenuClose('context', 'contextMenu', 'isContextMenuClosing', get, set),
 
   tabContextMenu: null,
   isTabContextMenuClosing: false,
-  setTabContextMenu: (menu) => set({ tabContextMenu: menu, isTabContextMenuClosing: false }),
-  closeTabContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ tabContextMenu: null, isTabContextMenuClosing: false });
-      return;
-    }
-    set({ isTabContextMenuClosing: true });
-    setTimeout(() => set({ tabContextMenu: null, isTabContextMenuClosing: false }), 200);
+  setTabContextMenu: (menu) => {
+    clearContextMenuTimer('tab');
+    set({ tabContextMenu: menu, isTabContextMenuClosing: false });
   },
+  closeTabContextMenu: () => scheduleContextMenuClose('tab', 'tabContextMenu', 'isTabContextMenuClosing', get, set),
 
   folderContextMenu: null,
   isFolderContextMenuClosing: false,
-  setFolderContextMenu: (menu) => set({ folderContextMenu: menu, isFolderContextMenuClosing: false }),
-  closeFolderContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ folderContextMenu: null, isFolderContextMenuClosing: false });
-      return;
-    }
-    set({ isFolderContextMenuClosing: true });
-    setTimeout(() => set({ folderContextMenu: null, isFolderContextMenuClosing: false }), 200);
+  setFolderContextMenu: (menu) => {
+    clearContextMenuTimer('folder');
+    set({ folderContextMenu: menu, isFolderContextMenuClosing: false });
   },
+  closeFolderContextMenu: () => scheduleContextMenuClose('folder', 'folderContextMenu', 'isFolderContextMenuClosing', get, set),
 
   pinnedContextMenu: null,
   isPinnedContextMenuClosing: false,
-  setPinnedContextMenu: (menu) => set({ pinnedContextMenu: menu, isPinnedContextMenuClosing: false }),
-  closePinnedContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ pinnedContextMenu: null, isPinnedContextMenuClosing: false });
-      return;
-    }
-    set({ isPinnedContextMenuClosing: true });
-    setTimeout(() => set({ pinnedContextMenu: null, isPinnedContextMenuClosing: false }), 200);
+  setPinnedContextMenu: (menu) => {
+    clearContextMenuTimer('pinned');
+    set({ pinnedContextMenu: menu, isPinnedContextMenuClosing: false });
   },
+  closePinnedContextMenu: () => scheduleContextMenuClose('pinned', 'pinnedContextMenu', 'isPinnedContextMenuClosing', get, set),
 
   topBarContextMenu: null,
   isTopBarContextMenuClosing: false,
-  setTopBarContextMenu: (menu) => set({ topBarContextMenu: menu, isTopBarContextMenuClosing: false }),
-  closeTopBarContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ topBarContextMenu: null, isTopBarContextMenuClosing: false });
-      return;
-    }
-    set({ isTopBarContextMenuClosing: true });
-    setTimeout(() => set({ topBarContextMenu: null, isTopBarContextMenuClosing: false }), 200);
+  setTopBarContextMenu: (menu) => {
+    clearContextMenuTimer('topBar');
+    set({ topBarContextMenu: menu, isTopBarContextMenuClosing: false });
   },
+  closeTopBarContextMenu: () => scheduleContextMenuClose('topBar', 'topBarContextMenu', 'isTopBarContextMenuClosing', get, set),
 
   toolHubContextMenu: null,
   isToolHubContextMenuClosing: false,
-  setToolHubContextMenu: (menu) => set({ toolHubContextMenu: menu, isToolHubContextMenuClosing: false }),
-  closeToolHubContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ toolHubContextMenu: null, isToolHubContextMenuClosing: false });
-      return;
-    }
-    set({ isToolHubContextMenuClosing: true });
-    setTimeout(() => set({ toolHubContextMenu: null, isToolHubContextMenuClosing: false }), 200);
+  setToolHubContextMenu: (menu) => {
+    clearContextMenuTimer('toolHub');
+    set({ toolHubContextMenu: menu, isToolHubContextMenuClosing: false });
   },
+  closeToolHubContextMenu: () => scheduleContextMenuClose('toolHub', 'toolHubContextMenu', 'isToolHubContextMenuClosing', get, set),
 
   spaceContextMenu: null,
   isSpaceContextMenuClosing: false,
-  setSpaceContextMenu: (menu) => set({ spaceContextMenu: menu, isSpaceContextMenuClosing: false }),
-  closeSpaceContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ spaceContextMenu: null, isSpaceContextMenuClosing: false });
-      return;
-    }
-    set({ isSpaceContextMenuClosing: true });
-    setTimeout(() => set({ spaceContextMenu: null, isSpaceContextMenuClosing: false }), 200);
+  setSpaceContextMenu: (menu) => {
+    clearContextMenuTimer('space');
+    set({ spaceContextMenu: menu, isSpaceContextMenuClosing: false });
   },
+  closeSpaceContextMenu: () => scheduleContextMenuClose('space', 'spaceContextMenu', 'isSpaceContextMenuClosing', get, set),
 
   inputContextMenu: null,
   isInputContextMenuClosing: false,
-  setInputContextMenu: (menu) => set({ inputContextMenu: menu, isInputContextMenuClosing: false }),
-  closeInputContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ inputContextMenu: null, isInputContextMenuClosing: false });
-      return;
-    }
-    set({ isInputContextMenuClosing: true });
-    setTimeout(() => set({ inputContextMenu: null, isInputContextMenuClosing: false }), 200);
+  setInputContextMenu: (menu) => {
+    clearContextMenuTimer('input');
+    set({ inputContextMenu: menu, isInputContextMenuClosing: false });
   },
+  closeInputContextMenu: () => scheduleContextMenuClose('input', 'inputContextMenu', 'isInputContextMenuClosing', get, set),
 
   renamingSpaceId: null,
   setRenamingSpaceId: (id) => set({ renamingSpaceId: id }),
@@ -1256,6 +1338,7 @@ const useUIStore = create((set, get) => ({
     const state = useUIStore.getState();
     const isReduced = Boolean(state.settings?.a11yReducedMotion || state.isSystemReducedMotion);
     if (isReduced) {
+      clearAllContextMenuTimers();
       set({
         contextMenu: null,
         isContextMenuClosing: false,
@@ -1273,44 +1356,37 @@ const useUIStore = create((set, get) => ({
         isSpaceContextMenuClosing: false,
         inputContextMenu: null,
         isInputContextMenuClosing: false,
-        activePinnedStack: null
+        activePinnedStack: null,
+        isPinnedStackClosing: false
       });
       return;
     }
-    if (state.contextMenu) {
-      set({ isContextMenuClosing: true });
-      setTimeout(() => set({ contextMenu: null, isContextMenuClosing: false }), 200);
+    if (state.contextMenu && !state.isContextMenuClosing) {
+      scheduleContextMenuClose('context', 'contextMenu', 'isContextMenuClosing', get, set);
     }
-    if (state.tabContextMenu) {
-      set({ isTabContextMenuClosing: true });
-      setTimeout(() => set({ tabContextMenu: null, isTabContextMenuClosing: false }), 200);
+    if (state.tabContextMenu && !state.isTabContextMenuClosing) {
+      scheduleContextMenuClose('tab', 'tabContextMenu', 'isTabContextMenuClosing', get, set);
     }
-    if (state.folderContextMenu) {
-      set({ isFolderContextMenuClosing: true });
-      setTimeout(() => set({ folderContextMenu: null, isFolderContextMenuClosing: false }), 200);
+    if (state.folderContextMenu && !state.isFolderContextMenuClosing) {
+      scheduleContextMenuClose('folder', 'folderContextMenu', 'isFolderContextMenuClosing', get, set);
     }
-    if (state.pinnedContextMenu) {
-      set({ isPinnedContextMenuClosing: true });
-      setTimeout(() => set({ pinnedContextMenu: null, isPinnedContextMenuClosing: false }), 200);
+    if (state.pinnedContextMenu && !state.isPinnedContextMenuClosing) {
+      scheduleContextMenuClose('pinned', 'pinnedContextMenu', 'isPinnedContextMenuClosing', get, set);
     }
-    if (state.topBarContextMenu) {
-      set({ isTopBarContextMenuClosing: true });
-      setTimeout(() => set({ topBarContextMenu: null, isTopBarContextMenuClosing: false }), 200);
+    if (state.topBarContextMenu && !state.isTopBarContextMenuClosing) {
+      scheduleContextMenuClose('topBar', 'topBarContextMenu', 'isTopBarContextMenuClosing', get, set);
     }
-    if (state.toolHubContextMenu) {
-      set({ isToolHubContextMenuClosing: true });
-      setTimeout(() => set({ toolHubContextMenu: null, isToolHubContextMenuClosing: false }), 200);
+    if (state.toolHubContextMenu && !state.isToolHubContextMenuClosing) {
+      scheduleContextMenuClose('toolHub', 'toolHubContextMenu', 'isToolHubContextMenuClosing', get, set);
     }
-    if (state.spaceContextMenu) {
-      set({ isSpaceContextMenuClosing: true });
-      setTimeout(() => set({ spaceContextMenu: null, isSpaceContextMenuClosing: false }), 200);
+    if (state.spaceContextMenu && !state.isSpaceContextMenuClosing) {
+      scheduleContextMenuClose('space', 'spaceContextMenu', 'isSpaceContextMenuClosing', get, set);
     }
-    if (state.inputContextMenu) {
-      set({ isInputContextMenuClosing: true });
-      setTimeout(() => set({ inputContextMenu: null, isInputContextMenuClosing: false }), 200);
+    if (state.inputContextMenu && !state.isInputContextMenuClosing) {
+      scheduleContextMenuClose('input', 'inputContextMenu', 'isInputContextMenuClosing', get, set);
     }
-    if (state.activePinnedStack) {
-      set({ activePinnedStack: null });
+    if (state.activePinnedStack && !state.isPinnedStackClosing) {
+      state.closePinnedStack?.();
     }
   },
 
@@ -2849,6 +2925,269 @@ const useUIStore = create((set, get) => ({
       });
       try {
           localStorage.setItem('qbrowse_hidden_elements', JSON.stringify(nextMap));
+      } catch (_) {}
+  },
+
+  // Per-Domain Website Recolor Studio (Auto-Adjust Palette + Custom Element Picks)
+  isSiteRecolorActive: false,
+  isSiteRecolorPicking: false,
+  recolorPickedCandidate: null, // { tabId, domain, selector, similarSelector, similarCount, label, currentColors }
+  recolorSessionByTab: {}, // { [tabId]: domainConfig } for Ghost / Tor ephemeral tabs
+  recolorUndoStack: [], // Array<{ domain, tabId, ruleId, ephemeral }>
+  siteRecolorByDomain: (() => {
+      try {
+          const stored = localStorage.getItem('qbrowse_site_recolor');
+          if (stored) {
+              const parsed = JSON.parse(stored);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  return parsed;
+              }
+          }
+      } catch (_) {}
+      return {};
+  })(),
+  toggleSiteRecolor: (forced) => {
+      const next = typeof forced === 'boolean' ? forced : !get().isSiteRecolorActive;
+      set({
+          isSiteRecolorActive: next,
+          isSiteRecolorPicking: false,
+          ...(next
+              ? { isElementEraserActive: false, activePopover: null, isPopoverClosing: false, isTopBarOmniboxActive: false }
+              : { recolorPickedCandidate: null })
+      });
+  },
+  setSiteRecolorPicking: (forced) => {
+      const next = typeof forced === 'boolean' ? forced : !get().isSiteRecolorPicking;
+      set({
+          isSiteRecolorPicking: next,
+          ...(next ? { isSiteRecolorActive: true, isElementEraserActive: false } : {})
+      });
+  },
+  setRecolorPickedCandidate: (candidate) => set({ recolorPickedCandidate: candidate || null }),
+  updateDomainAutoRecolor: (domain, partialAutoTheme, options = {}) => {
+      const isEphemeral = Boolean(options.ephemeral || !domain);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+      const defaultAuto = {
+          enabled: true,
+          color: '#f472b6',
+          surfaceTint: 0.45,
+          accentStrength: 1.0,
+          shiftImages: false
+      };
+
+      const buildNextEntry = (prevEntry) => {
+          const prev = prevEntry && typeof prevEntry === 'object' ? prevEntry : {};
+          const prevAuto = prev.autoTheme && typeof prev.autoTheme === 'object' ? prev.autoTheme : defaultAuto;
+          const nextAuto = { ...defaultAuto, ...prevAuto, ...(partialAutoTheme || {}) };
+          return {
+              enabled: prev.enabled !== false,
+              autoTheme: nextAuto,
+              elementRules: Array.isArray(prev.elementRules) ? prev.elementRules : [],
+              updatedAt: Date.now()
+          };
+      };
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          const nextSession = { ...prevSession, [tabId]: buildNextEntry(prevSession[tabId]) };
+          set({ recolorSessionByTab: nextSession });
+          return;
+      }
+      if (!cleanDomain) return;
+      const prevMap = get().siteRecolorByDomain || {};
+      const nextMap = { ...prevMap, [cleanDomain]: buildNextEntry(prevMap[cleanDomain]) };
+      set({ siteRecolorByDomain: nextMap });
+      scheduleRecolorPersist(nextMap);
+  },
+  setDomainRecolorEnabled: (domain, enabled, options = {}) => {
+      const isEphemeral = Boolean(options.ephemeral || !domain);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+
+      const applyToggle = (prevEntry) => {
+          if (!prevEntry) return null;
+          return { ...prevEntry, enabled: Boolean(enabled), updatedAt: Date.now() };
+      };
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          const next = applyToggle(prevSession[tabId]);
+          if (!next) return;
+          set({ recolorSessionByTab: { ...prevSession, [tabId]: next } });
+          return;
+      }
+      if (!cleanDomain) return;
+      const prevMap = get().siteRecolorByDomain || {};
+      const next = applyToggle(prevMap[cleanDomain]);
+      if (!next) return;
+      const nextMap = { ...prevMap, [cleanDomain]: next };
+      set({ siteRecolorByDomain: nextMap });
+      try {
+          localStorage.setItem('qbrowse_site_recolor', JSON.stringify(nextMap));
+      } catch (_) {}
+  },
+  upsertSiteRecolorRule: (domain, rule, options = {}) => {
+      if (!rule || (!rule.selector && !rule.similarSelector)) return null;
+      const isEphemeral = Boolean(options.ephemeral || !domain);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+      const ruleId = rule.id || `rc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      const updateEntry = (prevEntry) => {
+          const prev = prevEntry && typeof prevEntry === 'object' ? prevEntry : {};
+          const existingRules = Array.isArray(prev.elementRules) ? prev.elementRules : [];
+          const nextRule = {
+              id: ruleId,
+              selector: rule.selector || rule.similarSelector,
+              similarSelector: rule.similarSelector || rule.selector,
+              applyToSimilar: Boolean(rule.applyToSimilar),
+              label: rule.label || rule.selector || 'Element',
+              bgColor: rule.bgColor ?? null,
+              textColor: rule.textColor ?? null,
+              borderColor: rule.borderColor ?? null,
+              createdAt: rule.createdAt || Date.now(),
+              updatedAt: Date.now()
+          };
+          const hasAnyColor = Boolean(nextRule.bgColor || nextRule.textColor || nextRule.borderColor);
+          const idx = existingRules.findIndex(r => r.id === ruleId);
+          let nextRules;
+          if (!hasAnyColor) {
+              nextRules = idx >= 0 ? existingRules.filter((_, i) => i !== idx) : existingRules;
+          } else if (idx >= 0) {
+              nextRules = existingRules.map((r, i) => (i === idx ? nextRule : r));
+          } else {
+              nextRules = [...existingRules, nextRule];
+          }
+          return {
+              entry: {
+                  enabled: true,
+                  autoTheme: prev.autoTheme || {
+                      enabled: false,
+                      color: '#f472b6',
+                      surfaceTint: 0.45,
+                      accentStrength: 1.0,
+                      shiftImages: false
+                  },
+                  elementRules: nextRules,
+                  updatedAt: Date.now()
+              },
+              isNew: idx < 0 && hasAnyColor,
+              ruleId
+          };
+      };
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          const { entry, isNew } = updateEntry(prevSession[tabId]);
+          const nextSession = { ...prevSession, [tabId]: entry };
+          set({
+              recolorSessionByTab: nextSession,
+              ...(isNew ? { recolorUndoStack: [...(get().recolorUndoStack || []), { domain: null, tabId, ruleId, ephemeral: true }] } : {})
+          });
+          return ruleId;
+      }
+
+      if (!cleanDomain) return null;
+      const prevMap = get().siteRecolorByDomain || {};
+      const { entry, isNew } = updateEntry(prevMap[cleanDomain]);
+      const nextMap = { ...prevMap, [cleanDomain]: entry };
+      set({
+          siteRecolorByDomain: nextMap,
+          ...(isNew ? { recolorUndoStack: [...(get().recolorUndoStack || []), { domain: cleanDomain, tabId, ruleId, ephemeral: false }] } : {})
+      });
+      scheduleRecolorPersist(nextMap);
+      return ruleId;
+  },
+  removeSiteRecolorRule: (domain, ruleId, options = {}) => {
+      if (!ruleId) return;
+      const isEphemeral = Boolean(options.ephemeral);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+
+      const pruneEntry = (prevEntry) => {
+          if (!prevEntry) return null;
+          const nextRules = (prevEntry.elementRules || []).filter(r => r.id !== ruleId);
+          if (nextRules.length === 0 && !prevEntry.autoTheme?.enabled) return null;
+          return { ...prevEntry, elementRules: nextRules, updatedAt: Date.now() };
+      };
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          const pruned = pruneEntry(prevSession[tabId]);
+          const nextSession = { ...prevSession };
+          if (pruned) nextSession[tabId] = pruned;
+          else delete nextSession[tabId];
+          set({
+              recolorSessionByTab: nextSession,
+              recolorUndoStack: (get().recolorUndoStack || []).filter(u => !(u.ephemeral && u.tabId === tabId && u.ruleId === ruleId))
+          });
+          return;
+      }
+      if (!cleanDomain) return;
+      const prevMap = get().siteRecolorByDomain || {};
+      const pruned = pruneEntry(prevMap[cleanDomain]);
+      const nextMap = { ...prevMap };
+      if (pruned) nextMap[cleanDomain] = pruned;
+      else delete nextMap[cleanDomain];
+      set({
+          siteRecolorByDomain: nextMap,
+          recolorUndoStack: (get().recolorUndoStack || []).filter(u => !(!u.ephemeral && u.domain === cleanDomain && u.ruleId === ruleId))
+      });
+      try {
+          localStorage.setItem('qbrowse_site_recolor', JSON.stringify(nextMap));
+      } catch (_) {}
+  },
+  undoLastSiteRecolorRule: (domain, options = {}) => {
+      const isEphemeral = Boolean(options.ephemeral);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+      const stack = get().recolorUndoStack || [];
+      for (let i = stack.length - 1; i >= 0; i--) {
+          const item = stack[i];
+          if (isEphemeral ? (item.ephemeral && item.tabId === tabId) : (!item.ephemeral && item.domain === cleanDomain)) {
+              get().removeSiteRecolorRule(cleanDomain, item.ruleId, options);
+              return true;
+          }
+      }
+      const currentEntry = isEphemeral ? get().recolorSessionByTab?.[tabId] : get().siteRecolorByDomain?.[cleanDomain];
+      const rules = currentEntry?.elementRules || [];
+      if (rules.length > 0) {
+          get().removeSiteRecolorRule(cleanDomain, rules[rules.length - 1].id, options);
+          return true;
+      }
+      return false;
+  },
+  clearSiteRecolorForDomain: (domain, options = {}) => {
+      const isEphemeral = Boolean(options.ephemeral);
+      const tabId = options.tabId || null;
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          if (!prevSession[tabId]) return;
+          const nextSession = { ...prevSession };
+          delete nextSession[tabId];
+          set({
+              recolorSessionByTab: nextSession,
+              recolorPickedCandidate: null,
+              recolorUndoStack: (get().recolorUndoStack || []).filter(u => !(u.ephemeral && u.tabId === tabId))
+          });
+          return;
+      }
+
+      if (!domain) return;
+      const cleanDomain = String(domain).replace(/^www\./i, '').toLowerCase();
+      const prevMap = get().siteRecolorByDomain || {};
+      if (!prevMap[cleanDomain]) return;
+      const nextMap = { ...prevMap };
+      delete nextMap[cleanDomain];
+      set({
+          siteRecolorByDomain: nextMap,
+          recolorPickedCandidate: null,
+          recolorUndoStack: (get().recolorUndoStack || []).filter(u => !(!u.ephemeral && u.domain === cleanDomain))
+      });
+      try {
+          localStorage.setItem('qbrowse_site_recolor', JSON.stringify(nextMap));
       } catch (_) {}
   },
   

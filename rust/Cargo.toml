@@ -15,6 +15,23 @@ members = [
   "crates/qbrowse-extensions",
   "crates/qbrowse-napi",
   "crates/qbrowse-installer",
+  "crates/qbrowse-mobile-ffi",
+]
+default-members = [
+  "crates/qbrowse-storage",
+  "crates/qbrowse-sync",
+  "crates/qbrowse-shield",
+  "crates/qbrowse-reader",
+  "crates/qbrowse-github",
+  "crates/qbrowse-vault",
+  "crates/qbrowse-media",
+  "crates/qbrowse-sys",
+  "crates/qbrowse-ai",
+  "crates/qbrowse-tor",
+  "crates/qbrowse-torrent",
+  "crates/qbrowse-extensions",
+  "crates/qbrowse-napi",
+  "crates/qbrowse-installer",
 ]
 
 [workspace.package]

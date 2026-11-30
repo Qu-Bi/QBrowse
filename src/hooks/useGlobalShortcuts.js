@@ -19,8 +19,17 @@ export const handleEscapeDismissal = () => {
         return true;
     }
 
-    // 2. Context Menus (tab, folder, general)
-    if (uiStore.contextMenu || uiStore.tabContextMenu || uiStore.folderContextMenu) {
+    // 2. Context Menus (tab, folder, pinned, topbar, toolhub, space, input, general)
+    if (
+        uiStore.contextMenu ||
+        uiStore.tabContextMenu ||
+        uiStore.folderContextMenu ||
+        uiStore.pinnedContextMenu ||
+        uiStore.topBarContextMenu ||
+        uiStore.toolHubContextMenu ||
+        uiStore.spaceContextMenu ||
+        uiStore.inputContextMenu
+    ) {
         uiStore.closeContextMenus();
         return true;
     }
@@ -49,7 +58,19 @@ export const handleEscapeDismissal = () => {
         return true;
     }
 
-    // 5. Snipping, Screenshot & Element Eraser Overlays
+    // 5. Snipping, Screenshot, Site Recolor & Element Eraser Overlays
+    if ((globalThis.__qbrowseOpenColorPickerCount || 0) > 0) {
+        window.dispatchEvent(new CustomEvent('qbrowse-close-color-pickers'));
+        return true;
+    }
+    if (uiStore.isSiteRecolorPicking) {
+        uiStore.setSiteRecolorPicking(false);
+        return true;
+    }
+    if (uiStore.isSiteRecolorActive) {
+        uiStore.toggleSiteRecolor(false);
+        return true;
+    }
     if (uiStore.isElementEraserActive) {
         uiStore.toggleElementEraser(false);
         return true;
@@ -445,6 +466,9 @@ export const executeAction = (actionId) => {
             break;
         case 'toggleElementEraser':
             uiStore.toggleElementEraser();
+            break;
+        case 'toggleSiteRecolor':
+            uiStore.toggleSiteRecolor();
             break;
         case 'toggleScreenshotBar':
             uiStore.setIsScreenshotBarOpen(!uiStore.isScreenshotBarOpen);
@@ -886,7 +910,14 @@ export const executeShortcut = (key, shift = false, alt = false) => {
             break;
         }
         case '0': {
-            const activeTab = tabStore.getActiveTab();
+            const activeTab = getFocusedSplitTab({
+                spaceTabs: tabStore.getActiveList() || [],
+                isSplitView: uiStore.isSplitView,
+                splitOrientation: uiStore.splitOrientation,
+                splitPaneTabIds: uiStore.splitPaneTabIds,
+                splitRightTabId: uiStore.splitRightTabId,
+                focusedPane: uiStore.focusedPane
+            }) || tabStore.getActiveTab();
             const wv = activeTab ? document.querySelector(`webview#webview-${activeTab.id}`) : document.querySelector('webview');
             if (wv && typeof wv.send === 'function') {
                 try { wv.send('webview-visual-zoom', 'reset'); } catch (_) {}
@@ -1103,11 +1134,59 @@ export default function useGlobalShortcuts() {
             }
         };
 
-        let globalWheelAccumulator = 0;
-        let globalWheelResetTimer = null;
+        const getFocusedWebview = () => {
+            const tabStore = useTabStore.getState();
+            const uiStore = useUIStore.getState();
+            const activeTab = getFocusedSplitTab({
+                spaceTabs: tabStore.getActiveList() || [],
+                isSplitView: uiStore.isSplitView,
+                splitOrientation: uiStore.splitOrientation,
+                splitPaneTabIds: uiStore.splitPaneTabIds,
+                splitRightTabId: uiStore.splitRightTabId,
+                focusedPane: uiStore.focusedPane
+            }) || tabStore.getActiveTab();
+            return activeTab ? document.querySelector(`webview#webview-${activeTab.id}`) : document.querySelector('webview');
+        };
+
+        let isHostPinchActive = false;
+        let hostPinchResetTimer = null;
+        let pendingPinchFactor = 1;
+        let pinchRafId = null;
+        let pendingCtrlAltFactor = 1;
+        let ctrlAltRafId = null;
         let pageWheelAccumulator = 0;
         let pageWheelResetTimer = null;
-        let lastZoomTime = 0;
+        let lastPageZoomTime = 0;
+
+        const scheduleVisualZoomFactor = (factor, immediate) => {
+            if (immediate) {
+                pendingPinchFactor *= factor;
+                if (pinchRafId) return;
+                pinchRafId = requestAnimationFrame(() => {
+                    pinchRafId = null;
+                    const nextFactor = pendingPinchFactor;
+                    pendingPinchFactor = 1;
+                    if (Math.abs(nextFactor - 1) < 0.0002) return;
+                    const wv = getFocusedWebview();
+                    if (wv && typeof wv.send === 'function') {
+                        try { wv.send('webview-visual-zoom', { action: 'factor', factor: nextFactor, immediate: true }); } catch (_) {}
+                    }
+                });
+            } else {
+                pendingCtrlAltFactor *= factor;
+                if (ctrlAltRafId) return;
+                ctrlAltRafId = requestAnimationFrame(() => {
+                    ctrlAltRafId = null;
+                    const nextFactor = pendingCtrlAltFactor;
+                    pendingCtrlAltFactor = 1;
+                    if (Math.abs(nextFactor - 1) < 0.0002) return;
+                    const wv = getFocusedWebview();
+                    if (wv && typeof wv.send === 'function') {
+                        try { wv.send('webview-visual-zoom', { action: 'factor', factor: nextFactor, immediate: false }); } catch (_) {}
+                    }
+                });
+            }
+        };
 
         const handleWheel = (e) => {
             if (!e.ctrlKey && !e.metaKey) return;
@@ -1122,31 +1201,22 @@ export default function useGlobalShortcuts() {
             }
 
             // Touchpad Pinch on host UI -> Visual Canvas Zoom (only when physical Ctrl is NOT held on keyboard)
+            const isFractional = (e.deltaY % 1 !== 0) || (e.deltaX % 1 !== 0);
+            const isSmallDelta = Math.abs(e.deltaY) > 0 && Math.abs(e.deltaY) < 40;
             const isTouchpadPinch = !isHostPhysicalCtrl && !e.altKey && e.deltaMode === 0 && (
-                (e.deltaY % 1 !== 0) ||
-                (e.deltaX % 1 !== 0)
+                isHostPinchActive || isFractional || isSmallDelta
             );
 
             if (isTouchpadPinch) {
-                clearTimeout(globalWheelResetTimer);
-                globalWheelResetTimer = setTimeout(() => {
-                    globalWheelAccumulator = 0;
+                isHostPinchActive = true;
+                clearTimeout(hostPinchResetTimer);
+                hostPinchResetTimer = setTimeout(() => {
+                    isHostPinchActive = false;
                 }, 180);
 
-                globalWheelAccumulator += e.deltaY;
-                const threshold = 15;
-                if (Math.abs(globalWheelAccumulator) >= threshold) {
-                    const now = performance.now();
-                    if (now - lastZoomTime >= 40) {
-                        const action = globalWheelAccumulator < 0 ? 'in' : 'out';
-                        globalWheelAccumulator = 0;
-                        lastZoomTime = now;
-                        const activeTab = useTabStore.getState().getActiveTab();
-                        const wv = activeTab ? document.querySelector(`webview#webview-${activeTab.id}`) : document.querySelector('webview');
-                        if (wv && typeof wv.send === 'function') {
-                            try { wv.send('webview-visual-zoom', action); } catch (_) {}
-                        }
-                    }
+                const clampedDy = Math.max(-60, Math.min(60, e.deltaY));
+                if (clampedDy !== 0) {
+                    scheduleVisualZoomFactor(Math.pow(1.0025, -clampedDy), true);
                 }
                 return;
             }
@@ -1166,8 +1236,8 @@ export default function useGlobalShortcuts() {
 
                 const threshold = 40;
                 const now = performance.now();
-                if (Math.abs(pageWheelAccumulator) >= threshold && (now - lastZoomTime >= 60)) {
-                    lastZoomTime = now;
+                if (Math.abs(pageWheelAccumulator) >= threshold && (now - lastPageZoomTime >= 60)) {
+                    lastPageZoomTime = now;
                     const direction = pageWheelAccumulator < 0 ? 1 : -1;
                     pageWheelAccumulator = 0;
                     const ui = useUIStore.getState();
@@ -1177,32 +1247,16 @@ export default function useGlobalShortcuts() {
                 return;
             }
 
-            clearTimeout(globalWheelResetTimer);
-            globalWheelResetTimer = setTimeout(() => {
-                globalWheelAccumulator = 0;
-            }, 180);
-
+            // Ctrl + Alt + Scroll on host UI -> smooth continuous Canvas Zoom
             let normalizedDelta = e.deltaY;
             if (e.deltaMode === 1) {
                 normalizedDelta *= 33;
             } else if (e.deltaMode === 2) {
                 normalizedDelta *= 100;
             }
-
-            globalWheelAccumulator += normalizedDelta;
-            const threshold = 20;
-            if (Math.abs(globalWheelAccumulator) >= threshold) {
-                const now = performance.now();
-                if (now - lastZoomTime >= 30) {
-                    const action = globalWheelAccumulator < 0 ? 'in' : 'out';
-                    globalWheelAccumulator = 0;
-                    lastZoomTime = now;
-                    const activeTab = useTabStore.getState().getActiveTab();
-                    const wv = activeTab ? document.querySelector(`webview#webview-${activeTab.id}`) : document.querySelector('webview');
-                    if (wv && typeof wv.send === 'function') {
-                        try { wv.send('webview-visual-zoom', action); } catch (_) {}
-                    }
-                }
+            const clampedDy = Math.max(-80, Math.min(80, normalizedDelta));
+            if (clampedDy !== 0) {
+                scheduleVisualZoomFactor(Math.pow(1.0018, -clampedDy), false);
             }
         };
 
@@ -1274,6 +1328,7 @@ export default function useGlobalShortcuts() {
                 const isCtrlOrMeta = keyLower === 'control' || keyLower === 'meta' || 
                                      codeLower.startsWith('control') || codeLower.startsWith('meta');
                 if (isCtrlOrMeta) {
+                    isHostPhysicalCtrl = false;
                     const ui = useUIStore.getState();
                     if (ui.showSwitcher) {
                         ui.confirmSwitcher();
@@ -1283,6 +1338,10 @@ export default function useGlobalShortcuts() {
         }
 
         return () => {
+            if (pinchRafId) cancelAnimationFrame(pinchRafId);
+            if (ctrlAltRafId) cancelAnimationFrame(ctrlAltRafId);
+            clearTimeout(hostPinchResetTimer);
+            clearTimeout(pageWheelResetTimer);
             window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('keyup', handleKeyUp);
             window.removeEventListener('wheel', handleWheel, { capture: true });

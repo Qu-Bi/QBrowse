@@ -40,12 +40,98 @@ export default function ToolHub() {
     const currentUrl = useUIStore(state => state.currentUrl);
     const downloads = useUIStore(state => state.downloads) || [];
     const torrents = useTorrentStore(state => state.torrents) || [];
+    const sessionStats = useTorrentStore(state => state.sessionStats);
+    const peerStatsById = useTorrentStore(state => state.peerStatsById) || {};
+    const pendingTorrentPrompt = useTorrentStore(state => state.pendingPrompt);
     const speedHistoryById = useTorrentStore(state => state.speedHistoryById) || {};
     const downloadsSubTab = useTorrentStore(state => state.downloadsSubTab);
     const setDownloadsSubTab = useTorrentStore(state => state.setDownloadsSubTab);
     const isAddingTorrent = useTorrentStore(state => state.isAdding);
     const [magnetInput, setMagnetInput] = useState('');
     const [expandedTorrentIds, setExpandedTorrentIds] = useState({});
+    const [torrentDetailTabById, setTorrentDetailTabById] = useState({});
+    const [torrentFilter, setTorrentFilter] = useState('all'); // 'all' | 'active' | 'seeding' | 'paused'
+    const [confirmDeleteTorrentId, setConfirmDeleteTorrentId] = useState(null);
+    const [addOptionsOpen, setAddOptionsOpen] = useState(false);
+    const [addOptionsDraft, setAddOptionsDraft] = useState({
+        type: 'magnet',
+        uri: '',
+        filePath: '',
+        outputDir: '',
+        paused: false,
+        dlLimitKbps: 0,
+        ulLimitKbps: 0,
+        peerLimit: 0,
+        trackersText: '',
+        disableTrackers: false,
+        inspecting: false,
+        preview: null,
+        selectedFiles: null
+    });
+    const [isMountedEntered, setIsMountedEntered] = useState(false);
+
+    useEffect(() => {
+        if (!pendingTorrentPrompt) return;
+        let cancelled = false;
+        const nextBase = {
+            type: pendingTorrentPrompt.type || 'magnet',
+            uri: pendingTorrentPrompt.uri || '',
+            filePath: pendingTorrentPrompt.filePath || '',
+            outputDir: pendingTorrentPrompt.defaultOutputDir || '',
+            paused: Boolean(useUIStore.getState().settings?.torrentStartPaused),
+            dlLimitKbps: 0,
+            ulLimitKbps: 0,
+            peerLimit: 0,
+            trackersText: '',
+            disableTrackers: false,
+            inspecting: true,
+            preview: null,
+            selectedFiles: null
+        };
+        setAddOptionsDraft(nextBase);
+        setAddOptionsOpen(true);
+
+        const runInspect = async () => {
+            try {
+                const store = useTorrentStore.getState();
+                const preview = pendingTorrentPrompt.type === 'file'
+                    ? await store.inspectTorrentFile(pendingTorrentPrompt.filePath)
+                    : await store.inspectMagnet(pendingTorrentPrompt.uri);
+                if (!cancelled && preview) {
+                    const allIdx = Array.isArray(preview.files) ? preview.files.map((f) => f.index) : null;
+                    setAddOptionsDraft((prev) => ({
+                        ...prev,
+                        inspecting: false,
+                        preview,
+                        outputDir: prev.outputDir || preview.output_folder || '',
+                        selectedFiles: allIdx
+                    }));
+                    return;
+                }
+            } catch (_) {}
+            if (!cancelled) {
+                setAddOptionsDraft((prev) => ({ ...prev, inspecting: false }));
+            }
+        };
+        runInspect();
+        return () => { cancelled = true; };
+    }, [pendingTorrentPrompt]);
+
+    useEffect(() => {
+        let raf1 = 0;
+        let raf2 = 0;
+        raf1 = requestAnimationFrame(() => {
+            raf2 = requestAnimationFrame(() => {
+                setIsMountedEntered(true);
+            });
+        });
+        return () => {
+            cancelAnimationFrame(raf1);
+            cancelAnimationFrame(raf2);
+        };
+    }, []);
+
+    const isPanelVisible = isRightPanelOpen && isMountedEntered;
 
     // AI Store Hooks
     const { 
@@ -549,7 +635,7 @@ export default function ToolHub() {
             {/* Click-outside backdrop with smooth depth animation */}
             <div 
                 className={`fixed inset-0 z-[44999] bg-black/35 backdrop-blur-[3px] transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isRightPanelOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                    isPanelVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
                 }`}
                 onClick={() => setIsRightPanelOpen(false)}
                 onContextMenu={(e) => {
@@ -562,7 +648,7 @@ export default function ToolHub() {
             <div 
                 id="toolhub-container"
                 style={{
-                    transform: isRightPanelOpen
+                    transform: isPanelVisible
                         ? 'translate3d(0, 0, 0) scale(1)'
                         : (toolHubPosition === 'left'
                             ? 'translate3d(-108%, 0, 0) scale(0.97)'
@@ -576,7 +662,7 @@ export default function ToolHub() {
                     ? 'bg-white/92 backdrop-blur-3xl border border-black/[0.08] text-zinc-900 shadow-[0_20px_60px_-10px_rgba(0,0,0,0.12),0_8px_25px_-5px_rgba(0,0,0,0.06)]' 
                     : 'bg-[#0c0d14]/94 backdrop-blur-3xl border border-white/[0.08] text-white shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85),0_10px_35px_-5px_rgba(0,0,0,0.6)]'
             } rounded-3xl flex flex-col overflow-hidden z-[45000] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                isRightPanelOpen 
+                isPanelVisible 
                     ? 'opacity-100 pointer-events-auto' 
                     : 'opacity-0 pointer-events-none select-none'
             }`} 
@@ -1767,13 +1853,36 @@ export default function ToolHub() {
                             />
                         </div>
 
-                        {downloadsSubTab === 'torrents' ? (
+                        {downloadsSubTab === 'torrents' ? (() => {
+                            const fmtSpeed = (bps) => !bps || bps <= 0 ? '0 B/s' : (bps < 1048576 ? `${(bps / 1024).toFixed(0)} KB/s` : `${(bps / 1048576).toFixed(1)} MB/s`);
+                            const fmtEta = (sec) => {
+                                if (sec == null || !Number.isFinite(sec)) return null;
+                                if (sec < 60) return `${sec}s`;
+                                if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+                                return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
+                            };
+                            const totalDownBps = torrents.reduce((acc, item) => acc + (Number(item?.download_speed_bps) || 0), 0);
+                            const totalUpBps = torrents.reduce((acc, item) => acc + (Number(item?.upload_speed_bps) || 0), 0);
+                            const filteredTorrents = torrents.filter((tor) => {
+                                if (!tor) return false;
+                                if (torrentFilter === 'active') return !tor.paused && !tor.finished;
+                                if (torrentFilter === 'seeding') return !tor.paused && tor.finished;
+                                if (torrentFilter === 'paused') return tor.paused;
+                                return true;
+                            });
+
+                            return (
                             <div className="flex flex-col gap-2.5">
                                 <form
                                     onSubmit={async (e) => {
                                         e.preventDefault();
                                         const val = magnetInput.trim();
                                         if (!val || isAddingTorrent) return;
+                                        if (useUIStore.getState().settings?.torrentAskOptionsOnAdd) {
+                                            useTorrentStore.getState().setPendingPrompt({ type: 'magnet', uri: val });
+                                            setMagnetInput('');
+                                            return;
+                                        }
                                         const res = await useTorrentStore.getState().addMagnet(val);
                                         if (res?.ok) setMagnetInput('');
                                     }}
@@ -1803,6 +1912,34 @@ export default function ToolHub() {
                                     </button>
                                     <button
                                         type="button"
+                                        onClick={() => {
+                                            if (magnetInput.trim()) {
+                                                useTorrentStore.getState().setPendingPrompt({ type: 'magnet', uri: magnetInput.trim() });
+                                                setMagnetInput('');
+                                            } else {
+                                                setAddOptionsDraft((prev) => ({
+                                                    ...prev,
+                                                    type: 'magnet',
+                                                    uri: '',
+                                                    filePath: '',
+                                                    preview: null,
+                                                    selectedFiles: null,
+                                                    inspecting: false
+                                                }));
+                                                setAddOptionsOpen((v) => !v);
+                                            }
+                                        }}
+                                        className={`p-2 rounded-xl border transition cursor-pointer shrink-0 ${
+                                            addOptionsOpen
+                                                ? 'bg-accent/20 border-accent/40 text-accent'
+                                                : (isBright ? 'bg-black/[0.04] border-black/[0.08] text-zinc-700 hover:bg-black/[0.08]' : 'bg-white/[0.05] border-white/[0.08] text-white/80 hover:bg-white/10')
+                                        }`}
+                                        title={t('tools.toolhub.addTorrentOptions', null, 'Add with Advanced Options')}
+                                    >
+                                        <Sliders size={13} />
+                                    </button>
+                                    <button
+                                        type="button"
                                         onClick={() => useTorrentStore.getState().pickAndAddTorrentFile()}
                                         disabled={isAddingTorrent}
                                         className={`p-2 rounded-xl border transition cursor-pointer shrink-0 ${
@@ -1814,21 +1951,350 @@ export default function ToolHub() {
                                     </button>
                                 </form>
 
-                                {torrents.length > 0 ? (
-                                    torrents.map((tor) => {
+                                {/* Global Torrent Toolbar */}
+                                <div className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-[10px] ${
+                                    isBright ? 'bg-black/[0.025] border-black/[0.06] text-zinc-600' : 'bg-white/[0.03] border-white/[0.06] text-white/65'
+                                }`}>
+                                    <div className="flex items-center gap-2 font-mono">
+                                        <span className="flex items-center gap-0.5 text-accent"><ArrowDown size={10} />{fmtSpeed(totalDownBps)}</span>
+                                        <span className="flex items-center gap-0.5"><ArrowUp size={10} />{fmtSpeed(totalUpBps)}</span>
+                                        {sessionStats?.announcePort ? (
+                                            <span className="opacity-70">:{sessionStats.announcePort}</span>
+                                        ) : null}
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                        {torrents.length > 0 && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => useTorrentStore.getState().resumeAllTorrents()}
+                                                    className={`px-1.5 py-0.5 rounded-md transition cursor-pointer ${isBright ? 'hover:bg-black/[0.06]' : 'hover:bg-white/10'}`}
+                                                    title="Resume All"
+                                                >
+                                                    <Play size={10} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => useTorrentStore.getState().pauseAllTorrents()}
+                                                    className={`px-1.5 py-0.5 rounded-md transition cursor-pointer ${isBright ? 'hover:bg-black/[0.06]' : 'hover:bg-white/10'}`}
+                                                    title="Pause All"
+                                                >
+                                                    <Pause size={10} />
+                                                </button>
+                                            </>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setSettingsTab('downloads');
+                                                openModal('settings');
+                                            }}
+                                            className={`px-1.5 py-0.5 rounded-md transition cursor-pointer flex items-center gap-1 ${isBright ? 'hover:bg-black/[0.06] text-zinc-700' : 'hover:bg-white/10 text-white/80'}`}
+                                            title="Torrent Settings"
+                                        >
+                                            <Sliders size={10} />
+                                            <span>Settings</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* Filter Pills */}
+                                {torrents.length > 0 && (
+                                    <div className="flex items-center gap-1">
+                                        {[
+                                            { id: 'all', label: `All (${torrents.length})` },
+                                            { id: 'active', label: 'Downloading' },
+                                            { id: 'seeding', label: 'Seeding' },
+                                            { id: 'paused', label: 'Paused' }
+                                        ].map((f) => (
+                                            <button
+                                                key={f.id}
+                                                type="button"
+                                                onClick={() => setTorrentFilter(f.id)}
+                                                className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold transition cursor-pointer ${
+                                                    torrentFilter === f.id
+                                                        ? 'bg-accent text-zinc-950'
+                                                        : (isBright ? 'bg-black/[0.04] text-zinc-600 hover:bg-black/[0.08]' : 'bg-white/[0.04] text-white/55 hover:bg-white/[0.08]')
+                                                }`}
+                                            >
+                                                {f.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {/* Advanced Add Torrent Options Drawer */}
+                                {addOptionsOpen && (
+                                    <div className={`p-3 rounded-xl border space-y-2.5 animate-pop-in ${
+                                        isBright ? 'bg-white/90 border-black/[0.10] text-zinc-900' : 'bg-white/[0.06] border-white/[0.12] text-white'
+                                    }`}>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-bold flex items-center gap-1.5">
+                                                <Sliders size={12} className="text-accent" />
+                                                {addOptionsDraft.preview?.name || 'Add Torrent Options'}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setAddOptionsOpen(false);
+                                                    useTorrentStore.getState().clearPendingPrompt();
+                                                }}
+                                                className="p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+                                            >
+                                                <X size={13} />
+                                            </button>
+                                        </div>
+
+                                        {addOptionsDraft.type === 'magnet' ? (
+                                            <div className="flex items-center gap-1.5">
+                                                <input
+                                                    type="text"
+                                                    value={addOptionsDraft.uri}
+                                                    onChange={(e) => setAddOptionsDraft((p) => ({ ...p, uri: e.target.value }))}
+                                                    placeholder="magnet:?xt=urn:btih:..."
+                                                    className={`flex-1 h-8 px-2.5 rounded-lg text-[11px] font-mono border outline-none ${
+                                                        isBright ? 'bg-white border-black/10' : 'bg-black/30 border-white/10'
+                                                    }`}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    disabled={!addOptionsDraft.uri.trim() || addOptionsDraft.inspecting}
+                                                    onClick={async () => {
+                                                        setAddOptionsDraft((p) => ({ ...p, inspecting: true }));
+                                                        try {
+                                                            const preview = await useTorrentStore.getState().inspectMagnet(addOptionsDraft.uri);
+                                                            const allIdx = Array.isArray(preview?.files) ? preview.files.map((f) => f.index) : null;
+                                                            setAddOptionsDraft((p) => ({
+                                                                ...p,
+                                                                inspecting: false,
+                                                                preview,
+                                                                outputDir: p.outputDir || preview?.output_folder || '',
+                                                                selectedFiles: allIdx
+                                                            }));
+                                                        } catch (_) {
+                                                            setAddOptionsDraft((p) => ({ ...p, inspecting: false }));
+                                                            showHubToast('Failed to inspect magnet metadata');
+                                                        }
+                                                    }}
+                                                    className={`px-2 py-1.5 rounded-lg text-[10px] font-semibold border cursor-pointer shrink-0 ${
+                                                        isBright ? 'bg-black/[0.04] border-black/10' : 'bg-white/[0.06] border-white/10'
+                                                    }`}
+                                                >
+                                                    {addOptionsDraft.inspecting ? 'Fetching...' : 'Fetch Files'}
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="text-[10px] font-mono opacity-75 truncate" title={addOptionsDraft.filePath}>
+                                                {addOptionsDraft.filePath}
+                                            </div>
+                                        )}
+
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="text"
+                                                value={addOptionsDraft.outputDir}
+                                                onChange={(e) => setAddOptionsDraft((p) => ({ ...p, outputDir: e.target.value }))}
+                                                placeholder="Default torrent download folder"
+                                                className={`flex-1 h-8 px-2.5 rounded-lg text-[11px] font-mono border outline-none ${
+                                                    isBright ? 'bg-white border-black/10' : 'bg-black/30 border-white/10'
+                                                }`}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={async () => {
+                                                    const folder = await window.electronAPI?.selectFolder?.();
+                                                    if (folder) setAddOptionsDraft((p) => ({ ...p, outputDir: folder }));
+                                                }}
+                                                className={`px-2 py-1.5 rounded-lg text-[10px] font-semibold border cursor-pointer shrink-0 ${
+                                                    isBright ? 'bg-black/[0.04] border-black/10' : 'bg-white/[0.06] border-white/10'
+                                                }`}
+                                            >
+                                                Folder
+                                            </button>
+                                        </div>
+
+                                        <div className="grid grid-cols-3 gap-1.5">
+                                            <div>
+                                                <label className="text-[9px] opacity-60 block mb-0.5">DL Cap (KB/s)</label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    value={addOptionsDraft.dlLimitKbps}
+                                                    onChange={(e) => setAddOptionsDraft((p) => ({ ...p, dlLimitKbps: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                                                    className={`w-full h-7 px-2 rounded-lg text-[11px] font-mono border outline-none ${
+                                                        isBright ? 'bg-white border-black/10' : 'bg-black/30 border-white/10'
+                                                    }`}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="text-[9px] opacity-60 block mb-0.5">UL Cap (KB/s)</label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    value={addOptionsDraft.ulLimitKbps}
+                                                    onChange={(e) => setAddOptionsDraft((p) => ({ ...p, ulLimitKbps: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                                                    className={`w-full h-7 px-2 rounded-lg text-[11px] font-mono border outline-none ${
+                                                        isBright ? 'bg-white border-black/10' : 'bg-black/30 border-white/10'
+                                                    }`}
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="text-[9px] opacity-60 block mb-0.5">Max Peers</label>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    max={2048}
+                                                    value={addOptionsDraft.peerLimit}
+                                                    onChange={(e) => setAddOptionsDraft((p) => ({ ...p, peerLimit: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                                                    className={`w-full h-7 px-2 rounded-lg text-[11px] font-mono border outline-none ${
+                                                        isBright ? 'bg-white border-black/10' : 'bg-black/30 border-white/10'
+                                                    }`}
+                                                />
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                                            <label className="flex items-center gap-1.5 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={addOptionsDraft.paused}
+                                                    onChange={(e) => setAddOptionsDraft((p) => ({ ...p, paused: e.target.checked }))}
+                                                    className="accent-[var(--accent)]"
+                                                />
+                                                <span>Start paused</span>
+                                            </label>
+                                            <label className="flex items-center gap-1.5 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={addOptionsDraft.disableTrackers}
+                                                    onChange={(e) => setAddOptionsDraft((p) => ({ ...p, disableTrackers: e.target.checked }))}
+                                                    className="accent-[var(--accent)]"
+                                                />
+                                                <span>Disable trackers</span>
+                                            </label>
+                                        </div>
+
+                                        <textarea
+                                            rows={2}
+                                            placeholder="Extra tracker URLs (one per line, optional)"
+                                            value={addOptionsDraft.trackersText}
+                                            onChange={(e) => setAddOptionsDraft((p) => ({ ...p, trackersText: e.target.value }))}
+                                            className={`w-full p-2 rounded-lg text-[10px] font-mono border outline-none resize-none ${
+                                                isBright ? 'bg-white border-black/10' : 'bg-black/30 border-white/10'
+                                            }`}
+                                        />
+
+                                        {Array.isArray(addOptionsDraft.preview?.files) && addOptionsDraft.preview.files.length > 0 && (
+                                            <div className="space-y-1">
+                                                <div className="flex items-center justify-between text-[10px] opacity-75">
+                                                    <span>Select files ({addOptionsDraft.selectedFiles?.length ?? 0}/{addOptionsDraft.preview.files.length})</span>
+                                                    <div className="flex gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setAddOptionsDraft((p) => ({ ...p, selectedFiles: p.preview.files.map((f) => f.index) }))}
+                                                            className="underline cursor-pointer"
+                                                        >
+                                                            All
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setAddOptionsDraft((p) => ({ ...p, selectedFiles: [] }))}
+                                                            className="underline cursor-pointer"
+                                                        >
+                                                            None
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+                                                    {addOptionsDraft.preview.files.map((f) => {
+                                                        const isSel = Array.isArray(addOptionsDraft.selectedFiles) ? addOptionsDraft.selectedFiles.includes(f.index) : true;
+                                                        return (
+                                                            <label key={f.index} className="flex items-center gap-1.5 text-[10px] cursor-pointer">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={isSel}
+                                                                    onChange={(e) => {
+                                                                        const checked = e.target.checked;
+                                                                        setAddOptionsDraft((p) => {
+                                                                            const cur = new Set(p.selectedFiles || p.preview.files.map((x) => x.index));
+                                                                            if (checked) cur.add(f.index);
+                                                                            else cur.delete(f.index);
+                                                                            return { ...p, selectedFiles: [...cur] };
+                                                                        });
+                                                                    }}
+                                                                    className="accent-[var(--accent)]"
+                                                                />
+                                                                <span className="flex-1 truncate">{f.name}</span>
+                                                                <span className="font-mono opacity-60 shrink-0">{formatBytes(f.length)}</span>
+                                                            </label>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div className="flex items-center justify-end gap-1.5 pt-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setAddOptionsOpen(false);
+                                                    useTorrentStore.getState().clearPendingPrompt();
+                                                }}
+                                                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer ${
+                                                    isBright ? 'hover:bg-black/[0.05]' : 'hover:bg-white/[0.08]'
+                                                }`}
+                                            >
+                                                Cancel
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={isAddingTorrent || (addOptionsDraft.type === 'magnet' ? !addOptionsDraft.uri.trim() : !addOptionsDraft.filePath)}
+                                                onClick={async () => {
+                                                    const extraTrackers = addOptionsDraft.trackersText
+                                                        .split(/[\r\n,]+/)
+                                                        .map((s) => s.trim())
+                                                        .filter(Boolean);
+                                                    const opts = {
+                                                        outputDir: addOptionsDraft.outputDir.trim() || null,
+                                                        onlyFiles: Array.isArray(addOptionsDraft.selectedFiles) ? addOptionsDraft.selectedFiles : null,
+                                                        paused: addOptionsDraft.paused,
+                                                        extraOpts: {
+                                                            listOnly: false,
+                                                            peerLimit: addOptionsDraft.peerLimit > 0 ? addOptionsDraft.peerLimit : null,
+                                                            downloadLimitBps: addOptionsDraft.dlLimitKbps > 0 ? addOptionsDraft.dlLimitKbps * 1024 : null,
+                                                            uploadLimitBps: addOptionsDraft.ulLimitKbps > 0 ? addOptionsDraft.ulLimitKbps * 1024 : null,
+                                                            disableTrackers: addOptionsDraft.disableTrackers,
+                                                            trackers: extraTrackers.length > 0 ? extraTrackers : null
+                                                        }
+                                                    };
+                                                    const store = useTorrentStore.getState();
+                                                    const res = addOptionsDraft.type === 'file'
+                                                        ? await store.addTorrentFile(addOptionsDraft.filePath, opts)
+                                                        : await store.addMagnet(addOptionsDraft.uri, opts);
+                                                    if (res?.ok) {
+                                                        setAddOptionsOpen(false);
+                                                    }
+                                                }}
+                                                className="px-3 py-1 rounded-lg bg-accent text-zinc-950 text-[11px] font-bold hover:brightness-105 cursor-pointer disabled:opacity-40"
+                                            >
+                                                Start Torrent
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {filteredTorrents.length > 0 ? (
+                                    filteredTorrents.map((tor) => {
                                         const pct = tor.total_bytes > 0
                                             ? Math.min(100, Math.round((tor.progress_bytes / tor.total_bytes) * 100))
                                             : (tor.finished ? 100 : 0);
                                         const isActive = !tor.paused && (tor.state === 'downloading' || tor.state === 'initializing' || tor.state === 'seeding');
                                         const isExpanded = Boolean(expandedTorrentIds[tor.id]);
-                                        const fmtSpeed = (bps) => !bps || bps <= 0 ? '0 B/s' : (bps < 1048576 ? `${(bps / 1024).toFixed(0)} KB/s` : `${(bps / 1048576).toFixed(1)} MB/s`);
-                                        const fmtEta = (sec) => {
-                                            if (sec == null || !Number.isFinite(sec)) return null;
-                                            if (sec < 60) return `${sec}s`;
-                                            if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
-                                            return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
-                                        };
+                                        const detailTab = torrentDetailTabById[tor.id] || 'files';
                                         const etaStr = fmtEta(tor.eta_seconds);
+                                        const shareRatio = tor.progress_bytes > 0 ? (tor.uploaded_bytes / tor.progress_bytes) : 0;
+                                        const peerSnap = peerStatsById[tor.id]?.peers || {};
+                                        const peerEntries = Object.entries(peerSnap);
 
                                         return (
                                             <div
@@ -1885,26 +2351,35 @@ export default function ToolHub() {
 
                                                 <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono mt-1 ${isBright ? 'text-zinc-500' : 'text-white/50'}`}>
                                                     <span>{formatBytes(tor.progress_bytes)} / {formatBytes(tor.total_bytes)}</span>
+                                                    {tor.uploaded_bytes > 0 && (
+                                                        <span title="Uploaded & Share Ratio">↑ {formatBytes(tor.uploaded_bytes)} ({shareRatio.toFixed(2)}x)</span>
+                                                    )}
                                                     {isActive && (
                                                         <>
                                                             <span className="flex items-center gap-0.5 text-accent"><ArrowDown size={9} />{fmtSpeed(tor.download_speed_bps)}</span>
                                                             <span className="flex items-center gap-0.5"><ArrowUp size={9} />{fmtSpeed(tor.upload_speed_bps)}</span>
-                                                            <span className="flex items-center gap-0.5"><Users size={9} />{tor.peers_live}</span>
+                                                            <span className="flex items-center gap-0.5"><Users size={9} />{tor.peers_live}/{tor.peers_seen}</span>
                                                             {etaStr && <span>ETA {etaStr}</span>}
                                                         </>
                                                     )}
                                                 </div>
 
-                                                <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-white/[0.05]">
+                                                <div className={`flex items-center justify-between mt-2 pt-1.5 border-t ${isBright ? 'border-black/[0.06]' : 'border-white/[0.05]'}`}>
                                                     <button
                                                         type="button"
-                                                        onClick={() => setExpandedTorrentIds((prev) => ({ ...prev, [tor.id]: !prev[tor.id] }))}
+                                                        onClick={() => {
+                                                            const next = !isExpanded;
+                                                            setExpandedTorrentIds((prev) => ({ ...prev, [tor.id]: next }));
+                                                            if (next && detailTab === 'peers') {
+                                                                useTorrentStore.getState().fetchPeerStats(tor.id, false);
+                                                            }
+                                                        }}
                                                         className={`text-[10px] font-medium flex items-center gap-1 cursor-pointer transition ${
                                                             isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/55 hover:text-white'
                                                         }`}
                                                     >
                                                         {isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-                                                        <span>{tor.files?.length || 0} {tor.files?.length === 1 ? 'file' : 'files'}</span>
+                                                        <span>{tor.files?.length || 0} {tor.files?.length === 1 ? 'file' : 'files'} • Details</span>
                                                     </button>
                                                     <div className="flex items-center gap-1">
                                                         <button
@@ -1933,45 +2408,175 @@ export default function ToolHub() {
                                                         >
                                                             <XCircle size={12} />
                                                         </button>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => useTorrentStore.getState().removeTorrent(tor.id, true)}
-                                                            className={`p-1 rounded-md transition cursor-pointer ${isBright ? 'text-zinc-400 hover:text-rose-600 hover:bg-rose-50' : 'text-white/45 hover:text-rose-400 hover:bg-rose-500/10'}`}
-                                                            title="Delete torrent and files"
-                                                        >
-                                                            <Trash2 size={12} />
-                                                        </button>
+                                                        {confirmDeleteTorrentId === tor.id ? (
+                                                            <div className="flex items-center gap-1 pl-1">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setConfirmDeleteTorrentId(null);
+                                                                        useTorrentStore.getState().removeTorrent(tor.id, true);
+                                                                    }}
+                                                                    className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-bold cursor-pointer"
+                                                                >
+                                                                    Delete
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setConfirmDeleteTorrentId(null)}
+                                                                    className="px-1 py-0.5 rounded text-[9px] opacity-70 hover:opacity-100 cursor-pointer"
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </div>
+                                                        ) : (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setConfirmDeleteTorrentId(tor.id)}
+                                                                className={`p-1 rounded-md transition cursor-pointer ${isBright ? 'text-zinc-400 hover:text-rose-600 hover:bg-rose-50' : 'text-white/45 hover:text-rose-400 hover:bg-rose-500/10'}`}
+                                                                title="Delete torrent and files"
+                                                            >
+                                                                <Trash2 size={12} />
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 </div>
 
-                                                {isExpanded && Array.isArray(tor.files) && tor.files.length > 0 && (
-                                                    <div className="mt-2 pt-2 border-t border-white/[0.06] flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5">
-                                                        {tor.files.map((f) => {
-                                                            const fpct = f.length > 0 ? Math.min(100, Math.round((f.progress_bytes / f.length) * 100)) : 0;
-                                                            return (
-                                                                <label
-                                                                    key={f.index}
-                                                                    className={`flex items-center gap-2 text-[10px] px-1.5 py-1 rounded-lg cursor-pointer ${
-                                                                        isBright ? 'hover:bg-black/[0.04] text-zinc-700' : 'hover:bg-white/[0.05] text-white/75'
+                                                {isExpanded && (
+                                                    <div className={`mt-2 pt-2 border-t ${isBright ? 'border-black/[0.06]' : 'border-white/[0.06]'}`}>
+                                                        <div className="flex items-center gap-1 mb-2">
+                                                            {[
+                                                                { id: 'files', label: `Files (${tor.files?.length || 0})` },
+                                                                { id: 'peers', label: `Peers (${tor.peers_live || 0})` },
+                                                                { id: 'info', label: 'Info' }
+                                                            ].map((tab) => (
+                                                                <button
+                                                                    key={tab.id}
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setTorrentDetailTabById((p) => ({ ...p, [tor.id]: tab.id }));
+                                                                        if (tab.id === 'peers') {
+                                                                            useTorrentStore.getState().fetchPeerStats(tor.id, false);
+                                                                        }
+                                                                    }}
+                                                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer transition ${
+                                                                        detailTab === tab.id
+                                                                            ? 'bg-accent/20 text-accent'
+                                                                            : (isBright ? 'text-zinc-500 hover:bg-black/[0.04]' : 'text-white/50 hover:bg-white/[0.06]')
                                                                     }`}
                                                                 >
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={f.included}
-                                                                        onChange={(e) => {
-                                                                            const checked = e.target.checked;
-                                                                            const nextIndices = tor.files
-                                                                                .filter((item) => item.index === f.index ? checked : item.included)
-                                                                                .map((item) => item.index);
-                                                                            useTorrentStore.getState().setTorrentFiles(tor.id, nextIndices);
+                                                                    {tab.label}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+
+                                                        {detailTab === 'files' && Array.isArray(tor.files) && tor.files.length > 0 && (
+                                                            <div className="flex flex-col gap-1 max-h-40 overflow-y-auto pr-0.5">
+                                                                {tor.files.map((f) => {
+                                                                    const fpct = f.length > 0 ? Math.min(100, Math.round((f.progress_bytes / f.length) * 100)) : 0;
+                                                                    return (
+                                                                        <label
+                                                                            key={f.index}
+                                                                            className={`flex items-center gap-2 text-[10px] px-1.5 py-1 rounded-lg cursor-pointer ${
+                                                                                isBright ? 'hover:bg-black/[0.04] text-zinc-700' : 'hover:bg-white/[0.05] text-white/75'
+                                                                            }`}
+                                                                        >
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={f.included}
+                                                                                onChange={(e) => {
+                                                                                    const checked = e.target.checked;
+                                                                                    const nextIndices = tor.files
+                                                                                        .filter((item) => item.index === f.index ? checked : item.included)
+                                                                                        .map((item) => item.index);
+                                                                                    useTorrentStore.getState().setTorrentFiles(tor.id, nextIndices);
+                                                                                }}
+                                                                                className="accent-[var(--accent)] cursor-pointer"
+                                                                            />
+                                                                            <span className="flex-1 truncate" title={f.name}>{f.name}</span>
+                                                                            <span className="font-mono opacity-60 shrink-0">{formatBytes(f.length)} • {fpct}%</span>
+                                                                        </label>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        )}
+
+                                                        {detailTab === 'peers' && (
+                                                            <div className="space-y-1.5">
+                                                                <div className="flex items-center justify-between text-[10px] opacity-65">
+                                                                    <span>Live peers: {tor.peers_live} (seen: {tor.peers_seen})</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => useTorrentStore.getState().fetchPeerStats(tor.id, false)}
+                                                                        className="underline cursor-pointer"
+                                                                    >
+                                                                        Refresh
+                                                                    </button>
+                                                                </div>
+                                                                {peerEntries.length > 0 ? (
+                                                                    <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                                                                        {peerEntries.map(([addr, ps]) => (
+                                                                            <div
+                                                                                key={addr}
+                                                                                className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg text-[10px] font-mono ${
+                                                                                    isBright ? 'bg-black/[0.03] text-zinc-700' : 'bg-white/[0.04] text-white/75'
+                                                                                }`}
+                                                                            >
+                                                                                <div className="min-w-0 truncate">
+                                                                                    <span className="font-semibold">{addr}</span>
+                                                                                    {ps?.client_name && (
+                                                                                        <span className="opacity-60 ml-1.5">{ps.client_name}</span>
+                                                                                    )}
+                                                                                </div>
+                                                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                                                    {ps?.conn_kind && (
+                                                                                        <span className="px-1 rounded bg-accent/15 text-accent uppercase text-[9px]">{ps.conn_kind}</span>
+                                                                                    )}
+                                                                                    <span>↓{formatBytes(ps?.counters?.fetched_bytes || 0)}</span>
+                                                                                    <span>↑{formatBytes(ps?.counters?.uploaded_bytes || 0)}</span>
+                                                                                </div>
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className="text-[10px] opacity-50 py-2 text-center">No live peers connected right now</div>
+                                                                )}
+                                                            </div>
+                                                        )}
+
+                                                        {detailTab === 'info' && (
+                                                            <div className={`space-y-1.5 text-[10px] font-mono ${isBright ? 'text-zinc-600' : 'text-white/65'}`}>
+                                                                <div className="flex items-center justify-between gap-2">
+                                                                    <span className="truncate">Hash: {tor.info_hash}</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            navigator.clipboard?.writeText(tor.info_hash || '');
+                                                                            showHubToast('Info hash copied');
                                                                         }}
-                                                                        className="accent-[var(--accent)] cursor-pointer"
-                                                                    />
-                                                                    <span className="flex-1 truncate" title={f.name}>{f.name}</span>
-                                                                    <span className="font-mono opacity-60 shrink-0">{formatBytes(f.length)} • {fpct}%</span>
-                                                                </label>
-                                                            );
-                                                        })}
+                                                                        className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 cursor-pointer shrink-0"
+                                                                    >
+                                                                        Copy
+                                                                    </button>
+                                                                </div>
+                                                                <div className="flex items-center justify-between gap-2">
+                                                                    <span>Pieces: {tor.downloaded_pieces || 0} / {tor.total_pieces || 0}</span>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => {
+                                                                            const magnet = `magnet:?xt=urn:btih:${tor.info_hash}&dn=${encodeURIComponent(tor.name || '')}`;
+                                                                            navigator.clipboard?.writeText(magnet);
+                                                                            showHubToast('Magnet URI copied');
+                                                                        }}
+                                                                        className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/15 cursor-pointer shrink-0"
+                                                                    >
+                                                                        Copy Magnet
+                                                                    </button>
+                                                                </div>
+                                                                {tor.output_folder && (
+                                                                    <div className="truncate" title={tor.output_folder}>Path: {tor.output_folder}</div>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 )}
                                             </div>
@@ -1980,12 +2585,17 @@ export default function ToolHub() {
                                 ) : (
                                     <div className="flex flex-col items-center justify-center text-center p-6 mt-10">
                                         <Magnet size={32} className={`${isBright ? 'text-zinc-300' : 'text-white/10'} mb-2`} />
-                                        <p className={`text-xs ${isBright ? 'text-zinc-500' : 'text-white/40'} font-medium`}>No active torrents</p>
-                                        <p className={`text-[10px] ${isBright ? 'text-zinc-400' : 'text-white/20'} mt-1`}>Paste a magnet link, open a .torrent file, or click one on any webpage</p>
+                                        <p className={`text-xs ${isBright ? 'text-zinc-500' : 'text-white/40'} font-medium`}>
+                                            {torrents.length > 0 ? 'No torrents match this filter' : 'No active torrents'}
+                                        </p>
+                                        <p className={`text-[10px] ${isBright ? 'text-zinc-400' : 'text-white/20'} mt-1`}>
+                                            {torrents.length > 0 ? 'Try switching the filter above' : 'Paste a magnet link, open a .torrent file, or click one on any webpage'}
+                                        </p>
                                     </div>
                                 )}
                             </div>
-                        ) : (
+                            );
+                        })() : (
                         <>
                         <div className="flex items-center justify-between mb-3">
                             <span className={`text-[10px] font-bold uppercase tracking-wider ${isBright ? 'text-zinc-500' : 'text-white/40'}`}>

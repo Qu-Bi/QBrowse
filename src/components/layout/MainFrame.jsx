@@ -11,6 +11,7 @@ import {
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses, getLiquidGlassCardClasses } from '../common/ContextMenuProvider';
 import DownloadSpeedGraph from '../common/DownloadSpeedGraph';
 import ElementEraserHUD from '../common/ElementEraserHUD';
+import SiteRecolorHUD from '../common/SiteRecolorHUD';
 import SlidingPillSwitcher from '../common/SlidingPillSwitcher';
 import { findDarkModeExclusionMatch } from '../../utils/darkModeWhitelist';
 
@@ -545,8 +546,24 @@ export default function MainFrame() {
     const isCanvasZoomHUDVisible = useUIStore(state => state.isCanvasZoomHUDVisible);
 
     const handleResetCanvasZoom = useCallback(() => {
-        const activeTab = useTabStore.getState().getActiveTab();
-        const wv = activeTab ? document.querySelector(`webview#webview-${activeTab.id}`) : document.querySelector('webview');
+        const ui = useUIStore.getState();
+        const spaceTabs = useTabStore.getState().getActiveList() || [];
+        let targetTab = useTabStore.getState().getActiveTab();
+        if (ui.isSplitView) {
+            const slots = resolveSplitSlotTabs(
+                spaceTabs,
+                ui.splitOrientation,
+                ui.splitPaneTabIds,
+                ui.splitRightTabId,
+                targetTab?.id
+            );
+            const focusedSlot = getFocusedSlotIndex(ui.focusedPane, ui.splitOrientation);
+            const focusedCandidate = slots[focusedSlot];
+            if (focusedCandidate && !isBlankSplitTab(focusedCandidate)) {
+                targetTab = focusedCandidate;
+            }
+        }
+        const wv = targetTab ? document.querySelector(`webview#webview-${targetTab.id}`) : document.querySelector('webview');
         if (wv && typeof wv.send === 'function') {
             try { wv.send('webview-visual-zoom', 'reset'); } catch (_) { }
         }
@@ -568,6 +585,8 @@ export default function MainFrame() {
     const setIsDraggingSplit = useUIStore(state => state.setIsDraggingSplit);
     const isSplitAxisAnimating = useUIStore(state => state.isSplitAxisAnimating);
     const setIsSplitAxisAnimating = useUIStore(state => state.setIsSplitAxisAnimating);
+    const isSplitClosing = useUIStore(state => state.isSplitClosing);
+    const closingSplitSnapshot = useUIStore(state => state.closingSplitSnapshot);
     const setIsSplitClosingStore = useUIStore(state => state.setIsSplitClosing);
     const setSplitTransitionMode = useUIStore(state => state.setSplitTransitionMode);
     const isVerticalSplit = splitOrientation === 'vertical';
@@ -785,12 +804,10 @@ export default function MainFrame() {
 
     const [isSplitMenuHovered, setIsSplitMenuHovered] = useState(false);
     const [isSplitMenuPinned, setIsSplitMenuPinned] = useState(false);
-    const [isSplitClosing, setIsSplitClosing] = useState(false);
     const [isInstantSplitSwitch, setIsInstantSplitSwitch] = useState(false);
     const [splitFadeNonce, setSplitFadeNonce] = useState(0);
     const splitMenuLeaveTimerRef = useRef(null);
     const splitAxisAnimTimerRef = useRef(null);
-    const splitCloseTimerRef = useRef(null);
     const splitInstantTimerRef = useRef(null);
     const prevSplitViewRef = useRef(isSplitView);
     const closingSplitSnapshotRef = useRef({ orientation: splitOrientation, slots: [], slotCount: 2 });
@@ -886,7 +903,6 @@ export default function MainFrame() {
         return () => {
             if (splitMenuLeaveTimerRef.current) clearTimeout(splitMenuLeaveTimerRef.current);
             if (splitAxisAnimTimerRef.current) clearTimeout(splitAxisAnimTimerRef.current);
-            if (splitCloseTimerRef.current) clearTimeout(splitCloseTimerRef.current);
             if (splitInstantTimerRef.current) clearTimeout(splitInstantTimerRef.current);
         };
     }, []);
@@ -898,12 +914,7 @@ export default function MainFrame() {
 
         if (isSplitView !== wasSplit && mode === 'instant') {
             // Instant tab-switch crossfade between standalone tab and Split Group (no resizing glide)
-            if (splitCloseTimerRef.current) {
-                clearTimeout(splitCloseTimerRef.current);
-                splitCloseTimerRef.current = null;
-            }
             if (splitInstantTimerRef.current) clearTimeout(splitInstantTimerRef.current);
-            setIsSplitClosing(false);
             setIsSplitClosingStore(false);
             setIsInstantSplitSwitch(true);
             setIsSplitAxisAnimating(true);
@@ -919,29 +930,16 @@ export default function MainFrame() {
         }
 
         if (isSplitView && !wasSplit) {
-            if (splitCloseTimerRef.current) {
-                clearTimeout(splitCloseTimerRef.current);
-                splitCloseTimerRef.current = null;
-            }
-            setIsSplitClosing(false);
             setIsSplitClosingStore(false);
             triggerSplitAxisAnim(520);
         } else if (!isSplitView && wasSplit) {
             setIsSplitMenuHovered(false);
             setIsSplitMenuPinned(false);
             if (isReducedMotion) {
-                setIsSplitClosing(false);
                 setIsSplitClosingStore(false);
                 setIsSplitAxisAnimating(false);
             } else {
-                triggerSplitAxisAnim(440);
-                setIsSplitClosing(true);
-                setIsSplitClosingStore(true);
-                if (splitCloseTimerRef.current) clearTimeout(splitCloseTimerRef.current);
-                splitCloseTimerRef.current = setTimeout(() => {
-                    setIsSplitClosing(false);
-                    setIsSplitClosingStore(false);
-                }, 440);
+                triggerSplitAxisAnim(520);
             }
         }
     }, [isSplitView, isReducedMotion, setIsSplitAxisAnimating, setIsSplitClosingStore, setSplitTransitionMode, triggerSplitAxisAnim]);
@@ -1553,15 +1551,27 @@ export default function MainFrame() {
             {(() => {
                 const isZenActive = isSpaceEmpty(activeSpace);
                 const activeIndex = Math.max(0, visibleSpaces.findIndex(s => s.id === activeSpace));
+                const renderSplitActive = isSplitView || isSplitClosing;
+                const effectiveSplitOrientation = isSplitView
+                    ? splitOrientation
+                    : (closingSplitSnapshot?.orientation || closingSplitSnapshotRef.current.orientation);
                 const slot0Rect = getSlotRectCss({
-                    isSplitView,
-                    splitOrientation,
+                    isSplitView: renderSplitActive,
+                    splitOrientation: effectiveSplitOrientation,
                     isSplitLeft,
                     slotIndex: 0
                 });
-                const renderSplitActive = isSplitView || isSplitClosing;
-                const effectiveSplitOrientation = isSplitView ? splitOrientation : closingSplitSnapshotRef.current.orientation;
-                const effectiveSlots = isSplitView ? splitSlots : closingSplitSnapshotRef.current.slots;
+                const effectiveSlots = isSplitView
+                    ? splitSlots
+                    : (closingSplitSnapshot
+                        ? resolveSplitSlotTabs({
+                            spaceTabs,
+                            isSplitView: true,
+                            splitOrientation: effectiveSplitOrientation,
+                            splitPaneTabIds: closingSplitSnapshot.splitPaneTabIds,
+                            splitRightTabId: closingSplitSnapshot.splitRightTabId
+                        }).slots
+                        : closingSplitSnapshotRef.current.slots);
                 const effectiveIsVertical = effectiveSplitOrientation === 'vertical';
                 const effectiveIsQuad = effectiveSplitOrientation === 'quad';
                 const secondarySlotIndices = renderSplitActive
@@ -1627,6 +1637,7 @@ export default function MainFrame() {
                             <FindInPageBar />
                             <ScreenshotBar />
                             <ElementEraserHUD />
+                            <SiteRecolorHUD />
                             <ReadAloudPlayer />
                             <SnippingOverlay />
                             <LazyPopoverGate when={isReaderOpen || isReaderClosing}>
@@ -1658,7 +1669,7 @@ export default function MainFrame() {
                                         const isSpaceTor = sp.id === 'tor';
                                         const isSpaceGhost = sp.id === 'ghost';
                                         const visualOrder = visibleSpaces.findIndex(v => v.id === sp.id);
-                                        const zenRect = (isActive && isSplitView) ? slot0Rect : { left: '0%', top: '0%', width: '100%', height: '100%' };
+                                        const zenRect = (isActive && renderSplitActive) ? slot0Rect : { left: '0%', top: '0%', width: '100%', height: '100%' };
 
                                         return (
                                             <div
@@ -1736,10 +1747,12 @@ export default function MainFrame() {
                                             width: rectCss.width,
                                             height: rectCss.height,
                                             opacity: isSplitClosing ? 0 : 1,
-                                            transform: isSplitClosing ? 'scale(0.96)' : 'scale(1)',
-                                            transition: (isDraggingSplit || isSplitAxisAnimating || isReducedMotion)
-                                                ? 'opacity 220ms ease-out, transform 300ms cubic-bezier(0.22,1,0.36,1)'
-                                                : 'left 340ms cubic-bezier(0.22,1,0.36,1), top 340ms cubic-bezier(0.22,1,0.36,1), width 340ms cubic-bezier(0.22,1,0.36,1), height 340ms cubic-bezier(0.22,1,0.36,1), opacity 280ms ease-out, transform 300ms cubic-bezier(0.22,1,0.36,1)'
+                                            transform: isSplitClosing ? 'scale(0.92)' : 'scale(1)',
+                                            transition: isReducedMotion
+                                                ? 'none'
+                                                : (isDraggingSplit || isSplitAxisAnimating)
+                                                    ? 'opacity 320ms cubic-bezier(0.32, 0.72, 0, 1), transform 400ms cubic-bezier(0.32, 0.72, 0, 1)'
+                                                    : 'left 340ms cubic-bezier(0.22,1,0.36,1), top 340ms cubic-bezier(0.22,1,0.36,1), width 340ms cubic-bezier(0.22,1,0.36,1), height 340ms cubic-bezier(0.22,1,0.36,1), opacity 320ms cubic-bezier(0.32, 0.72, 0, 1), transform 400ms cubic-bezier(0.32, 0.72, 0, 1)'
                                         }}
                                         className={`absolute z-20 overflow-hidden ${slotTab || isSplitClosing ? 'pointer-events-none' : 'pointer-events-auto'} ${(!isReducedMotion && splitFadeNonce > 0 && !isSplitClosing) ? 'animate-pane-fade-in' : ''}`}
                                     >

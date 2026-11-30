@@ -774,6 +774,7 @@ function buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, dele
     uiSettings._syncTextHighlightColor = uiState?.textHighlightColor || 'accent';
     uiSettings._syncTextHighlightApplyToWeb = uiState?.textHighlightApplyToWeb !== false;
     uiSettings._syncHiddenElementsByDomain = uiState?.hiddenElementsByDomain || {};
+    uiSettings._syncSiteRecolorByDomain = uiState?.siteRecolorByDomain || {};
     uiSettings._syncSplitOrientation = uiState?.splitOrientation || 'horizontal';
     uiSettings._syncReduceVisualsOnEco = uiState?.reduceVisualsOnEco !== false;
     uiSettings._syncSpaceOrder = getEffectiveSpaceOrder(uiState, tabState);
@@ -1339,6 +1340,14 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
                 if (JSON.stringify(uiStore.hiddenElementsByDomain || {}) !== JSON.stringify(decryptedSettings._syncHiddenElementsByDomain)) {
                     localStorage.setItem('qbrowse_hidden_elements', JSON.stringify(decryptedSettings._syncHiddenElementsByDomain));
                     useUIStore.setState({ hiddenElementsByDomain: decryptedSettings._syncHiddenElementsByDomain });
+                }
+            } catch (_) {}
+        }
+        if (decryptedSettings._syncSiteRecolorByDomain && typeof decryptedSettings._syncSiteRecolorByDomain === 'object' && !Array.isArray(decryptedSettings._syncSiteRecolorByDomain)) {
+            try {
+                if (JSON.stringify(uiStore.siteRecolorByDomain || {}) !== JSON.stringify(decryptedSettings._syncSiteRecolorByDomain)) {
+                    localStorage.setItem('qbrowse_site_recolor', JSON.stringify(decryptedSettings._syncSiteRecolorByDomain));
+                    useUIStore.setState({ siteRecolorByDomain: decryptedSettings._syncSiteRecolorByDomain });
                 }
             } catch (_) {}
         }

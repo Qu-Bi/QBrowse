@@ -837,7 +837,7 @@ export default function TopBar() {
                                 {isSidebarRight ? extensionsBlock : navBlock}
 
                                 {/* CENTER BLOCK: Multi-stage Centered to Fluid URL Bar */}
-                                <div style={{ WebkitAppRegion: 'no-drag' }} className={`flex-1 lg:flex-initial lg:flex-shrink lg:grow-0 w-full min-w-[120px] lg:min-w-[140px] z-30 mx-2 flex items-center justify-center relative ${
+                                <div style={{ WebkitAppRegion: 'no-drag' }} className={`flex-1 lg:flex-initial lg:flex-shrink lg:grow-0 w-full min-w-[120px] lg:min-w-[140px] z-30 mx-2 flex items-center justify-center relative transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                                     omniboxStyle === 'wide'
                                         ? (isTopBarOmniboxActive ? 'max-w-5xl' : 'max-w-4xl')
                                         : omniboxStyle === 'minimal'

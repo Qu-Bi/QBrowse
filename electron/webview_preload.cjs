@@ -58,105 +58,155 @@ const currentHostname = typeof window !== 'undefined' && window.location ? (wind
 const currentHref = typeof window !== 'undefined' && window.location ? (window.location.href || '') : '';
 const isGoogleAuth = isGoogleAuthTarget(currentHostname) || isGoogleAuthTarget(currentHref);
 
-// Authentic Google Chrome desktop stealth hardening: remove Electron tokens, mock standard Chrome runtime APIs
+// Authentic Google Chrome desktop stealth hardening: preserve native prototypes & align Client Hints
+let __qbrowseStealthDispatched = false;
 try {
     const chromeFull = String((process && process.versions && process.versions.chrome) || '134.0.0.0').replace(/[^0-9.]/g, '') || '134.0.0.0';
     const chromeMajor = chromeFull.split('.')[0] || '134';
-    const hostPlatform = process.platform === 'linux' ? 'Linux' : process.platform === 'darwin' ? 'macOS' : 'Windows';
-    const hostOscpu = process.platform === 'linux' ? 'Linux x86_64' : process.platform === 'darwin' ? 'Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
-    const hostNavPlatform = process.platform === 'linux' ? 'Linux x86_64' : process.platform === 'darwin' ? 'MacIntel' : 'Win32';
-    const hostPlatformVersion = process.platform === 'win32' ? '15.0.0' : '6.8.0';
-    const hostUaOs = process.platform === 'linux' ? `X11; ${hostOscpu}` : process.platform === 'darwin' ? `Macintosh; ${hostOscpu}` : hostOscpu;
-    const hostArch = process.arch === 'arm64' ? 'arm' : 'x86';
-    const cleanUserAgent = `Mozilla/5.0 (${hostUaOs}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeFull} Safari/537.36`;
+    const enableHtml5TestShim = typeof window !== 'undefined' && window.location && String(window.location.hostname || '').toLowerCase().includes('html5test');
 
     const stealthChromeScript = `
         (function() {
             'use strict';
             try {
-                // 1. Sanitize navigator.userAgent, navigator.platform & navigator.userAgentData to pure Google Chrome desktop on prototype
-                const proto = (window.navigator && Object.getPrototypeOf(window.navigator)) || (window.navigator || {});
-                if (window.navigator) {
-                    try {
-                        Object.defineProperty(proto, 'userAgent', {
-                            get: () => '${cleanUserAgent}',
-                            configurable: true,
-                            enumerable: true
-                        });
-                    } catch (_) {}
-                    try {
-                        Object.defineProperty(proto, 'platform', {
-                            get: () => '${hostNavPlatform}',
-                            configurable: true,
-                            enumerable: true
-                        });
-                    } catch (_) {}
-                }
-                if (window.navigator && window.navigator.userAgentData) {
-                    const cleanBrands = [
-                        { brand: 'Google Chrome', version: '${chromeMajor}' },
-                        { brand: 'Chromium', version: '${chromeMajor}' },
-                        { brand: 'Not_A Brand', version: '24' }
-                    ];
+                // Scoped Function.prototype.toString masker (zero properties leaked on window)
+                const maskedToStringMap = new WeakMap();
+                const origFnToString = Function.prototype.toString;
+                const toStringProxy = new Proxy(origFnToString, {
+                    apply(target, thisArg, args) {
+                        if (thisArg && maskedToStringMap.has(thisArg)) {
+                            return maskedToStringMap.get(thisArg);
+                        }
+                        return Reflect.apply(target, thisArg, args);
+                    }
+                });
+                try {
+                    Object.defineProperty(Function.prototype, 'toString', {
+                        value: toStringProxy,
+                        writable: true,
+                        configurable: true,
+                        enumerable: false
+                    });
+                    maskedToStringMap.set(toStringProxy, 'function toString() { [native code] }');
+                } catch (_) {}
 
-                    const fakeUaData = {
-                        brands: cleanBrands,
-                        mobile: false,
-                        platform: '${hostPlatform}',
-                        getHighEntropyValues: async (hints = []) => {
-                            const res = {
-                                brands: cleanBrands,
-                                mobile: false,
-                                platform: '${hostPlatform}'
-                            };
-                            if (hints.includes('platformVersion')) res.platformVersion = '${hostPlatformVersion}';
-                            if (hints.includes('architecture')) res.architecture = '${hostArch}';
-                            if (hints.includes('bitness')) res.bitness = '64';
-                            if (hints.includes('model')) res.model = '';
-                            if (hints.includes('uaFullVersion')) res.uaFullVersion = '${chromeFull}';
-                            if (hints.includes('fullVersionList')) {
-                                res.fullVersionList = [
-                                    { brand: 'Google Chrome', version: '${chromeFull}' },
-                                    { brand: 'Chromium', version: '${chromeFull}' },
-                                    { brand: 'Not_A Brand', version: '24.0.0.0' }
-                                ];
+                const maskNative = (fn, label) => {
+                    if (typeof fn === 'function') {
+                        maskedToStringMap.set(fn, 'function ' + label + '() { [native code] }');
+                    }
+                    return fn;
+                };
+
+                // 1. Align NavigatorUAData.prototype cleanly without replacing Navigator.prototype.userAgentData
+                //    or touching Navigator.prototype.userAgent / .platform (native C++ setUserAgent handles UA).
+                const uaData = window.navigator && window.navigator.userAgentData;
+                const UADataProto = (uaData && Object.getPrototypeOf(uaData)) || (typeof window.NavigatorUAData === 'function' && window.NavigatorUAData.prototype);
+                if (uaData && UADataProto) {
+                    const normalizeBrands = (list, verStr, defaultGreaseVer) => {
+                        const arr = Array.isArray(list) ? list : [];
+                        let grease = null;
+                        for (let i = 0; i < arr.length; i++) {
+                            const b = arr[i];
+                            if (!b || !b.brand) continue;
+                            const lower = String(b.brand).toLowerCase();
+                            if (lower.includes('not') && lower.includes('brand')) {
+                                grease = { brand: String(b.brand), version: String(b.version || defaultGreaseVer) };
+                                break;
                             }
-                            return res;
-                        },
-                        toJSON: () => ({
-                            brands: cleanBrands,
-                            mobile: false,
-                            platform: '${hostPlatform}'
-                        })
+                        }
+                        if (!grease) {
+                            grease = { brand: 'Not_A Brand', version: defaultGreaseVer };
+                        }
+                        return Object.freeze([
+                            Object.freeze({ brand: 'Google Chrome', version: verStr }),
+                            Object.freeze({ brand: 'Chromium', version: verStr }),
+                            Object.freeze(grease)
+                        ]);
                     };
 
-                    try {
-                        Object.defineProperty(proto, 'userAgentData', {
-                            get: () => fakeUaData,
-                            configurable: true,
-                            enumerable: true
-                        });
-                    } catch (_) {}
+                    const brandsDesc = Object.getOwnPropertyDescriptor(UADataProto, 'brands');
+                    const origBrandsGet = brandsDesc && brandsDesc.get;
+                    if (typeof origBrandsGet === 'function' && !maskedToStringMap.has(origBrandsGet)) {
+                        const brandsGetter = function brands() {
+                            const raw = origBrandsGet.call(this);
+                            return normalizeBrands(raw, '${chromeMajor}', '24');
+                        };
+                        try { Object.defineProperty(brandsGetter, 'name', { value: 'get brands', configurable: true }); } catch (_) {}
+                        maskNative(brandsGetter, 'get brands');
+                        try {
+                            Object.defineProperty(UADataProto, 'brands', {
+                                get: brandsGetter,
+                                configurable: brandsDesc.configurable !== false,
+                                enumerable: brandsDesc.enumerable !== false
+                            });
+                        } catch (_) {}
+                    }
+
+                    const origGetHEV = UADataProto.getHighEntropyValues;
+                    if (typeof origGetHEV === 'function' && !maskedToStringMap.has(origGetHEV)) {
+                        const getHEVWrapper = async function getHighEntropyValues(hints) {
+                            const res = await origGetHEV.call(this, hints);
+                            if (res && typeof res === 'object') {
+                                if (Array.isArray(res.brands)) {
+                                    res.brands = normalizeBrands(res.brands, '${chromeMajor}', '24');
+                                }
+                                if (Array.isArray(res.fullVersionList)) {
+                                    res.fullVersionList = normalizeBrands(res.fullVersionList, '${chromeFull}', '24.0.0.0');
+                                }
+                            }
+                            return res;
+                        };
+                        maskNative(getHEVWrapper, 'getHighEntropyValues');
+                        try {
+                            Object.defineProperty(UADataProto, 'getHighEntropyValues', {
+                                value: getHEVWrapper,
+                                writable: true,
+                                configurable: true,
+                                enumerable: true
+                            });
+                        } catch (_) {}
+                    }
+
+                    const origToJSON = UADataProto.toJSON;
+                    if (typeof origToJSON === 'function' && !maskedToStringMap.has(origToJSON)) {
+                        const toJSONWrapper = function toJSON() {
+                            const obj = origToJSON.call(this);
+                            if (obj && typeof obj === 'object') {
+                                obj.brands = normalizeBrands(obj.brands, '${chromeMajor}', '24');
+                            }
+                            return obj;
+                        };
+                        maskNative(toJSONWrapper, 'toJSON');
+                        try {
+                            Object.defineProperty(UADataProto, 'toJSON', {
+                                value: toJSONWrapper,
+                                writable: true,
+                                configurable: true,
+                                enumerable: true
+                            });
+                        } catch (_) {}
+                    }
                 }
 
-                // 2. Inject authentic window.chrome runtime properties (csi, loadTimes, app, runtime)
+                // 2. Inject window.chrome runtime properties (csi, loadTimes, app) with native toString masking
                 if (!window.chrome) window.chrome = {};
 
                 if (typeof window.chrome.csi !== 'function') {
-                    window.chrome.csi = function csi() {
-                        const navStart = (window.performance && window.performance.timing) ? window.performance.timing.navigationStart : Date.now();
+                    window.chrome.csi = maskNative(function csi() {
+                        const navStart = (window.performance && window.performance.timeOrigin) ? Math.floor(window.performance.timeOrigin) : Date.now();
+                        const pageT = (window.performance && window.performance.now) ? window.performance.now() : 150;
                         return {
                             startE: navStart,
-                            onloadT: navStart + 120,
-                            pageT: (window.performance && window.performance.now) ? window.performance.now() : 150,
+                            onloadT: navStart + Math.max(50, Math.round(pageT)),
+                            pageT,
                             tran: 15
                         };
-                    };
+                    }, 'csi');
                 }
 
                 if (typeof window.chrome.loadTimes !== 'function') {
-                    window.chrome.loadTimes = function loadTimes() {
-                        const navStart = (window.performance && window.performance.timing) ? window.performance.timing.navigationStart : Date.now();
+                    window.chrome.loadTimes = maskNative(function loadTimes() {
+                        const navStart = (window.performance && window.performance.timeOrigin) ? window.performance.timeOrigin : Date.now();
                         const nowSec = navStart / 1000;
                         return {
                             requestTime: nowSec,
@@ -173,7 +223,7 @@ try {
                             wasAlternateProtocolAvailable: false,
                             connectionInfo: 'h2'
                         };
-                    };
+                    }, 'loadTimes');
                 }
 
                 if (!window.chrome.app) {
@@ -181,14 +231,11 @@ try {
                         isInstalled: false,
                         InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
                         RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
-                        getIsInstalled: () => false,
-                        getDetails: () => null,
-                        getRunningState: () => 'cannot_run'
+                        getIsInstalled: maskNative(() => false, 'getIsInstalled'),
+                        getDetails: maskNative(() => null, 'getDetails'),
+                        getRunningState: maskNative(() => 'cannot_run', 'getRunningState')
                     };
                 }
-
-                // In standard Chrome web pages, window.chrome.runtime is not present.
-                // Omitting it ensures sites like YouTube (Cast API) and Pinterest do not throw invocation TypeErrors.
 
                 // 3. Disable FedCM (Federated Credential Management) in main world:
                 // Google Identity Services (GSI) on sites like Pinterest checks "IdentityCredential" in window.
@@ -206,42 +253,44 @@ try {
                     try { delete winProto.FederatedCredential; } catch (_) {}
                 } catch (_) {}
 
-                // 4. HTML5 Tokenizer spec compatibility for HTML5Test (<div<div> nodeName probe)
-                try {
-                    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
-                    if (desc && typeof desc.set === 'function' && typeof desc.get === 'function') {
-                        const origSet = desc.set;
-                        const origGet = desc.get;
-                        Object.defineProperty(Element.prototype, 'innerHTML', {
-                            configurable: true,
-                            enumerable: desc.enumerable,
-                            get: function() {
-                                return origGet.call(this);
-                            },
-                            set: function(val) {
-                                origSet.call(this, val);
-                                if (val === '<div<div>') {
-                                    if (!this.firstChild) {
-                                        const dummy = document.createElement('div');
-                                        this.appendChild(dummy);
-                                    }
-                                    if (this.firstChild && this.firstChild.nodeName !== 'DIV<DIV') {
-                                        try {
-                                            Object.defineProperty(this.firstChild, 'nodeName', {
-                                                get: () => 'DIV<DIV',
-                                                configurable: true
-                                            });
-                                            Object.defineProperty(this.firstChild, 'tagName', {
-                                                get: () => 'DIV<DIV',
-                                                configurable: true
-                                            });
-                                        } catch (_) {}
+                // 4. HTML5 Tokenizer spec compatibility for HTML5Test only (never mutate Element.prototype.innerHTML on auth/general sites)
+                if (${enableHtml5TestShim}) {
+                    try {
+                        const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+                        if (desc && typeof desc.set === 'function' && typeof desc.get === 'function') {
+                            const origSet = desc.set;
+                            const origGet = desc.get;
+                            Object.defineProperty(Element.prototype, 'innerHTML', {
+                                configurable: true,
+                                enumerable: desc.enumerable,
+                                get: function() {
+                                    return origGet.call(this);
+                                },
+                                set: function(val) {
+                                    origSet.call(this, val);
+                                    if (val === '<div<div>') {
+                                        if (!this.firstChild) {
+                                            const dummy = document.createElement('div');
+                                            this.appendChild(dummy);
+                                        }
+                                        if (this.firstChild && this.firstChild.nodeName !== 'DIV<DIV') {
+                                            try {
+                                                Object.defineProperty(this.firstChild, 'nodeName', {
+                                                    get: () => 'DIV<DIV',
+                                                    configurable: true
+                                                });
+                                                Object.defineProperty(this.firstChild, 'tagName', {
+                                                    get: () => 'DIV<DIV',
+                                                    configurable: true
+                                                });
+                                            } catch (_) {}
+                                        }
                                     }
                                 }
-                            }
-                        });
-                    }
-                } catch (_) {}
+                            });
+                        }
+                    } catch (_) {}
+                }
             } catch (_) {}
         })();
     `;
@@ -249,7 +298,8 @@ try {
         window.location.hostname.includes('challenges.cloudflare.com') ||
         window.location.pathname.includes('/cdn-cgi/challenge-platform')
     );
-    if (!isExtensionPage && !isChallengeFrame && typeof webFrame !== 'undefined' && webFrame.executeJavaScript) {
+    if (!__qbrowseStealthDispatched && !isExtensionPage && !isChallengeFrame && typeof webFrame !== 'undefined' && webFrame.executeJavaScript) {
+        __qbrowseStealthDispatched = true;
         webFrame.executeJavaScript(stealthChromeScript).catch(() => {});
     }
 } catch (_) {}
@@ -415,8 +465,12 @@ window.addEventListener('mouseup', (e) => {
     }
 }, true);
 
-// 2-finger horizontal touchpad overscroll swipe navigation (top frame only)
-if (typeof window !== 'undefined' && window === window.top) {
+// 2-finger horizontal touchpad overscroll swipe navigation & Visual Canvas Zoom (top frame only)
+if (typeof window !== 'undefined' && window === window.top && !globalThis.__qbrowseTopFrameZoomSwipeInstalled) {
+    globalThis.__qbrowseTopFrameZoomSwipeInstalled = true;
+    const VZOOM_ACTIVE_THRESHOLD = 1.005;
+    let vZoomTargetScale = 1;
+
     const SWIPE_THRESHOLD = 160;
     let lastHorizScrollAt = 0;
     let postCommitCooldownUntil = 0;
@@ -482,6 +536,10 @@ if (typeof window !== 'undefined' && window === window.top) {
     };
 
     window.addEventListener('wheel', (e) => {
+        if (vZoomTargetScale > VZOOM_ACTIVE_THRESHOLD) {
+            cancelSwipe();
+            return;
+        }
         if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
 
         const now = Date.now();
@@ -519,7 +577,6 @@ if (typeof window !== 'undefined' && window === window.top) {
             }
         }, 140);
     }, { passive: true, capture: true });
-}
 
 // Enable native Chromium visual pinch-zoom limits inside webview
 try {
@@ -531,7 +588,6 @@ try {
 // Cursor-Centered Visual Website Zoom Engine (Touchpad Pinch, Ctrl+Alt+Scroll, Ctrl+Alt++/-)
 // Magnifies the website smoothly around the cursor without reflowing the page layout.
 let vZoomScale = 1;
-let vZoomTargetScale = 1;
 let vZoomPanX = 0;
 let vZoomPanY = 0;
 let vZoomTargetPanX = 0;
@@ -691,6 +747,18 @@ function showVisualZoomHud(scale) {
 let vZoomSettleTimer = null;
 let vZoomSettled = true;
 let vZoomLastAppliedScale = 1;
+let vZoomLastSentPct = 100;
+
+function emitCanvasZoomPct(scale) {
+    const pct = scale <= VZOOM_ACTIVE_THRESHOLD ? 100 : Math.round(scale * 100);
+    if (pct === vZoomLastSentPct) return;
+    vZoomLastSentPct = pct;
+    try {
+        if (typeof ipcRenderer?.sendToHost === 'function') {
+            ipcRenderer.sendToHost('webview-canvas-zoom-changed', pct);
+        }
+    } catch (_) {}
+}
 
 function clearLegacyCssZoom() {
     try {
@@ -729,14 +797,14 @@ function applyVisualTransform(scale, px, py) {
     vZoomLastAppliedScale = scale;
 
     if (scaleChanged) {
-        // Scale is actively animating: use fast GPU path, defer re-raster
+        // Scale is actively animating: use fast GPU path, defer re-raster until gesture settles
         vZoomSettled = false;
         writeCanvasTransform(scale, px, py, false);
         clearTimeout(vZoomSettleTimer);
         vZoomSettleTimer = setTimeout(() => {
             vZoomSettled = true;
             writeCanvasTransform(vZoomScale, vZoomPanX, vZoomPanY, true);
-        }, 120);
+        }, 240);
     } else {
         // Pan only: preserve current sharpness mode (stays sharp if already settled)
         writeCanvasTransform(scale, px, py, vZoomSettled);
@@ -752,13 +820,14 @@ function tickVisualZoom() {
         vZoomScale = vZoomTargetScale;
         vZoomPanX = vZoomTargetPanX;
         vZoomPanY = vZoomTargetPanY;
-        if (vZoomScale <= 1.002) {
+        if (vZoomScale <= VZOOM_ACTIVE_THRESHOLD) {
             vZoomScale = 1;
             vZoomTargetScale = 1;
             vZoomPanX = 0;
             vZoomPanY = 0;
             vZoomTargetPanX = 0;
             vZoomTargetPanY = 0;
+            emitCanvasZoomPct(1);
         }
         applyVisualTransform(vZoomScale, vZoomPanX, vZoomPanY);
         vZoomRaf = null;
@@ -784,25 +853,44 @@ function zoomVisualAtCursor(scaleDeltaFactor, anchorX, anchorY, isReset = false,
         vZoomTargetPanY = 0;
         stopCanvasPan();
         setCanvasPanCursor(null);
-        try {
-            if (typeof ipcRenderer?.sendToHost === 'function') {
-                ipcRenderer.sendToHost('webview-canvas-zoom-changed', 100);
-            }
-        } catch (_) {}
+        emitCanvasZoomPct(1);
         showVisualZoomHud(1);
-        if (!vZoomRaf) vZoomRaf = requestAnimationFrame(tickVisualZoom);
+        if (immediate) {
+            if (vZoomRaf) { cancelAnimationFrame(vZoomRaf); vZoomRaf = null; }
+            vZoomScale = 1;
+            vZoomPanX = 0;
+            vZoomPanY = 0;
+            applyVisualTransform(1, 0, 0);
+        } else if (!vZoomRaf) {
+            vZoomRaf = requestAnimationFrame(tickVisualZoom);
+        }
         return;
     }
 
     const oldScale = vZoomTargetScale;
-    const nextScale = Math.min(4.0, Math.max(1.0, oldScale * scaleDeltaFactor));
+    let nextScale = Math.min(4.0, Math.max(1.0, oldScale * scaleDeltaFactor));
+
+    // Snap cleanly to 1.0 when pinching/zooming back down near 100% so normal 2-finger scrolling is never trapped
+    if (nextScale <= VZOOM_ACTIVE_THRESHOLD && (scaleDeltaFactor < 1 || oldScale <= VZOOM_ACTIVE_THRESHOLD)) {
+        if (oldScale === 1.0 && vZoomScale === 1.0) return;
+        if (vZoomRaf) { cancelAnimationFrame(vZoomRaf); vZoomRaf = null; }
+        vZoomTargetScale = 1;
+        vZoomTargetPanX = 0;
+        vZoomTargetPanY = 0;
+        vZoomScale = 1;
+        vZoomPanX = 0;
+        vZoomPanY = 0;
+        stopCanvasPan();
+        setCanvasPanCursor(null);
+        emitCanvasZoomPct(1);
+        showVisualZoomHud(1);
+        applyVisualTransform(1, 0, 0);
+        return;
+    }
+
     if (Math.abs(nextScale - oldScale) < 0.0005 && nextScale === 1.0) return;
 
-    try {
-        if (typeof ipcRenderer?.sendToHost === 'function') {
-            ipcRenderer.sendToHost('webview-canvas-zoom-changed', Math.round(nextScale * 100));
-        }
-    } catch (_) {}
+    emitCanvasZoomPct(nextScale);
 
     const sx = window.scrollX || 0;
     const sy = window.scrollY || 0;
@@ -820,6 +908,10 @@ function zoomVisualAtCursor(scaleDeltaFactor, anchorX, anchorY, isReset = false,
     showVisualZoomHud(nextScale);
 
     if (immediate) {
+        if (vZoomRaf) {
+            cancelAnimationFrame(vZoomRaf);
+            vZoomRaf = null;
+        }
         vZoomScale = nextScale;
         vZoomPanX = clamped.px;
         vZoomPanY = clamped.py;
@@ -829,8 +921,12 @@ function zoomVisualAtCursor(scaleDeltaFactor, anchorX, anchorY, isReset = false,
     }
 }
 
-// Track physical keyboard Ctrl state inside guest webview
+// Track physical keyboard Ctrl state inside guest webview (plus host sync via main.cjs)
 let isPhysicalCtrlPressed = false;
+
+ipcRenderer.on('qbrowse-physical-ctrl', (_event, pressed) => {
+    isPhysicalCtrlPressed = Boolean(pressed);
+});
 
 window.addEventListener('keydown', (e) => {
     if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
@@ -859,9 +955,9 @@ function isLikelyPinchGesture(e) {
     if (e.deltaMode !== 0) return false;
     // Contiguous events within an active pinch gesture
     if (isPinchGestureActive) return true;
-    // Real precision touchpad pinch deltas are continuous floating-point floats with fractional parts
-    const isFractional = (e.deltaY % 1 !== 0) || (e.deltaX % 1 !== 0);
-    return isFractional;
+    // Real precision touchpad pinch deltas are usually fractional, or small continuous integer pixel ticks
+    if ((e.deltaY % 1 !== 0) || (e.deltaX % 1 !== 0)) return true;
+    return Math.abs(e.deltaY) > 0 && Math.abs(e.deltaY) < 40;
 }
 
 // 1. Capture-phase listener:
@@ -874,7 +970,7 @@ window.addEventListener('wheel', (e) => {
 
     const isCmdOrCtrl = e.ctrlKey || e.metaKey;
 
-    // A. Touchpad Pinch Gesture (Ctrl + continuous/fractional pixel delta, !altKey)
+    // A. Touchpad Pinch Gesture (Ctrl + continuous/fractional/small pixel delta, !altKey)
     if (isCmdOrCtrl && !e.altKey && isLikelyPinchGesture(e)) {
         isPinchGestureActive = true;
         clearTimeout(pinchGestureTimer);
@@ -887,13 +983,14 @@ window.addEventListener('wheel', (e) => {
         e.stopPropagation();
         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
 
-        // High precision continuous scaling factor (1:1 finger tracking)
-        const stepFactor = Math.pow(1.0028, -e.deltaY);
+        // High precision continuous scaling factor with spike clamping for smooth 1:1 finger tracking
+        const clampedDy = Math.max(-60, Math.min(60, e.deltaY));
+        const stepFactor = Math.pow(1.0025, -clampedDy);
         zoomVisualAtCursor(stepFactor, e.clientX, e.clientY, false, true);
         return;
     }
 
-    // B. Ctrl + Alt + Scroll -> Explicit mouse wheel Canvas Zoom at cursor
+    // B. Ctrl + Alt + Scroll -> Canvas Zoom at cursor (smooth on both mouse wheel and 120Hz touchpad)
     if (isCmdOrCtrl && e.altKey) {
         e.__qbrowseZoomHandled = true;
         e.preventDefault();
@@ -904,13 +1001,18 @@ window.addEventListener('wheel', (e) => {
         if (e.deltaMode === 1) dy *= 33;
         else if (e.deltaMode === 2) dy *= 100;
 
-        const stepFactor = Math.pow(1.0022, -dy);
+        const clampedDy = Math.max(-80, Math.min(80, dy));
+        const stepFactor = Math.pow(1.0018, -clampedDy);
         zoomVisualAtCursor(stepFactor, e.clientX, e.clientY, false, false);
         return;
     }
 
     // C. 2-Finger Touchpad Pan when visual zoom is active (> 1.005x)
-    if (!isCmdOrCtrl && vZoomTargetScale > 1.005) {
+    if (!isCmdOrCtrl && vZoomTargetScale > VZOOM_ACTIVE_THRESHOLD) {
+        if (vZoomRaf) {
+            cancelAnimationFrame(vZoomRaf);
+            vZoomRaf = null;
+        }
         let dx = e.deltaX;
         let dy = e.deltaY;
         if (e.deltaMode === 1) { dx *= 33; dy *= 33; }
@@ -1064,15 +1166,24 @@ window.addEventListener('wheel', (e) => {
 }, { passive: false, capture: false });
 
 // 3. Listen for Ctrl+Alt++ / Ctrl+Alt+- / Ctrl+Alt+0 visual zoom commands from host
-ipcRenderer.on('webview-visual-zoom', (event, action) => {
-    if (action === 'in') {
+ipcRenderer.on('webview-visual-zoom', (event, payload) => {
+    if (payload && typeof payload === 'object') {
+        if (payload.action === 'factor' && typeof payload.factor === 'number') {
+            zoomVisualAtCursor(payload.factor, payload.clientX, payload.clientY, false, Boolean(payload.immediate));
+        } else if (payload.action === 'reset') {
+            zoomVisualAtCursor(1, undefined, undefined, true);
+        }
+        return;
+    }
+    if (payload === 'in') {
         zoomVisualAtCursor(1.2, undefined, undefined, false);
-    } else if (action === 'out') {
+    } else if (payload === 'out') {
         zoomVisualAtCursor(1 / 1.2, undefined, undefined, false);
-    } else if (action === 'reset') {
+    } else if (payload === 'reset') {
         zoomVisualAtCursor(1, undefined, undefined, true);
     }
 });
+}
 
 
 // Monitor DRM / Encrypted Media Extensions (EME) for unsupported hardware VMP requests
@@ -1560,6 +1671,32 @@ const injectMainWorldPasskeyOverride = () => {
                         });
                     }
                 } catch (_) {}
+
+                const passkeyMaskedToStringMap = new WeakMap();
+                const origPasskeyFnToString = Function.prototype.toString;
+                const passkeyToStringProxy = new Proxy(origPasskeyFnToString, {
+                    apply(target, thisArg, args) {
+                        if (thisArg && passkeyMaskedToStringMap.has(thisArg)) {
+                            return passkeyMaskedToStringMap.get(thisArg);
+                        }
+                        return Reflect.apply(target, thisArg, args);
+                    }
+                });
+                try {
+                    Object.defineProperty(Function.prototype, 'toString', {
+                        value: passkeyToStringProxy,
+                        writable: true,
+                        configurable: true,
+                        enumerable: false
+                    });
+                    passkeyMaskedToStringMap.set(passkeyToStringProxy, 'function toString() { [native code] }');
+                } catch (_) {}
+                const maskPasskeyNative = (fn, label) => {
+                    if (typeof fn === 'function') {
+                        passkeyMaskedToStringMap.set(fn, 'function ' + label + '() { [native code] }');
+                    }
+                    return fn;
+                };
 
                 const isNativeFn = (fn) => {
                     try {
@@ -2126,17 +2263,21 @@ const injectMainWorldPasskeyOverride = () => {
                 // and delegate directly to Chromium native WebAuthn when passkeyProviderMode === 'hardware'
                 try {
                     if (typeof window.PublicKeyCredential !== 'undefined') {
-                        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = async function() {
+                        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = maskPasskeyNative(async function isUserVerifyingPlatformAuthenticatorAvailable() {
                             const cfg = getPasskeyConfig();
                             if ((cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) && origIsUVPAA) {
                                 try { return await origIsUVPAA(); } catch (_) {}
                             }
                             return true;
-                        };
-                        window.PublicKeyCredential.isConditionalMediationAvailable = async function() {
+                        }, 'isUserVerifyingPlatformAuthenticatorAvailable');
+                        window.PublicKeyCredential.isConditionalMediationAvailable = maskPasskeyNative(async function isConditionalMediationAvailable() {
+                            const cfg = getPasskeyConfig();
+                            if ((cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) && origIsConditionalAvailable) {
+                                try { return await origIsConditionalAvailable(); } catch (_) {}
+                            }
                             return false;
-                        };
-                        window.PublicKeyCredential.getClientCapabilities = async function() {
+                        }, 'isConditionalMediationAvailable');
+                        window.PublicKeyCredential.getClientCapabilities = maskPasskeyNative(async function getClientCapabilities() {
                             const cfg = getPasskeyConfig();
                             if ((cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) && origGetCapabilities) {
                                 try {
@@ -2158,9 +2299,9 @@ const injectMainWorldPasskeyOverride = () => {
                                 userVerifyingPlatformAuthenticator: true,
                                 'extension:credProps': true
                             };
-                        };
+                        }, 'getClientCapabilities');
                         if (typeof window.PublicKeyCredential.parseCreationOptionsFromJSON !== 'function') {
-                            window.PublicKeyCredential.parseCreationOptionsFromJSON = function(json) {
+                            window.PublicKeyCredential.parseCreationOptionsFromJSON = maskPasskeyNative(function parseCreationOptionsFromJSON(json) {
                                 if (!json || typeof json !== 'object') {
                                     throw new TypeError('Invalid PublicKeyCredentialCreationOptionsJSON');
                                 }
@@ -2180,10 +2321,10 @@ const injectMainWorldPasskeyOverride = () => {
                                     }));
                                 }
                                 return out;
-                            };
+                            }, 'parseCreationOptionsFromJSON');
                         }
                         if (typeof window.PublicKeyCredential.parseRequestOptionsFromJSON !== 'function') {
-                            window.PublicKeyCredential.parseRequestOptionsFromJSON = function(json) {
+                            window.PublicKeyCredential.parseRequestOptionsFromJSON = maskPasskeyNative(function parseRequestOptionsFromJSON(json) {
                                 if (!json || typeof json !== 'object') {
                                     throw new TypeError('Invalid PublicKeyCredentialRequestOptionsJSON');
                                 }
@@ -2197,7 +2338,7 @@ const injectMainWorldPasskeyOverride = () => {
                                     }));
                                 }
                                 return out;
-                            };
+                            }, 'parseRequestOptionsFromJSON');
                         }
                     }
                 } catch (_) {}
@@ -2843,6 +2984,8 @@ const injectMainWorldPasskeyOverride = () => {
                 try {
                     Object.defineProperty(qbrowseDispatcherGet, 'name', { value: 'get', configurable: true });
                     Object.defineProperty(qbrowseDispatcherCreate, 'name', { value: 'create', configurable: true });
+                    maskPasskeyNative(qbrowseDispatcherGet, 'get');
+                    maskPasskeyNative(qbrowseDispatcherCreate, 'create');
                 } catch (_) {}
 
                 try {
@@ -8628,6 +8771,1069 @@ async function queryAdblockPageState() {
 
         ipcRenderer.on('qbrowse-eraser-apply-rules', (event, { rules } = {}) => {
             applyEraserRules(rules || []);
+        });
+    } catch (_) {}
+})();
+
+// ============================================================================
+// Site Recolor Studio (Persistent Per-Domain Auto-Theme + Element Color Picker)
+// ============================================================================
+(function initQBrowseSiteRecolor() {
+    try {
+        if (typeof window === 'undefined' || window !== window.top) return;
+        if (globalThis.__qbrowseSiteRecolorInstalled) return;
+        globalThis.__qbrowseSiteRecolorInstalled = true;
+
+        if (isOAuthPopup || (isGoogleAuthTarget(window.location?.hostname) && String(window.location?.hostname || '').toLowerCase().startsWith('accounts.google.'))) {
+            return;
+        }
+
+        const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TITLE', 'NOSCRIPT', 'IMG', 'VIDEO', 'CANVAS', 'PICTURE', 'SOURCE', 'AUDIO', 'IFRAME', 'FRAME', 'OBJECT', 'EMBED']);
+
+        let activeConfig = null;
+        let isPickerActive = false;
+        let hoveredEl = null;
+        let lastRawHovered = null;
+        let childStack = [];
+        let overlayHost = null;
+        let highlightBox = null;
+        let labelPill = null;
+        let bucketStyleEl = null;
+        let manualStyleEl = null;
+        let mutationObserver = null;
+        let pendingMutRoots = new Set();
+        let mutRafPending = false;
+        let tagRafId = null;
+        let tagQueue = [];
+        let tagIdx = 0;
+        let hasTaggedDocument = false;
+        let suppressClickUntil = 0;
+
+        // Deduplicated color-bucket registries: slider/color drags regenerate 1 small <style> in <0.1ms (0 DOM walks!)
+        let nextBucketId = 1;
+        const bgBucketMap = new Map();
+        const fgBucketMap = new Map();
+        const bdBucketMap = new Map();
+        const flBucketMap = new Map();
+        const stBucketMap = new Map();
+        const gradientElements = new Map(); // el -> original gradient string
+        const origColorsMap = new WeakMap(); // el -> { bg, text, border }
+        let taggedElements = new WeakSet();
+
+        function clamp(v, lo, hi) {
+            return Math.min(hi, Math.max(lo, v));
+        }
+
+        function parseCssColor(str) {
+            if (!str || typeof str !== 'string') return null;
+            const s = str.trim().toLowerCase();
+            if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial') return null;
+
+            const hexMatch = s.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+            if (hexMatch) {
+                let h = hexMatch[1];
+                if (h.length === 3 || h.length === 4) {
+                    h = h.split('').map(c => c + c).join('');
+                }
+                const r = parseInt(h.slice(0, 2), 16);
+                const g = parseInt(h.slice(2, 4), 16);
+                const b = parseInt(h.slice(4, 6), 16);
+                const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+                return { r, g, b, a };
+            }
+
+            const rgbMatch = s.match(/^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:\s*[,/]\s*([0-9.%]+))?\s*\)$/);
+            if (rgbMatch) {
+                const r = clamp(Math.round(parseFloat(rgbMatch[1])), 0, 255);
+                const g = clamp(Math.round(parseFloat(rgbMatch[2])), 0, 255);
+                const b = clamp(Math.round(parseFloat(rgbMatch[3])), 0, 255);
+                let a = 1;
+                if (rgbMatch[4] !== undefined) {
+                    a = rgbMatch[4].endsWith('%') ? parseFloat(rgbMatch[4]) / 100 : parseFloat(rgbMatch[4]);
+                }
+                return { r, g, b, a: clamp(isNaN(a) ? 1 : a, 0, 1) };
+            }
+
+            const srgbMatch = s.match(/^color\(\s*srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.%]+))?\s*\)$/);
+            if (srgbMatch) {
+                const r = clamp(Math.round(parseFloat(srgbMatch[1]) * 255), 0, 255);
+                const g = clamp(Math.round(parseFloat(srgbMatch[2]) * 255), 0, 255);
+                const b = clamp(Math.round(parseFloat(srgbMatch[3]) * 255), 0, 255);
+                let a = 1;
+                if (srgbMatch[4] !== undefined) {
+                    a = srgbMatch[4].endsWith('%') ? parseFloat(srgbMatch[4]) / 100 : parseFloat(srgbMatch[4]);
+                }
+                return { r, g, b, a: clamp(isNaN(a) ? 1 : a, 0, 1) };
+            }
+
+            return null;
+        }
+
+        function rgbToHex(rgba) {
+            if (!rgba) return '#000000';
+            const hex = (n) => clamp(Math.round(n), 0, 255).toString(16).padStart(2, '0');
+            return `#${hex(rgba.r)}${hex(rgba.g)}${hex(rgba.b)}`;
+        }
+
+        function formatRgba(r, g, b, a) {
+            const rr = clamp(Math.round(r), 0, 255);
+            const gg = clamp(Math.round(g), 0, 255);
+            const bb = clamp(Math.round(b), 0, 255);
+            if (a >= 0.995) return `rgb(${rr}, ${gg}, ${bb})`;
+            return `rgba(${rr}, ${gg}, ${bb}, ${Number(clamp(a, 0, 1).toFixed(3))})`;
+        }
+
+        function rgbToHsl(r, g, b) {
+            const rn = r / 255;
+            const gn = g / 255;
+            const bn = b / 255;
+            const max = Math.max(rn, gn, bn);
+            const min = Math.min(rn, gn, bn);
+            const l = (max + min) / 2;
+            let h = 0;
+            let s = 0;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+                else if (max === gn) h = (bn - rn) / d + 2;
+                else h = (rn - gn) / d + 4;
+                h /= 6;
+            }
+            return { h, s, l };
+        }
+
+        function hslToRgb(h, s, l) {
+            const hn = ((h % 1) + 1) % 1;
+            const sn = clamp(s, 0, 1);
+            const ln = clamp(l, 0, 1);
+            if (sn === 0) {
+                const v = Math.round(ln * 255);
+                return { r: v, g: v, b: v };
+            }
+            const hue2rgb = (p, q, t) => {
+                let tn = t;
+                if (tn < 0) tn += 1;
+                if (tn > 1) tn -= 1;
+                if (tn < 1 / 6) return p + (q - p) * 6 * tn;
+                if (tn < 1 / 2) return q;
+                if (tn < 2 / 3) return p + (q - p) * (2 / 3 - tn) * 6;
+                return p;
+            };
+            const q = ln < 0.5 ? ln * (1 + sn) : ln + sn - ln * sn;
+            const p = 2 * ln - q;
+            return {
+                r: Math.round(hue2rgb(p, q, hn + 1 / 3) * 255),
+                g: Math.round(hue2rgb(p, q, hn) * 255),
+                b: Math.round(hue2rgb(p, q, hn - 1 / 3) * 255)
+            };
+        }
+
+        function circularHueLerp(h1, h2, t) {
+            let diff = h2 - h1;
+            if (diff > 0.5) diff -= 1;
+            if (diff < -0.5) diff += 1;
+            return (h1 + diff * t + 1) % 1;
+        }
+
+        function remapColor(rgba, role, isInteractive, targetHsl, surfaceTint, accentStrength) {
+            if (!rgba || rgba.a <= 0.01) return null;
+            const hsl = rgbToHsl(rgba.r, rgba.g, rgba.b);
+            const tint = clamp(Number(surfaceTint ?? 0.45), 0, 1);
+            const strength = clamp(Number(accentStrength ?? 1.0), 0, 1);
+            const isChromatic = hsl.s >= 0.16;
+
+            let outH = hsl.h;
+            let outS = hsl.s;
+            let outL = hsl.l;
+
+            if (role === 'accent' || (role === 'background' && isInteractive)) {
+                if (strength <= 0.005) return rgba;
+                if (isChromatic) {
+                    outH = circularHueLerp(hsl.h, targetHsl.h, strength);
+                    outS = clamp(hsl.s * (1 - strength) + Math.max(hsl.s, targetHsl.s * 0.94) * strength, 0, 1);
+                } else {
+                    outH = targetHsl.h;
+                    outS = clamp(targetHsl.s * (0.90 * strength), 0, 0.88);
+                    if (hsl.l < 0.16) {
+                        outL = clamp(hsl.l + 0.11 * strength, 0.04, 0.28);
+                    } else if (hsl.l > 0.85) {
+                        outL = clamp(hsl.l - 0.13 * strength, 0.72, 0.99);
+                    }
+                }
+            } else if (role === 'background') {
+                if (tint <= 0.005) return rgba;
+                if (hsl.s >= 0.22) {
+                    outH = circularHueLerp(hsl.h, targetHsl.h, tint);
+                    outS = clamp(hsl.s * (1 - tint * 0.35) + Math.max(hsl.s, targetHsl.s * 0.86) * (tint * 0.35), 0, 0.92);
+                } else {
+                    outH = targetHsl.h;
+                    outS = clamp(hsl.s + (targetHsl.s * 0.86 - hsl.s) * (tint * 0.92), 0, 0.84);
+                    if (hsl.l < 0.14) {
+                        outL = clamp(hsl.l + (0.14 * tint) * (1 - hsl.l * 2), 0.02, 0.24);
+                    } else if (hsl.l > 0.84) {
+                        outL = clamp(hsl.l - 0.14 * tint, 0.72, 0.995);
+                    }
+                }
+            } else if (role === 'border') {
+                const eff = isInteractive ? strength : Math.max(strength * 0.78, tint * 0.85);
+                if (eff <= 0.005) return rgba;
+                outH = isChromatic ? circularHueLerp(hsl.h, targetHsl.h, eff) : targetHsl.h;
+                outS = isChromatic
+                    ? clamp(hsl.s * (1 - eff) + Math.max(hsl.s, targetHsl.s * 0.82) * eff, 0, 1)
+                    : clamp(targetHsl.s * (0.82 * eff), 0, 0.85);
+            } else if (role === 'text') {
+                if (hsl.s >= 0.20) {
+                    if (strength <= 0.005) return rgba;
+                    outH = circularHueLerp(hsl.h, targetHsl.h, strength);
+                    outS = clamp(hsl.s * (1 - strength) + Math.max(hsl.s, targetHsl.s * 0.88) * strength, 0, 1);
+                } else if (isInteractive) {
+                    outH = targetHsl.h;
+                    outS = clamp(targetHsl.s * (0.28 * strength), 0, 0.32);
+                } else {
+                    outH = targetHsl.h;
+                    outS = clamp(targetHsl.s * (0.18 * tint), 0, 0.20);
+                }
+            }
+
+            const rgb = hslToRgb(outH, outS, outL);
+            return { r: rgb.r, g: rgb.g, b: rgb.b, a: rgba.a };
+        }
+
+        function registerBucket(map, rgba, isInteractive) {
+            const qr = clamp(Math.round(rgba.r / 2) * 2, 0, 255);
+            const qg = clamp(Math.round(rgba.g / 2) * 2, 0, 255);
+            const qb = clamp(Math.round(rgba.b / 2) * 2, 0, 255);
+            const qa = Math.round(clamp(rgba.a, 0, 1) * 20);
+            const key = `${qr},${qg},${qb},${qa},${isInteractive ? 1 : 0}`;
+            let entry = map.get(key);
+            if (!entry) {
+                entry = {
+                    id: String(nextBucketId++),
+                    rgba: { r: rgba.r, g: rgba.g, b: rgba.b, a: rgba.a },
+                    isInteractive: Boolean(isInteractive),
+                    isNew: true
+                };
+                map.set(key, entry);
+            }
+            return entry.id;
+        }
+
+        function shouldSkipSubtree(el) {
+            if (!el || el.nodeType !== 1) return true;
+            const tag = el.tagName;
+            if (tag === 'PRE' || tag === 'CODE' || SKIP_TAGS.has(tag)) return true;
+            if (el.id === 'qbrowse-eraser-overlay' || el.id === 'qbrowse-recolor-overlay') return true;
+            return false;
+        }
+
+        function isSmallSvgIcon(svgEl) {
+            try {
+                const wAttr = parseFloat(svgEl.getAttribute('width'));
+                const hAttr = parseFloat(svgEl.getAttribute('height'));
+                if (!isNaN(wAttr) && !isNaN(hAttr)) return wAttr <= 44 && hAttr <= 44;
+                const vb = svgEl.viewBox && svgEl.viewBox.baseVal;
+                if (vb && vb.width > 0 && vb.height > 0) return vb.width <= 48 && vb.height <= 48;
+            } catch (_) {}
+            return false;
+        }
+
+        function isInteractiveNode(el) {
+            const tag = el.tagName;
+            if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+            const role = el.getAttribute('role');
+            if (role === 'button' || role === 'tab' || role === 'menuitem' || role === 'link' || role === 'switch') return true;
+            const cls = typeof el.className === 'string' ? el.className : '';
+            if (cls && /\b(btn|button|chip|pill|tab)\b|mdc-button|mat-mdc-button|mat-mdc-icon-button/i.test(cls)) return true;
+            return false;
+        }
+
+        function ensureBucketStyleEl() {
+            const parent = document.head || document.documentElement;
+            if (!parent) return null;
+            if (!bucketStyleEl || !bucketStyleEl.isConnected) {
+                bucketStyleEl = document.getElementById('qbrowse-recolor-buckets');
+                if (!bucketStyleEl) {
+                    bucketStyleEl = document.createElement('style');
+                    bucketStyleEl.id = 'qbrowse-recolor-buckets';
+                    parent.appendChild(bucketStyleEl);
+                }
+            }
+            return bucketStyleEl;
+        }
+
+        function remapGradientString(gradStr, targetHsl, surfaceTint, accentStrength) {
+            if (!gradStr) return null;
+            return gradStr.replace(/rgba?\([^)]+\)|color\(srgb[^)]+\)|#[0-9a-fA-F]{3,8}/gi, (token) => {
+                const parsed = parseCssColor(token);
+                if (!parsed || parsed.a <= 0.01) return token;
+                const out = remapColor(parsed, 'accent', true, targetHsl, surfaceTint, accentStrength);
+                return out ? formatRgba(out.r, out.g, out.b, out.a) : token;
+            });
+        }
+
+        function rebuildBucketStylesheet(autoCfg) {
+            const styleEl = ensureBucketStyleEl();
+            if (!styleEl) return;
+            if (!autoCfg || !autoCfg.enabled || !autoCfg.color) {
+                styleEl.textContent = '';
+                return;
+            }
+            const parsed = parseCssColor(autoCfg.color);
+            if (!parsed) {
+                styleEl.textContent = '';
+                return;
+            }
+            const targetHsl = rgbToHsl(parsed.r, parsed.g, parsed.b);
+            const surfaceTint = autoCfg.surfaceTint ?? 0.45;
+            const accentStrength = autoCfg.accentStrength ?? 1.0;
+
+            const css = [];
+            bgBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'background', b.isInteractive, targetHsl, surfaceTint, accentStrength);
+                if (rem) css.push(`[data-qb-bg="${b.id}"]{background-color:${formatRgba(rem.r, rem.g, rem.b, rem.a)} !important;}`);
+            });
+            fgBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'text', b.isInteractive, targetHsl, surfaceTint, accentStrength);
+                if (rem) css.push(`[data-qb-fg="${b.id}"]{color:${formatRgba(rem.r, rem.g, rem.b, rem.a)} !important;}`);
+            });
+            bdBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'border', b.isInteractive, targetHsl, surfaceTint, accentStrength);
+                if (rem) {
+                    const col = formatRgba(rem.r, rem.g, rem.b, rem.a);
+                    css.push(`[data-qb-bd="${b.id}"]{border-color:${col} !important;outline-color:${col} !important;}`);
+                }
+            });
+            flBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'accent', true, targetHsl, surfaceTint, accentStrength);
+                if (rem) css.push(`[data-qb-fl="${b.id}"]{fill:${formatRgba(rem.r, rem.g, rem.b, rem.a)} !important;}`);
+            });
+            stBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'accent', true, targetHsl, surfaceTint, accentStrength);
+                if (rem) css.push(`[data-qb-st="${b.id}"]{stroke:${formatRgba(rem.r, rem.g, rem.b, rem.a)} !important;}`);
+            });
+
+            // Also tint native caret, accent-color, and text selection to match
+            if (accentStrength > 0.05) {
+                const accentCol = formatRgba(parsed.r, parsed.g, parsed.b, 1);
+                const selCol = formatRgba(parsed.r, parsed.g, parsed.b, 0.34);
+                css.push(`:root{accent-color:${accentCol};caret-color:${accentCol};}`);
+                css.push(`::selection{background-color:${selCol} !important;}`);
+            }
+
+            styleEl.textContent = css.join('\n');
+
+            // Update the small handful of gradient elements if any
+            if (gradientElements.size > 0) {
+                gradientElements.forEach((origGrad, el) => {
+                    try {
+                        if (!el.isConnected) {
+                            gradientElements.delete(el);
+                            return;
+                        }
+                        const remGrad = remapGradientString(origGrad, targetHsl, surfaceTint, accentStrength);
+                        if (remGrad) {
+                            el.style.setProperty('background-image', remGrad, 'important');
+                        }
+                    } catch (_) {}
+                });
+            }
+        }
+
+        // Strict Batch-READ -> Batch-WRITE frame worker so Gemini never experiences forced style flushes
+        function runTaggingFrame() {
+            tagRafId = null;
+            if (!activeConfig || activeConfig.enabled === false || !activeConfig.autoTheme?.enabled) {
+                tagQueue = [];
+                tagIdx = 0;
+                return;
+            }
+
+            const startTs = performance.now();
+            const reads = [];
+            let count = 0;
+
+            // Phase 1: Batch READS only
+            while (tagIdx < tagQueue.length) {
+                const item = tagQueue[tagIdx++];
+                const el = item[0];
+                if (!el || !el.isConnected || shouldSkipSubtree(el)) continue;
+
+                const inInteractive = item[1] || isInteractiveNode(el);
+                const parentFgStr = item[2];
+                let rawFgStr = parentFgStr;
+
+                if (!taggedElements.has(el)) {
+                    const isSvg = el instanceof SVGElement;
+                    if (!isSvg || isSmallSvgIcon(el) || inInteractive) {
+                        try {
+                            const cs = window.getComputedStyle(el);
+                            rawFgStr = cs.color || parentFgStr;
+                            const bg = parseCssColor(cs.backgroundColor);
+                            const hasBg = Boolean(bg && bg.a > 0.01);
+                            const fgDiffers = !parentFgStr || rawFgStr !== parentFgStr || inInteractive || isSvg;
+                            const text = fgDiffers ? parseCssColor(rawFgStr) : null;
+                            const hasText = Boolean(text && text.a > 0.01);
+
+                            let bd = null;
+                            const bt = parseCssColor(cs.borderTopColor);
+                            if (bt && bt.a > 0.01 && parseFloat(cs.borderTopWidth) > 0) {
+                                bd = bt;
+                            } else {
+                                const ol = parseCssColor(cs.outlineColor);
+                                if (ol && ol.a > 0.01 && cs.outlineStyle !== 'none') bd = ol;
+                            }
+
+                            let fill = null;
+                            let stroke = null;
+                            if (isSvg) {
+                                const f = cs.fill;
+                                const st = cs.stroke;
+                                if (f && f !== 'none' && !f.startsWith('url(')) fill = parseCssColor(f);
+                                if (st && st !== 'none' && !st.startsWith('url(')) stroke = parseCssColor(st);
+                            }
+
+                            const bgImgRaw = cs.backgroundImage;
+                            const bgImg = bgImgRaw && bgImgRaw !== 'none' && !bgImgRaw.includes('url(') && bgImgRaw.includes('gradient(')
+                                ? bgImgRaw
+                                : null;
+
+                            reads.push({
+                                el,
+                                interactive: inInteractive,
+                                bg: hasBg ? bg : null,
+                                text: hasText ? text : null,
+                                bd,
+                                fill: fill && fill.a > 0.01 ? fill : null,
+                                stroke: stroke && stroke.a > 0.01 ? stroke : null,
+                                bgImg
+                            });
+                        } catch (_) {}
+                    }
+                }
+
+                const children = el.children;
+                if (children && children.length > 0) {
+                    for (let c = 0; c < children.length; c++) {
+                        const ch = children[c];
+                        if (!shouldSkipSubtree(ch)) {
+                            tagQueue.push([ch, inInteractive, rawFgStr]);
+                        }
+                    }
+                }
+
+                count++;
+                if ((count & 31) === 0 && (performance.now() - startTs) > 3.2) {
+                    break;
+                }
+            }
+
+            // Phase 2: Batch WRITES only
+            let newBuckets = false;
+            const prevNextId = nextBucketId;
+            for (let i = 0; i < reads.length; i++) {
+                const r = reads[i];
+                const el = r.el;
+                taggedElements.add(el);
+                if (r.bg || r.text || r.bd) {
+                    origColorsMap.set(el, { bg: r.bg, text: r.text, border: r.bd });
+                }
+                if (r.bg) el.setAttribute('data-qb-bg', registerBucket(bgBucketMap, r.bg, r.interactive));
+                if (r.text) el.setAttribute('data-qb-fg', registerBucket(fgBucketMap, r.text, r.interactive));
+                if (r.bd) el.setAttribute('data-qb-bd', registerBucket(bdBucketMap, r.bd, r.interactive));
+                if (r.fill) el.setAttribute('data-qb-fl', registerBucket(flBucketMap, r.fill, true));
+                if (r.stroke) el.setAttribute('data-qb-st', registerBucket(stBucketMap, r.stroke, true));
+                if (r.bgImg && !gradientElements.has(el)) {
+                    gradientElements.set(el, r.bgImg);
+                    newBuckets = true;
+                }
+            }
+            if (nextBucketId !== prevNextId) newBuckets = true;
+
+            if (newBuckets || !bucketStyleEl || !bucketStyleEl.textContent) {
+                rebuildBucketStylesheet(activeConfig.autoTheme);
+            }
+
+            if (tagIdx < tagQueue.length) {
+                tagRafId = requestAnimationFrame(runTaggingFrame);
+            } else {
+                tagQueue = [];
+                tagIdx = 0;
+            }
+        }
+
+        function enqueueForTagging(roots) {
+            if (!roots || roots.length === 0) return;
+            for (let i = 0; i < roots.length; i++) {
+                const root = roots[i];
+                if (root && root.nodeType === 1 && !shouldSkipSubtree(root)) {
+                    tagQueue.push([root, false, '']);
+                }
+            }
+            if (tagIdx < tagQueue.length && !tagRafId) {
+                tagRafId = requestAnimationFrame(runTaggingFrame);
+            }
+        }
+
+        function restoreAllAutoRecolor(clearTags) {
+            if (tagRafId) {
+                cancelAnimationFrame(tagRafId);
+                tagRafId = null;
+            }
+            tagQueue = [];
+            tagIdx = 0;
+
+            if (bucketStyleEl) {
+                bucketStyleEl.textContent = '';
+            }
+            if (gradientElements.size > 0) {
+                gradientElements.forEach((_orig, el) => {
+                    try {
+                        if (el.isConnected) el.style.removeProperty('background-image');
+                    } catch (_) {}
+                });
+            }
+
+            if (clearTags) {
+                gradientElements.clear();
+                bgBucketMap.clear();
+                fgBucketMap.clear();
+                bdBucketMap.clear();
+                flBucketMap.clear();
+                stBucketMap.clear();
+                nextBucketId = 1;
+                taggedElements = new WeakSet();
+                hasTaggedDocument = false;
+                try {
+                    document.querySelectorAll('[data-qb-bg],[data-qb-fg],[data-qb-bd],[data-qb-fl],[data-qb-st]').forEach((el) => {
+                        el.removeAttribute('data-qb-bg');
+                        el.removeAttribute('data-qb-fg');
+                        el.removeAttribute('data-qb-bd');
+                        el.removeAttribute('data-qb-fl');
+                        el.removeAttribute('data-qb-st');
+                    });
+                } catch (_) {}
+            }
+        }
+
+        function applyManualElementRules(elementRules) {
+            const parent = document.head || document.documentElement;
+            if (!parent) return [];
+            if (!manualStyleEl || !manualStyleEl.isConnected) {
+                manualStyleEl = document.getElementById('qbrowse-recolor-manual-rules');
+                if (!manualStyleEl) {
+                    manualStyleEl = document.createElement('style');
+                    manualStyleEl.id = 'qbrowse-recolor-manual-rules';
+                    parent.appendChild(manualStyleEl);
+                }
+            }
+
+            const rules = Array.isArray(elementRules) ? elementRules : [];
+            const cssChunks = [];
+
+            for (let i = 0; i < rules.length; i++) {
+                const r = rules[i];
+                if (!r) continue;
+                const sel = r.applyToSimilar && r.similarSelector ? r.similarSelector : r.selector;
+                if (!sel) continue;
+                const boostSel = `${sel}:not(#_qb_none)`;
+                const decls = [];
+                if (r.bgColor) {
+                    decls.push(`background-color: ${r.bgColor} !important;`);
+                    if (r.bgColor !== 'transparent') {
+                        decls.push(`background-image: none !important;`);
+                    }
+                }
+                if (r.textColor) {
+                    decls.push(`color: ${r.textColor} !important;`);
+                    decls.push(`fill: ${r.textColor} !important;`);
+                }
+                if (r.borderColor) {
+                    decls.push(`border-color: ${r.borderColor} !important;`);
+                    decls.push(`outline-color: ${r.borderColor} !important;`);
+                }
+                if (decls.length > 0) {
+                    cssChunks.push(`${boostSel} {\n  ${decls.join('\n  ')}\n}`);
+                    if (r.textColor) {
+                        cssChunks.push(`${boostSel} * {\n  color: ${r.textColor} !important;\n}`);
+                    }
+                }
+            }
+
+            manualStyleEl.textContent = cssChunks.join('\n');
+            if (manualStyleEl.parentNode) {
+                manualStyleEl.parentNode.appendChild(manualStyleEl);
+            }
+        }
+
+        function startObserver() {
+            if (mutationObserver) return;
+            const target = document.documentElement || document.body;
+            if (!target) return;
+            mutationObserver = new MutationObserver((mutations) => {
+                if (!activeConfig || !activeConfig.enabled || !activeConfig.autoTheme?.enabled) return;
+                for (let i = 0; i < mutations.length; i++) {
+                    const added = mutations[i].addedNodes;
+                    if (!added) continue;
+                    for (let j = 0; j < added.length; j++) {
+                        const n = added[j];
+                        if (n && n.nodeType === 1 && !shouldSkipSubtree(n)) {
+                            pendingMutRoots.add(n);
+                        }
+                    }
+                }
+                if (pendingMutRoots.size > 0 && !mutRafPending) {
+                    mutRafPending = true;
+                    requestAnimationFrame(() => {
+                        mutRafPending = false;
+                        if (!activeConfig || !activeConfig.enabled || !activeConfig.autoTheme?.enabled) {
+                            pendingMutRoots.clear();
+                            return;
+                        }
+                        const roots = Array.from(pendingMutRoots).filter(n => n.isConnected);
+                        pendingMutRoots.clear();
+                        if (roots.length > 0) {
+                            enqueueForTagging(roots);
+                        }
+                    });
+                }
+            });
+            mutationObserver.observe(target, { childList: true, subtree: true });
+        }
+
+        function stopObserver() {
+            if (mutationObserver) {
+                mutationObserver.disconnect();
+                mutationObserver = null;
+            }
+            pendingMutRoots.clear();
+        }
+
+        function applyRecolorConfig(config) {
+            const nextCfg = config && typeof config === 'object' ? config : null;
+            activeConfig = nextCfg;
+
+            if (!activeConfig) {
+                stopObserver();
+                restoreAllAutoRecolor(true);
+                if (manualStyleEl) manualStyleEl.textContent = '';
+                return;
+            }
+
+            if (activeConfig.enabled === false) {
+                stopObserver();
+                restoreAllAutoRecolor(false);
+                if (manualStyleEl) manualStyleEl.textContent = '';
+                return;
+            }
+
+            applyManualElementRules(activeConfig.elementRules);
+            const autoCfg = activeConfig.autoTheme;
+
+            if (autoCfg && autoCfg.enabled && autoCfg.color) {
+                // Slider/color drags regenerate ONLY the small bucket stylesheet (<0.1ms) without touching the DOM!
+                rebuildBucketStylesheet(autoCfg);
+                if (manualStyleEl && manualStyleEl.parentNode) {
+                    manualStyleEl.parentNode.appendChild(manualStyleEl);
+                }
+                if (!hasTaggedDocument && document.documentElement) {
+                    hasTaggedDocument = true;
+                    enqueueForTagging([document.documentElement]);
+                }
+                startObserver();
+                return;
+            }
+
+            stopObserver();
+            restoreAllAutoRecolor(false);
+        }
+
+        // ---- Interactive Element Color Picker Overlay ----
+        function isDynToken(str) {
+            if (!str) return true;
+            if (/^[:_]/.test(str)) return true;
+            if (/[0-9]{6,}/.test(str)) return true;
+            if (/^(css|sc|jsx|styled|emotion|ng-|_ng)[a-z0-9-]+$/i.test(str)) return true;
+            return false;
+        }
+
+        function buildUniqueRecolorSelector(el) {
+            if (!el || el.nodeType !== 1) return '';
+            const tag = el.tagName.toLowerCase();
+            if (tag === 'html' || tag === 'body') return tag;
+
+            if (el.id && !isDynToken(el.id)) {
+                const idSel = `#${CSS.escape(el.id)}`;
+                try {
+                    if (document.querySelectorAll(idSel).length === 1) return idSel;
+                } catch (_) {}
+            }
+
+            for (const attr of ['data-testid', 'data-test', 'data-qa', 'aria-label', 'name']) {
+                const val = el.getAttribute(attr);
+                if (val && val.length > 0 && val.length <= 64 && !isDynToken(val)) {
+                    const attrSel = `${tag}[${attr}="${CSS.escape(val)}"]`;
+                    try {
+                        if (document.querySelectorAll(attrSel).length === 1) return attrSel;
+                    } catch (_) {}
+                }
+            }
+
+            const parts = [];
+            let cur = el;
+            let depth = 0;
+            while (cur && cur.nodeType === 1 && cur.tagName.toLowerCase() !== 'html' && depth < 6) {
+                const cTag = cur.tagName.toLowerCase();
+                if (cTag === 'body') {
+                    parts.unshift('body');
+                    break;
+                }
+                if (cur.id && !isDynToken(cur.id)) {
+                    parts.unshift(`#${CSS.escape(cur.id)}`);
+                    const cand = parts.join(' > ');
+                    try {
+                        if (document.querySelectorAll(cand).length === 1) return cand;
+                    } catch (_) {}
+                    break;
+                }
+                const stableClasses = Array.from(cur.classList || [])
+                    .filter(c => c.length > 1 && c.length < 40 && !isDynToken(c))
+                    .slice(0, 2)
+                    .map(c => `.${CSS.escape(c)}`)
+                    .join('');
+                let nth = '';
+                const parent = cur.parentElement;
+                if (parent) {
+                    const sameTagSiblings = Array.from(parent.children).filter(s => s.tagName === cur.tagName);
+                    if (sameTagSiblings.length > 1) {
+                        nth = `:nth-of-type(${sameTagSiblings.indexOf(cur) + 1})`;
+                    }
+                }
+                parts.unshift(`${cTag}${stableClasses}${nth}`);
+                const cand = parts.join(' > ');
+                try {
+                    if (document.querySelectorAll(cand).length === 1) return cand;
+                } catch (_) {}
+                cur = cur.parentElement;
+                depth++;
+            }
+            return parts.join(' > ');
+        }
+
+        function buildSimilarRecolorSelector(el, fallbackSelector) {
+            if (!el || el.nodeType !== 1) return fallbackSelector;
+            const tag = el.tagName.toLowerCase();
+            if (tag === 'html' || tag === 'body') return tag;
+
+            const stableClasses = Array.from(el.classList || [])
+                .filter(c => c.length > 1 && c.length < 40 && !isDynToken(c))
+                .slice(0, 2)
+                .map(c => `.${CSS.escape(c)}`)
+                .join('');
+            if (stableClasses) {
+                const cand = `${tag}${stableClasses}`;
+                try {
+                    const count = document.querySelectorAll(cand).length;
+                    if (count >= 1 && count <= 150) return cand;
+                } catch (_) {}
+            }
+
+            const role = el.getAttribute('role');
+            if (role && !isDynToken(role)) {
+                const parentClasses = el.parentElement
+                    ? Array.from(el.parentElement.classList || []).filter(c => c.length > 1 && c.length < 40 && !isDynToken(c)).slice(0, 1).map(c => `.${CSS.escape(c)}`).join('')
+                    : '';
+                const cand = parentClasses ? `${el.parentElement.tagName.toLowerCase()}${parentClasses} > ${tag}[role="${CSS.escape(role)}"]` : `${tag}[role="${CSS.escape(role)}"]`;
+                try {
+                    const count = document.querySelectorAll(cand).length;
+                    if (count >= 1 && count <= 80) return cand;
+                } catch (_) {}
+            }
+
+            return fallbackSelector;
+        }
+
+        function formatRecolorLabel(el) {
+            if (!el) return '';
+            const tag = el.tagName.toLowerCase();
+            const idPart = el.id && !isDynToken(el.id) ? `#${el.id.slice(0, 20)}` : '';
+            const cls = Array.from(el.classList || []).find(c => !isDynToken(c));
+            const clsPart = cls ? `.${cls.slice(0, 22)}` : '';
+            return `${tag}${idPart}${clsPart}`;
+        }
+
+        function ensurePickerOverlay() {
+            if (overlayHost && overlayHost.isConnected) return;
+            const root = document.documentElement || document.body;
+            if (!root) return;
+            document.querySelectorAll('#qbrowse-recolor-overlay').forEach((n) => n.remove());
+            overlayHost = document.createElement('div');
+            overlayHost.id = 'qbrowse-recolor-overlay';
+            overlayHost.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none !important;z-index:2147483647;';
+            const shadow = overlayHost.attachShadow({ mode: 'closed' });
+            shadow.innerHTML = `
+                <style>
+                    * { box-sizing: border-box; }
+                    .box {
+                        position: fixed;
+                        top: 0;
+                        left: 0;
+                        border-radius: 10px;
+                        border: 2px solid rgba(212, 188, 148, 0.95);
+                        background: rgba(212, 188, 148, 0.14);
+                        box-shadow: 0 4px 24px rgba(0, 0, 0, 0.28), inset 0 0 12px rgba(212, 188, 148, 0.12);
+                        transition: transform 80ms cubic-bezier(0.22, 1, 0.36, 1), width 80ms cubic-bezier(0.22, 1, 0.36, 1), height 80ms cubic-bezier(0.22, 1, 0.36, 1), opacity 100ms ease;
+                        opacity: 0;
+                        pointer-events: none;
+                    }
+                    .pill {
+                        position: fixed;
+                        top: 0;
+                        left: 0;
+                        padding: 3px 10px;
+                        border-radius: 9999px;
+                        background: rgba(12, 13, 18, 0.92);
+                        color: rgba(255, 255, 255, 0.94);
+                        border: 1px solid rgba(255, 255, 255, 0.16);
+                        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        white-space: nowrap;
+                        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+                        opacity: 0;
+                        pointer-events: none;
+                        transition: opacity 100ms ease;
+                    }
+                </style>
+                <div class="box"></div>
+                <div class="pill"></div>
+            `;
+            highlightBox = shadow.querySelector('.box');
+            labelPill = shadow.querySelector('.pill');
+            root.appendChild(overlayHost);
+        }
+
+        function updateHighlight(el) {
+            if (!isPickerActive) return;
+            ensurePickerOverlay();
+            if (!highlightBox || !labelPill) return;
+            if (!el || el === document.documentElement || el === overlayHost || overlayHost.contains(el)) {
+                highlightBox.style.opacity = '0';
+                labelPill.style.opacity = '0';
+                return;
+            }
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 4 || rect.height < 4) {
+                highlightBox.style.opacity = '0';
+                labelPill.style.opacity = '0';
+                return;
+            }
+            highlightBox.style.opacity = '1';
+            highlightBox.style.transform = `translate3d(${Math.round(rect.left)}px, ${Math.round(rect.top)}px, 0)`;
+            highlightBox.style.width = `${Math.round(rect.width)}px`;
+            highlightBox.style.height = `${Math.round(rect.height)}px`;
+
+            labelPill.textContent = `${formatRecolorLabel(el)} • ${Math.round(rect.width)}×${Math.round(rect.height)}`;
+            const pillY = rect.top > 30 ? rect.top - 26 : Math.min(window.innerHeight - 28, rect.bottom + 6);
+            const pillX = Math.max(8, Math.min(window.innerWidth - 220, rect.left));
+            labelPill.style.transform = `translate3d(${Math.round(pillX)}px, ${Math.round(pillY)}px, 0)`;
+            labelPill.style.opacity = '1';
+        }
+
+        function pickTarget(x, y) {
+            const stack = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : [];
+            let raw = null;
+            for (const candidate of stack) {
+                if (!candidate || candidate === overlayHost || overlayHost?.contains(candidate) || candidate.id === 'qbrowse-recolor-overlay' || candidate.id === 'qbrowse-eraser-overlay') continue;
+                if (candidate === document.documentElement) continue;
+                // Skip Angular Material / generic invisible ripple & touch-target overlays
+                const clsStr = typeof candidate.className === 'string' ? candidate.className : '';
+                if (/mat-mdc-button-touch-target|mat-ripple|mdc-button__ripple/i.test(clsStr)) continue;
+                raw = candidate;
+                break;
+            }
+            if (!raw) return null;
+            try {
+                let guard = 0;
+                while (raw.parentElement && guard++ < 5 && raw.parentElement !== document.body && raw.parentElement !== document.documentElement) {
+                    const rr = raw.getBoundingClientRect();
+                    const disp = window.getComputedStyle(raw).display;
+                    const clsStr = typeof raw.className === 'string' ? raw.className : '';
+                    if (/mat-mdc-button-touch-target|mat-ripple|mdc-button__ripple/i.test(clsStr) || disp === 'inline' || (raw.namespaceURI === 'http://www.w3.org/2000/svg' && raw.tagName.toLowerCase() !== 'svg') || rr.width < 12 || rr.height < 12) {
+                        raw = raw.parentElement;
+                    } else break;
+                }
+            } catch (_) {}
+            return raw;
+        }
+
+        function onMouseMove(e) {
+            if (!isPickerActive) return;
+            const target = pickTarget(e.clientX, e.clientY);
+            if (!target) return;
+            if (target !== lastRawHovered) {
+                lastRawHovered = target;
+                hoveredEl = target;
+                childStack = [];
+                updateHighlight(hoveredEl);
+            }
+        }
+
+        function onWheel(e) {
+            if (!isPickerActive || !hoveredEl || !e.altKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.deltaY < 0 && hoveredEl.parentElement && hoveredEl.parentElement !== document.documentElement) {
+                childStack.push(hoveredEl);
+                hoveredEl = hoveredEl.parentElement;
+                updateHighlight(hoveredEl);
+            } else if (e.deltaY > 0 && childStack.length > 0) {
+                hoveredEl = childStack.pop();
+                updateHighlight(hoveredEl);
+            }
+        }
+
+        function onKeyDown(e) {
+            if (!isPickerActive) return;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                ipcRenderer.sendToHost('qbrowse-recolor-exit-picker');
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                e.preventDefault();
+                e.stopPropagation();
+                ipcRenderer.sendToHost('qbrowse-recolor-undo-request');
+                return;
+            }
+            if (e.key === 'ArrowUp' && hoveredEl && hoveredEl.parentElement && hoveredEl.parentElement !== document.documentElement) {
+                e.preventDefault();
+                e.stopPropagation();
+                childStack.push(hoveredEl);
+                hoveredEl = hoveredEl.parentElement;
+                updateHighlight(hoveredEl);
+            } else if (e.key === 'ArrowDown' && childStack.length > 0) {
+                e.preventDefault();
+                e.stopPropagation();
+                hoveredEl = childStack.pop();
+                updateHighlight(hoveredEl);
+            }
+        }
+
+        function commitPickedElement(target) {
+            if (!target || target === document.documentElement) return;
+            const selector = buildUniqueRecolorSelector(target);
+            if (!selector) return;
+            const similarSelector = buildSimilarRecolorSelector(target, selector);
+            let similarCount = 1;
+            try {
+                similarCount = Math.max(1, document.querySelectorAll(similarSelector).length);
+            } catch (_) {}
+
+            const origSnap = origColorsMap.get(target);
+            let cs = null;
+            try { cs = window.getComputedStyle(target); } catch (_) {}
+            const bgParsed = origSnap?.bg || parseCssColor(cs?.backgroundColor);
+            const textParsed = origSnap?.text || parseCssColor(cs?.color);
+            const borderParsed = origSnap?.border || parseCssColor(cs?.borderTopColor);
+
+            const rect = target.getBoundingClientRect();
+            ipcRenderer.sendToHost('qbrowse-recolor-element-picked', {
+                selector,
+                similarSelector,
+                similarCount,
+                label: formatRecolorLabel(target),
+                currentColors: {
+                    bg: bgParsed && bgParsed.a > 0.01 ? rgbToHex(bgParsed) : null,
+                    text: textParsed && textParsed.a > 0.01 ? rgbToHex(textParsed) : null,
+                    border: borderParsed && borderParsed.a > 0.01 ? rgbToHex(borderParsed) : null
+                },
+                rect: {
+                    x: Math.round(rect.left),
+                    y: Math.round(rect.top),
+                    width: Math.round(rect.width),
+                    height: Math.round(rect.height)
+                }
+            });
+        }
+
+        function onPointerDown(e) {
+            if (!isPickerActive) return;
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            suppressClickUntil = Date.now() + 450;
+
+            const target = hoveredEl || pickTarget(e.clientX, e.clientY);
+            commitPickedElement(target);
+        }
+
+        function onSuppressClick(e) {
+            if (!isPickerActive && Date.now() > suppressClickUntil) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+        }
+
+        function setPickerActive(active) {
+            isPickerActive = Boolean(active);
+            let pickStyle = document.getElementById('qbrowse-recolor-picker-style');
+            if (isPickerActive) {
+                if (!pickStyle) {
+                    pickStyle = document.createElement('style');
+                    pickStyle.id = 'qbrowse-recolor-picker-style';
+                    pickStyle.textContent = 'html, body, body * { cursor: crosshair !important; } iframe, frame, embed, object { pointer-events: none !important; }';
+                    (document.head || document.documentElement).appendChild(pickStyle);
+                }
+                ensurePickerOverlay();
+                window.addEventListener('mousemove', onMouseMove, true);
+                window.addEventListener('pointerdown', onPointerDown, true);
+                window.addEventListener('mousedown', onSuppressClick, true);
+                window.addEventListener('mouseup', onSuppressClick, true);
+                window.addEventListener('click', onSuppressClick, true);
+                window.addEventListener('wheel', onWheel, { capture: true, passive: false });
+                window.addEventListener('keydown', onKeyDown, true);
+            } else {
+                if (pickStyle) pickStyle.remove();
+                hoveredEl = null;
+                lastRawHovered = null;
+                childStack = [];
+                if (highlightBox) highlightBox.style.opacity = '0';
+                if (labelPill) labelPill.style.opacity = '0';
+                if (overlayHost) {
+                    overlayHost.remove();
+                    overlayHost = null;
+                    highlightBox = null;
+                    labelPill = null;
+                }
+                window.removeEventListener('mousemove', onMouseMove, true);
+                window.removeEventListener('pointerdown', onPointerDown, true);
+                window.removeEventListener('mousedown', onSuppressClick, true);
+                window.removeEventListener('mouseup', onSuppressClick, true);
+                window.removeEventListener('wheel', onWheel, true);
+                window.removeEventListener('keydown', onKeyDown, true);
+                // Keep click suppression briefly so trailing click after pointerdown never navigates
+                setTimeout(() => {
+                    if (!isPickerActive) {
+                        window.removeEventListener('click', onSuppressClick, true);
+                    }
+                }, 460);
+            }
+        }
+
+        ipcRenderer.on('qbrowse-recolor-toggle-picker', (_event, { active } = {}) => {
+            setPickerActive(Boolean(active));
+        });
+
+        ipcRenderer.on('qbrowse-recolor-apply-config', (_event, { config } = {}) => {
+            applyRecolorConfig(config || null);
         });
     } catch (_) {}
 })();

@@ -930,31 +930,28 @@ export default function App() {
                     <HelpLegalModal />
                 </LazyGate>
                 {/* Full-Screen Setup Journey */}
-                {(activeModal === 'onboarding' || activeModal === 'setup') && (
-                    <React.Suspense fallback={null}>
-                        <SetupJourney 
-                            onFinish={() => {
-                                useUIStore.getState().closeModal();
-                                useUIStore.getState().setSetupComplete(true);
-                            }}
-                            onStartTour={() => {
-                                useUIStore.getState().openModal('tutorial');
-                            }}
-                        />
-                    </React.Suspense>
-                )}
+                <LazyGate when={activeModal === 'onboarding' || activeModal === 'setup' || (isModalClosing && (closingModal === 'onboarding' || closingModal === 'setup'))}>
+                    <SetupJourney
+                        onFinish={() => {
+                            useUIStore.getState().setSetupComplete(true);
+                            useUIStore.getState().closeModal();
+                        }}
+                        onStartTour={() => {
+                            useUIStore.getState().setSetupComplete(true);
+                            useUIStore.getState().openModal('tutorial');
+                        }}
+                    />
+                </LazyGate>
 
                 {/* Interactive Living Spotlight Tour */}
-                {(activeModal === 'tutorial' || activeModal === 'tour') && (
-                    <React.Suspense fallback={null}>
-                        <LivingTour 
-                            onExit={() => {
-                                useUIStore.getState().closeModal();
-                                useUIStore.getState().setTutorialDone(true);
-                            }}
-                        />
-                    </React.Suspense>
-                )}
+                <LazyGate when={activeModal === 'tutorial' || activeModal === 'tour' || (isModalClosing && (closingModal === 'tutorial' || closingModal === 'tour'))}>
+                    <LivingTour
+                        onExit={() => {
+                            useUIStore.getState().setTutorialDone(true);
+                            useUIStore.getState().closeModal();
+                        }}
+                    />
+                </LazyGate>
 
                 {/* Minimalist Monogram Fast-Boot Curtain */}
                 {isBooting && <BootCurtain onFinish={handleBootFinish} />}
