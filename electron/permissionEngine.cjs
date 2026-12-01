@@ -18,10 +18,16 @@ const AUTO_ALLOW_PERMISSIONS = new Set([
 ]);
 
 const CHECK_AUTO_ALLOW_PERMISSIONS = new Set([
-    ...AUTO_ALLOW_PERMISSIONS,
+    ...AUTO_ALLOW_PERMISSIONS
+]);
+
+const ALLOW_UNLESS_BLOCKED_PERMISSIONS = new Set([
     'hid',
     'usb',
-    'serial'
+    'serial',
+    'bluetooth',
+    'bluetooth-scanning',
+    'gamepad'
 ]);
 
 const VALID_DECISIONS = new Set(['allow', 'block', 'ask']);
@@ -163,6 +169,10 @@ function normalizePermissionCheck(permission, details = {}) {
         return { action: 'allow', keys: [], matchMode: 'all' };
     }
 
+    if (ALLOW_UNLESS_BLOCKED_PERMISSIONS.has(permission)) {
+        return { action: 'allow-unless-blocked', keys: [normalizeSinglePermissionKey(permission)], matchMode: 'all' };
+    }
+
     if (permission === 'media') {
         const mediaType = details?.mediaType;
         if (mediaType === 'video') {
@@ -192,16 +202,22 @@ class PermissionManager {
     constructor(options = {}) {
         this.userDataPath = options.userDataPath || '';
         this.filePath = options.filePath || (this.userDataPath ? path.join(this.userDataPath, 'site-permissions.json') : '');
+        this.devicesFilePath = options.devicesFilePath || (this.userDataPath ? path.join(this.userDataPath, 'site-devices.json') : '');
         this.legacyFilePath = options.legacyFilePath || (this.userDataPath ? path.join(this.userDataPath, 'permissions.json') : '');
         this.promptTimeoutMs = typeof options.promptTimeoutMs === 'number' ? options.promptTimeoutMs : 60000;
         this.onChange = typeof options.onChange === 'function' ? options.onChange : null;
 
         // Persistent decisions: { [origin]: { [permKey]: 'allow' | 'block' } }
         this.persistentStore = {};
+        // Persistent granted physical devices: { [origin]: { [deviceType]: { [deviceKey]: record } } }
+        this.persistentDevices = {};
 
         // Ephemeral & "Allow once" session decisions (in-memory only, NEVER saved to disk):
         // Map<sessionKey, Map<origin, Map<permKey, 'allow' | 'block'>>>
         this.sessionDecisions = new Map();
+        // Ephemeral / session-only granted physical devices:
+        // Map<sessionKey, Map<origin, Map<compositeDeviceKey, record>>>
+        this.sessionDevices = new Map();
 
         // Active pending permission prompts:
         // Map<requestId, PendingEntry> and Map<dedupeKey, requestId>
@@ -213,6 +229,7 @@ class PermissionManager {
         this.sessionCounter = 0;
 
         this._writeChain = Promise.resolve();
+        this._devicesWriteChain = Promise.resolve();
         this.loadSync();
     }
 
@@ -281,6 +298,21 @@ class PermissionManager {
                 }
             } catch (err) {
                 console.warn('[PermissionManager] Legacy permissions.json migration warning:', err.message);
+            }
+        }
+
+        this.persistentDevices = {};
+        if (this.devicesFilePath) {
+            try {
+                if (fs.existsSync(this.devicesFilePath)) {
+                    const rawDevices = fs.readFileSync(this.devicesFilePath, 'utf8');
+                    const parsedDevices = JSON.parse(rawDevices);
+                    if (parsedDevices && typeof parsedDevices === 'object' && !Array.isArray(parsedDevices)) {
+                        this.persistentDevices = parsedDevices;
+                    }
+                }
+            } catch (err) {
+                console.warn('[PermissionManager] Failed to load site-devices.json:', err.message);
             }
         }
     }
@@ -405,6 +437,10 @@ class PermissionManager {
         if (norm.action === 'deny') return false;
 
         const origin = extractOrigin(requestingOrigin);
+        if (norm.action === 'allow-unless-blocked') {
+            if (!origin) return true;
+            return !norm.keys.some(k => this.getEffectiveDecision(origin, k, context) === 'block');
+        }
         if (!origin) return false;
 
         if (norm.matchMode === 'any') {
@@ -830,7 +866,188 @@ class PermissionManager {
     clearSessionPermissions(partition) {
         if (!partition) return;
         this.sessionDecisions.delete(partition);
+        this.sessionDevices.delete(partition);
         this._emitChange('', partition, true);
+    }
+
+    _saveDevicesAsync() {
+        if (!this.devicesFilePath) return Promise.resolve();
+        const payload = JSON.stringify(this.persistentDevices, null, 2);
+        this._devicesWriteChain = this._devicesWriteChain.then(async () => {
+            try {
+                await fsPromises.mkdir(path.dirname(this.devicesFilePath), { recursive: true });
+                await fsPromises.writeFile(this.devicesFilePath, payload, 'utf8');
+            } catch (err) {
+                console.warn('[PermissionManager] Failed to persist site-devices.json:', err.message);
+            }
+        });
+        return this._devicesWriteChain;
+    }
+
+    buildDeviceKey(deviceType, device = {}) {
+        if (!device || typeof device !== 'object') return '';
+        if (deviceType === 'serial') {
+            if (device.deviceInstanceId) return String(device.deviceInstanceId);
+            const vid = device.vendorId ?? '';
+            const pid = device.productId ?? '';
+            const serial = device.serialNumber || device.portName || device.portId || '';
+            return `${vid}:${pid}:${serial}`;
+        }
+        if (deviceType === 'bluetooth') {
+            return String(device.deviceId || device.deviceName || '');
+        }
+        const vid = device.vendorId ?? 0;
+        const pid = device.productId ?? 0;
+        // Prefer stable hardware identifiers; avoid ephemeral per-session deviceId when serialNumber/guid are absent
+        const uniq = device.serialNumber || device.guid || device.productName || '0';
+        return `${vid}:${pid}:${uniq}`;
+    }
+
+    _formatDeviceRecord(deviceType, device = {}, deviceKey = '') {
+        return {
+            key: deviceKey || this.buildDeviceKey(deviceType, device),
+            deviceType,
+            name: device.productName || device.name || device.displayName || device.deviceName || device.portName || 'Physical Device',
+            vendorId: device.vendorId ?? null,
+            productId: device.productId ?? null,
+            serialNumber: device.serialNumber || null,
+            portName: device.portName || null,
+            grantedAt: Date.now()
+        };
+    }
+
+    isDevicePermitted(originOrUrl, deviceType, device = {}, context = {}) {
+        const origin = extractOrigin(originOrUrl);
+        if (!origin || !deviceType) return false;
+        if (this.getEffectiveDecision(origin, deviceType, context) === 'block') {
+            return false;
+        }
+        const deviceKey = this.buildDeviceKey(deviceType, device);
+        if (!deviceKey) return false;
+        const compositeKey = `${deviceType}|${deviceKey}`;
+
+        const sessionKey = context.sessionKey || context.partition || 'default';
+        const isPersistent = context.isPersistent !== undefined
+            ? Boolean(context.isPersistent)
+            : !this.isPartitionEphemeral(sessionKey);
+
+        if (this.sessionDevices.get(sessionKey)?.get(origin)?.has(compositeKey)) {
+            return true;
+        }
+        if (!isPersistent) return false;
+
+        return Boolean(this.persistentDevices[origin]?.[deviceType]?.[deviceKey]);
+    }
+
+    grantDevice(originOrUrl, deviceType, device = {}, context = {}) {
+        const origin = extractOrigin(originOrUrl);
+        if (!origin || !deviceType) return null;
+        const deviceKey = this.buildDeviceKey(deviceType, device);
+        if (!deviceKey) return null;
+
+        const sessionKey = context.sessionKey || context.partition || 'default';
+        const isPersistent = context.isPersistent !== undefined
+            ? Boolean(context.isPersistent)
+            : !this.isPartitionEphemeral(sessionKey);
+        const remember = Boolean(context.remember);
+        const record = this._formatDeviceRecord(deviceType, device, deviceKey);
+        const compositeKey = `${deviceType}|${deviceKey}`;
+
+        if (!this.sessionDevices.has(sessionKey)) {
+            this.sessionDevices.set(sessionKey, new Map());
+        }
+        const sessOriginMap = this.sessionDevices.get(sessionKey);
+        if (!sessOriginMap.has(origin)) {
+            sessOriginMap.set(origin, new Map());
+        }
+        sessOriginMap.get(origin).set(compositeKey, record);
+
+        if (remember && isPersistent) {
+            if (!this.persistentDevices[origin]) this.persistentDevices[origin] = {};
+            if (!this.persistentDevices[origin][deviceType]) this.persistentDevices[origin][deviceType] = {};
+            this.persistentDevices[origin][deviceType][deviceKey] = record;
+            this._saveDevicesAsync();
+        }
+        this._emitChange(origin, sessionKey, !isPersistent);
+        return record;
+    }
+
+    revokeDevice(originOrUrl, deviceType, deviceOrKey, context = {}) {
+        const origin = extractOrigin(originOrUrl);
+        if (!origin || !deviceType) return false;
+        const deviceKey = typeof deviceOrKey === 'string'
+            ? deviceOrKey
+            : this.buildDeviceKey(deviceType, deviceOrKey);
+        if (!deviceKey) return false;
+
+        const compositeKey = `${deviceType}|${deviceKey}`;
+        const sessionKey = context.sessionKey || context.partition || '';
+        const isPersistent = context.isPersistent !== undefined
+            ? Boolean(context.isPersistent)
+            : !this.isPartitionEphemeral(sessionKey);
+
+        let changed = false;
+        if (sessionKey) {
+            const originMap = this.sessionDevices.get(sessionKey)?.get(origin);
+            if (originMap?.delete(compositeKey)) changed = true;
+        } else {
+            for (const sessMap of this.sessionDevices.values()) {
+                if (sessMap.get(origin)?.delete(compositeKey)) changed = true;
+            }
+        }
+
+        if (isPersistent && this.persistentDevices[origin]?.[deviceType]?.[deviceKey]) {
+            delete this.persistentDevices[origin][deviceType][deviceKey];
+            if (Object.keys(this.persistentDevices[origin][deviceType]).length === 0) {
+                delete this.persistentDevices[origin][deviceType];
+            }
+            if (Object.keys(this.persistentDevices[origin]).length === 0) {
+                delete this.persistentDevices[origin];
+            }
+            this._saveDevicesAsync();
+            changed = true;
+        }
+
+        if (changed) {
+            this._emitChange(origin, sessionKey || 'default', !isPersistent);
+        }
+        return changed;
+    }
+
+    getGrantedDevices(originOrUrl, context = {}) {
+        const origin = extractOrigin(originOrUrl);
+        if (!origin) return [];
+        const sessionKey = context.sessionKey || context.partition || '';
+        const isEphemeral = Boolean(context.isEphemeral) || this.isPartitionEphemeral(sessionKey);
+
+        const byComposite = new Map();
+        if (!isEphemeral && this.persistentDevices[origin]) {
+            for (const [deviceType, map] of Object.entries(this.persistentDevices[origin])) {
+                for (const [deviceKey, rec] of Object.entries(map || {})) {
+                    byComposite.set(`${deviceType}|${deviceKey}`, { ...rec, persistent: true });
+                }
+            }
+        }
+
+        const addSessionMap = (sessMap) => {
+            const originMap = sessMap?.get(origin);
+            if (!originMap) return;
+            for (const [compKey, rec] of originMap.entries()) {
+                if (!byComposite.has(compKey)) {
+                    byComposite.set(compKey, { ...rec, persistent: false });
+                }
+            }
+        };
+
+        if (sessionKey) {
+            addSessionMap(this.sessionDevices.get(sessionKey));
+        } else {
+            for (const [k, sMap] of this.sessionDevices.entries()) {
+                if (!this.isPartitionEphemeral(k)) addSessionMap(sMap);
+            }
+        }
+
+        return Array.from(byComposite.values());
     }
 
     _emitChange(origin, partition, isEphemeral) {

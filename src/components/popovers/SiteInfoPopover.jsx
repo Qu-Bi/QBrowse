@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     Lock, Unlock, MapPin, Camera, Mic, Bell, Clipboard, Music, Monitor,
     RotateCcw, Cookie, X, Sparkles, Eye, Shield, Moon, Sun, Palette,
-    ShieldCheck, ShieldAlert, ShieldX, AlertTriangle, CheckCircle2, RefreshCw
+    ShieldCheck, ShieldAlert, ShieldX, AlertTriangle, CheckCircle2, RefreshCw,
+    Gamepad2, Usb, Bluetooth, Cable, Trash2
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
@@ -21,7 +22,11 @@ const DEFAULT_SITE_PERMISSIONS = {
     notifications: 'ask',
     'clipboard-read': 'ask',
     midi: 'ask',
-    'display-capture': 'ask'
+    'display-capture': 'ask',
+    hid: 'ask',
+    usb: 'ask',
+    serial: 'ask',
+    bluetooth: 'ask'
 };
 
 export default function SiteInfoPopover({ isClosing }) {
@@ -77,6 +82,7 @@ export default function SiteInfoPopover({ isClosing }) {
     const [origin, setOrigin] = useState('');
     const [cookiesCount, setCookiesCount] = useState(0);
     const [permissions, setPermissions] = useState(DEFAULT_SITE_PERMISSIONS);
+    const [siteDevices, setSiteDevices] = useState([]);
     const [isClearing, setIsClearing] = useState(false);
     const [tlsLoading, setTlsLoading] = useState(false);
     const [tlsResult, setTlsResult] = useState(null);
@@ -133,6 +139,14 @@ export default function SiteInfoPopover({ isClosing }) {
         }).catch(() => {
             setPermissions({ ...DEFAULT_SITE_PERMISSIONS });
         });
+        if (window.electronAPI?.getSiteDevices) {
+            window.electronAPI.getSiteDevices(targetOrigin, {
+                partition: activePartition,
+                isEphemeral
+            }).then(devs => {
+                setSiteDevices(Array.isArray(devs) ? devs : []);
+            }).catch(() => setSiteDevices([]));
+        }
     }, [activePartition, isEphemeral]);
 
     useEffect(() => {
@@ -191,8 +205,23 @@ export default function SiteInfoPopover({ isClosing }) {
         { key: 'notifications', label: t('pop.site.permNotifications', null, 'Notifications'), icon: Bell },
         { key: 'clipboard-read', label: t('pop.site.permClipboard', null, 'Clipboard'), icon: Clipboard },
         { key: 'midi', label: t('pop.site.permMidi', null, 'MIDI Devices'), icon: Music },
-        { key: 'display-capture', label: t('pop.site.permDisplayCapture', null, 'Screen Share'), icon: Monitor }
+        { key: 'display-capture', label: t('pop.site.permDisplayCapture', null, 'Screen Share'), icon: Monitor },
+        { key: 'hid', label: t('pop.site.permHid', null, 'Controllers & HID'), icon: Gamepad2 },
+        { key: 'usb', label: t('pop.site.permUsb', null, 'USB Devices'), icon: Usb },
+        { key: 'serial', label: t('pop.site.permSerial', null, 'Serial Ports'), icon: Cable },
+        { key: 'bluetooth', label: t('pop.site.permBluetooth', null, 'Bluetooth'), icon: Bluetooth }
     ];
+
+    const handleRevokeDevice = async (dev) => {
+        const target = origin || domain;
+        if (!target || !dev || !window.electronAPI?.revokeSiteDevice) return;
+        await window.electronAPI.revokeSiteDevice(target, dev.deviceType, dev.key, {
+            partition: activePartition,
+            isEphemeral
+        });
+        setSiteDevices(prev => prev.filter(d => !(d.deviceType === dev.deviceType && d.key === dev.key)));
+        showToast(t('pop.site.deviceRevoked', { name: dev.name }, `Disconnected ${dev.name}`));
+    };
 
     const handlePermissionChange = async (permKey, value) => {
         setPermissions(prev => ({ ...prev, [permKey]: value }));
@@ -675,7 +704,7 @@ export default function SiteInfoPopover({ isClosing }) {
                     )}
                 </div>
 
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1 max-h-48 overflow-y-auto hide-scroll pr-0.5">
                     {permItems.map(item => {
                         const Icon = item.icon;
                         const currentVal = permissions[item.key] || 'ask';
@@ -703,6 +732,40 @@ export default function SiteInfoPopover({ isClosing }) {
                     })}
                 </div>
             </div>
+
+            {/* Connected / Remembered Physical Devices */}
+            {siteDevices.length > 0 && (
+                <div className={`pt-2.5 border-t flex flex-col gap-1.5 ${isDark ? 'border-white/[0.06]' : 'border-black/[0.06]'}`}>
+                    <span className={`text-[10px] font-semibold uppercase tracking-wider ${isBright ? 'text-zinc-500' : 'text-white/40'}`}>
+                        {t('pop.site.connectedDevices', null, 'Connected Devices')}
+                    </span>
+                    <div className="flex flex-col gap-1 max-h-28 overflow-y-auto hide-scroll">
+                        {siteDevices.map(dev => (
+                            <div
+                                key={`${dev.deviceType}:${dev.key}`}
+                                className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg ${isBright ? 'bg-black/[0.03]' : 'bg-white/[0.04]'}`}
+                            >
+                                <div className="min-w-0">
+                                    <div className={`text-[11px] font-medium truncate ${isDark ? 'text-white/85' : 'text-zinc-800'}`}>
+                                        {dev.name}
+                                    </div>
+                                    <div className={`text-[9px] uppercase tracking-wider ${isBright ? 'text-zinc-500' : 'text-white/40'}`}>
+                                        {dev.deviceType}{dev.persistent ? '' : ' • session'}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => handleRevokeDevice(dev)}
+                                    className="p-1 rounded-md text-rose-400 hover:bg-rose-500/15 transition cursor-pointer shrink-0"
+                                    title={t('pop.site.disconnectDevice', null, 'Revoke device access')}
+                                >
+                                    <Trash2 size={12} />
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             {/* Footer Reset */}
             <div className={`pt-2 border-t flex items-center justify-between ${isDark ? 'border-white/[0.06]' : 'border-black/[0.06]'}`}>

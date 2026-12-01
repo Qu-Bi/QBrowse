@@ -149,6 +149,9 @@ pub struct WebAuthnCreateResponse {
     pub attestation_object_hex: Option<String>,
     pub authenticator_data_hex: Option<String>,
     pub transports: Vec<String>,
+    pub authenticator_attachment: Option<String>,
+    pub public_key_spki_hex: Option<String>,
+    pub public_key_algorithm: Option<i32>,
 }
 
 impl WebAuthnCreateResponse {
@@ -164,6 +167,9 @@ impl WebAuthnCreateResponse {
             attestation_object_hex: None,
             authenticator_data_hex: None,
             transports: Vec::new(),
+            authenticator_attachment: None,
+            public_key_spki_hex: None,
+            public_key_algorithm: None,
         }
     }
 
@@ -184,6 +190,9 @@ impl WebAuthnCreateResponse {
             attestation_object_hex: None,
             authenticator_data_hex: None,
             transports: Vec::new(),
+            authenticator_attachment: None,
+            public_key_spki_hex: None,
+            public_key_algorithm: None,
         }
     }
 }
@@ -724,6 +733,164 @@ mod platform {
         }
     }
 
+    fn decode_cose_spki_from_auth_data(auth_data: &[u8]) -> (Option<i32>, Option<String>) {
+        // authData layout: rpIdHash(32) + flags(1) + signCount(4) + [aaguid(16) + credIdLen(2) + credId + coseKey]
+        if auth_data.len() < 55 || (auth_data[32] & 0x40) == 0 {
+            return (None, None);
+        }
+        let cred_id_len = u16::from_be_bytes([auth_data[53], auth_data[54]]) as usize;
+        let cose_start = 55 + cred_id_len;
+        if cose_start >= auth_data.len() {
+            return (None, None);
+        }
+
+        // Minimal self-contained CBOR parser for flat COSE_Key integer-keyed maps (no serde_cbor dependency)
+        enum CborItem<'a> {
+            Int(i128),
+            Bytes(&'a [u8]),
+            Other,
+        }
+        fn read_arg(data: &[u8], pos: &mut usize, add: u8) -> Option<usize> {
+            match add {
+                0..=23 => Some(add as usize),
+                24 => {
+                    let b = *data.get(*pos)?;
+                    *pos += 1;
+                    Some(b as usize)
+                }
+                25 => {
+                    let s = data.get(*pos..*pos + 2)?;
+                    *pos += 2;
+                    Some(u16::from_be_bytes([s[0], s[1]]) as usize)
+                }
+                26 => {
+                    let s = data.get(*pos..*pos + 4)?;
+                    *pos += 4;
+                    Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize)
+                }
+                _ => None,
+            }
+        }
+        fn read_item<'a>(data: &'a [u8], pos: &mut usize) -> Option<CborItem<'a>> {
+            let head = *data.get(*pos)?;
+            *pos += 1;
+            let major = head >> 5;
+            let add = head & 0x1f;
+            let val = read_arg(data, pos, add)?;
+            match major {
+                0 => Some(CborItem::Int(val as i128)),
+                1 => Some(CborItem::Int(-1 - (val as i128))),
+                2 => {
+                    let slice = data.get(*pos..*pos + val)?;
+                    *pos += val;
+                    Some(CborItem::Bytes(slice))
+                }
+                3 => {
+                    let _ = data.get(*pos..*pos + val)?;
+                    *pos += val;
+                    Some(CborItem::Other)
+                }
+                4 => {
+                    for _ in 0..val {
+                        read_item(data, pos)?;
+                    }
+                    Some(CborItem::Other)
+                }
+                5 => {
+                    for _ in 0..val {
+                        read_item(data, pos)?;
+                        read_item(data, pos)?;
+                    }
+                    Some(CborItem::Other)
+                }
+                _ => Some(CborItem::Other),
+            }
+        }
+
+        let cose = &auth_data[cose_start..];
+        let mut pos = 0usize;
+        let head = match cose.get(pos) {
+            Some(&b) if (b >> 5) == 5 => {
+                pos += 1;
+                b
+            }
+            _ => return (None, None),
+        };
+        let Some(pair_count) = read_arg(cose, &mut pos, head & 0x1f) else {
+            return (None, None);
+        };
+
+        let mut kty: Option<i128> = None;
+        let mut alg: Option<i32> = None;
+        let mut param_x: Option<&[u8]> = None;
+        let mut param_y: Option<&[u8]> = None;
+
+        for _ in 0..pair_count {
+            let Some(k) = read_item(cose, &mut pos) else {
+                return (None, None);
+            };
+            let Some(v) = read_item(cose, &mut pos) else {
+                return (None, None);
+            };
+            if let CborItem::Int(key_id) = k {
+                match (key_id, v) {
+                    (1, CborItem::Int(n)) => kty = Some(n),
+                    (3, CborItem::Int(n)) => alg = Some(n as i32),
+                    (-2, CborItem::Bytes(b)) => param_x = Some(b),
+                    (-3, CborItem::Bytes(b)) => param_y = Some(b),
+                    _ => {}
+                }
+            }
+        }
+
+        // Build DER SubjectPublicKeyInfo for ES256 (P-256) or EdDSA (Ed25519)
+        let spki_hex = match (kty, alg) {
+            (Some(2), Some(-7)) => {
+                // EC2 P-256: -2 = x (32 bytes), -3 = y (32 bytes)
+                if let (Some(x), Some(y)) = (param_x, param_y) {
+                    if x.len() == 32 && y.len() == 32 {
+                        let mut der = vec![
+                            0x30, 0x59, // SEQUENCE (89 bytes)
+                            0x30, 0x13, // SEQUENCE (19 bytes) AlgorithmIdentifier
+                            0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01, // id-ecPublicKey
+                            0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, // prime256v1
+                            0x03, 0x42, 0x00, 0x04, // BIT STRING (66 bytes), 0 unused bits, uncompressed 0x04
+                        ];
+                        der.extend_from_slice(x);
+                        der.extend_from_slice(y);
+                        Some(hex::encode(der))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            (Some(1), Some(-8)) => {
+                // OKP Ed25519: -2 = pubkey (32 bytes)
+                if let Some(pk) = param_x {
+                    if pk.len() == 32 {
+                        let mut der = vec![
+                            0x30, 0x2A, // SEQUENCE (42 bytes)
+                            0x30, 0x05, // SEQUENCE (5 bytes)
+                            0x06, 0x03, 0x2B, 0x65, 0x70, // id-Ed25519
+                            0x03, 0x21, 0x00, // BIT STRING (33 bytes), 0 unused bits
+                        ];
+                        der.extend_from_slice(pk);
+                        Some(hex::encode(der))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        (alg, spki_hex)
+    }
+
     pub fn webauthn_is_supported() -> bool {
         load_api().is_some()
     }
@@ -1044,6 +1211,23 @@ mod platform {
             } else {
                 Vec::new()
             };
+            let authenticator_attachment = if att.dw_version >= 3 {
+                if (att.dw_used_transport & WEBAUTHN_CTAP_TRANSPORT_INTERNAL) != 0 {
+                    Some("platform".to_string())
+                } else if att.dw_used_transport != 0 {
+                    Some("cross-platform".to_string())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let (public_key_algorithm, public_key_spki_hex) = if !att.pb_authenticator_data.is_null() && att.cb_authenticator_data > 0 {
+                let auth_slice = std::slice::from_raw_parts(att.pb_authenticator_data, att.cb_authenticator_data as usize);
+                decode_cose_spki_from_auth_data(auth_slice)
+            } else {
+                (None, None)
+            };
             WebAuthnCreateResponse {
                 ok: true,
                 unsupported: false,
@@ -1061,6 +1245,9 @@ mod platform {
                     att.cb_authenticator_data,
                 ),
                 transports,
+                authenticator_attachment,
+                public_key_spki_hex,
+                public_key_algorithm,
             }
         }
     }
@@ -1069,6 +1256,164 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     use super::*;
+
+    fn decode_cose_spki_from_auth_data(auth_data: &[u8]) -> (Option<i32>, Option<String>) {
+        // authData layout: rpIdHash(32) + flags(1) + signCount(4) + [aaguid(16) + credIdLen(2) + credId + coseKey]
+        if auth_data.len() < 55 || (auth_data[32] & 0x40) == 0 {
+            return (None, None);
+        }
+        let cred_id_len = u16::from_be_bytes([auth_data[53], auth_data[54]]) as usize;
+        let cose_start = 55 + cred_id_len;
+        if cose_start >= auth_data.len() {
+            return (None, None);
+        }
+
+        // Minimal self-contained CBOR parser for flat COSE_Key integer-keyed maps (no serde_cbor dependency)
+        enum CborItem<'a> {
+            Int(i128),
+            Bytes(&'a [u8]),
+            Other,
+        }
+        fn read_arg(data: &[u8], pos: &mut usize, add: u8) -> Option<usize> {
+            match add {
+                0..=23 => Some(add as usize),
+                24 => {
+                    let b = *data.get(*pos)?;
+                    *pos += 1;
+                    Some(b as usize)
+                }
+                25 => {
+                    let s = data.get(*pos..*pos + 2)?;
+                    *pos += 2;
+                    Some(u16::from_be_bytes([s[0], s[1]]) as usize)
+                }
+                26 => {
+                    let s = data.get(*pos..*pos + 4)?;
+                    *pos += 4;
+                    Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize)
+                }
+                _ => None,
+            }
+        }
+        fn read_item<'a>(data: &'a [u8], pos: &mut usize) -> Option<CborItem<'a>> {
+            let head = *data.get(*pos)?;
+            *pos += 1;
+            let major = head >> 5;
+            let add = head & 0x1f;
+            let val = read_arg(data, pos, add)?;
+            match major {
+                0 => Some(CborItem::Int(val as i128)),
+                1 => Some(CborItem::Int(-1 - (val as i128))),
+                2 => {
+                    let slice = data.get(*pos..*pos + val)?;
+                    *pos += val;
+                    Some(CborItem::Bytes(slice))
+                }
+                3 => {
+                    let _ = data.get(*pos..*pos + val)?;
+                    *pos += val;
+                    Some(CborItem::Other)
+                }
+                4 => {
+                    for _ in 0..val {
+                        read_item(data, pos)?;
+                    }
+                    Some(CborItem::Other)
+                }
+                5 => {
+                    for _ in 0..val {
+                        read_item(data, pos)?;
+                        read_item(data, pos)?;
+                    }
+                    Some(CborItem::Other)
+                }
+                _ => Some(CborItem::Other),
+            }
+        }
+
+        let cose = &auth_data[cose_start..];
+        let mut pos = 0usize;
+        let head = match cose.get(pos) {
+            Some(&b) if (b >> 5) == 5 => {
+                pos += 1;
+                b
+            }
+            _ => return (None, None),
+        };
+        let Some(pair_count) = read_arg(cose, &mut pos, head & 0x1f) else {
+            return (None, None);
+        };
+
+        let mut kty: Option<i128> = None;
+        let mut alg: Option<i32> = None;
+        let mut param_x: Option<&[u8]> = None;
+        let mut param_y: Option<&[u8]> = None;
+
+        for _ in 0..pair_count {
+            let Some(k) = read_item(cose, &mut pos) else {
+                return (None, None);
+            };
+            let Some(v) = read_item(cose, &mut pos) else {
+                return (None, None);
+            };
+            if let CborItem::Int(key_id) = k {
+                match (key_id, v) {
+                    (1, CborItem::Int(n)) => kty = Some(n),
+                    (3, CborItem::Int(n)) => alg = Some(n as i32),
+                    (-2, CborItem::Bytes(b)) => param_x = Some(b),
+                    (-3, CborItem::Bytes(b)) => param_y = Some(b),
+                    _ => {}
+                }
+            }
+        }
+
+        // Build DER SubjectPublicKeyInfo for ES256 (P-256) or EdDSA (Ed25519)
+        let spki_hex = match (kty, alg) {
+            (Some(2), Some(-7)) => {
+                // EC2 P-256: -2 = x (32 bytes), -3 = y (32 bytes)
+                if let (Some(x), Some(y)) = (param_x, param_y) {
+                    if x.len() == 32 && y.len() == 32 {
+                        let mut der = vec![
+                            0x30, 0x59, // SEQUENCE (89 bytes)
+                            0x30, 0x13, // SEQUENCE (19 bytes) AlgorithmIdentifier
+                            0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01, // id-ecPublicKey
+                            0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, // prime256v1
+                            0x03, 0x42, 0x00, 0x04, // BIT STRING (66 bytes), 0 unused bits, uncompressed 0x04
+                        ];
+                        der.extend_from_slice(x);
+                        der.extend_from_slice(y);
+                        Some(hex::encode(der))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            (Some(1), Some(-8)) => {
+                // OKP Ed25519: -2 = pubkey (32 bytes)
+                if let Some(pk) = param_x {
+                    if pk.len() == 32 {
+                        let mut der = vec![
+                            0x30, 0x2A, // SEQUENCE (42 bytes)
+                            0x30, 0x05, // SEQUENCE (5 bytes)
+                            0x06, 0x03, 0x2B, 0x65, 0x70, // id-Ed25519
+                            0x03, 0x21, 0x00, // BIT STRING (33 bytes), 0 unused bits
+                        ];
+                        der.extend_from_slice(pk);
+                        Some(hex::encode(der))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        (alg, spki_hex)
+    }
 
     pub fn webauthn_is_supported() -> bool {
         false

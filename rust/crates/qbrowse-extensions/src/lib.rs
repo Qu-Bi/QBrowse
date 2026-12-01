@@ -588,33 +588,53 @@ pub async fn download_and_unpack_cws(
         ext_id
     );
 
-    let url = format!(
-        "https://clients2.google.com/service/update2/crx?response=redirect&prodversion={}&acceptformat=crx2,crx3&x=id%3D{}%26uc",
-        chrome_version, ext_id
-    );
-    let user_agent = format!(
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36",
-        chrome_version
-    );
+    let request_cws_crx = |ver: &str| {
+        let ext_id = ext_id.to_string();
+        let ver = ver.to_string();
+        async move {
+            let url = format!(
+                "https://clients2.google.com/service/update2/crx?response=redirect&prodversion={}&acceptformat=crx2,crx3&x=id%3D{}%26uc",
+                ver, ext_id
+            );
+            let user_agent = format!(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{} Safari/537.36",
+                ver
+            );
+            let client = reqwest::Client::builder()
+                .user_agent(user_agent)
+                .build()
+                .context("Failed to construct HTTP client")?;
+            let resp = client
+                .get(&url)
+                .send()
+                .await
+                .with_context(|| format!("Failed to request CRX from {}", url))?;
+            let status = resp.status();
+            let body = resp.bytes().await?.to_vec();
+            Ok::<(reqwest::StatusCode, Vec<u8>), anyhow::Error>((status, body))
+        }
+    };
 
-    let client = reqwest::Client::builder()
-        .user_agent(user_agent)
-        .build()
-        .context("Failed to construct HTTP client")?;
-
-    let resp = client
-        .get(&url)
-        .send()
-        .await
-        .with_context(|| format!("Failed to request CRX from {}", url))?;
+    let (mut status, mut bytes) = request_cws_crx(chrome_version).await?;
+    // Chrome Web Store returns 204/404 for MV2 extensions on modern prodversion strings; retry once with Chrome 126 MV2-compatible prodversion
+    if !status.is_success() || bytes.is_empty() {
+        const MV2_FALLBACK_CHROME_VERSION: &str = "126.0.6478.127";
+        if chrome_version != MV2_FALLBACK_CHROME_VERSION {
+            if let Ok((fb_status, fb_bytes)) = request_cws_crx(MV2_FALLBACK_CHROME_VERSION).await {
+                if fb_status.is_success() && !fb_bytes.is_empty() {
+                    status = fb_status;
+                    bytes = fb_bytes;
+                }
+            }
+        }
+    }
 
     ensure!(
-        resp.status().is_success(),
+        status.is_success() && !bytes.is_empty(),
         "CWS download failed with HTTP {}",
-        resp.status()
+        status
     );
 
-    let bytes = resp.bytes().await?.to_vec();
     let (_, zip_offset) = parse_crx_payload(&bytes, Some(ext_id))?;
 
     let dest_root_buf = dest_root.to_path_buf();

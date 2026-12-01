@@ -12,6 +12,7 @@ const rustBridge = require('./rustBridge.cjs');
 const githubEngine = require('./githubEngine.cjs');
 const { PermissionManager } = require('./permissionEngine.cjs');
 const extensionEngine = require('./extensionEngine.cjs');
+const extensionDnrEngine = require('./extensionDnrEngine.cjs');
 const {
     DEFAULT_DARK_EXCLUSIONS,
     normalizeWhitelist,
@@ -2169,6 +2170,47 @@ function createWindow(options = {}) {
                     contents.setVisualZoomLevelLimits(1, 5).catch(() => {});
                 } catch (_) {}
             });
+            contents.on('select-bluetooth-device', (btEvent, devices, callback) => {
+                try {
+                    if (isInternalAppShellWebContents(contents)) return;
+                    btEvent.preventDefault();
+                    const wcId = contents.id;
+                    const existingReqId = activeBluetoothChooserByWcId.get(wcId);
+                    if (existingReqId) {
+                        const existingEntry = pendingDeviceChoosers.get(existingReqId);
+                        if (existingEntry && !existingEntry.settled) {
+                            let changed = false;
+                            for (const d of (devices || [])) {
+                                const ser = serializeChooserDevice('bluetooth', d);
+                                if (ser.id && !existingEntry.devicesMap.has(ser.id)) {
+                                    existingEntry.devicesMap.set(ser.id, ser);
+                                    changed = true;
+                                }
+                            }
+                            if (changed && existingEntry.targetWin && !existingEntry.targetWin.isDestroyed()) {
+                                try {
+                                    existingEntry.targetWin.webContents.send('qbrowse-device-chooser-update', {
+                                        requestId: existingEntry.requestId,
+                                        devices: Array.from(existingEntry.devicesMap.values()).map(({ raw, ...pub }) => pub)
+                                    });
+                                } catch (_) {}
+                            }
+                            return;
+                        }
+                    }
+                    openDeviceChooser({
+                        kind: 'bluetooth',
+                        sess: contents.session,
+                        wc: contents,
+                        originUrl: resolveFrameOriginUrl(null, contents),
+                        initialDevices: devices || [],
+                        callback,
+                        cancelWithEmptyString: true
+                    });
+                } catch (_) {
+                    try { callback(''); } catch (__) {}
+                }
+            });
         } else {
             contents.on('did-finish-load', () => {
                 try {
@@ -3363,6 +3405,8 @@ function setupHeadersHandler(sess) {
             deleteHeadersCaseInsensitive(details.requestHeaders, 'cookie');
         }
 
+        extensionDnrEngine.applyRequestHeadersForSession(sess, details);
+
         callback({ cancel: false, requestHeaders: details.requestHeaders });
     });
 
@@ -3397,6 +3441,7 @@ function setupHeadersHandler(sess) {
                 }
             }
         }
+        extensionDnrEngine.applyResponseHeadersForSession(sess, details, responseHeaders);
         callback({ responseHeaders });
     });
 }
@@ -3971,9 +4016,14 @@ function setupWebviewSession(sess, explicitPartitionKey) {
         });
     }
 
-    if (typeof sess.setDevicePermissionHandler === 'function') {
-        sess.setDevicePermissionHandler(() => true);
+    if (typeof sess.setUSBProtectedClassesHandler === 'function') {
+        sess.setUSBProtectedClassesHandler(({ protectedClasses }) => {
+            // Allow WebUSB access to FIDO/CTAP (hid), smart-card (CCID), and vendor-specific interfaces on hardware security keys
+            return (protectedClasses || []).filter(c => !['hid', 'smart-card', 'vendor-specific'].includes(c));
+        });
     }
+
+    setupSessionDeviceHandlers(sess);
 
     if (sess.setWebAuthenticationHandler) {
         sess.setWebAuthenticationHandler((details, callback) => {
@@ -3983,6 +4033,366 @@ function setupWebviewSession(sess, explicitPartitionKey) {
     }
 
     setupDownloadHandler(sess);
+}
+
+const pendingDeviceChoosers = new Map();
+const activeBluetoothChooserByWcId = new Map();
+const pendingBluetoothPairings = new Map();
+
+function resolveFrameOriginUrl(frame, wc) {
+    try {
+        if (frame && frame.url && frame.url !== 'about:blank') return frame.url;
+    } catch (_) {}
+    try {
+        if (wc && !wc.isDestroyed()) return wc.getURL() || '';
+    } catch (_) {}
+    return '';
+}
+
+function serializeChooserDevice(kind, device = {}) {
+    const id = String(
+        kind === 'serial'
+            ? (device.portId || device.portName || device.deviceInstanceId || '')
+            : (device.deviceId || device.guid || device.serialNumber || `${device.vendorId ?? 0}:${device.productId ?? 0}:${device.productName || 'dev'}`)
+    );
+    const name = device.productName || device.displayName || device.deviceName || device.name || device.portName || 'Physical Device';
+    const detailParts = [];
+    if (device.vendorId != null && device.productId != null) {
+        detailParts.push(`${Number(device.vendorId).toString(16).padStart(4, '0')}:${Number(device.productId).toString(16).padStart(4, '0')}`);
+    }
+    if (device.serialNumber) detailParts.push(`SN:${device.serialNumber}`);
+    if (device.portName && device.portName !== name) detailParts.push(device.portName);
+    return {
+        id,
+        name: String(name),
+        detail: detailParts.join(' · '),
+        vendorId: device.vendorId ?? null,
+        productId: device.productId ?? null,
+        serialNumber: device.serialNumber || null,
+        portName: device.portName || null,
+        raw: device
+    };
+}
+
+function settleDeviceChooser(requestId, selectedId, remember = false) {
+    const entry = pendingDeviceChoosers.get(requestId);
+    if (!entry || entry.settled) return false;
+    entry.settled = true;
+    pendingDeviceChoosers.delete(requestId);
+    if (entry.kind === 'bluetooth' && entry.wcId) {
+        activeBluetoothChooserByWcId.delete(entry.wcId);
+    }
+    if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+    }
+    if (typeof entry.cleanup === 'function') {
+        try { entry.cleanup(); } catch (_) {}
+    }
+
+    const validId = typeof selectedId === 'string' && selectedId.length > 0 && entry.devicesMap.has(selectedId)
+        ? selectedId
+        : '';
+
+    if (validId) {
+        const picked = entry.devicesMap.get(validId);
+        if (picked?.raw) {
+            permissionManager.grantDevice(entry.origin, entry.kind, picked.raw, {
+                remember: Boolean(remember),
+                isPersistent: entry.isPersistent,
+                sessionKey: entry.sessionKey
+            });
+        }
+        try {
+            entry.callback(validId);
+        } catch (_) {}
+    } else {
+        try {
+            if (entry.cancelWithEmptyString) entry.callback('');
+            else entry.callback();
+        } catch (_) {}
+    }
+
+    if (entry.targetWin && !entry.targetWin.isDestroyed()) {
+        try {
+            entry.targetWin.webContents.send('qbrowse-device-chooser-close', { requestId });
+        } catch (_) {}
+    }
+    return Boolean(validId);
+}
+
+function openDeviceChooser({ kind, sess, wc, originUrl, initialDevices, callback, cancelWithEmptyString = false, attachHotplug }) {
+    const { isPersistent, sessionKey } = permissionManager.getSessionInfo(sess);
+    const origin = originUrl || '';
+    const isBlocked = origin && permissionManager.getEffectiveDecision(origin, kind, { isPersistent, sessionKey }) === 'block';
+    const targetWin = resolvePermissionTargetWindow(wc) || mainWindow;
+
+    if (isBlocked || !targetWin || targetWin.isDestroyed()) {
+        try {
+            if (cancelWithEmptyString) callback('');
+            else callback();
+        } catch (_) {}
+        return null;
+    }
+
+    const requestId = `dev_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const devicesMap = new Map();
+    for (const d of (initialDevices || [])) {
+        const ser = serializeChooserDevice(kind, d);
+        if (ser.id) devicesMap.set(ser.id, ser);
+    }
+
+    let hostLabel = 'Website';
+    try {
+        hostLabel = origin ? new URL(origin).host || origin : 'Website';
+    } catch (_) {
+        hostLabel = origin || 'Website';
+    }
+
+    const cleanupFns = [];
+    const entry = {
+        requestId,
+        kind,
+        sess,
+        wc,
+        wcId: wc && !wc.isDestroyed() ? wc.id : null,
+        origin,
+        host: hostLabel,
+        isPersistent,
+        sessionKey,
+        targetWin,
+        devicesMap,
+        callback,
+        cancelWithEmptyString,
+        settled: false,
+        timer: null,
+        cleanup: () => {
+            for (const fn of cleanupFns) {
+                try { fn(); } catch (_) {}
+            }
+        }
+    };
+
+    if (typeof attachHotplug === 'function') {
+        const detachHotplug = attachHotplug({
+            onAdd: (dev) => {
+                if (entry.settled) return;
+                const ser = serializeChooserDevice(kind, dev);
+                if (!ser.id) return;
+                entry.devicesMap.set(ser.id, ser);
+                if (entry.targetWin && !entry.targetWin.isDestroyed()) {
+                    try {
+                        entry.targetWin.webContents.send('qbrowse-device-chooser-update', {
+                            requestId,
+                            devices: Array.from(entry.devicesMap.values()).map(({ raw, ...pub }) => pub)
+                        });
+                    } catch (_) {}
+                }
+            },
+            onRemove: (dev) => {
+                if (entry.settled) return;
+                const ser = serializeChooserDevice(kind, dev);
+                if (!ser.id || !entry.devicesMap.has(ser.id)) return;
+                entry.devicesMap.delete(ser.id);
+                if (entry.targetWin && !entry.targetWin.isDestroyed()) {
+                    try {
+                        entry.targetWin.webContents.send('qbrowse-device-chooser-update', {
+                            requestId,
+                            devices: Array.from(entry.devicesMap.values()).map(({ raw, ...pub }) => pub)
+                        });
+                    } catch (_) {}
+                }
+            }
+        });
+        if (typeof detachHotplug === 'function') cleanupFns.push(detachHotplug);
+    }
+
+    if (wc && !wc.isDestroyed()) {
+        const onDestroyed = () => settleDeviceChooser(requestId, '', false);
+        wc.once('destroyed', onDestroyed);
+        cleanupFns.push(() => {
+            try { wc.removeListener('destroyed', onDestroyed); } catch (_) {}
+        });
+    }
+
+    entry.timer = setTimeout(() => {
+        settleDeviceChooser(requestId, '', false);
+    }, 60000);
+
+    pendingDeviceChoosers.set(requestId, entry);
+    if (kind === 'bluetooth' && entry.wcId) {
+        activeBluetoothChooserByWcId.set(entry.wcId, requestId);
+    }
+
+    try {
+        targetWin.webContents.send('qbrowse-device-chooser-open', {
+            requestId,
+            kind,
+            origin,
+            host: hostLabel,
+            isEphemeral: !isPersistent,
+            devices: Array.from(devicesMap.values()).map(({ raw, ...pub }) => pub)
+        });
+    } catch (_) {
+        settleDeviceChooser(requestId, '', false);
+        return null;
+    }
+
+    return requestId;
+}
+
+function settleBluetoothPairing(requestId, confirmed, pin = '') {
+    const entry = pendingBluetoothPairings.get(requestId);
+    if (!entry || entry.settled) return false;
+    entry.settled = true;
+    pendingBluetoothPairings.delete(requestId);
+    if (entry.timer) clearTimeout(entry.timer);
+    try {
+        entry.callback({
+            confirmed: Boolean(confirmed),
+            pin: pin != null ? String(pin) : ''
+        });
+    } catch (_) {}
+    return true;
+}
+
+function setupSessionDeviceHandlers(sess) {
+    if (!sess) return;
+    const { isPersistent, sessionKey } = permissionManager.getSessionInfo(sess);
+
+    if (typeof sess.setDevicePermissionHandler === 'function') {
+        sess.setDevicePermissionHandler((details) => {
+            try {
+                return permissionManager.isDeviceGranted(
+                    details?.origin || '',
+                    details?.deviceType || '',
+                    details?.device || {},
+                    { isPersistent, sessionKey }
+                );
+            } catch (_) {
+                return false;
+            }
+        });
+    }
+
+    const attachSessionHotplug = (addEvt, removeEvt, extractDevice) => ({ onAdd, onRemove }) => {
+        const addHandler = (_ev, details) => {
+            const dev = extractDevice(details);
+            if (dev) onAdd(dev);
+        };
+        const removeHandler = (_ev, details) => {
+            const dev = extractDevice(details);
+            if (dev) onRemove(dev);
+        };
+        sess.on(addEvt, addHandler);
+        sess.on(removeEvt, removeHandler);
+        return () => {
+            sess.removeListener(addEvt, addHandler);
+            sess.removeListener(removeEvt, removeHandler);
+        };
+    };
+
+    sess.on('select-hid-device', (event, details, callback) => {
+        try {
+            const frame = details?.frame;
+            const wc = frame ? webContents.fromFrame(frame) : null;
+            if (isInternalAppShellWebContents(wc)) return;
+            event.preventDefault();
+            openDeviceChooser({
+                kind: 'hid',
+                sess,
+                wc,
+                originUrl: resolveFrameOriginUrl(frame, wc),
+                initialDevices: details?.deviceList || [],
+                callback,
+                cancelWithEmptyString: false,
+                attachHotplug: attachSessionHotplug('hid-device-added', 'hid-device-removed', d => d?.device)
+            });
+        } catch (_) {
+            try { callback(); } catch (__) {}
+        }
+    });
+
+    sess.on('hid-device-revoked', (_ev, details) => {
+        try {
+            permissionManager.revokeDevice(details?.origin || '', 'hid', details?.device, { isPersistent, sessionKey });
+        } catch (_) {}
+    });
+
+    sess.on('select-usb-device', (event, details, callback) => {
+        try {
+            const frame = details?.frame;
+            const wc = frame ? webContents.fromFrame(frame) : null;
+            if (isInternalAppShellWebContents(wc)) return;
+            event.preventDefault();
+            openDeviceChooser({
+                kind: 'usb',
+                sess,
+                wc,
+                originUrl: resolveFrameOriginUrl(frame, wc),
+                initialDevices: details?.deviceList || [],
+                callback,
+                cancelWithEmptyString: false,
+                attachHotplug: attachSessionHotplug('usb-device-added', 'usb-device-removed', d => d?.device)
+            });
+        } catch (_) {
+            try { callback(); } catch (__) {}
+        }
+    });
+
+    sess.on('usb-device-revoked', (_ev, details) => {
+        try {
+            permissionManager.revokeDevice(details?.origin || '', 'usb', details?.device, { isPersistent, sessionKey });
+        } catch (_) {}
+    });
+
+    sess.on('select-serial-port', (event, portList, webContentsTarget, callback) => {
+        try {
+            if (isInternalAppShellWebContents(webContentsTarget)) return;
+            event.preventDefault();
+            openDeviceChooser({
+                kind: 'serial',
+                sess,
+                wc: webContentsTarget,
+                originUrl: resolveFrameOriginUrl(null, webContentsTarget),
+                initialDevices: portList || [],
+                callback,
+                cancelWithEmptyString: true,
+                attachHotplug: attachSessionHotplug('serial-port-added', 'serial-port-removed', d => d?.port || d)
+            });
+        } catch (_) {
+            try { callback(''); } catch (__) {}
+        }
+    });
+
+    sess.on('serial-port-revoked', (_ev, details) => {
+        try {
+            permissionManager.revokeDevice(details?.origin || '', 'serial', details?.port || details, { isPersistent, sessionKey });
+        } catch (_) {}
+    });
+
+    if (typeof sess.setBluetoothPairingHandler === 'function') {
+        sess.setBluetoothPairingHandler((details, callback) => {
+            const targetWin = resolvePermissionTargetWindow(null) || mainWindow;
+            if (!targetWin || targetWin.isDestroyed()) {
+                try { callback({ confirmed: false }); } catch (_) {}
+                return;
+            }
+            const requestId = `btp_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+            const timer = setTimeout(() => settleBluetoothPairing(requestId, false, ''), 60000);
+            pendingBluetoothPairings.set(requestId, { callback, timer, settled: false });
+            try {
+                targetWin.webContents.send('qbrowse-bluetooth-pairing-request', {
+                    requestId,
+                    deviceId: details?.deviceId || '',
+                    pairingKind: details?.pairingKind || 'confirm',
+                    pin: details?.pin || ''
+                });
+            } catch (_) {
+                settleBluetoothPairing(requestId, false, '');
+            }
+        });
+    }
 }
 
 // Hardware-Aware Chromium Performance Flags
@@ -6492,14 +6902,37 @@ function getWindowHwndIsize(win) {
     try {
         const buf = win.getNativeWindowHandle();
         if (!buf || buf.length < 4) return null;
+        // Read unsigned pointer width so HWNDs with the high bit set are never rejected as negative
         const hwndVal = buf.length >= 8
-            ? Number(buf.readBigInt64LE(0))
-            : buf.readInt32LE(0);
+            ? Number(buf.readBigUInt64LE(0))
+            : buf.readUInt32LE(0);
         return (Number.isFinite(hwndVal) && hwndVal > 0) ? hwndVal : null;
     } catch (_) {
         return null;
     }
 }
+
+let cachedWebAuthnCapabilities = null;
+function getWebAuthnCapabilities() {
+    if (cachedWebAuthnCapabilities) return cachedWebAuthnCapabilities;
+    const caps = {
+        nativeSupported: Boolean(rustBridge.sysWebAuthnIsSupported && rustBridge.sysWebAuthnIsSupported()),
+        uvpaa: Boolean(rustBridge.sysWebAuthnIsUvpaa && rustBridge.sysWebAuthnIsUvpaa()),
+        apiVersion: Number(rustBridge.sysWebAuthnApiVersion ? rustBridge.sysWebAuthnApiVersion() : 0) || 0
+    };
+    cachedWebAuthnCapabilities = caps;
+    return caps;
+}
+
+ipcMain.on('vault-webauthn-capabilities-sync', (event) => {
+    try {
+        event.returnValue = getWebAuthnCapabilities();
+    } catch (_) {
+        event.returnValue = { nativeSupported: false, uvpaa: false, apiVersion: 0 };
+    }
+});
+
+ipcMain.handle('vault-webauthn-capabilities', () => getWebAuthnCapabilities());
 
 function validateNativeWebAuthnSender(event, req) {
     let senderUrl = '';
@@ -7870,6 +8303,113 @@ ipcMain.handle('get-all-site-permissions', async () => {
 ipcMain.handle('reset-site-permissions', async (event, originOrDomain, options = {}) => {
     if (!originOrDomain) return false;
     return permissionManager.resetSitePermissions(originOrDomain, options || {});
+});
+
+ipcMain.on('qbrowse-device-chooser-response', (_event, payload = {}) => {
+    settleDeviceChooser(payload?.requestId, payload?.selectedId, Boolean(payload?.remember));
+});
+
+ipcMain.on('qbrowse-bluetooth-pairing-response', (_event, payload = {}) => {
+    settleBluetoothPairing(payload?.requestId, Boolean(payload?.confirmed), payload?.pin || '');
+});
+
+ipcMain.handle('get-site-devices', async (_event, originOrDomain, options = {}) => {
+    if (!originOrDomain) return [];
+    return permissionManager.getGrantedDevices(originOrDomain, options || {});
+});
+
+ipcMain.handle('revoke-site-device', async (_event, originOrDomain, deviceType, deviceKey, options = {}) => {
+    if (!originOrDomain || !deviceType || !deviceKey) return false;
+    return permissionManager.revokeDevice(originOrDomain, deviceType, deviceKey, options || {});
+});
+
+ipcMain.handle('qsync-wipe-all-local-data', async () => {
+    const userDataPath = app.getPath('userData');
+
+    // 1. Wipe SQLite storage tables cleanly on the open handle
+    try {
+        if (typeof rustBridge.storageWipeAll === 'function') {
+            rustBridge.storageWipeAll();
+        } else if (typeof rustBridge.storageClearHistory === 'function') {
+            rustBridge.storageClearHistory(null);
+        }
+    } catch (err) {
+        console.warn('[QSync Wipe] storageWipeAll warning:', err?.message || err);
+    }
+
+    // 2. Wipe in-memory & persisted permissions and granted devices
+    try {
+        if (permissionManager) {
+            permissionManager.persistentStore = {};
+            permissionManager.persistentDevices = {};
+            permissionManager.sessionDecisions?.clear?.();
+            permissionManager.sessionDevices?.clear?.();
+        }
+    } catch (_) {}
+
+    // 3. Unload all extensions across profiles
+    try {
+        const reg = extensionEngine.registry || {};
+        for (const pid of Object.keys(reg)) {
+            const entries = reg[pid] || {};
+            for (const extId of Object.keys(entries)) {
+                try {
+                    await extensionEngine.unloadSingleExtension(entries[extId], pid);
+                } catch (_) {}
+            }
+        }
+        extensionEngine.registry = { default: {} };
+        await extensionEngine.saveRegistry().catch(() => {});
+    } catch (_) {}
+
+    // 4. Clear Electron session cookies, storage, and caches (default + profile partitions)
+    const partitionsToClear = new Set(['default']);
+    try {
+        const partDir = path.join(userDataPath, 'Partitions');
+        if (fsSync.existsSync(partDir)) {
+            for (const ent of fsSync.readdirSync(partDir)) {
+                partitionsToClear.add(`persist:${ent}`);
+            }
+        }
+    } catch (_) {}
+
+    for (const part of partitionsToClear) {
+        try {
+            const ses = part === 'default' ? session.defaultSession : session.fromPartition(part);
+            if (!ses) continue;
+            await ses.clearStorageData().catch(() => {});
+            await ses.clearCache().catch(() => {});
+            await ses.clearAuthCache().catch(() => {});
+        } catch (_) {}
+    }
+
+    // 5. Remove userData files/folders for personal data while preserving models/, bin/, firebase.json, .env, adblock-cache/
+    const wipeTargets = [
+        'site-permissions.json',
+        'site-devices.json',
+        'extensions',
+        'extensions_dnr',
+        'vault',
+        'vault.json',
+        'qvault.db',
+        'qvault.json',
+        'github.json',
+        'github-cache.json',
+        'settings.json',
+        'chrome-flags.json',
+        'profiles.json',
+        'backgrounds',
+        'thumbnails',
+        'torrents',
+        'tor_data'
+    ];
+    for (const rel of wipeTargets) {
+        try {
+            await fs.rm(path.join(userDataPath, rel), { recursive: true, force: true });
+        } catch (_) {}
+    }
+
+    return { ok: true };
 });
 
 ipcMain.handle('select-folder', async () => {

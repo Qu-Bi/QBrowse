@@ -3,6 +3,7 @@ const fs = require('fs/promises');
 const fsSync = require('fs');
 const crypto = require('crypto');
 const { ipcMain, session, Notification, webContents, BrowserWindow, screen } = require('electron');
+const extensionDnrEngine = require('./extensionDnrEngine.cjs');
 
 const CWS_ID_RE = /^[a-p]{32}$/;
 
@@ -32,7 +33,11 @@ const ELECTRON_UNSUPPORTED_PERMISSIONS = new Set([
   'search',
   'fontSettings',
   'contentSettings',
-  'favicon'
+  'favicon',
+  'declarativeNetRequest',
+  'declarativeNetRequestWithHostAccess',
+  'declarativeNetRequestFeedback',
+  'webRequestBlocking'
 ]);
 
 class ExtensionEngine {
@@ -55,6 +60,8 @@ class ExtensionEngine {
 
     this.actionStates = new Map(); // `${profileId}:${extId}` -> actionState
     this.contextMenus = new Map(); // `${profileId}:${extId}` -> Map<menuItemId, item>
+    this.grantedPermissions = new Map(); // `${profileId}:${extId}` -> { permissions: Set, origins: Set }
+    this.dynamicScripts = new Map(); // `${profileId}:${extId}` -> Map<id, scriptDef>
     this.stagedPaths = new Map(); // extId -> { resolvedDir, stagingParent }
     this.extensionPopoutWindows = new Map(); // winId -> { inApp?, win?, shellWin?, extId, runtimeId, profileId, url, tabId, webContentsId? }
     this.attachedServiceWorkers = new WeakSet();
@@ -279,8 +286,10 @@ class ExtensionEngine {
   }
 
   getProfileSession(profileId) {
-    const partition = this.getProfilePartition(profileId);
+    const pid = this.normalizeProfileId(profileId);
+    const partition = this.getProfilePartition(pid);
     const ses = session.fromPartition(partition);
+    extensionDnrEngine.bindSessionProfile(ses, pid);
     this.ensureSessionPreloads(ses, partition);
     return ses;
   }
@@ -443,6 +452,7 @@ class ExtensionEngine {
 
     const extensionsRoot = path.join(app.getPath('userData'), 'extensions');
     await fs.mkdir(extensionsRoot, { recursive: true });
+    extensionDnrEngine.setStateRootDir(path.join(app.getPath('userData'), 'extensions_dnr'));
     this.registryPath = path.join(extensionsRoot, 'registry.json');
 
     await this.loadRegistry();
@@ -586,13 +596,58 @@ class ExtensionEngine {
     };
   }
 
+  async copyDirFiltered(srcDir, destDir) {
+    await fs.mkdir(destDir, { recursive: true });
+    const entries = await fs.readdir(srcDir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (ent.name === 'node_modules' || ent.name === '.git') continue;
+      const srcPath = path.join(srcDir, ent.name);
+      const destPath = path.join(destDir, ent.name);
+      if (ent.isDirectory()) {
+        await this.copyDirFiltered(srcPath, destPath);
+      } else if (ent.isFile()) {
+        await fs.copyFile(srcPath, destPath);
+      }
+    }
+  }
+
+  async collectHtmlFiles(rootDir, out = []) {
+    try {
+      const entries = await fs.readdir(rootDir, { withFileTypes: true });
+      for (const ent of entries) {
+        if (ent.name === 'node_modules' || ent.name === '.git') continue;
+        const full = path.join(rootDir, ent.name);
+        if (ent.isDirectory()) {
+          await this.collectHtmlFiles(full, out);
+        } else if (ent.isFile() && /\.(html|htm)$/i.test(ent.name)) {
+          out.push(full);
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
   async ensureMv3CompatShim(entry) {
-    const emptyResult = { hasServiceWorker: false, migratedLegacySw: false, shimUpdated: false };
-    if (!entry || !entry.installPath || entry.source === 'unpacked') return emptyResult;
-    if (!this.app) return emptyResult;
+    const emptyResult = { hasServiceWorker: false, migratedLegacySw: false, shimUpdated: false, loadPath: entry?.installPath || '', origManifest: null };
+    if (!entry || !entry.installPath || !this.app) return emptyResult;
 
     const extensionsRoot = path.join(this.app.getPath('userData'), 'extensions');
-    const installDir = entry.installPath;
+    let installDir = entry.installPath;
+
+    // Stage unpacked extensions into userData/extensions/staged_<id> so we can apply MV3/DNR shims without mutating the user's source folder
+    if (entry.source === 'unpacked') {
+      const safeId = String(entry.id || 'unpacked').replace(/[^a-zA-Z0-9._-]/g, '_');
+      const stagedDir = path.join(extensionsRoot, `staged_${safeId}`);
+      try {
+        await fs.rm(stagedDir, { recursive: true, force: true }).catch(() => {});
+        await this.copyDirFiltered(entry.installPath, stagedDir);
+        installDir = stagedDir;
+      } catch (err) {
+        console.warn(`[ExtensionEngine] Failed to stage unpacked extension ${entry.id}:`, err.message);
+        return emptyResult;
+      }
+    }
+
     if (!this.isPathInsideDir(extensionsRoot, installDir)) return emptyResult;
 
     const origManifestPath = path.join(installDir, ORIG_MANIFEST_FILENAME);
@@ -655,7 +710,7 @@ class ExtensionEngine {
       }
     } catch (err) {
       console.warn(`[ExtensionEngine] Failed to copy MV3 shim for ${entry.id}:`, err.message);
-      return { hasServiceWorker: false, migratedLegacySw, shimUpdated: false };
+      return { hasServiceWorker: false, migratedLegacySw, shimUpdated: false, loadPath: installDir, origManifest: null };
     }
 
     let origManifest;
@@ -664,9 +719,11 @@ class ExtensionEngine {
       origManifest = JSON.parse(await fs.readFile(sourcePath, 'utf8'));
     } catch (err) {
       console.warn(`[ExtensionEngine] Failed to parse manifest for ${entry.id}:`, err.message);
-      return { hasServiceWorker: false, migratedLegacySw, shimUpdated };
+      return { hasServiceWorker: false, migratedLegacySw, shimUpdated, loadPath: installDir, origManifest: null };
     }
-    if (!origManifest || typeof origManifest !== 'object') return { hasServiceWorker: false, migratedLegacySw, shimUpdated };
+    if (!origManifest || typeof origManifest !== 'object') {
+      return { hasServiceWorker: false, migratedLegacySw, shimUpdated, loadPath: installDir, origManifest: null };
+    }
 
     // 4. Build and write patched manifest.json (strip Electron-unsupported permissions + wrap SW)
     const patchedManifest = { ...origManifest };
@@ -676,20 +733,28 @@ class ExtensionEngine {
     if (Array.isArray(origManifest.optional_permissions)) {
       patchedManifest.optional_permissions = origManifest.optional_permissions.filter((p) => !ELECTRON_UNSUPPORTED_PERMISSIONS.has(p));
     }
+    // Strip declarative_net_request from Chromium's manifest since we stripped DNR permissions above and evaluate rulesets in extensionDnrEngine
+    delete patchedManifest.declarative_net_request;
 
     const swPath = origManifest.background && typeof origManifest.background.service_worker === 'string'
       ? origManifest.background.service_worker.trim()
       : '';
-    if (swPath === SW_ENTRY_FILENAME) {
+    if (swPath && path.posix.basename(swPath.replace(/\\/g, '/')) === SW_ENTRY_FILENAME) {
       hasServiceWorker = true;
     } else if (swPath && swPath !== LEGACY_SW_ENTRY_FILENAME) {
       hasServiceWorker = true;
-      const relSw = './' + swPath.replace(/^[./\\]+/, '').replace(/\\/g, '/');
+      const cleanRelSw = swPath.replace(/^[./\\]+/, '').replace(/\\/g, '/');
+      const swSubdir = path.posix.dirname(cleanRelSw);
+      const swBase = path.posix.basename(cleanRelSw);
+      const wrapperRelPath = swSubdir && swSubdir !== '.' ? `${swSubdir}/${SW_ENTRY_FILENAME}` : SW_ENTRY_FILENAME;
+      const relToRootShim = swSubdir && swSubdir !== '.'
+        ? path.posix.relative(swSubdir, SHIM_FILENAME)
+        : `./${SHIM_FILENAME}`;
       const isModule = origManifest.background.type === 'module';
       const wrapperCode = isModule
-        ? `import './${SHIM_FILENAME}';\nimport '${relSw}';\n`
-        : `try { importScripts('./${SHIM_FILENAME}'); } catch (e) { console.error('[QBrowse MV3 Shim]', e); }\nimportScripts('${relSw}');\n`;
-      const wrapperPath = path.join(installDir, SW_ENTRY_FILENAME);
+        ? `import '${relToRootShim.startsWith('.') ? relToRootShim : './' + relToRootShim}';\nimport './${swBase}';\n`
+        : `try { importScripts('${relToRootShim.startsWith('.') ? relToRootShim : './' + relToRootShim}'); } catch (e) { console.error('[QBrowse MV3 Shim]', e); }\nimportScripts('./${swBase}');\n`;
+      const wrapperPath = path.join(installDir, wrapperRelPath);
       let shouldWriteWrapper = true;
       if (fsSync.existsSync(wrapperPath)) {
         try {
@@ -698,13 +763,14 @@ class ExtensionEngine {
         } catch (_) {}
       }
       if (shouldWriteWrapper) {
+        await fs.mkdir(path.dirname(wrapperPath), { recursive: true });
         await fs.writeFile(wrapperPath, wrapperCode, 'utf8');
         shimUpdated = true;
       }
 
       patchedManifest.background = {
         ...origManifest.background,
-        service_worker: SW_ENTRY_FILENAME
+        service_worker: wrapperRelPath
       };
     }
 
@@ -720,18 +786,10 @@ class ExtensionEngine {
       await fs.writeFile(manifestPath, nextManifestStr, 'utf8');
     }
 
-    // 5. Migrate & inject <script src="/qbrowse_mv3_shim.js"></script> into extension HTML entrypoints
-    const htmlCandidates = [
-      origManifest.action?.default_popup,
-      origManifest.browser_action?.default_popup,
-      origManifest.options_page,
-      origManifest.options_ui?.page
-    ].filter((p) => typeof p === 'string' && p.trim().length > 0);
-
-    for (const relHtml of htmlCandidates) {
+    // 5. Recursively inject <script src="/qbrowse_mv3_shim.js"></script> into all extension HTML pages
+    const htmlFiles = await this.collectHtmlFiles(installDir);
+    for (const htmlPath of htmlFiles) {
       try {
-        const cleanRel = relHtml.replace(/^\/+/, '');
-        const htmlPath = path.resolve(installDir, cleanRel);
         if (!this.isPathInsideDir(installDir, htmlPath) || !fsSync.existsSync(htmlPath)) continue;
         const html = await fs.readFile(htmlPath, 'utf8');
 
@@ -751,7 +809,7 @@ class ExtensionEngine {
       } catch (_) {}
     }
 
-    return { hasServiceWorker, migratedLegacySw, shimUpdated };
+    return { hasServiceWorker, migratedLegacySw, shimUpdated, loadPath: installDir, origManifest };
   }
 
   async loadSingleExtension(entry, profileId) {
@@ -762,6 +820,8 @@ class ExtensionEngine {
     }
 
     const shimInfo = await this.ensureMv3CompatShim(entry);
+    const loadDir = shimInfo?.loadPath || entry.installPath;
+    entry.loadedInstallPath = loadDir;
 
     const prevRuntimeId = entry.runtimeId || null;
     const needsSwReset = Boolean(
@@ -788,8 +848,8 @@ class ExtensionEngine {
 
     const doLoadExtension = () => (
       ses.extensions && typeof ses.extensions.loadExtension === 'function'
-        ? ses.extensions.loadExtension(entry.installPath, { allowFileAccess: false })
-        : ses.loadExtension(entry.installPath, { allowFileAccess: false })
+        ? ses.extensions.loadExtension(loadDir, { allowFileAccess: false })
+        : ses.loadExtension(loadDir, { allowFileAccess: false })
     );
 
     let loaded = await doLoadExtension();
@@ -829,12 +889,17 @@ class ExtensionEngine {
     }
 
     const key = this.extKey(pid, entry.id);
-    if (!this.actionStates.has(key)) {
-      let manifest = {};
+    let origManifest = shimInfo?.origManifest || {};
+    if (!origManifest || Object.keys(origManifest).length === 0) {
       try {
-        manifest = await this.readManifest(entry.installPath);
+        origManifest = await this.readManifest(loadDir);
       } catch (_) {}
-      this.actionStates.set(key, this.getDefaultActionState(manifest, entry.enabled !== false));
+    }
+
+    extensionDnrEngine.registerExtension(pid, entry.id, loadDir, origManifest, ses);
+
+    if (!this.actionStates.has(key)) {
+      this.actionStates.set(key, this.getDefaultActionState(origManifest, entry.enabled !== false));
     } else {
       const state = this.actionStates.get(key);
       state.enabled = entry.enabled !== false;
@@ -847,6 +912,9 @@ class ExtensionEngine {
     const pid = this.normalizeProfileId(profileId);
     const ses = this.getProfileSession(pid);
     const key = this.extKey(pid, entry.id);
+    extensionDnrEngine.unregisterExtension(pid, entry.id);
+    this.grantedPermissions.delete(key);
+    this.dynamicScripts.delete(key);
     const runtimeId = this.extKeyToRuntimeId.get(key) || entry.runtimeId;
     if (runtimeId) {
       try {
@@ -1201,11 +1269,31 @@ class ExtensionEngine {
     const pid = this.normalizeProfileId(profileId);
     const profileReg = this.getProfileRegistry(pid);
     const entry = profileReg[extId];
-    if (!entry || !entry.optionsPage) return null;
+    if (!entry) return null;
     const key = this.extKey(pid, extId);
     const runtimeId = this.extKeyToRuntimeId.get(key) || entry.runtimeId;
     if (!runtimeId) return null;
-    return `chrome-extension://${runtimeId}/${String(entry.optionsPage).replace(/^\/+/, '')}`;
+    let optPage = entry.optionsPage || '';
+    if (!optPage) {
+      const baseDir = entry.loadedInstallPath || entry.installPath;
+      if (baseDir) {
+        for (const mfName of [ORIG_MANIFEST_FILENAME, 'manifest.json']) {
+          try {
+            const mfPath = path.join(baseDir, mfName);
+            if (fsSync.existsSync(mfPath)) {
+              const parsed = JSON.parse(fsSync.readFileSync(mfPath, 'utf8'));
+              optPage = parsed?.options_ui?.page || parsed?.options_page || '';
+              if (optPage) {
+                entry.optionsPage = optPage;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    }
+    if (!optPage) return null;
+    return `chrome-extension://${runtimeId}/${String(optPage).replace(/^\/+/, '')}`;
   }
 
   dispatchEventToExtension(runtimeId, eventName, args) {
@@ -2128,6 +2216,145 @@ class ExtensionEngine {
         const optionsUrl = this.getOptionsUrl(extId, profileId);
         if (optionsUrl) {
           this.sendTabCommand({ type: 'create', action: 'create', url: optionsUrl, active: true, extId });
+        }
+        return undefined;
+      }
+
+      case 'declarativeNetRequest.updateEnabledRulesets': {
+        extensionDnrEngine.updateEnabledRulesets(profileId, extId, safeArgs[0] || {});
+        return undefined;
+      }
+      case 'declarativeNetRequest.getEnabledRulesets': {
+        return extensionDnrEngine.getEnabledRulesets(profileId, extId);
+      }
+      case 'declarativeNetRequest.updateDynamicRules': {
+        extensionDnrEngine.updateDynamicRules(profileId, extId, safeArgs[0] || {});
+        return undefined;
+      }
+      case 'declarativeNetRequest.getDynamicRules': {
+        return extensionDnrEngine.getDynamicRules(profileId, extId);
+      }
+      case 'declarativeNetRequest.updateSessionRules': {
+        extensionDnrEngine.updateSessionRules(profileId, extId, safeArgs[0] || {});
+        return undefined;
+      }
+      case 'declarativeNetRequest.getSessionRules': {
+        return extensionDnrEngine.getSessionRules(profileId, extId);
+      }
+      case 'declarativeNetRequest.setExtensionActionOptions': {
+        extensionDnrEngine.setExtensionActionOptions(profileId, extId, safeArgs[0] || {});
+        return undefined;
+      }
+      case 'declarativeNetRequest.getMatchedRules': {
+        return extensionDnrEngine.getMatchedRules(profileId, extId, safeArgs[0] || {});
+      }
+      case 'declarativeNetRequest.isRegexSupported': {
+        const opts = safeArgs[0] || {};
+        try {
+          new RegExp(opts.regex || '', opts.isCaseSensitive ? '' : 'i');
+          return { isSupported: true };
+        } catch (e) {
+          return { isSupported: false, reason: 'syntaxError' };
+        }
+      }
+      case 'declarativeNetRequest.getAvailableStaticRuleCount': {
+        return extensionDnrEngine.getAvailableStaticRuleCount(profileId, extId);
+      }
+
+      case 'permissions.getAll':
+      case 'permissions.contains':
+      case 'permissions.request':
+      case 'permissions.remove': {
+        let permRec = this.grantedPermissions.get(key);
+        if (!permRec) {
+          const entry = this.getProfileRegistry(profileId)[extId];
+          const manifestDir = entry?.loadedInstallPath || entry?.installPath;
+          let manifest = {};
+          try { if (manifestDir) manifest = await this.readManifest(manifestDir); } catch (_) {}
+          permRec = {
+            permissions: new Set(Array.isArray(manifest.permissions) ? manifest.permissions : []),
+            origins: new Set(Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [])
+          };
+          this.grantedPermissions.set(key, permRec);
+        }
+        const req = safeArgs[0] || {};
+        const reqPerms = Array.isArray(req.permissions) ? req.permissions : [];
+        const reqOrigins = Array.isArray(req.origins) ? req.origins : [];
+        if (method === 'permissions.getAll') {
+          return { permissions: Array.from(permRec.permissions), origins: Array.from(permRec.origins) };
+        }
+        if (method === 'permissions.contains') {
+          return reqPerms.every((p) => permRec.permissions.has(p)) && reqOrigins.every((o) => permRec.origins.has(o) || permRec.origins.has('<all_urls>'));
+        }
+        if (method === 'permissions.request') {
+          reqPerms.forEach((p) => permRec.permissions.add(p));
+          reqOrigins.forEach((o) => permRec.origins.add(o));
+          return true;
+        }
+        if (method === 'permissions.remove') {
+          reqPerms.forEach((p) => permRec.permissions.delete(p));
+          reqOrigins.forEach((o) => permRec.origins.delete(o));
+          return true;
+        }
+        return true;
+      }
+
+      case 'scripting.registerContentScripts':
+      case 'scripting.updateContentScripts':
+      case 'scripting.unregisterContentScripts':
+      case 'scripting.getRegisteredContentScripts': {
+        if (!this.dynamicScripts.has(key)) this.dynamicScripts.set(key, new Map());
+        const scriptMap = this.dynamicScripts.get(key);
+        if (method === 'scripting.getRegisteredContentScripts') {
+          const filterIds = Array.isArray(safeArgs[0]?.ids) ? new Set(safeArgs[0].ids) : null;
+          const all = Array.from(scriptMap.values());
+          return filterIds ? all.filter((s) => filterIds.has(s.id)) : all;
+        }
+        if (method === 'scripting.unregisterContentScripts') {
+          const ids = Array.isArray(safeArgs[0]?.ids) ? safeArgs[0].ids : null;
+          if (!ids) scriptMap.clear();
+          else ids.forEach((id) => scriptMap.delete(String(id)));
+          return undefined;
+        }
+        const scripts = Array.isArray(safeArgs[0]) ? safeArgs[0] : [];
+        for (const s of scripts) {
+          if (s && s.id) scriptMap.set(String(s.id), { ...s });
+        }
+        return undefined;
+      }
+
+      case 'scripting.executeScript':
+      case 'scripting.insertCSS':
+      case 'scripting.removeCSS': {
+        const injection = safeArgs[0] || {};
+        const tabId = Number(injection.target?.tabId);
+        const wc = Number.isFinite(tabId) ? webContents.fromId(tabId) : null;
+        if (!wc || wc.isDestroyed()) return [];
+        const entry = this.getProfileRegistry(profileId)[extId];
+        const baseDir = entry?.loadedInstallPath || entry?.installPath || '';
+        const files = Array.isArray(injection.files) ? injection.files : [];
+        if (method === 'scripting.executeScript') {
+          const results = [];
+          for (const rel of files) {
+            if (!baseDir) continue;
+            const full = path.resolve(baseDir, String(rel).replace(/^\/+/, ''));
+            if (!this.isPathInsideDir(baseDir, full) || !fsSync.existsSync(full)) continue;
+            const code = await fs.readFile(full, 'utf8');
+            const res = await wc.executeJavaScript(code).catch(() => null);
+            results.push({ frameId: 0, result: res });
+          }
+          return results;
+        }
+        if (method === 'scripting.insertCSS') {
+          let cssText = typeof injection.css === 'string' ? injection.css : '';
+          for (const rel of files) {
+            if (!baseDir) continue;
+            const full = path.resolve(baseDir, String(rel).replace(/^\/+/, ''));
+            if (!this.isPathInsideDir(baseDir, full) || !fsSync.existsSync(full)) continue;
+            cssText += '\n' + (await fs.readFile(full, 'utf8'));
+          }
+          if (cssText.trim()) await wc.insertCSS(cssText).catch(() => {});
+          return undefined;
         }
         return undefined;
       }

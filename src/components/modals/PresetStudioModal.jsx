@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { 
-    X, Sparkles, Layout, Layers, Sliders, Palette, Check, Copy, 
-    Trash2, Edit3, Move, ArrowLeftRight, ArrowUpDown, Plus, 
-    Monitor, RefreshCw, Sun, Moon, ShieldCheck, Feather, 
-    PanelLeft, PanelRight, PanelBottom, Code, Terminal, Zap, Cpu, Bookmark, 
+import {
+    X, Sparkles, Layout, Layers, Sliders, Palette, Check, Copy,
+    Trash2, Edit3, Move, ArrowLeftRight, ArrowUpDown, Plus,
+    Monitor, RefreshCw, Sun, Moon, ShieldCheck, Feather,
+    PanelLeft, PanelRight, PanelBottom, Code, Terminal, Zap, Cpu, Bookmark,
     Heart, Globe, Smartphone, Compass, Eye, Shield, Lock, Search,
     GripVertical, GripHorizontal, ChevronLeft, ChevronRight, RotateCcw,
     Minus, Square, Puzzle
@@ -14,11 +14,11 @@ import PresetLayoutWireframe from '../common/PresetLayoutWireframe';
 import ColorPalettePicker from '../common/ColorPalettePicker';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses } from '../common/ContextMenuProvider';
 import { PRESET_FONTS, LETTER_SPACING_OPTIONS, applyAppFont } from '../../utils/appFontManager';
-import { 
-    EXPERIENCE_PRESETS, 
-    applyExperiencePreset, 
-    getPresetIcon, 
-    PRESET_ICON_MAP 
+import {
+    EXPERIENCE_PRESETS,
+    applyExperiencePreset,
+    getPresetIcon,
+    PRESET_ICON_MAP
 } from '../../utils/experiencePresets';
 import { useTranslation } from '../../i18n/index';
 
@@ -37,8 +37,8 @@ const ACCENT_SWATCHES = [
 ];
 
 const SELECTABLE_ICONS = [
-    'Sparkles', 'Layout', 'Layers', 'Sliders', 'Palette', 
-    'Code', 'Terminal', 'Zap', 'Cpu', 'ShieldCheck', 
+    'Sparkles', 'Layout', 'Layers', 'Sliders', 'Palette',
+    'Code', 'Terminal', 'Zap', 'Cpu', 'ShieldCheck',
     'Feather', 'Compass', 'Bookmark', 'Monitor', 'Globe', 'Heart'
 ];
 
@@ -55,16 +55,15 @@ function StudioSlidingPillSwitcher({ options = [], value, onChange, isBright, si
     const textSize = 'text-xs';
 
     return (
-        <div 
-            className={`relative grid items-center ${padding} rounded-full border backdrop-blur-xl transition-colors duration-200 select-none ${
-                isBright ? 'bg-black/[0.04] border-black/[0.07]' : 'bg-black/40 border-white/[0.06]'
-            }`}
+        <div
+            className={`relative grid items-center ${padding} rounded-full border backdrop-blur-xl transition-colors duration-200 select-none ${isBright ? 'bg-black/[0.04] border-black/[0.07]' : 'bg-black/40 border-white/[0.06]'
+                }`}
             style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
             onMouseLeave={() => setHoveredId(null)}
         >
             {/* Subtle Hover Preview Pill */}
             {hoveredIndex >= 0 && hoveredIndex !== activeIndex && (
-                <div 
+                <div
                     className="absolute top-1 bottom-1 left-1 rounded-full transition-all duration-200 pointer-events-none"
                     style={{
                         width: `calc((100% - 8px) / ${count})`,
@@ -75,15 +74,15 @@ function StudioSlidingPillSwitcher({ options = [], value, onChange, isBright, si
             )}
 
             {/* Smoothly positioned active pill background */}
-            <div 
+            <div
                 className="absolute top-1 bottom-1 left-1 rounded-full transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none shadow-sm"
                 style={{
                     width: `calc((100% - 8px) / ${count})`,
                     transform: `translateX(${activeIndex * 100}%)`,
                     backgroundColor: isBright ? '#ffffff' : 'rgba(255, 255, 255, 0.1)',
                     border: isBright ? '1px solid rgba(0,0,0,0.08)' : '1px solid rgba(255, 255, 255, 0.12)',
-                    boxShadow: isBright 
-                        ? '0 2px 8px rgba(0,0,0,0.08)' 
+                    boxShadow: isBright
+                        ? '0 2px 8px rgba(0,0,0,0.08)'
                         : '0 2px 10px rgba(0, 0, 0, 0.3), inset 0 1px 0 0 rgba(255, 255, 255, 0.15)'
                 }}
             />
@@ -97,11 +96,10 @@ function StudioSlidingPillSwitcher({ options = [], value, onChange, isBright, si
                         type="button"
                         onClick={() => onChange(opt.id)}
                         onMouseEnter={() => setHoveredId(opt.id)}
-                        className={`relative z-10 flex items-center justify-center gap-1.5 ${itemPy} ${itemPx} ${textSize} font-semibold rounded-full transition-colors duration-200 active:scale-95 cursor-pointer select-none truncate outline-none ${
-                            isActive
+                        className={`relative z-10 flex items-center justify-center gap-1.5 ${itemPy} ${itemPx} ${textSize} font-semibold rounded-full transition-colors duration-200 active:scale-95 cursor-pointer select-none truncate outline-none ${isActive
                                 ? (isBright ? 'text-zinc-950 font-bold' : 'text-accent font-bold')
                                 : (isBright ? 'text-zinc-600 hover:text-zinc-900 font-medium' : 'text-white/60 hover:text-white font-medium')
-                        }`}
+                            }`}
                     >
                         {Icon && <Icon size={12} className={isActive ? 'text-accent' : 'opacity-70'} />}
                         <span className="truncate">{opt.label}</span>
@@ -142,6 +140,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
         return {
             sidebarPosition: settings?.sidebarPosition || 'left',
             sidebarStyle: settings?.sidebarStyle || 'classic',
+            tabLayout: settings?.tabLayout || 'sidebar',
             topBarPosition: settings?.topBarPosition || 'top',
             toolHubPosition: settings?.toolHubPosition || 'right',
             omniboxStyle: settings?.omniboxStyle || 'capsule',
@@ -376,7 +375,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
             gain.connect(ctx.destination);
             osc.start(now);
             osc.stop(now + 0.15);
-        } catch (_) {}
+        } catch (_) { }
     };
 
     // Helper: update draft property
@@ -475,6 +474,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
         const batchUpdates = {
             sidebarPosition: draft.sidebarPosition,
             sidebarStyle: draft.sidebarStyle,
+            tabLayout: draft.tabLayout || 'sidebar',
             topBarPosition: draft.topBarPosition,
             toolHubPosition: draft.toolHubPosition,
             omniboxStyle: draft.omniboxStyle,
@@ -518,6 +518,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
         setDraft({
             sidebarPosition: s.sidebarPosition || 'left',
             sidebarStyle: s.sidebarStyle || 'classic',
+            tabLayout: s.tabLayout || 'sidebar',
             topBarPosition: s.topBarPosition || 'top',
             toolHubPosition: s.toolHubPosition || 'right',
             omniboxStyle: s.omniboxStyle || 'capsule',
@@ -563,6 +564,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
         setDraft({
             sidebarPosition: preset.sidebarPosition || 'left',
             sidebarStyle: preset.sidebarStyle || 'classic',
+            tabLayout: preset.tabLayout || 'sidebar',
             topBarPosition: preset.topBarPosition || 'top',
             toolHubPosition: preset.toolHubPosition || 'right',
             omniboxStyle: preset.omniboxStyle || 'capsule',
@@ -589,7 +591,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
         }
         setActiveTab('studio');
         const displayName = getPresetDisplayName(preset);
-        showToast(isCustomEdit || preset.isCustom 
+        showToast(isCustomEdit || preset.isCustom
             ? t('tools.studio.toasts.editingPreset', { name: displayName }, `Editing "${displayName}" in Studio`)
             : t('tools.studio.toasts.loadedPreset', { name: displayName }, `Loaded "${displayName}" into Studio Canvas`)
         );
@@ -641,6 +643,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
             accentRgb: draft.accentRgb,
             sidebarPosition: draft.sidebarPosition,
             sidebarStyle: draft.sidebarStyle,
+            tabLayout: draft.tabLayout || 'sidebar',
             topBarPosition: draft.topBarPosition,
             toolHubPosition: draft.toolHubPosition,
             omniboxStyle: draft.omniboxStyle,
@@ -696,6 +699,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
             accentRgb: draft.accentRgb,
             sidebarPosition: draft.sidebarPosition,
             sidebarStyle: draft.sidebarStyle,
+            tabLayout: draft.tabLayout || 'sidebar',
             topBarPosition: draft.topBarPosition,
             toolHubPosition: draft.toolHubPosition,
             omniboxStyle: draft.omniboxStyle,
@@ -792,8 +796,8 @@ export default function PresetStudioModal({ initialPresetId = null }) {
     const isCompactScale = draft.uiScale === 'compact';
     const isSquareFrame = draft.frameCurvature === 'square' || draft.frameCurvature === 'sharp';
     const isCohesiveFrame = draft.frameCurvature === 'cohesive';
-    const isSidebarHidden = draft.sidebarStyle === 'hidden';
-    const isSidebarCompact = draft.sidebarStyle === 'compact';
+    const isTopTabLayout = draft.tabLayout === 'top';
+    const isSidebarHidden = isTopTabLayout || draft.sidebarStyle === 'hidden';
     const showLeftSidebar = draft.sidebarPosition === 'left' && !isSidebarHidden;
     const showRightSidebar = draft.sidebarPosition === 'right' && !isSidebarHidden;
     const showTopBar = draft.topBarPosition === 'top';
@@ -801,11 +805,11 @@ export default function PresetStudioModal({ initialPresetId = null }) {
     const shortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? '⌘ K' : 'Ctrl K';
 
     return (
-        <div 
+        <div
             className="fixed inset-0 z-[50000] flex items-center justify-center p-3 sm:p-5 select-none"
             style={{ overscrollBehavior: 'contain' }}
             onClick={(e) => {
-                if (modalRef.current && !modalRef.current.contains(e.target)) {
+                if (!isSaveModalOpen && !presetToDelete && modalRef.current && !modalRef.current.contains(e.target)) {
                     handleCloseModal();
                 }
             }}
@@ -814,19 +818,17 @@ export default function PresetStudioModal({ initialPresetId = null }) {
             <div className="absolute inset-0 bg-black/75 backdrop-blur-2xl transition-opacity animate-fade-in" />
 
             {/* Studio Window Card */}
-            <div 
+            <div
                 ref={modalRef}
-                className={`relative w-full max-w-6xl h-[92vh] max-h-[860px] min-h-[620px] rounded-[32px] border flex flex-col overflow-hidden animate-pop-in ${getLiquidGlassSurfaceClasses(isSystemBright)} ${
-                    isSystemBright ? 'text-zinc-900' : 'text-white'
-                }`}
+                className={`relative w-full max-w-6xl h-[92vh] max-h-[860px] min-h-[620px] rounded-[32px] border flex flex-col overflow-hidden animate-pop-in ${getLiquidGlassSurfaceClasses(isSystemBright)} ${isSystemBright ? 'text-zinc-900' : 'text-white'
+                    }`}
                 style={getLiquidGlassInlineStyle(isSystemBright)}
             >
                 {/* STUDIO HEADER */}
-                <header className={`px-5 py-3.5 border-b flex items-center justify-between shrink-0 ${
-                    isSystemBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'
-                }`}>
+                <header className={`px-5 py-3.5 border-b flex items-center justify-between shrink-0 ${isSystemBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'
+                    }`}>
                     <div className="flex items-center gap-3">
-                        <div 
+                        <div
                             className="w-10 h-10 rounded-2xl flex items-center justify-center border shadow-sm shrink-0 bg-accent/20 border-accent/40 text-accent"
                         >
                             <Sliders size={20} />
@@ -843,29 +845,26 @@ export default function PresetStudioModal({ initialPresetId = null }) {
 
                     {/* Mode Navigation Tabs: 2 Tabs on a Single-Row Pill */}
                     <div className="flex items-center gap-2">
-                        <div className={`relative p-1 rounded-full border grid grid-cols-2 items-center select-none w-60 sm:w-64 backdrop-blur-xl ${
-                            isSystemBright ? 'bg-black/[0.04] border-black/[0.07]' : 'bg-black/40 border-white/[0.06]'
-                        }`}>
+                        <div className={`relative p-1 rounded-full border grid grid-cols-2 items-center select-none w-60 sm:w-64 backdrop-blur-xl ${isSystemBright ? 'bg-black/[0.04] border-black/[0.07]' : 'bg-black/40 border-white/[0.06]'
+                            }`}>
                             {/* Animated Morphing Pill Indicator */}
-                            <div 
-                                className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none shadow-sm ${
-                                    isSystemBright 
-                                        ? 'bg-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] border border-black/[0.08]' 
+                            <div
+                                className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none shadow-sm ${isSystemBright
+                                        ? 'bg-white shadow-[0_2px_8px_rgba(0,0,0,0.08)] border border-black/[0.08]'
                                         : 'bg-white/10 shadow-[0_2px_10px_rgba(0,0,0,0.3)] border border-white/[0.10]'
-                                }`}
-                                style={{ 
+                                    }`}
+                                style={{
                                     transform: activeTab === 'library' ? 'translateX(100%)' : 'translateX(0)'
-                                }} 
+                                }}
                             />
 
                             <button
                                 type="button"
                                 onClick={() => setActiveTab('studio')}
-                                className={`relative z-10 px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer active:scale-95 outline-none ${
-                                    activeTab === 'studio'
+                                className={`relative z-10 px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer active:scale-95 outline-none ${activeTab === 'studio'
                                         ? (isSystemBright ? 'text-zinc-950 font-bold' : 'text-accent font-bold')
                                         : (isSystemBright ? 'text-zinc-600 hover:text-zinc-950 font-medium' : 'text-white/60 hover:text-white font-medium')
-                                }`}
+                                    }`}
                             >
                                 <Layout size={13} className="shrink-0" />
                                 <span className="whitespace-nowrap truncate">{t('tools.studio.tabCanvas', null, 'Canvas')}</span>
@@ -874,19 +873,17 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                             <button
                                 type="button"
                                 onClick={() => setActiveTab('library')}
-                                className={`relative z-10 px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer active:scale-95 outline-none ${
-                                    activeTab === 'library'
+                                className={`relative z-10 px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors duration-200 cursor-pointer active:scale-95 outline-none ${activeTab === 'library'
                                         ? (isSystemBright ? 'text-zinc-950 font-bold' : 'text-accent font-bold')
                                         : (isSystemBright ? 'text-zinc-600 hover:text-zinc-950 font-medium' : 'text-white/60 hover:text-white font-medium')
-                                }`}
+                                    }`}
                             >
                                 <Bookmark size={13} className="shrink-0" />
                                 <span className="whitespace-nowrap truncate">{t('tools.studio.tabPresets', null, 'Presets')}</span>
-                                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono transition-colors shrink-0 ${
-                                    activeTab === 'library' 
-                                        ? (isSystemBright ? 'bg-black/10 text-zinc-900 font-bold' : 'bg-white/20 text-white font-bold') 
+                                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono transition-colors shrink-0 ${activeTab === 'library'
+                                        ? (isSystemBright ? 'bg-black/10 text-zinc-900 font-bold' : 'bg-white/20 text-white font-bold')
                                         : (isSystemBright ? 'bg-black/5 text-zinc-500' : 'bg-white/5 text-zinc-400')
-                                }`}>
+                                    }`}>
                                     {allPresets.length}
                                 </span>
                             </button>
@@ -897,11 +894,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                             type="button"
                             onClick={handleCloseModal}
                             aria-label={t('tools.studio.closeAria', null, 'Close Preset Studio')}
-                            className={`w-8 h-8 rounded-full border flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
-                                isSystemBright 
-                                    ? 'border-black/[0.07] hover:border-black/[0.12] hover:bg-black/5 text-zinc-600 hover:text-zinc-900' 
+                            className={`w-8 h-8 rounded-full border flex items-center justify-center transition-all cursor-pointer active:scale-95 ${isSystemBright
+                                    ? 'border-black/[0.07] hover:border-black/[0.12] hover:bg-black/5 text-zinc-600 hover:text-zinc-900'
                                     : 'border-white/[0.06] hover:border-white/[0.10] hover:bg-white/10 text-zinc-400 hover:text-white'
-                            }`}
+                                }`}
                         >
                             <X size={16} />
                         </button>
@@ -911,23 +907,19 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                 {/* MAIN CONTENT AREA */}
                 {activeTab === 'studio' ? (
                     <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
-                        
+
                         {/* LEFT: THE INTERACTIVE VISUAL MINI BROWSER CANVAS */}
-                        <div className={`flex-1 p-5 md:p-6 flex flex-col justify-between overflow-y-auto hide-scroll relative ${
-                            isSystemBright ? 'bg-black/[0.02]' : 'bg-white/[0.02]'
-                        }`}>
+                        <div className={`flex-1 p-5 md:p-6 flex flex-col justify-between overflow-y-auto hide-scroll relative ${isSystemBright ? 'bg-black/[0.02]' : 'bg-white/[0.02]'
+                            }`}>
                             {/* MINIATURE DESKTOP MONITOR & WORKSPACE CANVAS */}
                             <div className="flex-1 flex items-center justify-center p-2 min-h-[380px]">
-                                <div 
-                                    className={`relative w-full max-w-3xl aspect-[16/10] max-h-[460px] ${
-                                        isSquareFrame ? 'rounded-none' : isCohesiveFrame ? 'rounded-[22px]' : 'rounded-3xl'
-                                    } ${
-                                        isCohesiveFrame ? 'p-2' : isCompactScale ? 'p-2.5' : 'p-3'
-                                    } shadow-2xl border transition-all duration-300 flex overflow-hidden ${
-                                        isSystemBright 
-                                            ? 'bg-gradient-to-br from-zinc-200 via-stone-100 to-zinc-300 border-black/[0.07]' 
+                                <div
+                                    className={`relative w-full max-w-3xl aspect-[16/10] max-h-[460px] ${isSquareFrame ? 'rounded-none' : isCohesiveFrame ? 'rounded-[22px]' : 'rounded-3xl'
+                                        } ${isCohesiveFrame ? 'p-2' : isCompactScale ? 'p-2.5' : 'p-3'
+                                        } shadow-2xl border transition-all duration-300 flex overflow-hidden ${isSystemBright
+                                            ? 'bg-gradient-to-br from-zinc-200 via-stone-100 to-zinc-300 border-black/[0.07]'
                                             : 'bg-gradient-to-br from-[#121524] via-[#0b0d18] to-[#15192b] border-white/[0.06]'
-                                    }`}
+                                        }`}
                                     style={{
                                         '--accent': draft.accentColor || '#d4bc94',
                                         '--accent-rgb': hexToRgbString(draft.accentColor || '#d4bc94'),
@@ -941,39 +933,36 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                     }}
                                 >
                                     {/* Ambient Wallpaper Glow */}
-                                    <div 
+                                    <div
                                         className="absolute -top-20 -left-20 w-80 h-80 rounded-full blur-3xl pointer-events-none opacity-30"
                                         style={{ backgroundColor: draft.accentColor }}
                                     />
-                                    <div 
+                                    <div
                                         className="absolute -bottom-20 -right-20 w-80 h-80 rounded-full blur-3xl pointer-events-none opacity-20"
                                         style={{ backgroundColor: draft.accentColor }}
                                     />
 
                                     {/* FULL-HEIGHT SIDEBAR + MAIN COLUMN (TOPBAR + VIEWPORT + BOTTOM DOCK) */}
-                                    <div className={`flex-1 flex min-w-0 min-h-0 relative z-20 ${
-                                        isCohesiveFrame ? 'gap-1.5' : isCompactScale ? 'gap-1.5' : 'gap-2'
-                                    }`}>
+                                    <div className={`flex-1 flex min-w-0 min-h-0 relative z-20 ${isCohesiveFrame ? 'gap-1.5' : isCompactScale ? 'gap-1.5' : 'gap-2'
+                                        }`}>
 
                                         {/* LEFT ZONE: CAN HOLD FULL-HEIGHT SIDEBAR OR DOCK TARGET */}
                                         {(showLeftSidebar || draggedComponent === 'sidebar') && (
-                                            <div 
+                                            <div
                                                 onDragOver={(e) => handleDragOver(e, 'left')}
                                                 onDragLeave={(e) => handleDragLeave(e, 'left')}
                                                 onDrop={(e) => handleDrop(e, 'left')}
-                                                className={`transition-all duration-300 flex flex-col shrink-0 h-full ${
-                                                    showLeftSidebar
-                                                        ? (isSidebarCompact ? 'w-14 z-30' : 'w-44 z-30')
-                                                        : `${isSquareFrame ? 'rounded-none' : 'rounded-2xl'} w-44 border backdrop-blur-xl shadow-[0_0_20px_rgba(var(--accent-rgb),0.18)] flex items-center justify-center ${
-                                                            activeDropZone === 'left'
-                                                                ? 'border-accent/70 bg-accent/15'
-                                                                : 'border-accent/40 bg-accent/[0.08]'
+                                                className={`transition-all duration-300 flex flex-col shrink-0 h-full ${showLeftSidebar
+                                                        ? 'w-44 z-30'
+                                                        : `${isSquareFrame ? 'rounded-none' : 'rounded-2xl'} w-44 border backdrop-blur-xl shadow-[0_0_20px_rgba(var(--accent-rgb),0.18)] flex items-center justify-center ${activeDropZone === 'left'
+                                                            ? 'border-accent/70 bg-accent/15'
+                                                            : 'border-accent/40 bg-accent/[0.08]'
                                                         }`
-                                                }`}
+                                                    }`}
                                             >
                                                 {showLeftSidebar ? (
-                                                    <MiniSidebar 
-                                                        draft={draft} 
+                                                    <MiniSidebar
+                                                        draft={draft}
                                                         onDragStart={(e) => handleDragStart(e, 'sidebar')}
                                                         onDragEnd={handleDragEnd}
                                                         onSwap={swapSidebarPosition}
@@ -991,27 +980,24 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                         )}
 
                                         {/* MAIN COLUMN: TOPBAR + VIEWPORT FRAME + BOTTOMBAR */}
-                                        <div className={`flex-1 flex flex-col min-w-0 min-h-0 ${
-                                            isCohesiveFrame ? 'gap-1' : isCompactScale ? 'gap-1.5' : 'gap-2'
-                                        }`}>
+                                        <div className={`flex-1 flex flex-col min-w-0 min-h-0 ${isCohesiveFrame ? 'gap-1' : isCompactScale ? 'gap-1.5' : 'gap-2'
+                                            }`}>
                                             {/* DOCK TARGET: TOP BAR DROP ZONE */}
                                             {(showTopBar || draggedComponent === 'topbar') && (
-                                                <div 
+                                                <div
                                                     onDragOver={(e) => handleDragOver(e, 'top')}
                                                     onDragLeave={(e) => handleDragLeave(e, 'top')}
                                                     onDrop={(e) => handleDrop(e, 'top')}
-                                                    className={`w-full transition-all duration-200 ${isSquareFrame ? 'rounded-none' : 'rounded-xl'} relative shrink-0 ${
-                                                        showTopBar
+                                                    className={`w-full transition-all duration-200 ${isSquareFrame ? 'rounded-none' : 'rounded-xl'} relative shrink-0 ${showTopBar
                                                             ? 'z-30'
-                                                            : `h-9 border backdrop-blur-xl shadow-[0_0_20px_rgba(var(--accent-rgb),0.18)] flex items-center justify-center z-40 ${
-                                                                activeDropZone === 'top'
-                                                                    ? 'border-accent/70 bg-accent/15'
-                                                                    : 'border-accent/40 bg-accent/[0.08]'
+                                                            : `h-9 border backdrop-blur-xl shadow-[0_0_20px_rgba(var(--accent-rgb),0.18)] flex items-center justify-center z-40 ${activeDropZone === 'top'
+                                                                ? 'border-accent/70 bg-accent/15'
+                                                                : 'border-accent/40 bg-accent/[0.08]'
                                                             }`
-                                                    }`}
+                                                        }`}
                                                 >
                                                     {showTopBar ? (
-                                                        <MiniNavBar 
+                                                        <MiniNavBar
                                                             draft={draft}
                                                             onDragStart={(e) => handleDragStart(e, 'topbar')}
                                                             onDragEnd={handleDragEnd}
@@ -1030,78 +1016,68 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                             )}
 
                                             {/* CENTER: BROWSER VIEWPORT FRAME */}
-                                            <div className={`flex-1 min-h-0 relative flex flex-col overflow-hidden border shadow-inner transition-all duration-300 ${
-                                                getCurvatureClass(draft.frameCurvature)
-                                            } ${
-                                                isCohesiveFrame
+                                            <div className={`flex-1 min-h-0 relative flex flex-col overflow-hidden border shadow-inner transition-all duration-300 ${getCurvatureClass(draft.frameCurvature)
+                                                } ${isCohesiveFrame
                                                     ? (draft.theme === 'light' ? 'ring-1 ring-inset ring-black/[0.06]' : 'ring-1 ring-inset ring-white/[0.08]')
                                                     : ''
-                                            } ${
-                                                draft.theme === 'light'
+                                                } ${draft.theme === 'light'
                                                     ? 'bg-gradient-to-b from-white via-zinc-50/80 to-zinc-100/90 border-black/[0.07] text-zinc-900'
                                                     : 'bg-gradient-to-b from-[#0d0f17] via-[#090b12] to-[#0d0e16] border-white/[0.06] text-white'
-                                            }`}>
+                                                }`}>
                                                 {/* Subtle Ambient Background Mesh in Viewport */}
-                                                <div 
+                                                <div
                                                     className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-48 h-48 rounded-full blur-3xl pointer-events-none opacity-20"
                                                     style={{ backgroundColor: draft.accentColor }}
                                                 />
 
                                                 {/* Authentic QBrowse Signature Start Page */}
                                                 <div className={`flex-1 ${isCompactScale ? 'p-3' : 'p-4'} flex flex-col items-center justify-center relative z-10 select-none`}>
-                                                    <div className={`flex flex-col items-center w-full transition-transform duration-300 ${
-                                                        isCompactScale ? 'scale-[0.92]' : 'scale-100'
-                                                    }`}>
-                                                        {/* Minimal Date Header */}
-                                                        <span className={`text-[9px] font-semibold uppercase tracking-widest mb-1 ${
-                                                            draft.theme === 'light' ? 'text-zinc-500' : 'text-zinc-400'
+                                                    <div className={`flex flex-col items-center w-full transition-transform duration-300 ${isCompactScale ? 'scale-[0.92]' : 'scale-100'
                                                         }`}>
+                                                        {/* Minimal Date Header */}
+                                                        <span className={`text-[9px] font-semibold uppercase tracking-widest mb-1 ${draft.theme === 'light' ? 'text-zinc-500' : 'text-zinc-400'
+                                                            }`}>
                                                             {previewDate}
                                                         </span>
 
                                                         {/* Apple-grade Live Clock Digits (isolated from app font via .qbrowse-hero-clock) */}
-                                                        <h1 className={`qbrowse-hero-clock text-3xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-b ${
-                                                            draft.theme === 'light'
+                                                        <h1 className={`qbrowse-hero-clock text-3xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-b ${draft.theme === 'light'
                                                                 ? 'from-zinc-900 via-zinc-800 to-zinc-600'
                                                                 : 'from-white via-white/95 to-white/70'
-                                                        } leading-none mb-3.5`}>
+                                                            } leading-none mb-3.5`}>
                                                             {previewTime}
                                                         </h1>
 
                                                         {/* Sleek Translucent Search Pill */}
-                                                        <div className={`w-full max-w-xs h-7 px-3 ${isSquareFrame ? 'rounded-none' : 'rounded-full'} border flex items-center justify-between gap-2 text-[10px] backdrop-blur-md transition-all shadow-sm ${
-                                                            draft.theme === 'light'
+                                                        <div className={`w-full max-w-xs h-7 px-3 ${isSquareFrame ? 'rounded-none' : 'rounded-full'} border flex items-center justify-between gap-2 text-[10px] backdrop-blur-md transition-all shadow-sm ${draft.theme === 'light'
                                                                 ? 'bg-black/[0.035] border-black/[0.07] text-zinc-500 hover:border-black/[0.12]'
                                                                 : 'bg-white/[0.05] border-white/[0.06] text-white/50 hover:border-white/[0.10]'
-                                                        }`}>
+                                                            }`}>
                                                             <div className="flex items-center gap-2 min-w-0 truncate">
                                                                 <Search size={11} className="opacity-60 shrink-0" />
                                                                 <span className="truncate">{t('tools.studio.searchBarPlaceholder', null, 'Search the web, or type a command...')}</span>
                                                             </div>
-                                                            <kbd className={`px-1.5 py-0.5 rounded text-[9px] font-mono tracking-normal leading-none whitespace-nowrap border font-semibold shrink-0 select-none ${
-                                                                draft.theme === 'light'
+                                                            <kbd className={`px-1.5 py-0.5 rounded text-[9px] font-mono tracking-normal leading-none whitespace-nowrap border font-semibold shrink-0 select-none ${draft.theme === 'light'
                                                                     ? 'bg-black/[0.04] border-black/[0.07] text-zinc-600'
                                                                     : 'bg-white/10 border-white/[0.10] text-white/70'
-                                                            }`}>
+                                                                }`}>
                                                                 {shortcutLabel}
                                                             </kbd>
                                                         </div>
                                                     </div>
 
                                                     {/* Authentic Sleek ToolHub Glass Pill Indicator on Active Side */}
-                                                    <div 
+                                                    <div
                                                         draggable
                                                         onDragStart={(e) => handleDragStart(e, 'toolhub')}
                                                         onDragEnd={handleDragEnd}
                                                         onClick={swapToolHubPosition}
                                                         title={t('tools.studio.toolhubDockTitle', { pos: (draft.toolHubPosition === 'left' ? t('tools.studio.posLeft', null, 'Left') : t('tools.studio.posRight', null, 'Right')).toUpperCase() }, `ToolHub Dock: ${draft.toolHubPosition.toUpperCase()} (Click or drag to swap)`)}
-                                                        className={`absolute top-1/2 -translate-y-1/2 ${
-                                                            draft.toolHubPosition === 'left' ? 'left-1.5' : 'right-1.5'
-                                                        } ${isCompactScale ? 'w-3.5 h-8' : 'w-4 h-10'} rounded-full border backdrop-blur-xl flex flex-col items-center justify-center gap-1 cursor-grab active:cursor-grabbing transition-all duration-300 shadow-md group hover:scale-105 active:scale-95 ${
-                                                            draft.theme === 'light'
+                                                        className={`absolute top-1/2 -translate-y-1/2 ${draft.toolHubPosition === 'left' ? 'left-1.5' : 'right-1.5'
+                                                            } ${isCompactScale ? 'w-3.5 h-8' : 'w-4 h-10'} rounded-full border backdrop-blur-xl flex flex-col items-center justify-center gap-1 cursor-grab active:cursor-grabbing transition-all duration-300 shadow-md group hover:scale-105 active:scale-95 ${draft.theme === 'light'
                                                                 ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.07] hover:border-black/[0.12] text-zinc-700'
                                                                 : 'bg-white/[0.07] hover:bg-white/[0.12] border-white/[0.08] hover:border-white/[0.14] text-white/80 shadow-[0_2px_10px_rgba(0,0,0,0.3)]'
-                                                        }`}
+                                                            }`}
                                                     >
                                                         <div className="w-1 h-1 rounded-full bg-accent animate-pulse" />
                                                         <Zap size={9} className="text-accent transition-transform group-hover:scale-110" />
@@ -1111,22 +1087,20 @@ export default function PresetStudioModal({ initialPresetId = null }) {
 
                                             {/* DOCK TARGET: BOTTOM BAR DROP ZONE */}
                                             {(showBottomBar || draggedComponent === 'topbar') && (
-                                                <div 
+                                                <div
                                                     onDragOver={(e) => handleDragOver(e, 'bottom')}
                                                     onDragLeave={(e) => handleDragLeave(e, 'bottom')}
                                                     onDrop={(e) => handleDrop(e, 'bottom')}
-                                                    className={`w-full transition-all duration-200 ${isSquareFrame ? 'rounded-none' : 'rounded-xl'} relative shrink-0 ${
-                                                        showBottomBar
+                                                    className={`w-full transition-all duration-200 ${isSquareFrame ? 'rounded-none' : 'rounded-xl'} relative shrink-0 ${showBottomBar
                                                             ? 'z-30'
-                                                            : `h-9 border backdrop-blur-xl shadow-[0_0_20px_rgba(var(--accent-rgb),0.18)] flex items-center justify-center z-40 ${
-                                                                activeDropZone === 'bottom'
-                                                                    ? 'border-accent/70 bg-accent/15'
-                                                                    : 'border-accent/40 bg-accent/[0.08]'
+                                                            : `h-9 border backdrop-blur-xl shadow-[0_0_20px_rgba(var(--accent-rgb),0.18)] flex items-center justify-center z-40 ${activeDropZone === 'bottom'
+                                                                ? 'border-accent/70 bg-accent/15'
+                                                                : 'border-accent/40 bg-accent/[0.08]'
                                                             }`
-                                                    }`}
+                                                        }`}
                                                 >
                                                     {showBottomBar ? (
-                                                        <MiniNavBar 
+                                                        <MiniNavBar
                                                             draft={draft}
                                                             onDragStart={(e) => handleDragStart(e, 'topbar')}
                                                             onDragEnd={handleDragEnd}
@@ -1147,23 +1121,21 @@ export default function PresetStudioModal({ initialPresetId = null }) {
 
                                         {/* RIGHT ZONE: CAN HOLD FULL-HEIGHT SIDEBAR OR DOCK TARGET */}
                                         {(showRightSidebar || draggedComponent === 'sidebar') && (
-                                            <div 
+                                            <div
                                                 onDragOver={(e) => handleDragOver(e, 'right')}
                                                 onDragLeave={(e) => handleDragLeave(e, 'right')}
                                                 onDrop={(e) => handleDrop(e, 'right')}
-                                                className={`transition-all duration-300 flex flex-col shrink-0 h-full ${
-                                                    showRightSidebar
-                                                        ? (isSidebarCompact ? 'w-14 z-30' : 'w-44 z-30')
-                                                        : `${isSquareFrame ? 'rounded-none' : 'rounded-2xl'} w-44 border backdrop-blur-xl shadow-[0_0_20px_rgba(var(--accent-rgb),0.18)] flex items-center justify-center ${
-                                                            activeDropZone === 'right'
-                                                                ? 'border-accent/70 bg-accent/15'
-                                                                : 'border-accent/40 bg-accent/[0.08]'
+                                                className={`transition-all duration-300 flex flex-col shrink-0 h-full ${showRightSidebar
+                                                        ? 'w-44 z-30'
+                                                        : `${isSquareFrame ? 'rounded-none' : 'rounded-2xl'} w-44 border backdrop-blur-xl shadow-[0_0_20px_rgba(var(--accent-rgb),0.18)] flex items-center justify-center ${activeDropZone === 'right'
+                                                            ? 'border-accent/70 bg-accent/15'
+                                                            : 'border-accent/40 bg-accent/[0.08]'
                                                         }`
-                                                }`}
+                                                    }`}
                                             >
                                                 {showRightSidebar ? (
-                                                    <MiniSidebar 
-                                                        draft={draft} 
+                                                    <MiniSidebar
+                                                        draft={draft}
                                                         onDragStart={(e) => handleDragStart(e, 'sidebar')}
                                                         onDragEnd={handleDragEnd}
                                                         onSwap={swapSidebarPosition}
@@ -1186,9 +1158,8 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                             </div>
 
                             {/* Canvas Bottom Legend */}
-                            <div className={`mt-3 pt-2.5 border-t flex items-center justify-between text-[11px] font-mono shrink-0 ${
-                                isSystemBright ? 'border-black/[0.07] text-zinc-500' : 'border-white/[0.06] text-zinc-400'
-                            }`}>
+                            <div className={`mt-3 pt-2.5 border-t flex items-center justify-between text-[11px] font-mono shrink-0 ${isSystemBright ? 'border-black/[0.07] text-zinc-500' : 'border-white/[0.06] text-zinc-400'
+                                }`}>
                                 <div className="flex items-center gap-3">
                                     <span>{t('tools.studio.legendDock', null, 'Dock:')} <strong className="text-accent">{t('tools.studio.legendBarValue', { pos: (draft.topBarPosition === 'bottom' ? t('tools.studio.posBottom', null, 'Bottom') : t('tools.studio.posTop', null, 'Top')).toUpperCase() }, `${draft.topBarPosition.toUpperCase()} Bar`)}</strong></span>
                                     <span>·</span>
@@ -1208,13 +1179,11 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                         </div>
 
                         {/* RIGHT: LIVE CUSTOMIZATION CONTROLS DRAWER */}
-                        <div className={`w-full lg:w-96 border-t lg:border-t-0 lg:border-l flex flex-col min-h-0 overflow-hidden shrink-0 ${
-                            isSystemBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'
-                        }`}>
+                        <div className={`w-full lg:w-96 border-t lg:border-t-0 lg:border-l flex flex-col min-h-0 overflow-hidden shrink-0 ${isSystemBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'
+                            }`}>
                             <div className="flex-1 min-h-0 overflow-y-auto hide-scroll p-4 sm:p-5 space-y-3">
-                                <div className={`flex items-center justify-between pb-2 border-b ${
-                                    isSystemBright ? 'border-black/[0.07]' : 'border-white/[0.06]'
-                                }`}>
+                                <div className={`flex items-center justify-between pb-2 border-b ${isSystemBright ? 'border-black/[0.07]' : 'border-white/[0.06]'
+                                    }`}>
                                     <h3 className="text-xs font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
                                         <Sliders size={13} />
                                         {t('tools.studio.layoutControls', null, 'Layout Controls')}
@@ -1223,11 +1192,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                         type="button"
                                         onClick={handleResetDraft}
                                         title={t('tools.studio.resetTitle', null, 'Reset draft to current browser setup')}
-                                        className={`text-[10px] font-mono px-2 py-0.5 rounded-full border transition flex items-center gap-1 cursor-pointer ${
-                                            isSystemBright
+                                        className={`text-[10px] font-mono px-2 py-0.5 rounded-full border transition flex items-center gap-1 cursor-pointer ${isSystemBright
                                                 ? 'border-black/[0.07] hover:border-black/[0.12] hover:bg-black/5 text-zinc-600'
                                                 : 'border-white/[0.06] hover:border-white/[0.10] hover:bg-white/5 text-zinc-400'
-                                        }`}
+                                            }`}
                                     >
                                         <RotateCcw size={10} />
                                         <span>{t('tools.studio.reset', null, 'Reset')}</span>
@@ -1235,9 +1203,8 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                 </div>
 
                                 {editingPreset && (
-                                    <div className={`flex items-center justify-between px-3 py-2 rounded-2xl border text-xs animate-fade-in ${
-                                        isSystemBright ? 'bg-accent/15 border-accent/50 text-zinc-900' : 'bg-accent/10 border-accent/40 text-white'
-                                    }`}>
+                                    <div className={`flex items-center justify-between px-3 py-2 rounded-2xl border text-xs animate-fade-in ${isSystemBright ? 'bg-accent/15 border-accent/50 text-zinc-900' : 'bg-accent/10 border-accent/40 text-white'
+                                        }`}>
                                         <div className="flex items-center gap-1.5 min-w-0">
                                             <Edit3 size={13} className="text-accent shrink-0" />
                                             <span className="truncate">{t('tools.studio.editingLabel', null, 'Editing:')} <strong className="text-accent">{editingPreset.name}</strong></span>
@@ -1248,11 +1215,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                                 setEditingPresetId(null);
                                                 showToast(t('tools.studio.toasts.switchedNewDraft', null, 'Switched to new draft'));
                                             }}
-                                            className={`text-[10px] font-mono px-2 py-0.5 rounded-full border transition cursor-pointer ${
-                                                isSystemBright
+                                            className={`text-[10px] font-mono px-2 py-0.5 rounded-full border transition cursor-pointer ${isSystemBright
                                                     ? 'border-black/[0.07] hover:border-black/[0.12] hover:bg-black/5 text-zinc-600'
                                                     : 'border-white/[0.06] hover:border-white/[0.10] hover:bg-white/10 text-zinc-400 hover:text-white'
-                                            }`}
+                                                }`}
                                             title={t('tools.studio.cancelEditTitle', null, 'Cancel editing and create a new preset')}
                                         >
                                             {t('tools.studio.cancel', null, 'Cancel')}
@@ -1260,17 +1226,30 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                     </div>
                                 )}
 
-                                {/* 0. SIDEBAR STYLE */}
+                                {/* 0. TAB LAYOUT (Sidebar vs Top Tabs) */}
                                 <div>
+                                    <label className="text-xs font-semibold block mb-1.5">{t('tools.studio.tabLayoutLabel', null, 'Tab Layout')}</label>
+                                    <StudioSlidingPillSwitcher
+                                        options={[
+                                            { id: 'sidebar', label: t('cfg.layout.tabLayouts.sidebar', null, 'Sidebar') },
+                                            { id: 'top', label: t('cfg.layout.tabLayouts.top', null, 'Top') }
+                                        ]}
+                                        value={draft.tabLayout || 'sidebar'}
+                                        onChange={(val) => updateDraft('tabLayout', val)}
+                                        isBright={isSystemBright}
+                                    />
+                                </div>
+
+                                {/* 0b. SIDEBAR STYLE */}
+                                <div className={draft.tabLayout === 'top' ? 'opacity-45 pointer-events-none' : ''}>
                                     <label className="text-xs font-semibold block mb-1.5">{t('tools.studio.sidebarMode', null, 'Sidebar Mode')}</label>
                                     <StudioSlidingPillSwitcher
                                         options={[
                                             { id: 'classic', label: t('tools.studio.sidebarModes.classic', null, 'Classic') },
                                             { id: 'floating', label: t('tools.studio.sidebarModes.floating', null, 'Floating') },
-                                            { id: 'compact', label: t('tools.studio.sidebarModes.compact', null, 'Compact') },
                                             { id: 'hidden', label: t('tools.studio.sidebarModes.hidden', null, 'Hidden') }
                                         ]}
-                                        value={draft.sidebarStyle || 'classic'}
+                                        value={draft.sidebarStyle === 'compact' ? 'classic' : (draft.sidebarStyle || 'classic')}
                                         onChange={(val) => updateDraft('sidebarStyle', val)}
                                         isBright={isSystemBright}
                                     />
@@ -1393,13 +1372,12 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                                     updateDraft('accentRgb', swatch.rgb);
                                                 }}
                                                 title={t(`tools.presets.accents.${swatch.key}`, null, swatch.name)}
-                                                className={`w-7 h-7 rounded-full shadow-md transition-all cursor-pointer flex items-center justify-center ${
-                                                    draft.accentColor === swatch.hex 
+                                                className={`w-7 h-7 rounded-full shadow-md transition-all cursor-pointer flex items-center justify-center ${draft.accentColor === swatch.hex
                                                         ? (isSystemBright
                                                             ? 'ring-2 ring-zinc-900 ring-offset-2 ring-offset-white scale-110'
                                                             : 'ring-2 ring-white ring-offset-2 ring-offset-black scale-110')
                                                         : 'hover:scale-105 opacity-80 hover:opacity-100'
-                                                }`}
+                                                    }`}
                                                 style={{ backgroundColor: swatch.hex }}
                                             >
                                                 {draft.accentColor === swatch.hex && (
@@ -1426,9 +1404,8 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                             </div>
 
                             {/* STUDIO ACTION BAR (Pinned at bottom so buttons always fit) */}
-                            <div className={`p-4 pt-3 border-t space-y-2 shrink-0 ${
-                                isSystemBright ? 'border-black/[0.07] bg-black/[0.015]' : 'border-white/[0.06] bg-white/[0.015]'
-                            }`}>
+                            <div className={`p-4 pt-3 border-t space-y-2 shrink-0 ${isSystemBright ? 'border-black/[0.07] bg-black/[0.015]' : 'border-white/[0.06] bg-white/[0.015]'
+                                }`}>
                                 {editingPresetId ? (
                                     <>
                                         <button
@@ -1444,11 +1421,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                             <button
                                                 type="button"
                                                 onClick={handleApplyToBrowser}
-                                                className={`py-2 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.99] ${
-                                                    isSystemBright
+                                                className={`py-2 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.99] ${isSystemBright
                                                         ? 'bg-black/[0.02] hover:bg-black/[0.05] border-black/[0.07] hover:border-black/[0.12] text-zinc-800'
                                                         : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/[0.06] hover:border-white/[0.10] text-white'
-                                                }`}
+                                                    }`}
                                             >
                                                 <Sparkles size={13} />
                                                 <span>{t('tools.studio.applyLive', null, 'Apply Live')}</span>
@@ -1457,11 +1433,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                             <button
                                                 type="button"
                                                 onClick={handleSaveAsNew}
-                                                className={`py-2 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.99] ${
-                                                    isSystemBright
+                                                className={`py-2 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-[0.99] ${isSystemBright
                                                         ? 'bg-black/[0.02] hover:bg-black/[0.05] border-black/[0.07] hover:border-black/[0.12] text-zinc-800'
                                                         : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/[0.06] hover:border-white/[0.10] text-white'
-                                                }`}
+                                                    }`}
                                             >
                                                 <Plus size={13} />
                                                 <span>{t('tools.studio.saveAsNew', null, 'Save as New')}</span>
@@ -1482,11 +1457,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                         <button
                                             type="button"
                                             onClick={() => openSaveDialog(null)}
-                                            className={`w-full py-2.5 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer active:scale-[0.99] ${
-                                                isSystemBright
+                                            className={`w-full py-2.5 rounded-2xl border font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer active:scale-[0.99] ${isSystemBright
                                                     ? 'bg-black/[0.02] hover:bg-black/[0.05] border-black/[0.07] hover:border-black/[0.12] text-zinc-800'
                                                     : 'bg-white/[0.02] hover:bg-white/[0.06] border-white/[0.06] hover:border-white/[0.10] text-white'
-                                            }`}
+                                                }`}
                                         >
                                             <Plus size={14} />
                                             <span>{t('tools.studio.saveAsCustom', null, 'Save as Custom Preset')}</span>
@@ -1499,18 +1473,17 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                     </div>
                 ) : (
                     /* PRESET LIBRARY VIEW */
-                    <div className="flex-1 p-5 md:p-6 overflow-y-auto hide-scroll flex flex-col space-y-4">
-                        
+                    <div className="flex-1 p-5 md:p-6 pb-8 overflow-y-auto hide-scroll flex flex-col space-y-4">
+
                         {/* Top Toolbar: Search, Filters, Capture Current */}
                         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
                             <div className="flex items-center gap-2 w-full sm:w-auto">
-                                <div className={`relative flex-1 sm:w-64 flex items-center px-3 py-1.5 rounded-full border text-xs transition-colors ${
-                                    isSystemBright
+                                <div className={`relative flex-1 sm:w-64 flex items-center px-3 py-1.5 rounded-full border text-xs transition-colors ${isSystemBright
                                         ? 'bg-black/[0.02] border-black/[0.07] focus-within:border-black/[0.12]'
                                         : 'bg-black/40 border-white/[0.06] focus-within:border-white/[0.10]'
-                                }`}>
+                                    }`}>
                                     <Search size={13} className="text-zinc-400 mr-2 shrink-0" />
-                                    <input 
+                                    <input
                                         type="text"
                                         placeholder={t('tools.studio.searchPresetsPlaceholder', null, 'Search presets...')}
                                         value={librarySearch}
@@ -1554,7 +1527,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                         </div>
 
                         {/* Presets Grid */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 flex-1 min-h-0">
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-6">
                             {filteredPresets.map((preset) => {
                                 const PresetIcon = getPresetIcon(preset.icon);
                                 const isCurrentlyActive = activePresetId === preset.id;
@@ -1574,16 +1547,15 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                 return (
                                     <div
                                         key={preset.id}
-                                        className={`p-5 rounded-2xl border flex flex-col justify-between transition-all duration-200 group relative ${
-                                            isCurrentlyActive
+                                        className={`p-5 rounded-2xl border flex flex-col justify-between transition-all duration-200 group relative ${isCurrentlyActive
                                                 ? (isSystemBright ? 'bg-accent/15 border-accent/50' : 'bg-accent/10 border-accent/40')
                                                 : (isSystemBright ? 'bg-black/[0.02] border-black/[0.07] hover:border-black/[0.12]' : 'bg-white/[0.02] border-white/[0.06] hover:border-white/[0.10]')
-                                        }`}
+                                            }`}
                                     >
                                         <div>
                                             {/* Card Top: Icon & Active Status */}
                                             <div className="flex items-center justify-between gap-2 mb-3">
-                                                <div 
+                                                <div
                                                     className="w-9 h-9 rounded-xl flex items-center justify-center border shadow-xs shrink-0"
                                                     style={{
                                                         backgroundColor: `${preset.accentColor || '#d4bc94'}18`,
@@ -1624,17 +1596,15 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                             </p>
 
                                             {/* Subtle layout description line */}
-                                            <div className={`text-[11px] font-mono truncate mb-1 ${
-                                                isSystemBright ? 'text-zinc-500' : 'text-white/45'
-                                            }`}>
+                                            <div className={`text-[11px] font-mono truncate mb-1 ${isSystemBright ? 'text-zinc-500' : 'text-white/45'
+                                                }`}>
                                                 {computedLayoutSummary}
                                             </div>
                                         </div>
 
                                         {/* Card Actions Footer */}
-                                        <div className={`mt-4 pt-3.5 border-t flex items-center justify-between gap-2 ${
-                                            isSystemBright ? 'border-black/[0.07]' : 'border-white/[0.06]'
-                                        }`}>
+                                        <div className={`mt-4 pt-3.5 border-t flex items-center justify-between gap-2 ${isSystemBright ? 'border-black/[0.07]' : 'border-white/[0.06]'
+                                            }`}>
                                             <div className="flex items-center gap-2">
                                                 {/* Apply */}
                                                 <button
@@ -1646,11 +1616,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                                             showToast: showToast || useUIStore.getState().showToast
                                                         });
                                                     }}
-                                                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer active:scale-95 ${
-                                                        isCurrentlyActive
+                                                    className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer active:scale-95 ${isCurrentlyActive
                                                             ? 'bg-accent/20 border border-accent/40 text-accent hover:bg-accent/30'
                                                             : 'bg-accent text-zinc-950 hover:brightness-105 shadow-sm'
-                                                    }`}
+                                                        }`}
                                                 >
                                                     {isCurrentlyActive ? t('tools.studio.reapply', null, 'Reapply') : t('tools.studio.apply', null, 'Apply')}
                                                 </button>
@@ -1659,11 +1628,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                                 <button
                                                     type="button"
                                                     onClick={() => loadPresetIntoStudio(preset, !!preset.isCustom)}
-                                                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
-                                                        isSystemBright
+                                                    className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${isSystemBright
                                                             ? 'border-black/[0.07] hover:border-black/[0.12] hover:bg-black/5 text-zinc-700'
                                                             : 'border-white/[0.06] hover:border-white/[0.10] hover:bg-white/5 text-zinc-300'
-                                                    }`}
+                                                        }`}
                                                     title={preset.isCustom ? t('tools.studio.editPresetTitle', null, 'Edit preset in studio') : t('tools.studio.customizePresetTitle', null, 'Customize layout in studio')}
                                                 >
                                                     <Edit3 size={12} className="text-accent" />
@@ -1677,11 +1645,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                                     type="button"
                                                     onClick={() => handleDuplicate(preset)}
                                                     title={t('tools.studio.duplicateTitle', null, 'Duplicate preset')}
-                                                    className={`p-1.5 rounded-xl border transition cursor-pointer ${
-                                                        isSystemBright
+                                                    className={`p-1.5 rounded-xl border transition cursor-pointer ${isSystemBright
                                                             ? 'border-black/[0.07] hover:border-black/[0.12] hover:bg-black/5 text-zinc-600'
                                                             : 'border-white/[0.06] hover:border-white/[0.10] hover:bg-white/10 text-zinc-400 hover:text-white'
-                                                    }`}
+                                                        }`}
                                                 >
                                                     <Copy size={13} />
                                                 </button>
@@ -1708,16 +1675,17 @@ export default function PresetStudioModal({ initialPresetId = null }) {
 
             {/* SAVE CUSTOM PRESET DIALOG */}
             {isSaveModalOpen && (
-                <div 
+                <div
                     className="fixed inset-0 z-[55000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fade-in"
                     onClick={(e) => {
+                        e.stopPropagation();
                         if (e.target === e.currentTarget) setIsSaveModalOpen(false);
                     }}
                 >
                     <div
-                        className={`w-full max-w-md p-6 rounded-[32px] border flex flex-col space-y-4 animate-pop-in ${getLiquidGlassSurfaceClasses(isSystemBright)} ${
-                            isSystemBright ? 'text-zinc-900' : 'text-white'
-                        }`}
+                        onClick={(e) => e.stopPropagation()}
+                        className={`w-full max-w-md p-6 rounded-[32px] border flex flex-col space-y-4 animate-pop-in ${getLiquidGlassSurfaceClasses(isSystemBright)} ${isSystemBright ? 'text-zinc-900' : 'text-white'
+                            }`}
                         style={getLiquidGlassInlineStyle(isSystemBright)}
                     >
                         <div className="flex items-center justify-between">
@@ -1725,11 +1693,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                 <Sparkles size={16} className="text-accent" />
                                 <span>{editingPresetId ? t('tools.studio.editCustomModalTitle', null, 'Edit Custom Preset') : t('tools.studio.saveCustomModalTitle', null, 'Save as Custom Preset')}</span>
                             </h3>
-                            <button 
+                            <button
                                 onClick={() => setIsSaveModalOpen(false)}
-                                className={`p-1.5 rounded-full transition cursor-pointer ${
-                                    isSystemBright ? 'hover:bg-black/5 text-zinc-500 hover:text-zinc-900' : 'hover:bg-white/10 text-zinc-400 hover:text-white'
-                                }`}
+                                className={`p-1.5 rounded-full transition cursor-pointer ${isSystemBright ? 'hover:bg-black/5 text-zinc-500 hover:text-zinc-900' : 'hover:bg-white/10 text-zinc-400 hover:text-white'
+                                    }`}
                             >
                                 <X size={16} />
                             </button>
@@ -1738,28 +1705,26 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                         <form onSubmit={handleSavePreset} className="space-y-4">
                             <div>
                                 <label className="text-xs font-semibold block mb-1">{t('tools.studio.presetNameLabel', null, 'Preset Name')}</label>
-                                <input 
-                                    type="text" 
+                                <input
+                                    type="text"
                                     required
                                     value={presetNameInput}
                                     onChange={(e) => setPresetNameInput(e.target.value)}
                                     placeholder={t('tools.studio.presetNamePlaceholder', null, 'e.g. Ergonomic Workflow, Minimalist Arc')}
-                                    className={`w-full px-3.5 py-2 rounded-2xl border text-xs outline-none focus:border-accent/50 ${
-                                        isSystemBright ? 'bg-black/[0.02] border-black/[0.07] text-zinc-900' : 'bg-white/[0.02] border-white/[0.06] text-white'
-                                    }`}
+                                    className={`w-full px-3.5 py-2 rounded-2xl border text-xs outline-none focus:border-accent/50 ${isSystemBright ? 'bg-black/[0.02] border-black/[0.07] text-zinc-900' : 'bg-white/[0.02] border-white/[0.06] text-white'
+                                        }`}
                                 />
                             </div>
 
                             <div>
                                 <label className="text-xs font-semibold block mb-1">{t('tools.studio.presetDescLabel', null, 'Tagline / Description')}</label>
-                                <textarea 
+                                <textarea
                                     rows={2}
                                     value={presetDescInput}
                                     onChange={(e) => setPresetDescInput(e.target.value)}
                                     placeholder={t('tools.studio.presetDescPlaceholder', null, 'Short description of this configuration...')}
-                                    className={`w-full px-3.5 py-2 rounded-2xl border text-xs outline-none resize-none focus:border-accent/50 ${
-                                        isSystemBright ? 'bg-black/[0.02] border-black/[0.07] text-zinc-900' : 'bg-white/[0.02] border-white/[0.06] text-white'
-                                    }`}
+                                    className={`w-full px-3.5 py-2 rounded-2xl border text-xs outline-none resize-none focus:border-accent/50 ${isSystemBright ? 'bg-black/[0.02] border-black/[0.07] text-zinc-900' : 'bg-white/[0.02] border-white/[0.06] text-white'
+                                        }`}
                                 />
                             </div>
 
@@ -1774,11 +1739,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                                 key={iconName}
                                                 type="button"
                                                 onClick={() => setPresetIconInput(iconName)}
-                                                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition cursor-pointer ${
-                                                    isSelected
+                                                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition cursor-pointer ${isSelected
                                                         ? (isSystemBright ? 'bg-accent/15 border-accent/50 text-accent font-bold scale-105' : 'bg-accent/10 border-accent/40 text-accent font-bold scale-105')
                                                         : (isSystemBright ? 'bg-black/[0.02] border-black/[0.07] hover:border-black/[0.12] hover:bg-black/5 text-zinc-600' : 'bg-white/[0.02] border-white/[0.06] hover:border-white/[0.10] hover:bg-white/5 text-zinc-400 hover:text-white')
-                                                }`}
+                                                    }`}
                                             >
                                                 <IconComp size={16} />
                                             </button>
@@ -1791,11 +1755,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                 <button
                                     type="button"
                                     onClick={() => setIsSaveModalOpen(false)}
-                                    className={`px-4 py-2 rounded-2xl border text-xs font-semibold transition cursor-pointer ${
-                                        isSystemBright
+                                    className={`px-4 py-2 rounded-2xl border text-xs font-semibold transition cursor-pointer ${isSystemBright
                                             ? 'border-black/[0.07] hover:border-black/[0.12] text-zinc-700'
                                             : 'border-white/[0.06] hover:border-white/[0.10] text-zinc-300'
-                                    }`}
+                                        }`}
                                 >
                                     {t('tools.studio.cancel', null, 'Cancel')}
                                 </button>
@@ -1813,16 +1776,17 @@ export default function PresetStudioModal({ initialPresetId = null }) {
 
             {/* DELETE CONFIRMATION DIALOG */}
             {presetToDelete && (
-                <div 
+                <div
                     className="fixed inset-0 z-[56000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md animate-fade-in"
                     onClick={(e) => {
+                        e.stopPropagation();
                         if (e.target === e.currentTarget) setPresetToDelete(null);
                     }}
                 >
                     <div
-                        className={`w-full max-w-sm p-6 rounded-[32px] border flex flex-col space-y-4 animate-pop-in ${getLiquidGlassSurfaceClasses(isSystemBright)} ${
-                            isSystemBright ? 'text-zinc-900' : 'text-white'
-                        }`}
+                        onClick={(e) => e.stopPropagation()}
+                        className={`w-full max-w-sm p-6 rounded-[32px] border flex flex-col space-y-4 animate-pop-in ${getLiquidGlassSurfaceClasses(isSystemBright)} ${isSystemBright ? 'text-zinc-900' : 'text-white'
+                            }`}
                         style={getLiquidGlassInlineStyle(isSystemBright)}
                     >
                         <div className="flex items-center gap-3">
@@ -1841,11 +1805,10 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                             <button
                                 type="button"
                                 onClick={() => setPresetToDelete(null)}
-                                className={`px-4 py-1.5 rounded-2xl border text-xs font-semibold transition cursor-pointer ${
-                                    isSystemBright
+                                className={`px-4 py-1.5 rounded-2xl border text-xs font-semibold transition cursor-pointer ${isSystemBright
                                         ? 'border-black/[0.07] hover:border-black/[0.12] text-zinc-700'
                                         : 'border-white/[0.06] hover:border-white/[0.10] text-zinc-300'
-                                }`}
+                                    }`}
                             >
                                 {t('tools.studio.cancel', null, 'Cancel')}
                             </button>
@@ -1911,8 +1874,9 @@ function MiniWindowControls({ draft, isBright, controlsOnRight = false, compact 
 function MiniNavBar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewFont, previewSpacing }) {
     const { t } = useTranslation();
     const isTop = draft.topBarPosition === 'top';
+    const isTopTabLayout = draft.tabLayout === 'top';
     const isRight = draft.sidebarPosition === 'right';
-    const isSidebarHidden = draft.sidebarStyle === 'hidden';
+    const isSidebarHidden = isTopTabLayout || draft.sidebarStyle === 'hidden';
     const isCompactScale = draft.uiScale === 'compact';
     const isSquare = draft.frameCurvature === 'square' || draft.frameCurvature === 'sharp';
     const isCohesive = draft.frameCurvature === 'cohesive';
@@ -1928,9 +1892,8 @@ function MiniNavBar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewFo
 
     const actionsCluster = (
         <div className="flex items-center gap-1 shrink-0">
-            <div className={`flex items-center gap-1 px-1.5 py-0.5 ${isSquare ? 'rounded-none' : 'rounded-full'} border ${
-                isBright ? 'bg-black/[0.02] border-black/[0.07] text-zinc-600' : 'bg-white/[0.03] border-white/[0.06] text-zinc-300'
-            }`}>
+            <div className={`flex items-center gap-1 px-1.5 py-0.5 ${isSquare ? 'rounded-none' : 'rounded-full'} border ${isBright ? 'bg-black/[0.02] border-black/[0.07] text-zinc-600' : 'bg-white/[0.03] border-white/[0.06] text-zinc-300'
+                }`}>
                 <Shield size={9} className="text-emerald-400" />
                 <Puzzle size={9} className="opacity-75" />
             </div>
@@ -1941,9 +1904,8 @@ function MiniNavBar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewFo
                     onSwap();
                 }}
                 title={t('tools.studio.moveTo', { pos: isTop ? t('tools.studio.posBottom', null, 'Bottom') : t('tools.studio.posTop', null, 'Top') }, `Move to ${isTop ? 'Bottom' : 'Top'}`)}
-                className={`p-1 rounded transition cursor-pointer ${
-                    isBright ? 'hover:bg-black/10 text-zinc-500 hover:text-zinc-900' : 'hover:bg-white/10 text-zinc-400 hover:text-white'
-                }`}
+                className={`p-1 rounded transition cursor-pointer ${isBright ? 'hover:bg-black/10 text-zinc-500 hover:text-zinc-900' : 'hover:bg-white/10 text-zinc-400 hover:text-white'
+                    }`}
             >
                 <ArrowUpDown size={10} />
             </button>
@@ -1954,18 +1916,16 @@ function MiniNavBar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewFo
     );
 
     return (
-        <div 
+        <div
             draggable
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
             style={{ fontFamily: previewFont, letterSpacing: previewSpacing }}
-            className={`w-full ${isCompactScale ? 'h-7 px-2' : 'h-8 px-2.5'} ${
-                isSquare ? 'rounded-none' : isCohesive ? 'rounded-xl' : 'rounded-xl'
-            } border shadow-sm flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing group select-none transition-all duration-300 ${
-                isBright
+            className={`w-full ${isCompactScale ? 'h-7 px-2' : 'h-8 px-2.5'} ${isSquare ? 'rounded-none' : isCohesive ? 'rounded-xl' : 'rounded-xl'
+                } border shadow-sm flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing group select-none transition-all duration-300 ${isBright
                     ? 'bg-black/[0.02] border-black/[0.07] text-zinc-800'
                     : 'bg-white/[0.02] border-white/[0.06] text-white'
-            }`}
+                }`}
             title={t('tools.studio.draggableNavTitle', null, 'Draggable Navigation Bar: Drag to Top or Bottom zone, or click swap')}
         >
             {/* Left Side: Nav cluster when left sidebar, Extensions/Actions when right sidebar */}
@@ -1975,20 +1935,17 @@ function MiniNavBar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewFo
 
             {/* Centered Omnibox Preview */}
             <div className="shrink-0 w-[44%] max-w-[220px] flex items-center justify-center">
-                <div className={`transition-all max-w-full ${
-                    draft.omniboxStyle === 'wide'
+                <div className={`transition-all max-w-full ${draft.omniboxStyle === 'wide'
                         ? 'w-full'
                         : draft.omniboxStyle === 'minimal'
                             ? 'w-28 sm:w-32'
                             : 'w-36 sm:w-44'
-                }`}>
-                    <div className={`w-full ${isCompactScale ? 'h-4 text-[8px]' : 'h-5 text-[9px]'} px-2 ${
-                        isSquare ? 'rounded-none' : 'rounded-full'
-                    } border flex items-center justify-center gap-1.5 ${
-                        isBright
+                    }`}>
+                    <div className={`w-full ${isCompactScale ? 'h-4 text-[8px]' : 'h-5 text-[9px]'} px-2 ${isSquare ? 'rounded-none' : 'rounded-full'
+                        } border flex items-center justify-center gap-1.5 ${isBright
                             ? 'bg-black/[0.04] border-black/[0.07] text-zinc-600'
                             : 'bg-black/30 border-white/[0.06] text-white/60'
-                    }`}>
+                        }`}>
                         <Lock size={8} className="text-emerald-400 shrink-0" />
                         <span className="truncate">qbrowse://studio</span>
                     </div>
@@ -2015,7 +1972,6 @@ function MiniSidebar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewF
     const isRight = !isLeft;
     const isCompactScale = draft.uiScale === 'compact';
     const sidebarStyle = draft.sidebarStyle || 'classic';
-    const isSidebarCompact = sidebarStyle === 'compact';
     const isSidebarFloating = sidebarStyle === 'floating';
     const isSidebarAutoHide = sidebarStyle === 'auto-hide';
     const isSquare = draft.frameCurvature === 'square' || draft.frameCurvature === 'sharp';
@@ -2040,104 +1996,64 @@ function MiniSidebar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewF
                 : 'bg-white/[0.02] border-white/[0.06] text-white');
 
     return (
-        <div 
+        <div
             draggable
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
             style={{ fontFamily: previewFont, letterSpacing: previewSpacing }}
-            className={`h-full w-full ${isSidebarCompact ? 'p-1.5 items-center' : isCompactScale ? 'p-1.5' : 'p-2'} ${curvatureClass} border shadow-sm flex flex-col justify-between cursor-grab active:cursor-grabbing group select-none transition-all duration-300 ${surfaceClasses}`}
+            className={`h-full w-full ${isCompactScale ? 'p-1.5' : 'p-2'} ${curvatureClass} border shadow-sm flex flex-col justify-between cursor-grab active:cursor-grabbing group select-none transition-all duration-300 ${surfaceClasses}`}
             title={t('tools.studio.draggableSidebarTitle', null, 'Draggable Sidebar: Drag between Left and Right dock zones')}
         >
             {/* Sidebar Top: Window Controls + Workspaces Strip */}
-            <div className={isSidebarCompact ? 'flex flex-col items-center w-full' : 'w-full'}>
+            <div className="w-full">
                 {/* Window Controls Row (always at top of Sidebar when not hidden) */}
-                <div className={`flex items-center mb-2 ${
-                    isSidebarCompact
-                        ? 'justify-center w-full'
-                        : isRight
-                            ? 'flex-row-reverse justify-between'
-                            : 'flex-row justify-between'
-                }`}>
+                <div className={`flex items-center mb-2 ${isRight ? 'flex-row-reverse justify-between' : 'flex-row justify-between'}`}>
                     <MiniWindowControls
                         draft={draft}
                         isBright={isBright}
                         controlsOnRight={isRight}
-                        compact={isSidebarCompact || isCompactScale}
+                        compact={isCompactScale}
                     />
 
-                    {!isSidebarCompact && (
-                        <button
-                            type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onSwap();
-                            }}
-                            title={t('tools.studio.swapTo', { pos: isLeft ? t('tools.studio.posRight', null, 'Right') : t('tools.studio.posLeft', null, 'Left') }, `Swap to ${isLeft ? 'Right' : 'Left'}`)}
-                            className={`p-0.5 rounded transition cursor-pointer ${
-                                isBright ? 'hover:bg-black/10 text-zinc-500 hover:text-zinc-900' : 'hover:bg-white/10 text-zinc-400 hover:text-white'
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onSwap();
+                        }}
+                        title={t('tools.studio.swapTo', { pos: isLeft ? t('tools.studio.posRight', null, 'Right') : t('tools.studio.posLeft', null, 'Left') }, `Swap to ${isLeft ? 'Right' : 'Left'}`)}
+                        className={`p-0.5 rounded transition cursor-pointer ${isBright ? 'hover:bg-black/10 text-zinc-500 hover:text-zinc-900' : 'hover:bg-white/10 text-zinc-400 hover:text-white'
                             }`}
-                        >
-                            <ArrowLeftRight size={10} />
-                        </button>
-                    )}
+                    >
+                        <ArrowLeftRight size={10} />
+                    </button>
                 </div>
 
                 {/* Workspaces Strip */}
-                {isSidebarCompact ? (
-                    <div className={`flex flex-col items-center gap-1 mb-2 pb-1.5 border-b w-full ${
-                        isBright ? 'border-black/[0.07]' : 'border-white/[0.06]'
-                    }`}>
-                        <div 
-                            className={`w-5 h-5 ${isSquare ? 'rounded-none' : 'rounded-md'} flex items-center justify-center font-bold text-[8px]`}
-                            style={{ backgroundColor: `${draft.accentColor}30`, color: draft.accentColor }}
-                        >
-                            P
-                        </div>
+                <div className={`flex items-center gap-1 mb-2 ${isRight ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                        className={`${isCompactScale ? 'w-3.5 h-3.5' : 'w-4 h-4'} ${isSquare ? 'rounded-none' : 'rounded-md'} flex items-center justify-center font-bold text-[8px]`}
+                        style={{ backgroundColor: `${draft.accentColor}30`, color: draft.accentColor }}
+                    >
+                        P
                     </div>
-                ) : (
-                    <div className={`flex items-center gap-1 mb-2 ${isRight ? 'justify-end' : 'justify-start'}`}>
-                        <div 
-                            className={`${isCompactScale ? 'w-3.5 h-3.5' : 'w-4 h-4'} ${isSquare ? 'rounded-none' : 'rounded-md'} flex items-center justify-center font-bold text-[8px]`}
-                            style={{ backgroundColor: `${draft.accentColor}30`, color: draft.accentColor }}
-                        >
-                            P
-                        </div>
-                        <div className={`${isCompactScale ? 'w-3.5 h-3.5' : 'w-4 h-4'} ${isSquare ? 'rounded-none' : 'rounded-md'} border flex items-center justify-center text-[8px] ${
-                            isBright ? 'bg-black/[0.04] border-black/[0.07] text-zinc-500' : 'bg-white/5 border-white/[0.06] text-zinc-400'
+                    <div className={`${isCompactScale ? 'w-3.5 h-3.5' : 'w-4 h-4'} ${isSquare ? 'rounded-none' : 'rounded-md'} border flex items-center justify-center text-[8px] ${isBright ? 'bg-black/[0.04] border-black/[0.07] text-zinc-500' : 'bg-white/5 border-white/[0.06] text-zinc-400'
                         }`}>
-                            W
-                        </div>
+                        W
                     </div>
-                )}
+                </div>
 
                 {/* Tabs Presentation Preview */}
-                {isSidebarCompact ? (
-                    <div className="flex flex-col items-center gap-1.5 w-full">
-                        {[1, 2, 3].map(i => (
-                            <div
-                                key={i}
-                                className={`w-6 h-6 ${isSquare ? 'rounded-none' : 'rounded-lg'} border flex items-center justify-center ${
-                                    i === 1
-                                        ? (isBright ? 'bg-accent/15 border-accent/50' : 'bg-accent/10 border-accent/40')
-                                        : (isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]')
-                                }`}
-                            >
-                                <div className="w-2 h-2 rounded-full" style={{ backgroundColor: i === 1 ? draft.accentColor : '#888' }} />
-                            </div>
-                        ))}
-                    </div>
-                ) : (
-                    <div className="space-y-1">
+                <div className="space-y-1">
                         {draft.tabPresentation === 'compact' ? (
                             <div className="space-y-0.5">
                                 {[1, 2, 3].map(i => (
-                                    <div 
-                                        key={i} 
-                                        className={`h-3.5 px-1.5 ${isSquare ? 'rounded-none' : 'rounded'} flex items-center gap-1 text-[8px] ${
-                                            i === 1 
-                                                ? 'bg-accent/20 text-accent font-semibold' 
+                                    <div
+                                        key={i}
+                                        className={`h-3.5 px-1.5 ${isSquare ? 'rounded-none' : 'rounded'} flex items-center gap-1 text-[8px] ${i === 1
+                                                ? 'bg-accent/20 text-accent font-semibold'
                                                 : (isBright ? 'bg-black/[0.03] text-zinc-600' : 'bg-white/5 text-zinc-400')
-                                        }`}
+                                            }`}
                                     >
                                         <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: i === 1 ? draft.accentColor : '#888' }} />
                                         <span className="truncate">{t('tools.studio.miniTab', { num: i }, `Tab #${i}`)}</span>
@@ -2147,13 +2063,12 @@ function MiniSidebar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewF
                         ) : draft.tabPresentation === 'cards' ? (
                             <div className="space-y-1.5">
                                 {[1, 2].map(i => (
-                                    <div 
+                                    <div
                                         key={i}
-                                        className={`p-1 ${isSquare ? 'rounded-none' : 'rounded-lg'} border text-[8px] flex items-center gap-1.5 ${
-                                            i === 1 
+                                        className={`p-1 ${isSquare ? 'rounded-none' : 'rounded-lg'} border text-[8px] flex items-center gap-1.5 ${i === 1
                                                 ? (isBright ? 'bg-accent/15 border-accent/50 text-accent' : 'bg-accent/10 border-accent/40 text-accent')
                                                 : (isBright ? 'bg-black/[0.02] border-black/[0.07] text-zinc-600' : 'bg-white/[0.02] border-white/[0.06] text-zinc-400')
-                                        }`}
+                                            }`}
                                     >
                                         <div className={`w-4 h-4 ${isSquare ? 'rounded-none' : 'rounded'} bg-black/20 shrink-0`} />
                                         <span className="truncate">{t('tools.studio.miniCardView', { num: i }, `Card View #${i}`)}</span>
@@ -2163,13 +2078,12 @@ function MiniSidebar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewF
                         ) : (
                             <div className="space-y-1">
                                 {[1, 2, 3].map(i => (
-                                    <div 
-                                        key={i} 
-                                        className={`${isCompactScale ? 'h-4' : 'h-5'} px-2 ${isSquare ? 'rounded-none' : 'rounded-xl'} flex items-center gap-1.5 text-[8px] font-medium transition ${
-                                            i === 1 
+                                    <div
+                                        key={i}
+                                        className={`${isCompactScale ? 'h-4' : 'h-5'} px-2 ${isSquare ? 'rounded-none' : 'rounded-xl'} flex items-center gap-1.5 text-[8px] font-medium transition ${i === 1
                                                 ? (isBright ? 'bg-accent/15 border border-accent/50 text-accent font-bold' : 'bg-accent/10 border border-accent/40 text-accent font-bold')
                                                 : (isBright ? 'bg-black/[0.03] text-zinc-600' : 'bg-white/5 text-zinc-400')
-                                        }`}
+                                            }`}
                                     >
                                         <div className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: i === 1 ? draft.accentColor : '#888' }} />
                                         <span className="truncate">{t('tools.studio.miniActiveSpaceTab', null, 'Active Space Tab')}</span>
@@ -2178,45 +2092,22 @@ function MiniSidebar({ draft, onDragStart, onDragEnd, onSwap, isBright, previewF
                             </div>
                         )}
                     </div>
-                )}
             </div>
 
             {/* Sidebar Bottom: Drag Handle */}
-            {isSidebarCompact ? (
-                <div className={`pt-1.5 border-t flex flex-col items-center gap-1 w-full text-zinc-500 ${
-                    isBright ? 'border-black/[0.07]' : 'border-white/[0.06]'
+            <div className={`pt-2 border-t flex items-center justify-between text-zinc-500 ${isBright ? 'border-black/[0.07]' : 'border-white/[0.06]'
                 }`}>
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onSwap();
-                        }}
-                        title={t('tools.studio.swapTo', { pos: isLeft ? t('tools.studio.posRight', null, 'Right') : t('tools.studio.posLeft', null, 'Left') }, `Swap to ${isLeft ? 'Right' : 'Left'}`)}
-                        className={`p-0.5 rounded transition cursor-pointer ${
-                            isBright ? 'hover:bg-black/10 text-zinc-500 hover:text-zinc-900' : 'hover:bg-white/10 text-zinc-400 hover:text-white'
-                        }`}
-                    >
-                        <ArrowLeftRight size={10} />
-                    </button>
-                    <GripVertical size={10} className="group-hover:text-accent cursor-grab" />
+                <span className="text-[8px] opacity-70 truncate">
+                    {t('tools.studio.miniSidebarPos', {
+                        pos: draft.sidebarPosition === 'right'
+                            ? t('tools.studio.posRight', null, 'Right')
+                            : t('tools.studio.posLeft', null, 'Left')
+                    }, `Sidebar (${draft.sidebarPosition})`)}
+                </span>
+                <div className="group-hover:text-accent cursor-grab shrink-0">
+                    <GripVertical size={11} />
                 </div>
-            ) : (
-                <div className={`pt-2 border-t flex items-center justify-between text-zinc-500 ${
-                    isBright ? 'border-black/[0.07]' : 'border-white/[0.06]'
-                }`}>
-                    <span className="text-[8px] opacity-70 truncate">
-                        {t('tools.studio.miniSidebarPos', {
-                            pos: draft.sidebarPosition === 'right'
-                                ? t('tools.studio.posRight', null, 'Right')
-                                : t('tools.studio.posLeft', null, 'Left')
-                        }, `Sidebar (${draft.sidebarPosition})`)}
-                    </span>
-                    <div className="group-hover:text-accent cursor-grab shrink-0">
-                        <GripVertical size={11} />
-                    </div>
-                </div>
-            )}
+            </div>
         </div>
     );
 }

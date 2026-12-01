@@ -21,6 +21,13 @@ function detectIsOAuthPopup() {
 }
 let isOAuthPopup = detectIsOAuthPopup();
 const isExtensionPage = typeof window !== 'undefined' && window.location && window.location.protocol === 'chrome-extension:';
+let __qbrowseNativeWebAuthnCaps = { nativeSupported: false, uvpaa: false, apiVersion: 0 };
+if (!isExtensionPage) {
+    try {
+        const caps = ipcRenderer.sendSync('vault-webauthn-capabilities-sync');
+        if (caps && typeof caps === 'object') __qbrowseNativeWebAuthnCaps = caps;
+    } catch (_) {}
+}
 
 function isGoogleAuthTarget(urlOrHost) {
     if (!urlOrHost) return false;
@@ -465,19 +472,94 @@ window.addEventListener('mouseup', (e) => {
     }
 }, true);
 
-// 2-finger horizontal touchpad overscroll swipe navigation & Visual Canvas Zoom (top frame only)
+// 2-finger horizontal touchpad overscroll swipe navigation & Visual Canvas Zoom (top frame + subframe forwarding)
+if (typeof window !== 'undefined' && window !== window.top && !globalThis.__qbrowseSubframeZoomSwipeInstalled) {
+    globalThis.__qbrowseSubframeZoomSwipeInstalled = true;
+    let subPhysicalCtrl = false;
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') subPhysicalCtrl = true;
+    }, { capture: true, passive: true });
+    window.addEventListener('keyup', (e) => {
+        if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') subPhysicalCtrl = false;
+    }, { capture: true, passive: true });
+    window.addEventListener('blur', () => { subPhysicalCtrl = false; }, { passive: true });
+    ipcRenderer.on('qbrowse-physical-ctrl', (_ev, pressed) => { subPhysicalCtrl = Boolean(pressed); });
+
+    const canSubframeScrollHoriz = (target, deltaX) => {
+        let el = target && target.nodeType === 1 ? target : (target && target.parentElement ? target.parentElement : null);
+        const root = document.scrollingElement || document.documentElement;
+        while (el) {
+            const isRoot = el === root || el === document.documentElement;
+            const ox = isRoot ? 'auto' : window.getComputedStyle(el).overflowX;
+            const canOverflow = (isRoot || ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 4;
+            if (canOverflow) {
+                if (deltaX < 0 && el.scrollLeft > 1) return true;
+                if (deltaX > 0 && (el.scrollLeft + el.clientWidth) < (el.scrollWidth - 1)) return true;
+            }
+            if (el === document.documentElement) break;
+            el = el.parentElement;
+        }
+        return false;
+    };
+
+    window.addEventListener('wheel', (e) => {
+        if (!e.ctrlKey && subPhysicalCtrl) subPhysicalCtrl = false;
+        if (e.ctrlKey && !e.altKey && !subPhysicalCtrl && e.deltaMode === 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+                window.top.postMessage({
+                    __qbrowseSubframeWheel: true,
+                    kind: 'pinch',
+                    deltaY: e.deltaY,
+                    deltaX: e.deltaX
+                }, '*');
+            } catch (_) {}
+            return;
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.deltaMode === 0) {
+            if (Math.abs(e.deltaX) >= 0.5 && !canSubframeScrollHoriz(e.target, e.deltaX)) {
+                try {
+                    window.top.postMessage({
+                        __qbrowseSubframeWheel: true,
+                        kind: 'swipe',
+                        deltaX: e.deltaX,
+                        deltaY: e.deltaY
+                    }, '*');
+                } catch (_) {}
+            }
+        }
+    }, { passive: false, capture: true });
+}
+
 if (typeof window !== 'undefined' && window === window.top && !globalThis.__qbrowseTopFrameZoomSwipeInstalled) {
     globalThis.__qbrowseTopFrameZoomSwipeInstalled = true;
     const VZOOM_ACTIVE_THRESHOLD = 1.005;
     let vZoomTargetScale = 1;
 
-    const SWIPE_THRESHOLD = 160;
+    const SWIPE_THRESHOLD = 100;
+    const SWIPE_LOCK_DISTANCE = 14;
+    let invertSwipeDirection = false;
+    let swipeState = 'idle'; // 'idle' | 'tracking' | 'locked-horiz' | 'locked-vert'
     let lastHorizScrollAt = 0;
     let postCommitCooldownUntil = 0;
     let accumX = 0;
+    let accumY = 0;
     let idleTimer = null;
     let rafPending = false;
     let pendingPayload = null;
+
+    ipcRenderer.on('qbrowse-touchpad-swipe-config', (_event, cfg) => {
+        if (cfg && typeof cfg.invert === 'boolean') {
+            invertSwipeDirection = cfg.invert;
+        }
+    });
+
+    const getSwipeDirection = (signedAccumX) => {
+        const rawDir = signedAccumX < 0 ? 'back' : 'forward';
+        if (!invertSwipeDirection) return rawDir;
+        return rawDir === 'back' ? 'forward' : 'back';
+    };
 
     const sendSwipeProgress = (payload) => {
         try {
@@ -498,16 +580,38 @@ if (typeof window !== 'undefined' && window === window.top && !globalThis.__qbro
         });
     };
 
-    const cancelSwipe = () => {
+    const resetSwipeTimers = () => {
         if (idleTimer) {
             clearTimeout(idleTimer);
             idleTimer = null;
         }
         pendingPayload = null;
-        if (accumX !== 0) {
-            const direction = accumX < 0 ? 'back' : 'forward';
-            accumX = 0;
+    };
+
+    const cancelSwipe = () => {
+        resetSwipeTimers();
+        const hadAccum = accumX !== 0;
+        const direction = getSwipeDirection(accumX || -1);
+        accumX = 0;
+        accumY = 0;
+        swipeState = 'idle';
+        if (hadAccum) {
             sendSwipeProgress({ direction, progress: 0, phase: 'cancel' });
+        }
+    };
+
+    const commitOrCancelSwipe = () => {
+        resetSwipeTimers();
+        const finalDir = getSwipeDirection(accumX);
+        const finalProgress = Math.min(1.25, Math.abs(accumX) / SWIPE_THRESHOLD);
+        accumX = 0;
+        accumY = 0;
+        swipeState = 'idle';
+        if (finalProgress >= 1.0) {
+            postCommitCooldownUntil = Date.now() + 550;
+            sendSwipeProgress({ direction: finalDir, progress: 1, phase: 'commit' });
+        } else {
+            sendSwipeProgress({ direction: finalDir, progress: 0, phase: 'cancel' });
         }
     };
 
@@ -520,10 +624,10 @@ if (typeof window !== 'undefined' && window === window.top && !globalThis.__qbro
             const isRoot = el === root || el === document.documentElement;
             let canOverflow = false;
             if (isRoot) {
-                canOverflow = el.scrollWidth > el.clientWidth + 2;
+                canOverflow = el.scrollWidth > el.clientWidth + 4;
             } else {
                 const ox = window.getComputedStyle(el).overflowX;
-                canOverflow = (ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 2;
+                canOverflow = (ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 4;
             }
             if (canOverflow) {
                 if (deltaX < 0 && el.scrollLeft > 1) return true;
@@ -535,53 +639,90 @@ if (typeof window !== 'undefined' && window === window.top && !globalThis.__qbro
         return false;
     };
 
-    window.addEventListener('wheel', (e) => {
+    const processSwipeDelta = (deltaX, deltaY, target, skipScrollCheck = false) => {
         if (vZoomTargetScale > VZOOM_ACTIVE_THRESHOLD) {
             cancelSwipe();
             return;
         }
-        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-
         const now = Date.now();
-        if (Math.abs(e.deltaY) > Math.abs(e.deltaX) * 1.2 && Math.abs(e.deltaY) > 6) {
-            cancelSwipe();
-            return;
-        }
+        if (now < postCommitCooldownUntil) return;
 
-        if (canAncestorScrollHorizontally(e.target, e.deltaX)) {
+        if (!skipScrollCheck && canAncestorScrollHorizontally(target, deltaX)) {
             lastHorizScrollAt = now;
             cancelSwipe();
             return;
         }
+        if (!skipScrollCheck && now - lastHorizScrollAt < 280) return;
 
-        if (now - lastHorizScrollAt < 600 || now < postCommitCooldownUntil) return;
-        if (!(Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.45 && Math.abs(e.deltaX) >= 2)) return;
+        if (swipeState === 'locked-vert') {
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+                swipeState = 'idle';
+                accumX = 0;
+                accumY = 0;
+            }, 110);
+            return;
+        }
 
-        accumX += e.deltaX;
-        const direction = accumX < 0 ? 'back' : 'forward';
-        const progress = Math.min(1.25, Math.abs(accumX) / SWIPE_THRESHOLD);
-        scheduleMoveProgress({ direction, progress, phase: 'move' });
-
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-            idleTimer = null;
-            pendingPayload = null;
-            const finalDir = accumX < 0 ? 'back' : 'forward';
-            const finalProgress = Math.min(1.25, Math.abs(accumX) / SWIPE_THRESHOLD);
+        if (swipeState === 'idle') {
+            if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) return;
+            swipeState = 'tracking';
             accumX = 0;
-            if (finalProgress >= 1.0) {
-                postCommitCooldownUntil = Date.now() + 500;
-                sendSwipeProgress({ direction: finalDir, progress: 1, phase: 'commit' });
-            } else {
-                sendSwipeProgress({ direction: finalDir, progress: 0, phase: 'cancel' });
+            accumY = 0;
+        }
+
+        accumX += deltaX;
+        accumY += deltaY;
+
+        const absX = Math.abs(accumX);
+        const absY = Math.abs(accumY);
+
+        if (swipeState === 'tracking') {
+            if (absY >= SWIPE_LOCK_DISTANCE && absY > absX * 1.15) {
+                swipeState = 'locked-vert';
+                accumX = 0;
+                if (idleTimer) clearTimeout(idleTimer);
+                idleTimer = setTimeout(() => { swipeState = 'idle'; accumY = 0; }, 110);
+                return;
             }
-        }, 140);
+            if (absX >= SWIPE_LOCK_DISTANCE && absX >= absY * 1.25) {
+                swipeState = 'locked-horiz';
+            }
+        }
+
+        if (swipeState === 'locked-horiz') {
+            // Only cancel if user makes a strong deliberate vertical detour
+            if (absY > Math.max(48, absX * 1.45)) {
+                cancelSwipe();
+                return;
+            }
+            const direction = getSwipeDirection(accumX);
+            const progress = Math.min(1.25, absX / SWIPE_THRESHOLD);
+            scheduleMoveProgress({ direction, progress, phase: 'move' });
+
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(commitOrCancelSwipe, progress >= 1.0 ? 80 : 120);
+        } else {
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+                if (swipeState === 'tracking' && Math.abs(accumX) >= SWIPE_THRESHOLD) {
+                    commitOrCancelSwipe();
+                } else {
+                    cancelSwipe();
+                }
+            }, 115);
+        }
+    };
+
+    window.addEventListener('wheel', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+        processSwipeDelta(e.deltaX, e.deltaY, e.target, false);
     }, { passive: true, capture: true });
 
-// Enable native Chromium visual pinch-zoom limits inside webview
+// Disable native Chromium visual pinch-zoom limits inside webview so Canvas Zoom handles pinch exclusively
 try {
     if (webFrame && typeof webFrame.setVisualZoomLevelLimits === 'function') {
-        webFrame.setVisualZoomLevelLimits(1, 5);
+        webFrame.setVisualZoomLevelLimits(1, 1);
     }
 } catch (_) {}
 
@@ -953,12 +1094,27 @@ function isLikelyPinchGesture(e) {
     if (isPhysicalCtrlPressed) return false;
     // Touchpad pinch in Chromium is always DOM_DELTA_PIXEL (0), never lines or pages
     if (e.deltaMode !== 0) return false;
-    // Contiguous events within an active pinch gesture
-    if (isPinchGestureActive) return true;
-    // Real precision touchpad pinch deltas are usually fractional, or small continuous integer pixel ticks
-    if ((e.deltaY % 1 !== 0) || (e.deltaX % 1 !== 0)) return true;
-    return Math.abs(e.deltaY) > 0 && Math.abs(e.deltaY) < 40;
+    // When physical Ctrl is NOT held and deltaMode is pixel, treat all ctrl+wheel deltas (including fast pinches >= 40) as pinch!
+    return true;
 }
+
+window.addEventListener('message', (ev) => {
+    const d = ev?.data;
+    if (!d || d.__qbrowseSubframeWheel !== true) return;
+    if (d.kind === 'pinch') {
+        isPinchGestureActive = true;
+        clearTimeout(pinchGestureTimer);
+        pinchGestureTimer = setTimeout(() => { isPinchGestureActive = false; }, 180);
+        const clampedDy = Math.max(-60, Math.min(60, Number(d.deltaY) || 0));
+        if (clampedDy !== 0) {
+            const { cx, cy } = getCursorPoint();
+            const stepFactor = Math.pow(1.0025, -clampedDy);
+            zoomVisualAtCursor(stepFactor, cx, cy, false, true);
+        }
+    } else if (d.kind === 'swipe') {
+        processSwipeDelta(Number(d.deltaX) || 0, Number(d.deltaY) || 0, document.body, true);
+    }
+});
 
 // 1. Capture-phase listener:
 //    - Touchpad Pinch -> Canvas Zoom around cursor (no page reflow)
@@ -967,6 +1123,9 @@ function isLikelyPinchGesture(e) {
 window.addEventListener('wheel', (e) => {
     lastCursorX = e.clientX;
     lastCursorY = e.clientY;
+    if (!e.ctrlKey && isPhysicalCtrlPressed) {
+        isPhysicalCtrlPressed = false;
+    }
 
     const isCmdOrCtrl = e.ctrlKey || e.metaKey;
 
@@ -1647,8 +1806,10 @@ try {
 
 const injectMainWorldPasskeyOverride = () => {
     try {
+        const nativeCapsJson = JSON.stringify(__qbrowseNativeWebAuthnCaps || { nativeSupported: false, uvpaa: false, apiVersion: 0 });
         const code = `
             (function() {
+                const __qbrowseNativeCaps = ${nativeCapsJson};
                 if (typeof window === 'undefined' || !window.navigator || !window.navigator.credentials) return;
                 if (window.__qbrowse_passkey_overridden) return;
                 const debugLog = (...args) => {
@@ -2069,9 +2230,18 @@ const injectMainWorldPasskeyOverride = () => {
                             const authDataBytes = res.authenticatorDataHex ? hexToBytes(res.authenticatorDataHex) : new Uint8Array(0);
                             const spkiBuffer = res.publicKeySpkiHex ? hexToBytes(res.publicKeySpkiHex).buffer : null;
                             const pubKeyAlg = typeof res.publicKeyAlgorithm === 'number' ? res.publicKeyAlgorithm : -7;
-                            const transports = Array.isArray(res.transports) && res.transports.length > 0 ? res.transports.map(String) : ['internal'];
+                            const inferredAttachment = res.authenticatorAttachment || (
+                                (pk.authenticatorSelection && pk.authenticatorSelection.authenticatorAttachment === 'cross-platform')
+                                    ? 'cross-platform'
+                                    : (Array.isArray(res.transports) && res.transports.some(t => ['usb', 'nfc', 'ble', 'hybrid'].includes(String(t))))
+                                        ? 'cross-platform'
+                                        : 'platform'
+                            );
+                            const transports = Array.isArray(res.transports) && res.transports.length > 0
+                                ? res.transports.map(String)
+                                : (inferredAttachment === 'cross-platform' ? ['usb'] : ['internal']);
                             const id = base64url(rawIdBytes);
-                            const authenticatorAttachment = res.authenticatorAttachment || ((pk.authenticatorSelection && pk.authenticatorSelection.authenticatorAttachment === 'cross-platform') ? 'cross-platform' : 'platform');
+                            const authenticatorAttachment = inferredAttachment;
                             const clientExtResults = (res.clientExtensionResults && typeof res.clientExtensionResults === 'object') ? res.clientExtensionResults : {};
 
                             const responseObj = createAttestationResponseInstance({
@@ -2202,7 +2372,10 @@ const injectMainWorldPasskeyOverride = () => {
                                 ? hexToBytes(res.userHandleHex).buffer
                                 : null;
                             const id = base64url(rawIdBytes);
-                            const authenticatorAttachment = res.authenticatorAttachment || 'platform';
+                            const hasHardwareTransportHint = Array.isArray(pk.allowCredentials) && pk.allowCredentials.some(
+                                c => Array.isArray(c?.transports) && c.transports.some(t => ['usb', 'nfc', 'ble', 'hybrid'].includes(String(t)))
+                            );
+                            const authenticatorAttachment = res.authenticatorAttachment || (hasHardwareTransportHint ? 'cross-platform' : 'platform');
                             const clientExtResults = (res.clientExtensionResults && typeof res.clientExtensionResults === 'object') ? res.clientExtensionResults : {};
 
                             const responseObj = createAssertionResponseInstance({
@@ -2265,8 +2438,14 @@ const injectMainWorldPasskeyOverride = () => {
                     if (typeof window.PublicKeyCredential !== 'undefined') {
                         window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = maskPasskeyNative(async function isUserVerifyingPlatformAuthenticatorAvailable() {
                             const cfg = getPasskeyConfig();
-                            if ((cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) && origIsUVPAA) {
-                                try { return await origIsUVPAA(); } catch (_) {}
+                            if (cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) {
+                                if (origIsUVPAA) {
+                                    try {
+                                        const origRes = await origIsUVPAA();
+                                        if (origRes) return true;
+                                    } catch (_) {}
+                                }
+                                return Boolean(__qbrowseNativeCaps && (__qbrowseNativeCaps.uvpaa || __qbrowseNativeCaps.nativeSupported));
                             }
                             return true;
                         }, 'isUserVerifyingPlatformAuthenticatorAvailable');
@@ -2279,13 +2458,33 @@ const injectMainWorldPasskeyOverride = () => {
                         }, 'isConditionalMediationAvailable');
                         window.PublicKeyCredential.getClientCapabilities = maskPasskeyNative(async function getClientCapabilities() {
                             const cfg = getPasskeyConfig();
-                            if ((cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) && origGetCapabilities) {
-                                try {
-                                    const nativeCaps = await origGetCapabilities();
-                                    if (nativeCaps && typeof nativeCaps === 'object') {
-                                        return nativeCaps;
-                                    }
-                                } catch (_) {}
+                            if (cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) {
+                                const nativeUvpaa = Boolean(__qbrowseNativeCaps && (__qbrowseNativeCaps.uvpaa || __qbrowseNativeCaps.nativeSupported));
+                                const nativeHw = Boolean(__qbrowseNativeCaps && __qbrowseNativeCaps.nativeSupported);
+                                if (origGetCapabilities) {
+                                    try {
+                                        const nativeCaps = await origGetCapabilities();
+                                        if (nativeCaps && typeof nativeCaps === 'object') {
+                                            return Object.assign({}, nativeCaps, {
+                                                hybridTransport: Boolean(nativeCaps.hybridTransport || nativeHw),
+                                                passkeyPlatformAuthenticator: Boolean(nativeCaps.passkeyPlatformAuthenticator || nativeUvpaa),
+                                                userVerifyingPlatformAuthenticator: Boolean(nativeCaps.userVerifyingPlatformAuthenticator || nativeUvpaa)
+                                            });
+                                        }
+                                    } catch (_) {}
+                                }
+                                return {
+                                    conditionalCreate: false,
+                                    conditionalGet: false,
+                                    hybridTransport: nativeHw,
+                                    passkeyPlatformAuthenticator: nativeUvpaa,
+                                    relatedOrigins: false,
+                                    signalAllAcceptedCredentials: false,
+                                    signalCurrentUserDetails: false,
+                                    signalUnknownCredential: false,
+                                    userVerifyingPlatformAuthenticator: nativeUvpaa,
+                                    'extension:credProps': true
+                                };
                             }
                             return {
                                 conditionalCreate: false,
@@ -2763,6 +2962,10 @@ const injectMainWorldPasskeyOverride = () => {
                             }).filter(Boolean)
                             : [];
                         const hardwareOnlyTransports = isHardwareOnlyAllowCredentials(pk.allowCredentials);
+                        if (hardwareOnlyTransports && cfg.passkeyHardwareFallback) {
+                            debugLog("[QVault Passkey] allowCredentials restricts to hardware transports — routing directly to native WebAuthn for", effectiveRpId);
+                            return await invokeNativeGet(options);
+                        }
 
                         const requestId = 'pkg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
                         debugLog("[QVault Passkey] Intercepted credentials.get in Main World! rpId:", effectiveRpId, "allowCreds:", allowCredIds.length, "hwOnlyTransports:", hardwareOnlyTransports);
@@ -2994,7 +3197,7 @@ const injectMainWorldPasskeyOverride = () => {
                         enumerable: true,
                         get() { return qbrowseDispatcherGet; },
                         set(fn) {
-                            if (typeof fn === 'function' && fn !== qbrowseDispatcherGet && !String(fn.name || '').startsWith('bound ')) {
+                            if (typeof fn === 'function' && fn !== qbrowseDispatcherGet) {
                                 extCredentialsGet = fn;
                             } else {
                                 extCredentialsGet = null;
@@ -3006,7 +3209,7 @@ const injectMainWorldPasskeyOverride = () => {
                         enumerable: true,
                         get() { return qbrowseDispatcherCreate; },
                         set(fn) {
-                            if (typeof fn === 'function' && fn !== qbrowseDispatcherCreate && !String(fn.name || '').startsWith('bound ')) {
+                            if (typeof fn === 'function' && fn !== qbrowseDispatcherCreate) {
                                 extCredentialsCreate = fn;
                             } else {
                                 extCredentialsCreate = null;

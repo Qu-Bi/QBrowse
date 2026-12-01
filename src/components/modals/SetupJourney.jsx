@@ -1362,7 +1362,7 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                                             </div>
                                             <button
                                                 type="button"
-                                                onClick={syncLogout}
+                                                onClick={() => syncLogout()}
                                                 className="text-xs text-red-400/80 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 px-3 py-1.5 rounded-xl transition cursor-pointer"
                                             >
                                                 {t('tools.setup.signOut', null, 'Sign Out')}

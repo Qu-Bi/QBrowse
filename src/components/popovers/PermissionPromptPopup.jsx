@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
     Mic, Video, MapPin, Bell, Clipboard, Music, Compass, Clock,
-    Monitor, LayoutGrid, Volume2, ExternalLink, ShieldAlert, X, Shield
+    Monitor, LayoutGrid, Volume2, ExternalLink, ShieldAlert, X, Shield,
+    Gamepad2, Usb, Bluetooth, Cable
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
@@ -115,6 +116,46 @@ function getPermissionMeta(permissionKey, host, t) {
                 description: t('pop.permission.descOpenExternal', { host: safeHost }, `${safeHost} wants to open an external application`),
                 accentClass: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
                 accentBrightClass: 'text-amber-700 bg-amber-500/10 border-amber-500/25'
+            };
+        case 'hid':
+            return {
+                icon: Gamepad2,
+                title: t('pop.permission.titleHid', null, 'Controllers & HID Devices'),
+                description: t('pop.permission.descHid', { host: safeHost }, `${safeHost} wants to access HID devices and controllers`),
+                accentClass: 'text-indigo-400 bg-indigo-500/15 border-indigo-500/30',
+                accentBrightClass: 'text-indigo-600 bg-indigo-500/10 border-indigo-500/25'
+            };
+        case 'usb':
+            return {
+                icon: Usb,
+                title: t('pop.permission.titleUsb', null, 'USB Devices'),
+                description: t('pop.permission.descUsb', { host: safeHost }, `${safeHost} wants to access USB devices`),
+                accentClass: 'text-sky-400 bg-sky-500/15 border-sky-500/30',
+                accentBrightClass: 'text-sky-600 bg-sky-500/10 border-sky-500/25'
+            };
+        case 'serial':
+            return {
+                icon: Cable,
+                title: t('pop.permission.titleSerial', null, 'Serial Ports'),
+                description: t('pop.permission.descSerial', { host: safeHost }, `${safeHost} wants to access serial ports`),
+                accentClass: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30',
+                accentBrightClass: 'text-emerald-600 bg-emerald-500/10 border-emerald-500/25'
+            };
+        case 'bluetooth':
+            return {
+                icon: Bluetooth,
+                title: t('pop.permission.titleBluetooth', null, 'Bluetooth Devices'),
+                description: t('pop.permission.descBluetooth', { host: safeHost }, `${safeHost} wants to connect to Bluetooth devices`),
+                accentClass: 'text-blue-400 bg-blue-500/15 border-blue-500/30',
+                accentBrightClass: 'text-blue-600 bg-blue-500/10 border-blue-500/25'
+            };
+        case 'gamepad':
+            return {
+                icon: Gamepad2,
+                title: t('pop.permission.titleGamepad', null, 'Gamepad Access'),
+                description: t('pop.permission.descGamepad', { host: safeHost }, `${safeHost} wants to read connected gamepads`),
+                accentClass: 'text-indigo-400 bg-indigo-500/15 border-indigo-500/30',
+                accentBrightClass: 'text-indigo-600 bg-indigo-500/10 border-indigo-500/25'
             };
         default:
             return {

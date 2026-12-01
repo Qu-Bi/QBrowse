@@ -114,6 +114,7 @@ import WebViewContainer from './WebViewContainer';
 import SavePasswordBanner from '../popovers/SavePasswordBanner';
 import SiteInfoPopover from '../popovers/SiteInfoPopover';
 import PermissionPromptPopup from '../popovers/PermissionPromptPopup';
+import DeviceChooserPopup from '../popovers/DeviceChooserPopup';
 import { formatCompactNumber } from '../../utils/formatters';
 import MediaPlayerPopover from '../common/MediaPlayerPopover';
 import FindInPageBar from '../common/FindInPageBar';
@@ -123,10 +124,10 @@ import SnippingOverlay from '../common/SnippingOverlay';
 import BrowserDialogOverlay from './BrowserDialogOverlay';
 import usePopoverAnchor from '../../hooks/usePopoverAnchor';
 import HomepageOmnibox from '../features/HomepageOmnibox';
+import ExtensionsPopover from '../popovers/ExtensionsPopover';
 
 const QVaultPopover = React.lazy(() => import('../popovers/QVaultPopover'));
 const TorCircuitPopover = React.lazy(() => import('../popovers/TorCircuitPopover'));
-const ExtensionsPopover = React.lazy(() => import('../popovers/ExtensionsPopover'));
 const ReaderModeOverlay = React.lazy(() => import('../features/ReaderModeOverlay'));
 
 function LazyPopoverGate({ when, children }) {
@@ -653,9 +654,13 @@ export default function MainFrame() {
             };
             if (cmdType === 'create' || cmdType === 'windows.create') {
                 const urls = Array.isArray(cmd.url) ? cmd.url : [cmd.url || ''];
+                const shouldActivate = cmd.active !== false;
                 urls.forEach((u, idx) => {
-                    tabStore.handleNewTab(u || '', idx === 0 ? cmd.active !== false : false);
+                    tabStore.handleNewTab(u || '', idx === 0 ? shouldActivate : false);
                 });
+                if (shouldActivate && useUIStore.getState().activePopover === 'extensions') {
+                    useUIStore.getState().closePopover?.();
+                }
             } else if (cmdType === 'update' && cmd.tabId != null) {
                 const targetId = resolveTabId(cmd.tabId);
                 if (cmd.url) {
@@ -838,10 +843,26 @@ export default function MainFrame() {
         };
     }, []);
 
+    const activeModal = useUIStore(state => state.activeModal);
+    const isModalClosing = useUIStore(state => state.isModalClosing);
+    const closingModal = useUIStore(state => state.closingModal);
+
     useEffect(() => {
         if (!toast && !isToastClosing) return undefined;
 
+        const FULLSCREEN_MODALS = new Set([
+            'settings', 'history', 'cookies', 'tasks', 'resources', 'top',
+            'help', 'onboarding', 'setup', 'tutorial', 'tour', 'presetStudio'
+        ]);
+
         const updateToastCenter = () => {
+            const isFullscreenModalOpen = FULLSCREEN_MODALS.has(activeModal) || (isModalClosing && FULLSCREEN_MODALS.has(closingModal));
+            if (isFullscreenModalOpen) {
+                if (typeof window !== 'undefined') {
+                    setToastCenterX(window.innerWidth / 2);
+                }
+                return;
+            }
             const el = viewportFrameRef.current;
             if (el) {
                 const rect = el.getBoundingClientRect();
@@ -878,7 +899,7 @@ export default function MainFrame() {
             window.removeEventListener('resize', scheduleToastCenter);
             if (ro) ro.disconnect();
         };
-    }, [toast, isToastClosing, sidebarPosition]);
+    }, [toast, isToastClosing, sidebarPosition, activeModal, isModalClosing, closingModal]);
     const currentRatioXRef = useRef(splitRatio);
     const currentRatioYRef = useRef(splitRatioY);
 
@@ -1634,6 +1655,7 @@ export default function MainFrame() {
                             <DownloadPopup />
                             <CwsExtensionPopup />
                             <PermissionPromptPopup />
+                            <DeviceChooserPopup />
                             <FindInPageBar />
                             <ScreenshotBar />
                             <ElementEraserHUD />

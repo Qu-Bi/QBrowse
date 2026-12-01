@@ -75,6 +75,26 @@ function sysWebAuthnIsSupported() {
   return false;
 }
 
+function sysWebAuthnIsUvpaa() {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnIsUvpaa === 'function') {
+      return Boolean(addon.sysWebauthnIsUvpaa());
+    }
+  } catch {}
+  return false;
+}
+
+function sysWebAuthnApiVersion() {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnApiVersion === 'function') {
+      return Number(addon.sysWebauthnApiVersion()) || 0;
+    }
+  } catch {}
+  return 0;
+}
+
 function sysWebAuthnGetAssertion(hwnd, req) {
   try {
     const addon = getAddon();
@@ -103,6 +123,8 @@ module.exports = new Proxy(
     extDownloadAndUnpackCws,
     extInspectUnpacked,
     sysWebAuthnIsSupported,
+    sysWebAuthnIsUvpaa,
+    sysWebAuthnApiVersion,
     sysWebAuthnGetAssertion,
     sysWebAuthnMakeCredential,
   },

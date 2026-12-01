@@ -405,7 +405,10 @@ const useExtensionStore = create((set, get) => ({
     openOptionsPage: (extId) => {
         const ext = get().extensions.find((e) => e.id === extId);
         if (!ext) return;
-        const optionsUrl = ext.optionsUrl || (ext.optionsPage ? `chrome-extension://${ext.id}/${String(ext.optionsPage).replace(/^\/+/, '')}` : null);
+        const rawOpt = ext.optionsPage ? String(ext.optionsPage) : '';
+        const optionsUrl = ext.optionsUrl || (rawOpt
+            ? (rawOpt.startsWith('chrome-extension://') ? rawOpt : `chrome-extension://${ext.runtimeId || ext.id}/${rawOpt.replace(/^[./]+/, '')}`)
+            : null);
         if (optionsUrl) {
             useTabStore.getState().handleNewTab(optionsUrl, true);
         } else if (window.electronAPI?.extOpenOptions) {
@@ -429,7 +432,7 @@ const useExtensionStore = create((set, get) => ({
                         } catch (_) {}
                     }
                     return {
-                        id: wcId || t.id,
+                        id: typeof wcId === 'number' ? wcId : (index + 1),
                         qbrowseTabId: t.id,
                         index,
                         url: t.url || 'about:blank',

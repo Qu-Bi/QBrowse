@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
     User, ShieldCheck, RefreshCw, LogOut, Key, 
-    Check, Camera, Edit3, Globe, Image as ImageIcon,
+    Check, Camera, Edit3, Globe, Image as ImageIcon, X,
     Lock, ArrowRight, Sliders, Palette, Layers, History, Puzzle, 
     Cloud, UploadCloud, DownloadCloud, Trash2, Download, Upload,
     ChevronDown, ChevronUp, Plus, ExternalLink,
@@ -46,8 +46,22 @@ export const AVATAR_ICON_MAP = {
     dna: Activity
 };
 
-export function renderProfileAvatar(avatar, size = 13, className = "") {
+export function renderProfileAvatar(avatar, size = 13, className = "", fallbackName = "") {
     const key = (avatar || 'rocket').toLowerCase();
+    if (key === 'initials') {
+        const parts = String(fallbackName || 'Q').trim().split(/\s+/).filter(Boolean);
+        const initials = parts.length >= 2
+            ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+            : (parts[0]?.slice(0, 2) || 'Q').toUpperCase();
+        return (
+            <span
+                style={{ fontSize: `${Math.max(9, Math.round(size * 0.72))}px`, lineHeight: 1 }}
+                className={`font-bold tracking-tight select-none ${className}`}
+            >
+                {initials}
+            </span>
+        );
+    }
     const Icon = AVATAR_ICON_MAP[key] || Rocket;
     return <Icon size={size} className={className} />;
 }
@@ -136,10 +150,24 @@ export default function UserProfilePopover({ isClosing }) {
     const [hoveredCategory, setHoveredCategory] = useState(null);
 
     // Profile state
-    const [username, setUsername] = useState(() => localStorage.getItem('qbrowse_profile_username') || activeProfile?.name || (user ? user.email.split('@')[0] : t('pop.profile.defaultExplorer', null, 'Zen Explorer')));
+    const [username, setUsername] = useState(() => activeProfile?.name || localStorage.getItem('qbrowse_profile_username') || (user ? user.email.split('@')[0] : t('pop.profile.defaultExplorer', null, 'Zen Explorer')));
     const [statusQuote, setStatusQuote] = useState(() => localStorage.getItem('qbrowse_profile_status') || t('pop.profile.defaultQuote', null, 'Exploring the Zen web'));
-    const [avatarPreset, setAvatarPreset] = useState(() => localStorage.getItem('qbrowse_profile_avatar_preset') || 'rocket');
-    const [customAvatarUrl, setCustomAvatarUrl] = useState(() => localStorage.getItem('qbrowse_profile_avatar_url') || '');
+    const [avatarPreset, setAvatarPreset] = useState(() => activeProfile?.avatar || localStorage.getItem('qbrowse_profile_avatar_preset') || 'rocket');
+    const [customAvatarUrl, setCustomAvatarUrl] = useState(() => activeProfile?.avatarUrl ?? localStorage.getItem('qbrowse_profile_avatar_url') ?? '');
+    const [customAvatarUrlDraft, setCustomAvatarUrlDraft] = useState(() => activeProfile?.avatarUrl ?? localStorage.getItem('qbrowse_profile_avatar_url') ?? '');
+    const [avatarImgError, setAvatarImgError] = useState(false);
+
+    useEffect(() => {
+        if (!activeProfile) return;
+        const nextName = activeProfile.name || localStorage.getItem('qbrowse_profile_username') || (user ? user.email.split('@')[0] : t('pop.profile.defaultExplorer', null, 'Zen Explorer'));
+        const nextPreset = activeProfile.avatar || 'rocket';
+        const nextUrl = activeProfile.avatarUrl || '';
+        setUsername(nextName);
+        setAvatarPreset(nextPreset);
+        setCustomAvatarUrl(nextUrl);
+        setCustomAvatarUrlDraft(nextUrl);
+        setAvatarImgError(false);
+    }, [activeProfile?.id, activeProfile?.name, activeProfile?.avatar, activeProfile?.avatarUrl]);
     
     const [showAddProfile, setShowAddProfile] = useState(false);
     const [isClosingAddProfile, setIsClosingAddProfile] = useState(false);
@@ -156,7 +184,60 @@ export default function UserProfilePopover({ isClosing }) {
     const [newProfileColor, setNewProfileColor] = useState('#d4bc94');
 
     const [isEditing, setIsEditing] = useState(false);
+    const [isClosingEdit, setIsClosingEdit] = useState(false);
     const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+    const [isClosingAvatarPicker, setIsClosingAvatarPicker] = useState(false);
+    const editCloseTimerRef = useRef(null);
+    const avatarPickerCloseTimerRef = useRef(null);
+
+    useEffect(() => {
+        return () => {
+            if (editCloseTimerRef.current) clearTimeout(editCloseTimerRef.current);
+            if (avatarPickerCloseTimerRef.current) clearTimeout(avatarPickerCloseTimerRef.current);
+        };
+    }, []);
+
+    const closeEditMode = () => {
+        if (!isEditing || isClosingEdit) return;
+        setIsClosingEdit(true);
+        if (editCloseTimerRef.current) clearTimeout(editCloseTimerRef.current);
+        editCloseTimerRef.current = setTimeout(() => {
+            setIsEditing(false);
+            setIsClosingEdit(false);
+            editCloseTimerRef.current = null;
+        }, 180);
+    };
+
+    const toggleEditMode = () => {
+        if (isEditing && !isClosingEdit) {
+            closeEditMode();
+        } else {
+            if (editCloseTimerRef.current) clearTimeout(editCloseTimerRef.current);
+            setIsClosingEdit(false);
+            setIsEditing(true);
+        }
+    };
+
+    const closeAvatarPicker = () => {
+        if (!showAvatarPicker || isClosingAvatarPicker) return;
+        setIsClosingAvatarPicker(true);
+        if (avatarPickerCloseTimerRef.current) clearTimeout(avatarPickerCloseTimerRef.current);
+        avatarPickerCloseTimerRef.current = setTimeout(() => {
+            setShowAvatarPicker(false);
+            setIsClosingAvatarPicker(false);
+            avatarPickerCloseTimerRef.current = null;
+        }, 180);
+    };
+
+    const toggleAvatarPicker = () => {
+        if (showAvatarPicker && !isClosingAvatarPicker) {
+            closeAvatarPicker();
+        } else {
+            if (avatarPickerCloseTimerRef.current) clearTimeout(avatarPickerCloseTimerRef.current);
+            setIsClosingAvatarPicker(false);
+            setShowAvatarPicker(true);
+        }
+    };
     const [showSecuritySection, setShowSecuritySection] = useState(false);
 
     // Manual Backup Input state & inline QVault unlock states
@@ -202,6 +283,19 @@ export default function UserProfilePopover({ isClosing }) {
         const target = profiles.find(p => p.id === targetId);
         if (target) {
             setUsername(target.name);
+            setAvatarPreset(target.avatar || 'rocket');
+            setCustomAvatarUrl(target.avatarUrl || '');
+            setCustomAvatarUrlDraft(target.avatarUrl || '');
+            setAvatarImgError(false);
+            try {
+                localStorage.setItem('qbrowse_profile_username', target.name || 'Personal');
+                localStorage.setItem('qbrowse_profile_avatar_preset', target.avatar || 'rocket');
+                if (target.avatarUrl) {
+                    localStorage.setItem('qbrowse_profile_avatar_url', target.avatarUrl);
+                } else {
+                    localStorage.removeItem('qbrowse_profile_avatar_url');
+                }
+            } catch (_) {}
             showToast(t('pop.profile.switchedProfile', { name: target.name }, 'Switched to profile: {name}'));
         }
     };
@@ -240,25 +334,73 @@ export default function UserProfilePopover({ isClosing }) {
         });
     };
 
+    const applyCustomAvatarUrl = (rawUrl) => {
+        const cleaned = String(rawUrl || '').trim();
+        if (!cleaned) {
+            setCustomAvatarUrl('');
+            setCustomAvatarUrlDraft('');
+            setAvatarImgError(false);
+            try { localStorage.removeItem('qbrowse_profile_avatar_url'); } catch (_) {}
+            if (activeProfile) {
+                updateProfile(activeProfile.id, { avatar: avatarPreset, avatarUrl: '' });
+            }
+            return;
+        }
+        setCustomAvatarUrl(cleaned);
+        setCustomAvatarUrlDraft(cleaned);
+        setAvatarImgError(false);
+        try { localStorage.setItem('qbrowse_profile_avatar_url', cleaned); } catch (_) {}
+        if (activeProfile) {
+            updateProfile(activeProfile.id, { avatar: avatarPreset, avatarUrl: cleaned });
+        }
+        useSyncStore.getState().syncDataToCloud('profile', {
+            username,
+            statusQuote,
+            avatarPreset,
+            customAvatarUrl: cleaned,
+            updatedAt: new Date().toISOString()
+        }).catch(() => {});
+    };
+
     const handleSaveProfile = () => {
-        localStorage.setItem('qbrowse_profile_username', username);
-        localStorage.setItem('qbrowse_profile_status', statusQuote);
-        localStorage.setItem('qbrowse_profile_avatar_preset', avatarPreset);
-        localStorage.setItem('qbrowse_profile_avatar_url', customAvatarUrl);
+        const finalAvatarUrl = (customAvatarUrlDraft || '').trim();
+        setCustomAvatarUrl(finalAvatarUrl);
+        setAvatarImgError(false);
+
+        try {
+            localStorage.setItem('qbrowse_profile_username', username);
+            localStorage.setItem('qbrowse_profile_status', statusQuote);
+            localStorage.setItem('qbrowse_profile_avatar_preset', avatarPreset);
+            localStorage.setItem('qbrowse_profile_updated_at', new Date().toISOString());
+            if (finalAvatarUrl) {
+                localStorage.setItem('qbrowse_profile_avatar_url', finalAvatarUrl);
+            } else {
+                localStorage.removeItem('qbrowse_profile_avatar_url');
+            }
+        } catch (_) {}
         
         if (activeProfile) {
-            updateProfile(activeProfile.id, { name: username });
+            updateProfile(activeProfile.id, {
+                name: username,
+                statusQuote,
+                avatar: avatarPreset,
+                avatarUrl: finalAvatarUrl,
+                color: activeProfile.color || '#d4bc94',
+                avatarFit: activeProfile.avatarFit || 'cover'
+            });
         }
 
-        setIsEditing(false);
-        setShowAvatarPicker(false);
+        closeEditMode();
+        closeAvatarPicker();
         showToast(t('pop.profile.profileUpdated', null, 'Profile updated!'));
         
         useSyncStore.getState().syncDataToCloud('profile', {
             username,
             statusQuote,
             avatarPreset,
-            customAvatarUrl,
+            customAvatarUrl: finalAvatarUrl,
+            profileColor: activeProfile?.color || '#d4bc94',
+            avatarFit: activeProfile?.avatarFit || 'cover',
             updatedAt: new Date().toISOString()
         }).catch(() => {});
     };
@@ -631,11 +773,20 @@ export default function UserProfilePopover({ isClosing }) {
 
     const activeIndex = CATEGORIES.findIndex(cat => cat.id === activeCategory);
 
+    const tabLayout = useUIStore(state => state.settings?.tabLayout || 'sidebar');
+    const sidebarStyle = useUIStore(state => state.settings?.sidebarStyle || 'classic');
+    const isTopRightAnchored = tabLayout === 'top' || (sidebarStyle === 'hidden' && sidebarPosition === 'right');
+    const isTopLeftAnchored = tabLayout !== 'top' && sidebarStyle === 'hidden' && sidebarPosition !== 'right';
+
     return (
         <div 
             id="user-profile-popover"
-            className={`fixed top-[4.75rem] ${
-                sidebarPosition === 'right' ? 'right-10 md:right-16 origin-top-right' : 'left-10 md:left-16 origin-top-left'
+            className={`fixed ${
+                isTopRightAnchored
+                    ? 'top-[4.25rem] right-4 origin-top-right'
+                    : isTopLeftAnchored
+                        ? 'top-[4.25rem] left-4 origin-top-left'
+                        : (sidebarPosition === 'right' ? 'top-[4.75rem] right-10 md:right-16 origin-top-right' : 'top-[4.75rem] left-10 md:left-16 origin-top-left')
             } z-[70000] w-[420px] max-w-[calc(100vw-24px)] max-h-[85vh] flex flex-col overflow-hidden ${getLiquidGlassSurfaceClasses(isBright)} rounded-3xl p-4 select-none ${
                 isClosing ? 'animate-slide-up-fade-out pointer-events-none' : 'animate-slide-down-fade'
             }`}
@@ -656,10 +807,10 @@ export default function UserProfilePopover({ isClosing }) {
                         }`}
                         style={{ borderColor: activeProfile?.color || 'var(--accent)' }}
                     >
-                        {customAvatarUrl ? (
-                            <img src={customAvatarUrl} alt="Avatar" className="w-full h-full object-cover" onError={() => setCustomAvatarUrl('')} />
+                        {customAvatarUrl && !avatarImgError ? (
+                            <img src={customAvatarUrl} alt="Avatar" className="w-full h-full object-cover" onError={() => setAvatarImgError(true)} />
                         ) : (
-                            renderProfileAvatar(activeProfile?.avatar, 15, isBright ? 'text-zinc-900' : 'text-white')
+                            renderProfileAvatar(activeProfile?.avatar || avatarPreset, 15, isBright ? 'text-zinc-900' : 'text-white')
                         )}
                     </div>
                     <div className="min-w-0 text-left">
@@ -797,6 +948,20 @@ export default function UserProfilePopover({ isClosing }) {
                                             />
                                         </button>
                                     </div>
+
+                                    {/* Send Current Tab to Devices */}
+                                    <button
+                                        type="button"
+                                        onClick={() => useSyncStore.getState().sendTabToDevices()}
+                                        className={`w-full mt-1 py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98] ${
+                                            isBright
+                                                ? 'bg-accent/12 hover:bg-accent/20 text-accent border-accent/30'
+                                                : 'bg-accent/15 hover:bg-accent/25 text-accent border-accent/35'
+                                        }`}
+                                    >
+                                        <Laptop size={13} />
+                                        <span>{t('pop.profile.sendTabToDevices', null, 'Send Current Tab to Devices')}</span>
+                                    </button>
                                 </div>
 
                                 {/* Granular Categories - Unified Grouped Card with Hairline Dividers */}
@@ -1316,51 +1481,78 @@ export default function UserProfilePopover({ isClosing }) {
                                     <User size={13} className="text-accent" /> {t('pop.profile.activeProfile', null, 'Active Profile')}
                                 </span>
                                 <button
-                                    onClick={() => setIsEditing(!isEditing)}
-                                    className="text-xs text-accent hover:underline flex items-center gap-1 cursor-pointer"
+                                    onClick={toggleEditMode}
+                                    className="text-xs text-accent hover:underline flex items-center gap-1 cursor-pointer transition-opacity active:scale-95"
                                 >
-                                    <Edit3 size={11} /> {isEditing ? t('common.cancel', null, 'Cancel') : t('common.edit', null, 'Edit')}
+                                    <Edit3 size={11} /> {isEditing && !isClosingEdit ? t('common.cancel', null, 'Cancel') : t('common.edit', null, 'Edit')}
                                 </button>
                             </div>
 
                             <div className="flex items-center gap-3">
-                                <div className="relative group cursor-pointer" onClick={() => setShowAvatarPicker(!showAvatarPicker)}>
+                                <div className="relative group cursor-pointer transition-transform duration-150 hover:scale-105 active:scale-95" onClick={toggleAvatarPicker}>
                                     <div 
-                                        className={`w-11 h-11 rounded-2xl ${isBright ? 'bg-black/[0.04] text-zinc-900' : 'bg-white/[0.05] text-white'} border-2 flex items-center justify-center text-xs font-semibold shadow-xs overflow-hidden`}
+                                        className={`w-11 h-11 rounded-2xl ${isBright ? 'bg-black/[0.04] text-zinc-900' : 'bg-white/[0.05] text-white'} border-2 flex items-center justify-center text-xs font-semibold shadow-xs overflow-hidden transition-colors duration-200`}
                                         style={{ borderColor: activeProfile?.color || 'var(--accent)' }}
                                     >
-                                        {customAvatarUrl ? (
-                                            <img src={customAvatarUrl} alt="Avatar" className="w-full h-full object-cover" onError={() => setCustomAvatarUrl('')} />
+                                        {customAvatarUrl && !avatarImgError ? (
+                                            <img src={customAvatarUrl} alt="Avatar" className={`w-full h-full ${activeProfile?.avatarFit === 'contain' ? 'object-contain' : 'object-cover'}`} onError={() => setAvatarImgError(true)} />
                                         ) : (
-                                            renderProfileAvatar(activeProfile?.avatar, 18, isBright ? 'text-zinc-900' : 'text-white')
+                                            renderProfileAvatar(activeProfile?.avatar || avatarPreset, 18, isBright ? 'text-zinc-900' : 'text-white', username)
                                         )}
                                     </div>
-                                    <div className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full ${isBright ? 'bg-black/10 text-zinc-800' : 'bg-white/15 text-white'} flex items-center justify-center shadow-xs`}>
+                                    <div className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full ${isBright ? 'bg-black/10 text-zinc-800' : 'bg-white/15 text-white'} flex items-center justify-center shadow-xs transition-transform duration-150 group-hover:scale-110`}>
                                         <Camera size={9} />
                                     </div>
                                 </div>
 
                                 <div className="flex-1 min-w-0">
-                                    {isEditing ? (
-                                        <div className="flex gap-1.5">
-                                            <input
-                                                type="text"
-                                                value={username}
-                                                onChange={(e) => setUsername(e.target.value)}
-                                                className={`flex-1 border rounded-xl px-2.5 py-1 text-xs font-medium outline-none focus:border-accent ${
-                                                    isBright ? 'bg-black/[0.04] border-black/10 text-zinc-900' : 'bg-white/[0.04] border-white/10 text-white'
-                                                }`}
-                                            />
-                                            <button
-                                                onClick={handleSaveProfile}
-                                                className="px-3 py-1 bg-accent text-black font-bold rounded-full text-xs cursor-pointer"
-                                            >
-                                                {t('common.save', null, 'Save')}
-                                            </button>
+                                    {(isEditing || isClosingEdit) ? (
+                                        <div className={`space-y-1.5 ${isClosingEdit ? 'animate-slide-up-fade-out pointer-events-none' : 'animate-slide-down-fade'}`}>
+                                            <div className="flex gap-1.5">
+                                                <input
+                                                    type="text"
+                                                    value={username}
+                                                    onChange={(e) => setUsername(e.target.value)}
+                                                    placeholder={t('pop.profile.displayNamePlaceholder', null, 'Display name...')}
+                                                    className={`flex-1 min-w-0 border rounded-xl px-2.5 py-1 text-xs font-medium outline-none focus:border-accent ${
+                                                        isBright ? 'bg-black/[0.04] border-black/10 text-zinc-900' : 'bg-white/[0.04] border-white/10 text-white'
+                                                    }`}
+                                                />
+                                                <button
+                                                    onClick={handleSaveProfile}
+                                                    className="px-3 py-1 bg-accent text-black font-bold rounded-full text-xs cursor-pointer shrink-0 active:scale-95 transition-transform"
+                                                >
+                                                    {t('common.save', null, 'Save')}
+                                                </button>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <input
+                                                    type="text"
+                                                    value={statusQuote}
+                                                    onChange={(e) => setStatusQuote(e.target.value)}
+                                                    placeholder={t('pop.profile.statusBioPlaceholder', null, 'Status / bio...')}
+                                                    className={`flex-1 min-w-0 border rounded-xl px-2.5 py-1 text-[11px] outline-none focus:border-accent ${
+                                                        isBright ? 'bg-black/[0.03] border-black/10 text-zinc-700 placeholder-zinc-400' : 'bg-white/[0.03] border-white/10 text-white/80 placeholder-white/35'
+                                                    }`}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={toggleAvatarPicker}
+                                                    className={`px-2 py-1 rounded-xl border text-[10px] font-semibold transition cursor-pointer shrink-0 active:scale-95 ${
+                                                        isBright ? 'bg-black/[0.04] border-black/10 text-zinc-700 hover:bg-black/[0.08]' : 'bg-white/[0.05] border-white/10 text-white/80 hover:bg-white/10'
+                                                    }`}
+                                                    title={t('pop.profile.customizePfp', null, 'Customize Avatar')}
+                                                >
+                                                    {t('pop.profile.pfpBtn', null, 'PFP')}
+                                                </button>
+                                            </div>
                                         </div>
                                     ) : (
-                                        <div>
+                                        <div className="animate-fade-in">
                                             <h4 className={`text-xs font-semibold truncate ${isBright ? 'text-zinc-900' : 'text-white'}`}>{username}</h4>
+                                            {statusQuote && (
+                                                <p className={`text-[10px] truncate ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>{statusQuote}</p>
+                                            )}
                                             <span className={`text-[10px] ${isBright ? 'text-zinc-500' : 'text-white/40'}`}>
                                                 {activeProfile?.name || t('pop.profile.defaultProfile', null, 'Default')}
                                             </span>
@@ -1370,13 +1562,39 @@ export default function UserProfilePopover({ isClosing }) {
                             </div>
 
                             {/* Avatar Picker Drawer */}
-                            {showAvatarPicker && (
-                                <div className={`p-2.5 rounded-2xl border transition-all space-y-2 animate-slide-down-fade ${
+                            {(showAvatarPicker || isClosingAvatarPicker) && (
+                                <div className={`p-2.5 rounded-2xl border transition-all space-y-2.5 ${
+                                    isClosingAvatarPicker ? 'animate-slide-up-fade-out pointer-events-none' : 'animate-slide-down-fade'
+                                } ${
                                     isBright 
                                         ? 'bg-white/70 border-black/[0.06] shadow-sm text-zinc-900' 
                                         : 'bg-white/[0.03] border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] text-white'
                                 }`}>
-                                    <div className="grid grid-cols-5 gap-1.5">
+                                    <div className="grid grid-cols-6 gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setAvatarPreset('initials');
+                                                setCustomAvatarUrl('');
+                                                setCustomAvatarUrlDraft('');
+                                                setAvatarImgError(false);
+                                                try {
+                                                    localStorage.setItem('qbrowse_profile_avatar_preset', 'initials');
+                                                    localStorage.removeItem('qbrowse_profile_avatar_url');
+                                                } catch (_) {}
+                                                if (activeProfile) {
+                                                    updateProfile(activeProfile.id, { avatar: 'initials', avatarUrl: '' });
+                                                }
+                                            }}
+                                            className={`h-7 rounded-xl border flex items-center justify-center text-[10px] font-bold transition cursor-pointer ${
+                                                avatarPreset === 'initials' && !customAvatarUrl 
+                                                    ? 'bg-accent/20 border-accent text-accent' 
+                                                    : (isBright ? 'bg-black/[0.03] border-black/10 text-zinc-700 hover:bg-black/[0.06]' : 'bg-white/[0.02] border-white/8 hover:bg-white/[0.05]')
+                                            }`}
+                                            title={t('pop.profile.avatarInitials', null, 'Initials Monogram')}
+                                        >
+                                            {renderProfileAvatar('initials', 14, '', username)}
+                                        </button>
                                         {AVATAR_PRESETS.map(preset => {
                                             const IconComponent = preset.icon;
                                             return (
@@ -1386,8 +1604,14 @@ export default function UserProfilePopover({ isClosing }) {
                                                     onClick={() => {
                                                         setAvatarPreset(preset.id);
                                                         setCustomAvatarUrl('');
+                                                        setCustomAvatarUrlDraft('');
+                                                        setAvatarImgError(false);
+                                                        try {
+                                                            localStorage.setItem('qbrowse_profile_avatar_preset', preset.id);
+                                                            localStorage.removeItem('qbrowse_profile_avatar_url');
+                                                        } catch (_) {}
                                                         if (activeProfile) {
-                                                            updateProfile(activeProfile.id, { avatar: preset.id });
+                                                            updateProfile(activeProfile.id, { avatar: preset.id, avatarUrl: '' });
                                                         }
                                                     }}
                                                     className={`h-7 rounded-xl border flex items-center justify-center text-xs transition cursor-pointer ${
@@ -1402,15 +1626,98 @@ export default function UserProfilePopover({ isClosing }) {
                                             );
                                         })}
                                     </div>
-                                    <input
-                                        type="text"
-                                        value={customAvatarUrl}
-                                        onChange={(e) => setCustomAvatarUrl(e.target.value)}
-                                        placeholder={t('pop.profile.pasteImageUrl', null, 'Or paste image URL...')}
-                                        className={`w-full border rounded-xl px-2.5 py-1 text-[10px] outline-none font-mono ${
-                                            isBright ? 'bg-black/[0.04] border-black/10 text-zinc-900 placeholder-zinc-400' : 'bg-white/[0.04] border-white/10 text-white placeholder-white/40'
-                                        }`}
-                                    />
+                                    {/* Profile Ring / Accent Color */}
+                                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                                        <span className={`text-[10px] font-semibold ${isBright ? 'text-zinc-500' : 'text-white/50'}`}>
+                                            {t('pop.profile.ringColor', null, 'Ring Color')}
+                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                            {PROFILE_COLORS.map((col) => {
+                                                const isPicked = (activeProfile?.color || '#d4bc94').toLowerCase() === col.toLowerCase();
+                                                return (
+                                                    <button
+                                                        key={col}
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (activeProfile) {
+                                                                updateProfile(activeProfile.id, { color: col });
+                                                            }
+                                                        }}
+                                                        className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
+                                                            isPicked ? 'scale-125 ring-2 ring-white/70' : 'hover:scale-110'
+                                                        }`}
+                                                        style={{ backgroundColor: col }}
+                                                        title={col}
+                                                    />
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                        <input
+                                            type="text"
+                                            value={customAvatarUrlDraft}
+                                            onChange={(e) => setCustomAvatarUrlDraft(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                    applyCustomAvatarUrl(customAvatarUrlDraft);
+                                                }
+                                            }}
+                                            placeholder={t('pop.profile.pasteImageUrl', null, 'Or paste image URL...')}
+                                            className={`flex-1 min-w-0 border rounded-xl px-2.5 py-1 text-[10px] outline-none font-mono ${
+                                                isBright ? 'bg-black/[0.04] border-black/10 text-zinc-900 placeholder-zinc-400' : 'bg-white/[0.04] border-white/10 text-white placeholder-white/40'
+                                            }`}
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => applyCustomAvatarUrl(customAvatarUrlDraft)}
+                                            className="px-2.5 py-1 rounded-xl bg-accent text-zinc-950 text-[10px] font-bold hover:brightness-105 active:scale-95 transition cursor-pointer shrink-0"
+                                            title={t('common.apply', null, 'Apply')}
+                                        >
+                                            {t('common.apply', null, 'Apply')}
+                                        </button>
+                                        {customAvatarUrl && (
+                                            <button
+                                                type="button"
+                                                onClick={() => applyCustomAvatarUrl('')}
+                                                className={`p-1.5 rounded-xl border transition cursor-pointer shrink-0 ${
+                                                    isBright ? 'bg-black/[0.04] border-black/10 text-zinc-600 hover:text-red-600' : 'bg-white/[0.05] border-white/10 text-white/60 hover:text-red-400'
+                                                }`}
+                                                title={t('common.clear', null, 'Clear')}
+                                            >
+                                                <X size={11} />
+                                            </button>
+                                        )}
+                                    </div>
+                                    {customAvatarUrl && activeProfile && (
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className={`text-[10px] font-semibold ${isBright ? 'text-zinc-500' : 'text-white/50'}`}>
+                                                {t('pop.profile.imageFit', null, 'Image Fit')}
+                                            </span>
+                                            <div className={`inline-flex p-0.5 rounded-full border text-[10px] ${
+                                                isBright ? 'bg-black/[0.04] border-black/10' : 'bg-black/30 border-white/10'
+                                            }`}>
+                                                {['cover', 'contain'].map((fitMode) => {
+                                                    const activeFit = (activeProfile.avatarFit || 'cover') === fitMode;
+                                                    return (
+                                                        <button
+                                                            key={fitMode}
+                                                            type="button"
+                                                            onClick={() => updateProfile(activeProfile.id, { avatarFit: fitMode })}
+                                                            className={`px-2 py-0.5 rounded-full font-medium transition cursor-pointer ${
+                                                                activeFit
+                                                                    ? 'bg-accent text-zinc-950 font-bold'
+                                                                    : (isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/60 hover:text-white')
+                                                            }`}
+                                                        >
+                                                            {fitMode === 'cover' ? t('pop.profile.fitFill', null, 'Fill') : t('pop.profile.fitContain', null, 'Fit')}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>
@@ -1498,10 +1805,14 @@ export default function UserProfilePopover({ isClosing }) {
                                                 className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer"
                                                 onClick={() => { if (!isCurrent) handleSwitchProfile(p.id); }}
                                             >
-                                                <span className={`flex items-center justify-center w-5 h-5 rounded-lg border shrink-0 ${
+                                                <span className={`flex items-center justify-center w-5 h-5 rounded-lg border shrink-0 overflow-hidden ${
                                                     isBright ? 'bg-black/[0.04] border-black/10' : 'bg-white/5 border-white/10'
                                                 }`}>
-                                                    {renderProfileAvatar(p.avatar, 12, 'text-accent')}
+                                                    {p.avatarUrl ? (
+                                                        <img src={p.avatarUrl} alt="" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
+                                                    ) : (
+                                                        renderProfileAvatar(p.avatar, 12, 'text-accent')
+                                                    )}
                                                 </span>
                                                 <span className="text-xs truncate">{p.name}</span>
                                             </div>
@@ -1619,7 +1930,10 @@ export default function UserProfilePopover({ isClosing }) {
                         {/* Sign Out Action */}
                         {user ? (
                             <button
-                                onClick={logout}
+                                onClick={() => {
+                                    closePopover();
+                                    logout();
+                                }}
                                 className="w-full py-2.5 bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/20 rounded-full text-xs font-semibold transition cursor-pointer flex items-center justify-center gap-1.5 active:scale-95"
                             >
                                 <LogOut size={12} /> {t('pop.profile.signOutCloud', null, 'Sign Out of QBrowse Cloud')}

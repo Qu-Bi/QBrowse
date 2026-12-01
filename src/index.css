@@ -2385,3 +2385,43 @@ html.light #q-liquid-tooltip .q-tooltip-subtext {
   color: rgba(113, 113, 122, 0.8);
 }
 
+
+
+/* Top Tab Strip — Scroll-Driven Edge Fade Masks */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@supports (animation-timeline: scroll()) {
+  .top-tab-scroller {
+    --fade-size: 1.5rem;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: top-tab-reveal-fade-start linear both, top-tab-hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+    scroll-padding-inline: var(--fade-size);
+  }
+
+  @keyframes top-tab-reveal-fade-start {
+    to {
+      --fade-start: var(--fade-size);
+    }
+  }
+
+  @keyframes top-tab-hide-fade-end {
+    from {
+      --fade-end: var(--fade-size);
+    }
+  }
+}

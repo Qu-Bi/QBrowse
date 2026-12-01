@@ -19,6 +19,19 @@ export const handleEscapeDismissal = () => {
         return true;
     }
 
+    // 1b. Bluetooth Pairing / Physical Device Chooser
+    if (uiStore.bluetoothPairingPrompt) {
+        window.electronAPI?.respondBluetoothPairing?.(uiStore.bluetoothPairingPrompt.requestId, false, '');
+        uiStore.setBluetoothPairingPrompt(null);
+        return true;
+    }
+    if (uiStore.deviceChooserQueue && uiStore.deviceChooserQueue.length > 0) {
+        const activeChooser = uiStore.deviceChooserQueue[0];
+        window.electronAPI?.respondDeviceChooser?.(activeChooser.requestId, '', false);
+        uiStore.dismissDeviceChooser(activeChooser.requestId);
+        return true;
+    }
+
     // 2. Context Menus (tab, folder, pinned, topbar, toolhub, space, input, general)
     if (
         uiStore.contextMenu ||
@@ -1189,7 +1202,10 @@ export default function useGlobalShortcuts() {
         };
 
         const handleWheel = (e) => {
-            if (!e.ctrlKey && !e.metaKey) return;
+            if (!e.ctrlKey && !e.metaKey) {
+                if (isHostPhysicalCtrl) isHostPhysicalCtrl = false;
+                return;
+            }
             if (e.__qbrowseZoomHandled) return;
             e.__qbrowseZoomHandled = true;
 
@@ -1201,11 +1217,7 @@ export default function useGlobalShortcuts() {
             }
 
             // Touchpad Pinch on host UI -> Visual Canvas Zoom (only when physical Ctrl is NOT held on keyboard)
-            const isFractional = (e.deltaY % 1 !== 0) || (e.deltaX % 1 !== 0);
-            const isSmallDelta = Math.abs(e.deltaY) > 0 && Math.abs(e.deltaY) < 40;
-            const isTouchpadPinch = !isHostPhysicalCtrl && !e.altKey && e.deltaMode === 0 && (
-                isHostPinchActive || isFractional || isSmallDelta
-            );
+            const isTouchpadPinch = !isHostPhysicalCtrl && !e.altKey && e.deltaMode === 0;
 
             if (isTouchpadPinch) {
                 isHostPinchActive = true;

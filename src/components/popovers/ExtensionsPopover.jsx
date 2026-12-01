@@ -162,7 +162,7 @@ export default function ExtensionsPopover({ isClosing }) {
         const rawPopup = ext.action?.default_popup || ext.browserAction?.default_popup || ext.defaultPopup;
         if (!rawPopup) return '';
         if (rawPopup.startsWith('chrome-extension://')) return rawPopup;
-        return `chrome-extension://${ext.id}/${String(rawPopup).replace(/^\/+/, '')}`;
+        return `chrome-extension://${ext.runtimeId || ext.id}/${String(rawPopup).replace(/^[./]+/, '')}`;
     };
 
     const resolveOptionsUrl = (ext) => {
@@ -186,8 +186,8 @@ export default function ExtensionsPopover({ isClosing }) {
         >
             {/* MODE 1: PERMISSION APPROVAL VIEW */}
             {pendingInstall ? (
-                <div key="ext-mode-confirm" className="p-4 flex flex-col gap-3 animate-ext-view-in">
-                    <div className={`flex items-center justify-between pb-2.5 border-b ${isBright ? 'border-black/[0.08]' : 'border-white/[0.08]'}`}>
+                <div key="ext-mode-confirm" className="flex flex-col flex-1 min-h-0 overflow-hidden animate-ext-view-in">
+                    <div className={`flex items-center justify-between px-4 pt-3.5 pb-2.5 border-b shrink-0 ${isBright ? 'border-black/[0.08]' : 'border-white/[0.08]'}`}>
                         <div className="flex items-center gap-2 min-w-0">
                             <ShieldAlert size={16} className="text-accent shrink-0" />
                             <span className="text-xs font-semibold truncate">
@@ -203,78 +203,80 @@ export default function ExtensionsPopover({ isClosing }) {
                         </button>
                     </div>
 
-                    <div className={`p-3 rounded-2xl flex items-center gap-3 ${getLiquidGlassCardClasses(isBright)}`}>
-                        <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 overflow-hidden ${isBright ? 'bg-black/[0.05]' : 'bg-white/[0.08]'}`}>
-                            {pendingInstall.iconUrl ? (
-                                <img src={pendingInstall.iconUrl} alt="" className="w-8 h-8 object-contain rounded-lg" />
-                            ) : (
-                                <Puzzle size={20} className="text-accent" />
-                            )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                                <span className="text-sm font-semibold truncate">
-                                    {pendingInstall.name || pendingInstall.id}
-                                </span>
-                                {pendingInstall.version && (
-                                    <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md shrink-0 ${isBright ? 'bg-black/[0.06] text-zinc-600' : 'bg-white/10 text-white/65'}`}>
-                                        v{pendingInstall.version}
-                                    </span>
+                    <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3">
+                        <div className={`p-3 rounded-2xl flex items-center gap-3 shrink-0 ${getLiquidGlassCardClasses(isBright)}`}>
+                            <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 overflow-hidden ${isBright ? 'bg-black/[0.05]' : 'bg-white/[0.08]'}`}>
+                                {pendingInstall.iconUrl ? (
+                                    <img src={pendingInstall.iconUrl} alt="" className="w-8 h-8 object-contain rounded-lg" />
+                                ) : (
+                                    <Puzzle size={20} className="text-accent" />
                                 )}
                             </div>
-                            <div className={`text-[10px] font-mono truncate mt-0.5 ${isBright ? 'text-zinc-500' : 'text-white/45'}`}>
-                                {pendingInstall.id}
+                            <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-sm font-semibold truncate">
+                                        {pendingInstall.name || pendingInstall.id}
+                                    </span>
+                                    {pendingInstall.version && (
+                                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md shrink-0 ${isBright ? 'bg-black/[0.06] text-zinc-600' : 'bg-white/10 text-white/65'}`}>
+                                            v{pendingInstall.version}
+                                        </span>
+                                    )}
+                                </div>
+                                <div className={`text-[10px] font-mono truncate mt-0.5 ${isBright ? 'text-zinc-500' : 'text-white/45'}`}>
+                                    {pendingInstall.id}
+                                </div>
                             </div>
                         </div>
-                    </div>
 
-                    <div className="flex flex-col gap-2 max-h-52 overflow-y-auto pr-0.5">
-                        <div className={`text-[11px] font-semibold uppercase tracking-wider ${isBright ? 'text-zinc-500' : 'text-white/55'}`}>
-                            {t('tools.extensions.requestedPermissions', null, 'Requested Permissions')}
-                        </div>
-                        {(!pendingInstall.permissions?.length && !pendingInstall.hostPermissions?.length) ? (
-                            <div className={`text-xs px-3 py-2 rounded-xl ${isBright ? 'bg-black/[0.03] text-zinc-600' : 'bg-white/[0.04] text-white/60'}`}>
-                                {t('tools.extensions.noSpecialPermissions', null, 'No special permissions requested.')}
+                        <div className="flex flex-col gap-2">
+                            <div className={`text-[11px] font-semibold uppercase tracking-wider ${isBright ? 'text-zinc-500' : 'text-white/55'}`}>
+                                {t('tools.extensions.requestedPermissions', null, 'Requested Permissions')}
                             </div>
-                        ) : (
-                            <div className="flex flex-wrap gap-1.5">
-                                {(pendingInstall.permissions || []).map((perm, idx) => (
-                                    <span
-                                        key={`p-${perm}`}
-                                        style={{ animationDelay: `${Math.min(idx * 25, 200)}ms` }}
-                                        className={`animate-color-swatch text-[11px] px-2 py-0.5 rounded-lg border ${
-                                            isBright
-                                                ? 'bg-black/[0.04] border-black/[0.08] text-zinc-700'
-                                                : 'bg-white/[0.06] border-white/[0.1] text-white/80'
-                                        }`}
-                                    >
-                                        {perm}
-                                    </span>
-                                ))}
-                                {(pendingInstall.hostPermissions || []).map((host, idx) => (
-                                    <span
-                                        key={`h-${host}`}
-                                        style={{ animationDelay: `${Math.min(((pendingInstall.permissions?.length || 0) + idx) * 25, 220)}ms` }}
-                                        className={`animate-color-swatch text-[11px] font-mono px-2 py-0.5 rounded-lg border ${
-                                            isBright
-                                                ? 'bg-amber-500/10 border-amber-500/25 text-amber-800'
-                                                : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
-                                        }`}
-                                    >
-                                        {host}
-                                    </span>
-                                ))}
+                            {(!pendingInstall.permissions?.length && !pendingInstall.hostPermissions?.length) ? (
+                                <div className={`text-xs px-3 py-2 rounded-xl ${isBright ? 'bg-black/[0.03] text-zinc-600' : 'bg-white/[0.04] text-white/60'}`}>
+                                    {t('tools.extensions.noSpecialPermissions', null, 'No special permissions requested.')}
+                                </div>
+                            ) : (
+                                <div className="flex flex-wrap gap-1.5">
+                                    {(pendingInstall.permissions || []).map((perm, idx) => (
+                                        <span
+                                            key={`p-${perm}`}
+                                            style={{ animationDelay: `${Math.min(idx * 25, 200)}ms` }}
+                                            className={`animate-color-swatch text-[11px] px-2 py-0.5 rounded-lg border ${
+                                                isBright
+                                                    ? 'bg-black/[0.04] border-black/[0.08] text-zinc-700'
+                                                    : 'bg-white/[0.06] border-white/[0.1] text-white/80'
+                                            }`}
+                                        >
+                                            {perm}
+                                        </span>
+                                    ))}
+                                    {(pendingInstall.hostPermissions || []).map((host, idx) => (
+                                        <span
+                                            key={`h-${host}`}
+                                            style={{ animationDelay: `${Math.min(((pendingInstall.permissions?.length || 0) + idx) * 25, 220)}ms` }}
+                                            className={`animate-color-swatch text-[11px] font-mono px-2 py-0.5 rounded-lg border ${
+                                                isBright
+                                                    ? 'bg-amber-500/10 border-amber-500/25 text-amber-800'
+                                                    : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                                            }`}
+                                        >
+                                            {host}
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        {installError && (
+                            <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/25 rounded-xl px-3 py-2 break-words [overflow-wrap:anywhere] max-h-32 overflow-y-auto">
+                                {installError}
                             </div>
                         )}
                     </div>
 
-                    {installError && (
-                        <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/25 rounded-xl px-3 py-2">
-                            {installError}
-                        </div>
-                    )}
-
-                    <div className="flex items-center justify-end gap-2 pt-1">
+                    <div className={`px-4 py-3 border-t shrink-0 flex items-center justify-end gap-2 ${isBright ? 'border-black/[0.08]' : 'border-white/[0.08]'}`}>
                         <button
                             onClick={cancelCwsInstall}
                             disabled={isInstalling}

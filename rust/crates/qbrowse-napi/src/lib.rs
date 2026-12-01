@@ -145,6 +145,13 @@ pub fn storage_clear_history(space_id: Option<String>) -> Result<u32> {
 }
 
 #[napi]
+pub fn storage_wipe_all() -> Result<()> {
+    let engine = get_storage()?;
+    engine.wipe_all_data().map_err(to_napi_err)?;
+    Ok(())
+}
+
+#[napi]
 pub fn storage_import_legacy_history(items_json: Value) -> Result<u32> {
     let engine = get_storage()?;
     let raw_json = serde_json::to_string(&items_json).map_err(to_napi_err)?;
@@ -501,6 +508,7 @@ pub async fn github_fetch_dashboard(
     token_or_cookie: Option<String>,
     username: Option<String>,
     filter_repo: Option<String>,
+    include_drafts: Option<bool>,
 ) -> Result<Value> {
     let auth_mode = match mode.to_lowercase().as_str() {
         "token" => qbrowse_github::GitHubAuthMode::Token,
@@ -512,6 +520,7 @@ pub async fn github_fetch_dashboard(
         token_or_cookie.as_deref(),
         username.as_deref(),
         filter_repo.as_deref(),
+        include_drafts.unwrap_or(false),
     )
     .await;
     serde_json::to_value(dash).map_err(to_napi_err)
@@ -830,6 +839,16 @@ pub fn sys_register_default_browser(exe_path: String) -> Result<bool> {
 #[napi]
 pub fn sys_webauthn_is_supported() -> bool {
     qbrowse_sys::webauthn_is_supported()
+}
+
+#[napi]
+pub fn sys_webauthn_is_uvpaa() -> bool {
+    qbrowse_sys::webauthn_is_uvpaa()
+}
+
+#[napi]
+pub fn sys_webauthn_api_version() -> u32 {
+    qbrowse_sys::webauthn_get_api_version()
 }
 
 #[napi]

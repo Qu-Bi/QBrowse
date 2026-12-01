@@ -377,6 +377,62 @@ const useTabStore = create((set, get) => ({
       }
   },
 
+  reorderPinnedTabs: (sourcePinId, targetPinId, targetSpace = null) => {
+      if (!sourcePinId || !targetPinId || sourcePinId === targetPinId) return;
+      const spaceId = targetSpace || get().activeSpace || 'personal';
+
+      if (spaceId === 'ghost' || spaceId === 'tor') {
+          set(state => {
+              const list = [...((state.ephemeralPinnedTabs && state.ephemeralPinnedTabs[spaceId]) || [])];
+              const fromIdx = list.findIndex(p => p.id === sourcePinId);
+              const toIdx = list.findIndex(p => p.id === targetPinId);
+              if (fromIdx === -1 || toIdx === -1) return state;
+              const [moved] = list.splice(fromIdx, 1);
+              list.splice(toIdx, 0, moved);
+              return {
+                  ephemeralPinnedTabs: {
+                      ...state.ephemeralPinnedTabs,
+                      [spaceId]: list
+                  }
+              };
+          });
+          return;
+      }
+
+      set(state => {
+          const allPins = [...(state.pinnedTabs || [])];
+          const spaceIndices = [];
+          const spacePins = [];
+          allPins.forEach((p, idx) => {
+              if ((p.spaceId || 'personal') === spaceId) {
+                  spaceIndices.push(idx);
+                  spacePins.push(p);
+              }
+          });
+          const fromIdx = spacePins.findIndex(p => p.id === sourcePinId);
+          const toIdx = spacePins.findIndex(p => p.id === targetPinId);
+          if (fromIdx === -1 || toIdx === -1) return state;
+
+          const [moved] = spacePins.splice(fromIdx, 1);
+          spacePins.splice(toIdx, 0, moved);
+
+          spaceIndices.forEach((origIdx, i) => {
+              allPins[origIdx] = spacePins[i];
+          });
+
+          const domains = allPins.map(p => p.domain).filter(Boolean);
+          try {
+              localStorage.setItem('qbrowse_pinned_tabs', JSON.stringify(allPins));
+              const profileId = window.__profileStore?.getState()?.activeProfileId || 'default';
+              localStorage.setItem(`qbrowse_pins_${profileId}`, JSON.stringify(allPins));
+          } catch(e) {}
+          return { pinnedTabs: allPins, pinnedDomains: domains };
+      });
+      if (typeof window !== 'undefined' && window.__syncStore) {
+          window.__syncStore.getState().triggerDebouncedSync?.(25000);
+      }
+  },
+
   addPinnedTab: (title, urlOrDomain, targetSpace = null) => {
       if (!urlOrDomain) return;
       const spaceId = targetSpace || get().activeSpace || 'personal';
@@ -3455,6 +3511,7 @@ if (typeof window !== 'undefined') {
       if (tabPersistTimer) clearTimeout(tabPersistTimer);
       tabPersistTimer = setTimeout(() => {
         try {
+          if (typeof window !== 'undefined' && window.__qbrowseWipingLocalData) return;
           const profileId = window.__profileStore?.getState()?.activeProfileId || localStorage.getItem('qbrowse_active_profile_id') || 'default';
           useTabStore.getState().serializeCurrentProfileTabs(profileId);
         } catch (_) {}
@@ -3477,6 +3534,7 @@ if (typeof window !== 'undefined') {
       if (tabPersistTimer) clearTimeout(tabPersistTimer);
       tabPersistTimer = setTimeout(() => {
         try {
+          if (typeof window !== 'undefined' && window.__qbrowseWipingLocalData) return;
           const profileId = window.__profileStore?.getState()?.activeProfileId || localStorage.getItem('qbrowse_active_profile_id') || 'default';
           useTabStore.getState().serializeCurrentProfileTabs(profileId);
         } catch (_) {}
@@ -3488,6 +3546,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', () => {
     try {
       if (tabPersistTimer) clearTimeout(tabPersistTimer);
+      if (typeof window !== 'undefined' && window.__qbrowseWipingLocalData) return;
       const profileId = window.__profileStore?.getState()?.activeProfileId || localStorage.getItem('qbrowse_active_profile_id') || 'default';
       useTabStore.getState().serializeCurrentProfileTabs(profileId);
     } catch (_) {}

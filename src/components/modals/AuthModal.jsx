@@ -302,7 +302,7 @@ const AuthModal = () => {
 
                         <div className="flex gap-3">
                             <button
-                                onClick={logout}
+                                onClick={() => logout()}
                                 className={`flex-1 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer border ${
                                     isBright 
                                         ? 'bg-red-500/10 hover:bg-red-500/20 text-red-600 border-red-500/20' 

@@ -185,11 +185,28 @@
     }
   }
 
+  const shimmedNamespaces = Object.create(null);
+  const OVERRIDE_BROWSER_NS = new Set(['permissions', 'declarativeNetRequest']);
+
   function ensureNamespace(name) {
-    if (!chrome[name] || typeof chrome[name] !== 'object') {
-      chrome[name] = {};
+    let ns = null;
+    try {
+      const existing = chrome[name];
+      if (existing && (typeof existing === 'object' || typeof existing === 'function')) {
+        ns = existing;
+      }
+    } catch (_) {}
+    if (!ns) {
+      ns = {};
+      safeDefine(chrome, name, ns);
     }
-    return chrome[name];
+    shimmedNamespaces[name] = ns;
+    try {
+      if (globalThis.browser && globalThis.browser !== chrome && (typeof globalThis.browser[name] === 'undefined' || OVERRIDE_BROWSER_NS.has(name))) {
+        safeDefine(globalThis.browser, name, ns);
+      }
+    } catch (_) {}
+    return ns;
   }
 
   function ensureEvent(ns, eventName) {
@@ -410,7 +427,18 @@
     }
   } catch (_) {}
 
-  ensureAsyncMethod(runtime, 'openOptionsPage', () => callBridge('runtime.openOptionsPage', []).catch(() => undefined));
+  const openOptionsImpl = function (cb) {
+    return resolveWithCallback(
+      () => callBridge('runtime.openOptionsPage', []).catch(() => undefined),
+      typeof cb === 'function' ? [cb] : []
+    );
+  };
+  safeDefine(runtime, 'openOptionsPage', openOptionsImpl);
+  try {
+    if (globalThis.browser?.runtime && globalThis.browser.runtime !== runtime) {
+      safeDefine(globalThis.browser.runtime, 'openOptionsPage', openOptionsImpl);
+    }
+  } catch (_) {}
   ensureAsyncMethod(runtime, 'setUninstallURL', () => undefined);
   ensureAsyncMethod(runtime, 'getPlatformInfo', () => ({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }));
   ensureAsyncMethod(runtime, 'getBrowserInfo', () => ({ name: 'QBrowse', vendor: 'QBrowse', version: '136.0.0.0', buildID: 'qbrowse' }));
@@ -642,24 +670,133 @@
   const permissions = ensureNamespace('permissions');
   ensureEvent(permissions, 'onAdded');
   ensureEvent(permissions, 'onRemoved');
-  ensureAsyncMethod(permissions, 'contains', () => true);
-  ensureAsyncMethod(permissions, 'request', () => true);
-  ensureAsyncMethod(permissions, 'remove', () => true);
-  ensureAsyncMethod(permissions, 'getAll', () => {
-    try {
-      const m = typeof runtime.getManifest === 'function' ? runtime.getManifest() : {};
-      return {
-        permissions: Array.isArray(m?.permissions) ? m.permissions : [],
-        origins: Array.isArray(m?.host_permissions) ? m.host_permissions : []
-      };
-    } catch (_) {
-      return { permissions: [], origins: [] };
-    }
+  safeDefine(permissions, 'contains', function (details, cb) {
+    return resolveWithCallback(async () => {
+      try {
+        return await callBridge('permissions.contains', [details || {}]);
+      } catch (_) {
+        return true;
+      }
+    }, typeof cb === 'function' ? [cb] : []);
+  });
+  safeDefine(permissions, 'request', function (details, cb) {
+    return resolveWithCallback(async () => {
+      try {
+        const granted = await callBridge('permissions.request', [details || {}]);
+        if (granted) permissions.onAdded?.dispatch?.(details || {});
+        return Boolean(granted);
+      } catch (_) {
+        return true;
+      }
+    }, typeof cb === 'function' ? [cb] : []);
+  });
+  safeDefine(permissions, 'remove', function (details, cb) {
+    return resolveWithCallback(async () => {
+      try {
+        const removed = await callBridge('permissions.remove', [details || {}]);
+        if (removed) permissions.onRemoved?.dispatch?.(details || {});
+        return Boolean(removed);
+      } catch (_) {
+        return true;
+      }
+    }, typeof cb === 'function' ? [cb] : []);
+  });
+  safeDefine(permissions, 'getAll', function (cb) {
+    return resolveWithCallback(async () => {
+      try {
+        return await callBridge('permissions.getAll', []);
+      } catch (_) {
+        try {
+          const m = typeof runtime.getManifest === 'function' ? runtime.getManifest() : {};
+          return {
+            permissions: Array.isArray(m?.permissions) ? m.permissions : [],
+            origins: Array.isArray(m?.host_permissions) ? m.host_permissions : []
+          };
+        } catch (__) {
+          return { permissions: [], origins: [] };
+        }
+      }
+    }, typeof cb === 'function' ? [cb] : []);
   });
 
-  // chrome.storage.session (preserve native storage.local/sync/onChanged)
+  // chrome.declarativeNetRequest (uBlock Origin Lite & MV3 content blockers)
+  const dnr = ensureNamespace('declarativeNetRequest');
+  ensureProp(dnr, 'MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES', () => 30000);
+  ensureProp(dnr, 'MAX_NUMBER_OF_DYNAMIC_RULES', () => 30000);
+  ensureProp(dnr, 'MAX_NUMBER_OF_SESSION_RULES', () => 5000);
+  ensureProp(dnr, 'MAX_NUMBER_OF_ENABLED_STATIC_RULESETS', () => 50);
+  ensureProp(dnr, 'MAX_NUMBER_OF_STATIC_RULESETS', () => 100);
+  ensureProp(dnr, 'GUARANTEED_MINIMUM_STATIC_RULES', () => 30000);
+  ensureProp(dnr, 'MAX_NUMBER_OF_REGEX_RULES', () => 1000);
+  ensureProp(dnr, 'RuleActionType', () => ({
+    BLOCK: 'block',
+    REDIRECT: 'redirect',
+    ALLOW: 'allow',
+    UPGRADE_SCHEME: 'upgradeScheme',
+    MODIFY_HEADERS: 'modifyHeaders',
+    ALLOW_ALL_REQUESTS: 'allowAllRequests'
+  }));
+  ensureProp(dnr, 'ResourceType', () => ({
+    MAIN_FRAME: 'main_frame',
+    SUB_FRAME: 'sub_frame',
+    STYLESHEET: 'stylesheet',
+    SCRIPT: 'script',
+    IMAGE: 'image',
+    FONT: 'font',
+    OBJECT: 'object',
+    XMLHTTPREQUEST: 'xmlhttprequest',
+    PING: 'ping',
+    CSP_REPORT: 'csp_report',
+    MEDIA: 'media',
+    WEBSOCKET: 'websocket',
+    WEBTRANSPORT: 'webtransport',
+    WEBBUNDLE: 'webbundle',
+    OTHER: 'other'
+  }));
+  ensureProp(dnr, 'DomainType', () => ({
+    FIRST_PARTY: 'firstParty',
+    THIRD_PARTY: 'thirdParty'
+  }));
+  ensureProp(dnr, 'HeaderOperation', () => ({
+    APPEND: 'append',
+    SET: 'set',
+    REMOVE: 'remove'
+  }));
+  ensureEvent(dnr, 'onRuleMatchedDebug');
+  for (const [methodName, fallback] of [
+    ['updateEnabledRulesets', undefined],
+    ['getEnabledRulesets', []],
+    ['updateDynamicRules', undefined],
+    ['getDynamicRules', []],
+    ['updateSessionRules', undefined],
+    ['getSessionRules', []],
+    ['setExtensionActionOptions', undefined],
+    ['getMatchedRules', { rulesMatchedInfo: [] }],
+    ['isRegexSupported', { isSupported: true }],
+    ['getAvailableStaticRuleCount', 30000]
+  ]) {
+    safeDefine(dnr, methodName, function (...args) {
+      const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+      return resolveWithCallback(async () => {
+        try {
+          return await callBridge(`declarativeNetRequest.${methodName}`, args);
+        } catch (_) {
+          return fallback;
+        }
+      }, cb ? [cb] : []);
+    });
+  }
+
+  // chrome.storage.session & storage.managed (preserve native storage.local/sync/onChanged)
   const storage = ensureNamespace('storage');
   ensureEvent(storage, 'onChanged');
+  if (!storage.managed || typeof storage.managed !== 'object') {
+    safeDefine(storage, 'managed', {
+      get(_keys, cb) {
+        return resolveWithCallback(() => ({}), typeof cb === 'function' ? [cb] : []);
+      }
+    });
+  }
   if (!storage.session || typeof storage.session !== 'object') {
     const sessionData = new Map();
     const sessionChanged = makeEvent();
@@ -1238,13 +1375,13 @@
     };
     hookStatus.regScripts = safeDefine(scripting, 'registerContentScripts', wrappedRegister);
   }
-  ensureAsyncMethod(scripting, 'executeScript', () => []);
-  ensureAsyncMethod(scripting, 'insertCSS', () => undefined);
-  ensureAsyncMethod(scripting, 'removeCSS', () => undefined);
-  ensureAsyncMethod(scripting, 'registerContentScripts', () => undefined);
-  ensureAsyncMethod(scripting, 'unregisterContentScripts', () => undefined);
-  ensureAsyncMethod(scripting, 'updateContentScripts', () => undefined);
-  ensureAsyncMethod(scripting, 'getRegisteredContentScripts', () => []);
+  ensureAsyncMethod(scripting, 'executeScript', async (injection) => callBridge('scripting.executeScript', [injection || {}]).catch(() => []));
+  ensureAsyncMethod(scripting, 'insertCSS', async (injection) => callBridge('scripting.insertCSS', [injection || {}]).catch(() => undefined));
+  ensureAsyncMethod(scripting, 'removeCSS', async (injection) => callBridge('scripting.removeCSS', [injection || {}]).catch(() => undefined));
+  ensureAsyncMethod(scripting, 'registerContentScripts', async (scripts) => callBridge('scripting.registerContentScripts', [scripts || []]).catch(() => undefined));
+  ensureAsyncMethod(scripting, 'unregisterContentScripts', async (filter) => callBridge('scripting.unregisterContentScripts', [filter || {}]).catch(() => undefined));
+  ensureAsyncMethod(scripting, 'updateContentScripts', async (scripts) => callBridge('scripting.updateContentScripts', [scripts || []]).catch(() => undefined));
+  ensureAsyncMethod(scripting, 'getRegisteredContentScripts', async (filter) => callBridge('scripting.getRegisteredContentScripts', [filter || {}]).catch(() => []));
 
   if (globalThis.__qbrowseExtBridge && typeof globalThis.__qbrowseExtBridge.onEvent === 'function') {
     try {
@@ -1287,10 +1424,46 @@
     } catch (_) {}
   }
 
+  // Ensure globalThis.browser always exposes shimmed namespaces (even if Chromium's native chrome.* has non-configurable undefined getters for stripped permissions)
+  try {
+    const existingBrowser = globalThis.browser;
+    if (existingBrowser && existingBrowser !== chrome) {
+      for (const nsName of Object.keys(shimmedNamespaces)) {
+        try {
+          if (typeof existingBrowser[nsName] === 'undefined' || OVERRIDE_BROWSER_NS.has(nsName)) {
+            safeDefine(existingBrowser, nsName, shimmedNamespaces[nsName]);
+          }
+        } catch (_) {}
+      }
+    } else if (!existingBrowser || existingBrowser === chrome) {
+      const browserProxy = new Proxy(chrome, {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && Object.prototype.hasOwnProperty.call(shimmedNamespaces, prop)) {
+            const shimmed = shimmedNamespaces[prop];
+            if (OVERRIDE_BROWSER_NS.has(prop)) return shimmed;
+            try {
+              const nativeVal = Reflect.get(target, prop, receiver);
+              return typeof nativeVal === 'undefined' ? shimmed : nativeVal;
+            } catch (_) {
+              return shimmed;
+            }
+          }
+          try {
+            return Reflect.get(target, prop, receiver);
+          } catch (_) {
+            return undefined;
+          }
+        }
+      });
+      safeDefine(globalThis, 'browser', browserProxy);
+    }
+  } catch (_) {}
+
   if (typeof window === 'undefined') {
+    const activeApi = globalThis.browser || chrome;
     callBridge('debug.log', [
       'shim',
-      `sw-loaded bridge=${globalThis.__qbrowseExtBridge ? 'ipc' : 'fetch'} onMsg=${hookStatus.onMsg} onConn=${hookStatus.onConn} sendMsg=${hookStatus.sendMsg} tabsSend=${hookStatus.tabsSend} regScripts=${hookStatus.regScripts}`
+      `sw-loaded bridge=${globalThis.__qbrowseExtBridge ? 'ipc' : 'fetch'} onMsg=${hookStatus.onMsg} onConn=${hookStatus.onConn} sendMsg=${hookStatus.sendMsg} tabsSend=${hookStatus.tabsSend} regScripts=${hookStatus.regScripts} perms=${Boolean(activeApi?.permissions?.onRemoved)} dnr=${Boolean(activeApi?.declarativeNetRequest?.getEnabledRulesets)}`
     ]).catch(() => {});
   }
 })();

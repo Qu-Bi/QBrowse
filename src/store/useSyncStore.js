@@ -9,7 +9,9 @@ import useHistoryStore from './useHistoryStore';
 import useExtensionStore from './useExtensionStore';
 import useAnnotationStore from './useAnnotationStore';
 import useAIStore from './useAIStore';
+import useProfileStore from './useProfileStore';
 import { saveCustomPresetsToStorage, setSavedPresetId } from '../utils/experiencePresets';
+import { qsyncWipeAllLocalData } from '../services/electronIPC';
 import { auth, db } from '../services/firebase';
 import { 
     createUserWithEmailAndPassword, 
@@ -635,6 +637,8 @@ const MIN_AUTO_SYNC_COOLDOWN_MS = 30000; // Minimum 30s between automatic silent
 const SETTINGS_UPDATED_AT_KEY = 'qbrowse_settings_updated_at';
 const TABS_UPDATED_AT_KEY = 'qbrowse_tabs_updated_at';
 const PRESETS_UPDATED_AT_KEY = 'qbrowse_presets_updated_at';
+const PROFILE_UPDATED_AT_KEY = 'qbrowse_profile_updated_at';
+const SEEN_PUSHED_TABS_KEY = 'qbrowse_seen_pushed_tab_ids';
 const VAULT_DELETED_IDS_KEY = 'qbrowse_vault_deleted_ids';
 const PRESETS_DELETED_IDS_KEY = 'qbrowse_deleted_preset_ids';
 
@@ -647,8 +651,98 @@ let lastSyncedSignatures = {
     history: '',
     presets: '',
     extensions: '',
-    annotations: ''
+    annotations: '',
+    profile: ''
 };
+
+function getLocalProfileSyncPayload() {
+    try {
+        const activeProf = useProfileStore.getState?.()?.getActiveProfile?.();
+        let username = (activeProf?.name || localStorage.getItem('qbrowse_profile_username') || '').trim();
+        const genericNames = new Set(['', 'personal', 'work', 'ghost', 'default', 'zen explorer', 'new profile']);
+        if (genericNames.has(username.toLowerCase()) && auth.currentUser?.email) {
+            username = auth.currentUser.email.split('@')[0] || username || 'Personal';
+        }
+        if (!username) username = 'Personal';
+        const statusQuote = localStorage.getItem('qbrowse_profile_status') || 'Exploring the Zen web';
+        const avatarPreset = activeProf?.avatar || localStorage.getItem('qbrowse_profile_avatar_preset') || 'rocket';
+        const rawAvatarUrl = String(activeProf?.avatarUrl ?? localStorage.getItem('qbrowse_profile_avatar_url') ?? '').trim();
+        const customAvatarUrl = /^https?:\/\//i.test(rawAvatarUrl) ? rawAvatarUrl : '';
+        const updatedAt = localStorage.getItem(PROFILE_UPDATED_AT_KEY) || new Date().toISOString();
+        return { username, statusQuote, avatarPreset, customAvatarUrl, updatedAt };
+    } catch (_) {
+        return { username: 'Personal', statusQuote: 'Exploring the Zen web', avatarPreset: 'rocket', customAvatarUrl: '', updatedAt: new Date().toISOString() };
+    }
+}
+
+function applyRemoteProfileToLocal(remoteProfile, remoteUpdatedAtMs) {
+    if (!remoteProfile || typeof remoteProfile !== 'object') return;
+    const remoteName = String(remoteProfile.username || remoteProfile.name || '').trim();
+    const remoteAvatarUrl = String(remoteProfile.customAvatarUrl || remoteProfile.avatarUrl || '').trim();
+    const remoteAvatarPreset = String(remoteProfile.avatarPreset || remoteProfile.avatar || 'rocket').trim();
+    const remoteQuote = String(remoteProfile.statusQuote || '').trim();
+    if (!remoteName && !remoteAvatarUrl) return;
+    try {
+        const localTs = parseTimestampMs(localStorage.getItem(PROFILE_UPDATED_AT_KEY));
+        const localName = (localStorage.getItem('qbrowse_profile_username') || 'Personal').trim();
+        const localIsGeneric = !localName || localName === 'Personal';
+        const remoteIsGeneric = !remoteName || remoteName === 'Personal';
+        if (remoteIsGeneric && !localIsGeneric) return;
+        if (localTs > 0 && remoteUpdatedAtMs > 0 && remoteUpdatedAtMs <= localTs && !localIsGeneric) return;
+        if (remoteName) localStorage.setItem('qbrowse_profile_username', remoteName);
+        if (remoteQuote) localStorage.setItem('qbrowse_profile_status', remoteQuote);
+        if (remoteAvatarPreset) localStorage.setItem('qbrowse_profile_avatar_preset', remoteAvatarPreset);
+        if (remoteAvatarUrl) localStorage.setItem('qbrowse_profile_avatar_url', remoteAvatarUrl);
+        if (remoteUpdatedAtMs > 0) localStorage.setItem(PROFILE_UPDATED_AT_KEY, new Date(remoteUpdatedAtMs).toISOString());
+        const profStore = useProfileStore.getState?.();
+        const activeProf = profStore?.getActiveProfile?.();
+        if (activeProf && profStore?.updateProfile) {
+            profStore.updateProfile(activeProf.id, {
+                name: remoteName || activeProf.name,
+                avatar: remoteAvatarPreset || activeProf.avatar,
+                avatarUrl: remoteAvatarUrl,
+                silent: true
+            });
+        }
+    } catch (_) {}
+}
+
+function handleIncomingPushedTabsPayload(payload, currentDeviceId) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.fromDeviceId && payload.fromDeviceId === currentDeviceId) return;
+    const tabs = Array.isArray(payload.tabs) ? payload.tabs : [];
+    if (tabs.length === 0) return;
+
+    let seenIds = [];
+    try {
+        seenIds = JSON.parse(localStorage.getItem(SEEN_PUSHED_TABS_KEY) || '[]');
+        if (!Array.isArray(seenIds)) seenIds = [];
+    } catch (_) { seenIds = []; }
+
+    const unseen = tabs.filter(t => t && t.url && !seenIds.includes(String(t.id || t.url)));
+    if (unseen.length === 0) return;
+
+    const updatedSeen = [...seenIds, ...unseen.map(t => String(t.id || t.url))].slice(-40);
+    try { localStorage.setItem(SEEN_PUSHED_TABS_KEY, JSON.stringify(updatedSeen)); } catch (_) {}
+
+    const sourceDevice = payload.deviceName || 'QBrowse Device';
+    unseen.forEach(t => {
+        const cleanUrl = String(t.url).trim();
+        if (!/^https?:\/\//i.test(cleanUrl)) return;
+        const targetSpace = (t.spaceId === 'work' || t.spaceId === 'personal') ? t.spaceId : 'personal';
+        try {
+            useTabStore.getState().addTab(targetSpace, cleanUrl, { title: t.title || cleanUrl });
+        } catch (_) {}
+        const label = t.title || cleanUrl;
+        useUIStore.getState().showToast(`Opened tab from ${sourceDevice}: ${label}`);
+        try {
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                const n = new Notification(`Tab from ${sourceDevice}`, { body: label });
+                n.onclick = () => { try { window.focus(); } catch (_) {} };
+            }
+        } catch (_) {}
+    });
+}
 
 let lastObservedTabSig = '';
 let lastObservedSharedTabsMetaSig = '';
@@ -2130,7 +2224,7 @@ function setupLocalStoreWatchers() {
             if (shouldSync) {
                 const current = useSyncStore.getState();
                 if (current.autoSyncEnabled && current.user && current.masterPassword) {
-                    current.triggerDebouncedSync(15000);
+                    current.triggerDebouncedSync(localSettingsDirty ? 2500 : 15000);
                 }
             }
         });
@@ -2147,6 +2241,8 @@ const useSyncStore = create((set, get) => ({
     syncKeyError: false,
     isAuthInitialized: false,
     authError: null,
+    pendingSignOutConfirm: false,
+    isWipingOnSignOut: false,
     isSyncing: false,
     syncStatus: 'idle', // 'idle' | 'synced' | 'syncing' | 'permission-error' | 'error' | 'offline'
     lastSyncTime: localStorage.getItem('qbrowse_last_sync') || null,
@@ -2874,7 +2970,18 @@ const useSyncStore = create((set, get) => ({
         }
     },
 
-    logout: async () => {
+    requestLogoutWithWipeConfirm: () => set({ pendingSignOutConfirm: true }),
+    cancelLogoutConfirm: () => set({ pendingSignOutConfirm: false }),
+
+    logout: async (opts = {}) => {
+        if (!opts || opts.confirmed !== true) {
+            set({ pendingSignOutConfirm: true });
+            return;
+        }
+        set({ isWipingOnSignOut: true });
+        if (typeof window !== 'undefined') {
+            window.__qbrowseWipingLocalData = true;
+        }
         get().stopListening();
         get().stopAutoSync();
         lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '', annotations: '' };
@@ -2885,19 +2992,72 @@ const useSyncStore = create((set, get) => ({
         localSettingsDirty = false;
         localTabsDirty = false;
         localPresetsDirty = false;
-        await signOut(auth);
-        await saveWrappedPassphrase('');
-        set({ 
-            user: null, 
+        try { await signOut(auth); } catch (_) {}
+        try { await saveWrappedPassphrase(''); } catch (_) {}
+
+        // Delete IndexedDB backup database
+        try {
+            if (typeof indexedDB !== 'undefined') {
+                await new Promise((resolve) => {
+                    const req = indexedDB.deleteDatabase('qbrowse_backups_db');
+                    req.onsuccess = () => resolve();
+                    req.onerror = () => resolve();
+                    req.onblocked = () => resolve();
+                    setTimeout(resolve, 1000);
+                });
+            }
+        } catch (_) {}
+
+        // Wipe localStorage & sessionStorage while preserving Firebase config & onboarding/tour completion flags
+        try {
+            if (typeof localStorage !== 'undefined') {
+                const preservedKeys = new Set([
+                    'qbrowse_firebase_config',
+                    'firebase_config',
+                    'qbrowse_tour_completed',
+                    'qbrowse_setup_completed',
+                    'qbrowse_onboarding_completed'
+                ]);
+                const preserved = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (k && (preservedKeys.has(k) || k.startsWith('firebase:'))) {
+                        preserved.push([k, localStorage.getItem(k)]);
+                    }
+                }
+                localStorage.clear();
+                for (const [k, v] of preserved) {
+                    if (v != null) localStorage.setItem(k, v);
+                }
+            }
+            if (typeof sessionStorage !== 'undefined') {
+                sessionStorage.clear();
+            }
+        } catch (_) {}
+
+        // Wipe SQLite DB, userData personal files, extensions, vault, and session cookies/storage via Electron IPC
+        try {
+            await qsyncWipeAllLocalData();
+        } catch (err) {
+            console.warn('[QSync Wipe] Electron wipe warning:', err?.message || err);
+        }
+
+        set({
+            user: null,
             masterPassword: '',
-            lastSyncTime: null, 
-            syncedItemsCount: 0, 
+            lastSyncTime: null,
+            syncedItemsCount: 0,
             cloudBackups: [],
             remoteDeviceTabs: [],
             syncStatus: 'offline',
-            authError: null 
+            authError: null,
+            pendingSignOutConfirm: false,
+            isWipingOnSignOut: false
         });
-        useUIStore.getState().showToast(t('stores.sync.signedOutCloud', "Signed out of QBrowse Cloud"));
+
+        if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+            window.location.reload();
+        }
     },
 
     changePassword: async (currentPassword, newPassword) => {
@@ -3089,6 +3249,9 @@ const useSyncStore = create((set, get) => ({
                         }
 
                         // 0a. Settings LWW pull (unconditional on initial login, otherwise when remote is newer and local isn't dirty)
+                        if (!isInitialLogin && localSettingsUpdatedAt > remoteSettingsUpdatedAt) {
+                            localSettingsDirty = true;
+                        }
                         if (
                             syncCategories?.settings !== false &&
                             remoteSettings &&
@@ -3524,6 +3687,26 @@ const useSyncStore = create((set, get) => ({
                 }
             }
 
+            // 7. Sync Profile (username, statusQuote, avatarPreset, customAvatarUrl)
+            try {
+                if (existingData?.profile?.encrypted) {
+                    const remoteProfile = await decryptData(existingData.profile.encrypted, masterPassword);
+                    applyRemoteProfileToLocal(remoteProfile, parseTimestampMs(existingData.profile?.updatedAt));
+                }
+                const localProf = getLocalProfileSyncPayload();
+                const profSig = JSON.stringify({
+                    u: localProf.username,
+                    q: localProf.statusQuote,
+                    a: localProf.avatarPreset,
+                    url: localProf.customAvatarUrl
+                });
+                if (!silent || profSig !== lastSyncedSignatures.profile) {
+                    const encryptedProf = await encryptData(localProf, masterPassword);
+                    rootBatchUpdate.profile = { encrypted: encryptedProf, updatedAt: nowIso };
+                    updatedSigs.profile = profSig;
+                }
+            } catch (_) {}
+
             const changedCategoryKeys = Object.keys(rootBatchUpdate);
             if (changedCategoryKeys.length > 0) {
                 lastLocalWriteIso = nowIso;
@@ -3604,6 +3787,56 @@ const useSyncStore = create((set, get) => ({
             if (!silent) {
                 useUIStore.getState().showToast(t('stores.sync.cloudSyncPausedSavedLocal', "Cloud sync paused. Changes saved locally."));
             }
+        }
+    },
+
+    sendTabToDevices: async (tabOverride = null) => {
+        const { user, masterPassword } = get();
+        if (!user || !masterPassword) {
+            useUIStore.getState().showToast('Sign in to QSync with your passphrase to send tabs');
+            return false;
+        }
+        const tabState = useTabStore.getState();
+        const activeId = tabState.activeTabId;
+        const allTabs = [
+            ...(tabState.privateTabs || []),
+            ...(tabState.workTabs || []),
+            ...Object.values(tabState.customSpaceTabs || {}).flat()
+        ];
+        const targetTab = tabOverride || allTabs.find(t => t && t.id === activeId);
+        const targetUrl = String(targetTab?.url || '').trim();
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+            useUIStore.getState().showToast('Open a web page to send it to your other devices');
+            return false;
+        }
+        try {
+            const nowMs = Date.now();
+            const nowIso = new Date(nowMs).toISOString();
+            const currentDeviceId = getOrCreateDeviceId();
+            const spaceId = tabState.activeSpace === 'work' ? 'work' : 'personal';
+            const payload = {
+                tabs: [{
+                    id: `push_${nowMs}`,
+                    title: getCleanTabTitle(targetTab) || targetUrl,
+                    url: targetUrl,
+                    spaceId
+                }],
+                deviceName: 'QBrowse Desktop',
+                fromDeviceId: currentDeviceId,
+                lastSynced: nowMs
+            };
+            const encrypted = await encryptData(payload, masterPassword);
+            await setDoc(doc(db, 'users', user.uid), {
+                pushedTabs: { updatedAt: nowIso, encrypted },
+                lastSync: nowIso,
+                lastSyncDeviceId: currentDeviceId
+            }, { merge: true });
+            useUIStore.getState().showToast('Tab sent to your QBrowse devices');
+            return true;
+        } catch (e) {
+            console.warn('[Sync] sendTabToDevices error:', e);
+            useUIStore.getState().showToast('Failed to send tab');
+            return false;
         }
     },
 
@@ -4521,7 +4754,7 @@ const useSyncStore = create((set, get) => ({
                         remoteSettingsUpdatedAtMs = parseTimestampMs(data.settings?.updatedAt);
                         remoteDecryptedSettings = await decryptData(data.settings.encrypted, masterPassword);
                         if (remoteDecryptedSettings && typeof remoteDecryptedSettings === 'object') {
-                            if (!localSettingsDirty && (remoteSettingsUpdatedAtMs >= localSettingsUpdatedAt || localSettingsUpdatedAt === 0)) {
+                            if (!localSettingsDirty && (remoteSettingsUpdatedAtMs > localSettingsUpdatedAt || localSettingsUpdatedAt === 0)) {
                                 applyRemoteSettingsToUIStore(remoteDecryptedSettings, remoteSettingsUpdatedAtMs);
                                 lastSyncedSignatures.settings = JSON.stringify(remoteDecryptedSettings);
                             }
@@ -4689,6 +4922,22 @@ const useSyncStore = create((set, get) => ({
                         if (Array.isArray(remoteAnnotations)) {
                             useAnnotationStore.getState().mergeRemoteAnnotations?.(remoteAnnotations);
                         }
+                    } catch(e) {}
+                }
+
+                // Sync Profile
+                if (data.profile?.encrypted) {
+                    try {
+                        const remoteProfile = await decryptData(data.profile.encrypted, masterPassword);
+                        applyRemoteProfileToLocal(remoteProfile, parseTimestampMs(data.profile?.updatedAt));
+                    } catch(e) {}
+                }
+
+                // Handle incoming pushedTabs from Mobile / other Desktops
+                if (data.pushedTabs?.encrypted) {
+                    try {
+                        const pushedPayload = await decryptData(data.pushedTabs.encrypted, masterPassword);
+                        handleIncomingPushedTabsPayload(pushedPayload, currentDeviceId);
                     } catch(e) {}
                 }
 

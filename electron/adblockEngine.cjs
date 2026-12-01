@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const http = require('http');
+const extensionDnrEngine = require('./extensionDnrEngine.cjs');
 const dns = require('dns');
 const rustBridge = require('./rustBridge.cjs');
 
@@ -961,7 +962,15 @@ class AdblockEngine {
                     } catch (_) {}
                 }
 
-                // 2. High-speed Adblock matching
+                // 2. Extension Declarative Net Request (MV3 rulesets / uBlock Origin Lite)
+                const dnrRes = extensionDnrEngine.evaluateBeforeRequestForSession(sess, details);
+                if (dnrRes) {
+                    if (dnrRes.cancel) return callback({ cancel: true });
+                    if (dnrRes.redirectURL) return callback({ redirectURL: dnrRes.redirectURL });
+                    if (dnrRes.allow) return callback({ cancel: false });
+                }
+
+                // 3. High-speed Adblock matching
                 const shouldBlock = this.shouldBlockRequest(details, settingsStore);
                 if (shouldBlock) {
                     return callback({ cancel: true });

@@ -369,6 +369,15 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const isSiteRecolorPicking = useUIStore(state => state.isSiteRecolorPicking);
     const siteRecolorByDomain = useUIStore(state => state.siteRecolorByDomain);
     const recolorSessionByTab = useUIStore(state => state.recolorSessionByTab);
+    const invertTouchpadSwipe = useUIStore(state => Boolean(state.settings?.invertTouchpadSwipe));
+
+    useEffect(() => {
+        const wv = wvRef.current;
+        if (!wv || !isDomReadyRef.current) return;
+        try {
+            wv.send('qbrowse-touchpad-swipe-config', { invert: invertTouchpadSwipe });
+        } catch (_) {}
+    }, [invertTouchpadSwipe]);
 
     const pushRecolorConfigToWebview = (targetWv = wvRef.current) => {
         const wv = targetWv;
@@ -763,6 +772,11 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             if (appliedFactorRef.current && typeof wv.setZoomFactor === 'function') {
                 try { wv.setZoomFactor(appliedFactorRef.current); } catch (_) {}
             }
+            try {
+                wv.send('qbrowse-touchpad-swipe-config', {
+                    invert: Boolean(useUIStore.getState().settings?.invertTouchpadSwipe)
+                });
+            } catch (_) {}
             try {
                 useTabStore.getState().setTabNavigatedToDocument(tab.id);
             } catch (_) {}

@@ -336,6 +336,35 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('qbrowse-site-permissions-changed', handler);
         return () => ipcRenderer.removeListener('qbrowse-site-permissions-changed', handler);
     },
+    onDeviceChooserOpen: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-device-chooser-open', handler);
+        return () => ipcRenderer.removeListener('qbrowse-device-chooser-open', handler);
+    },
+    onDeviceChooserUpdate: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-device-chooser-update', handler);
+        return () => ipcRenderer.removeListener('qbrowse-device-chooser-update', handler);
+    },
+    onDeviceChooserClose: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-device-chooser-close', handler);
+        return () => ipcRenderer.removeListener('qbrowse-device-chooser-close', handler);
+    },
+    respondDeviceChooser: (requestId, selectedId, remember = false) => {
+        ipcRenderer.send('qbrowse-device-chooser-response', { requestId, selectedId, remember });
+    },
+    onBluetoothPairingRequest: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-bluetooth-pairing-request', handler);
+        return () => ipcRenderer.removeListener('qbrowse-bluetooth-pairing-request', handler);
+    },
+    respondBluetoothPairing: (requestId, confirmed, pin = '') => {
+        ipcRenderer.send('qbrowse-bluetooth-pairing-response', { requestId, confirmed, pin });
+    },
+    getSiteDevices: (originOrDomain, options) => ipcRenderer.invoke('get-site-devices', originOrDomain, options),
+    revokeSiteDevice: (originOrDomain, deviceType, deviceKey, options) => ipcRenderer.invoke('revoke-site-device', originOrDomain, deviceType, deviceKey, options),
+    qsyncWipeAllLocalData: () => ipcRenderer.invoke('qsync-wipe-all-local-data'),
     selectFolder: () => ipcRenderer.invoke('select-folder'),
     setDoh: (config) => ipcRenderer.invoke('set-doh', config),
     testDns: (endpoint) => ipcRenderer.invoke('test-dns', endpoint),

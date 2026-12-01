@@ -1,10 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { PanelLeft, PanelRight, Lock, Unlock, Search, X, RefreshCw, SplitSquareHorizontal, Moon, Sun, ShieldCheck, Download, Music, ChevronLeft, ChevronRight, BookOpen, SlidersHorizontal, Minimize2, Puzzle } from 'lucide-react';
+import { PanelLeft, PanelRight, Lock, Unlock, Search, X, RefreshCw, SplitSquareHorizontal, Moon, Sun, ShieldCheck, Download, Music, ChevronLeft, ChevronRight, BookOpen, SlidersHorizontal, Minimize2, Puzzle, Clock, Settings, Home } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import useSyncStore from '../../store/useSyncStore';
 import useTorStore from '../../store/useTorStore';
+import useProfileStore from '../../store/useProfileStore';
 import useExtensionStore from '../../store/useExtensionStore';
+import { renderProfileAvatar } from '../popovers/UserProfilePopover';
+import WindowControls from '../common/WindowControls';
+import TopTabsBar from './TopTabsBar';
 import { onGlobalNavigateBack, onGlobalNavigateForward } from '../../services/electronIPC';
 import { consumeHardwareNavEvent } from '../../utils/navDedup';
 import { formatCompactNumber } from '../../utils/formatters';
@@ -168,6 +172,8 @@ export default function TopBar() {
     const workTabs = useTabStore(state => state.workTabs);
     const ghostTabs = useTabStore(state => state.ghostTabs);
     const torTabs = useTabStore(state => state.torTabs) || [];
+    const customSpaceTabs = useTabStore(state => state.customSpaceTabs) || {};
+    const getTabsForSpace = useTabStore(state => state.getTabsForSpace);
     const torStatus = useTorStore(state => state.status);
     const torBootstrapProgress = useTorStore(state => state.bootstrapProgress);
     const torVerifiedExitIp = useTorStore(state => state.verifiedExitIp);
@@ -182,7 +188,9 @@ export default function TopBar() {
     const isTor = activeSpace === 'tor';
     const isBright = theme === 'light' && !isIncognito && !isTor;
 
-    const spaceTabs = activeSpace === 'personal' ? privateTabs : (activeSpace === 'work' ? workTabs : (activeSpace === 'ghost' ? ghostTabs : torTabs));
+    const spaceTabs = getTabsForSpace
+        ? getTabsForSpace(activeSpace)
+        : (activeSpace === 'personal' ? privateTabs : (activeSpace === 'work' ? workTabs : (activeSpace === 'ghost' ? ghostTabs : (activeSpace === 'tor' ? torTabs : (customSpaceTabs[activeSpace] || [])))));
     const { slots: splitSlots } = resolveSplitSlotTabs({
         spaceTabs,
         isSplitView,
@@ -199,10 +207,21 @@ export default function TopBar() {
     const uiScale = useUIStore(state => state.settings?.uiScale);
     const topBarPosition = useUIStore(state => state.settings?.topBarPosition || 'top');
     const sidebarPosition = useUIStore(state => state.settings?.sidebarPosition || 'left');
+    const sidebarStyle = useUIStore(state => state.settings?.sidebarStyle || 'classic');
+    const tabLayout = useUIStore(state => state.settings?.tabLayout || 'sidebar');
     const toolHubPosition = useUIStore(state => state.settings?.toolHubPosition || 'right');
     const omniboxStyle = useUIStore(state => state.settings?.omniboxStyle || 'capsule');
     const frameCurvature = useUIStore(state => state.settings?.frameCurvature || 'default');
+    const windowControlsStyle = useUIStore(state => state.settings?.windowControlsStyle || 'mac');
+    const windowControlsOrder = useUIStore(state => state.settings?.windowControlsOrder || 'auto');
+    const activeProfileId = useProfileStore(state => state.activeProfileId);
+    const profiles = useProfileStore(state => state.profiles);
+    const activeProfile = profiles.find(p => p.id === activeProfileId) || profiles[0];
     const isSidebarRight = sidebarPosition === 'right';
+    const isHiddenSidebarMode = tabLayout !== 'top' && sidebarStyle === 'hidden';
+    const isOverlaySidebarMode = tabLayout !== 'top' && (sidebarStyle === 'floating' || sidebarStyle === 'hidden');
+    const isSidebarPeeking = useUIStore(state => state.isSidebarPeeking);
+    const setIsSidebarPeeking = useUIStore(state => state.setIsSidebarPeeking);
     const hiddenTopBarIcons = useUIStore(state => state.settings?.hiddenTopBarIcons) || [];
     const displayUrl = showFullUrls ? rawUrl : formatDisplayUrl(rawUrl);
 
@@ -314,6 +333,24 @@ export default function TopBar() {
 
     const isPeeking = isChromeHidden && (isTopBarPeeking || isTopBarLockedOpen);
 
+    if (tabLayout === 'top') {
+        return (
+            <TopTabsBar
+                isChromeHidden={isChromeHidden}
+                isPeeking={isPeeking}
+                handleTopBarMouseEnter={handleTopBarMouseEnter}
+                handleTopBarMouseLeave={handleTopBarMouseLeave}
+                canGoBack={canGoBack}
+                canGoForward={canGoForward}
+                handleBack={handleBack}
+                handleForward={handleForward}
+                handleHistoryNewTab={handleHistoryNewTab}
+                focusedTab={focusedTab}
+                spaceTabs={spaceTabs}
+            />
+        );
+    }
+
     return (
         <>
             <div 
@@ -361,24 +398,39 @@ export default function TopBar() {
                     {(() => {
                         const navBlock = (
                             <div style={{ WebkitAppRegion: 'no-drag' }} className={`flex-none lg:flex-1 lg:min-w-max flex items-center ${isSidebarRight ? 'justify-end' : 'justify-start'} gap-1.5 z-20`}>
+                                {isHiddenSidebarMode && !isSidebarRight && (
+                                    <WindowControls
+                                        isBright={isBright}
+                                        frameCurvature={frameCurvature}
+                                        style={windowControlsStyle}
+                                        order={windowControlsOrder}
+                                        dockSide="left"
+                                        compact
+                                    />
+                                )}
                                 {!isSidebarRight && (
                                     <button
                                         onClick={(e) => { 
                                             e.stopPropagation(); 
-                                            const nextState = !isSidebarHidden;
-                                            setIsSidebarHidden(nextState);
-                                            showToast(nextState ? t('chrome.toastZenActive', null, 'Zen Mode active') : t('chrome.toastSidebarVisible', null, 'Sidebar visible')); 
+                                            if (isOverlaySidebarMode) {
+                                                const nextPeek = !isSidebarPeeking;
+                                                setIsSidebarPeeking(nextPeek);
+                                            } else {
+                                                const nextState = !isSidebarHidden;
+                                                setIsSidebarHidden(nextState);
+                                                showToast(nextState ? t('chrome.toastZenActive', null, 'Zen Mode active') : t('chrome.toastSidebarVisible', null, 'Sidebar visible')); 
+                                            }
                                         }}
                                         className={`h-9 w-9 flex-shrink-0 flex items-center justify-center ${
                                             frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
                                         } transition-all duration-300 active:scale-95 group cursor-pointer ${
                                             isBright 
-                                                ? (isSidebarHidden ? 'bg-accent/25 border border-accent text-zinc-950 font-bold shadow-xs' : 'liquid-pill-bright') 
-                                                : (isSidebarHidden ? 'bg-accent/20 border border-accent/40 text-accent shadow-xs' : 'liquid-pill-dark')
+                                                ? ((isOverlaySidebarMode ? isSidebarPeeking : isSidebarHidden) ? 'bg-accent/25 border border-accent text-zinc-950 font-bold shadow-xs' : 'liquid-pill-bright') 
+                                                : ((isOverlaySidebarMode ? isSidebarPeeking : isSidebarHidden) ? 'bg-accent/20 border border-accent/40 text-accent shadow-xs' : 'liquid-pill-dark')
                                         }`}
                                         title={t('chrome.zenModeTooltip', null, 'Zen Mode (CMD+B)')}
                                     >
-                                        <PanelLeft size={15} strokeWidth={1.85} className={`transition-transform duration-500 ease-[cubic-bezier(0.25,1,0.4,1)] ${isSidebarHidden ? 'rotate-180 opacity-70 scale-95' : 'rotate-0 opacity-100 scale-100'}`} />
+                                        <PanelLeft size={15} strokeWidth={1.85} className={`transition-transform duration-500 ease-[cubic-bezier(0.25,1,0.4,1)] ${(isOverlaySidebarMode ? !isSidebarPeeking : isSidebarHidden) ? 'rotate-180 opacity-70 scale-95' : 'rotate-0 opacity-100 scale-100'}`} />
                                     </button>
                                 )}
 
@@ -482,21 +534,60 @@ export default function TopBar() {
                                     <button
                                         onClick={(e) => { 
                                             e.stopPropagation(); 
-                                            const nextState = !isSidebarHidden;
-                                            setIsSidebarHidden(nextState);
-                                            showToast(nextState ? t('chrome.toastZenActive', null, 'Zen Mode active') : t('chrome.toastSidebarVisible', null, 'Sidebar visible')); 
+                                            if (isOverlaySidebarMode) {
+                                                setIsSidebarPeeking(!isSidebarPeeking);
+                                            } else {
+                                                const nextState = !isSidebarHidden;
+                                                setIsSidebarHidden(nextState);
+                                                showToast(nextState ? t('chrome.toastZenActive', null, 'Zen Mode active') : t('chrome.toastSidebarVisible', null, 'Sidebar visible')); 
+                                            }
                                         }}
                                         className={`h-9 w-9 flex-shrink-0 flex items-center justify-center ${
                                             frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
                                         } transition-all duration-300 active:scale-95 group cursor-pointer ${
                                             isBright 
-                                                ? (isSidebarHidden ? 'bg-accent/25 border border-accent text-zinc-950 font-bold shadow-xs' : 'liquid-pill-bright') 
-                                                : (isSidebarHidden ? 'bg-accent/20 border border-accent/40 text-accent shadow-xs' : 'liquid-pill-dark')
+                                                ? ((isOverlaySidebarMode ? isSidebarPeeking : isSidebarHidden) ? 'bg-accent/25 border border-accent text-zinc-950 font-bold shadow-xs' : 'liquid-pill-bright') 
+                                                : ((isOverlaySidebarMode ? isSidebarPeeking : isSidebarHidden) ? 'bg-accent/20 border border-accent/40 text-accent shadow-xs' : 'liquid-pill-dark')
                                         }`}
                                         title={t('chrome.zenModeTooltip', null, 'Zen Mode (CMD+B)')}
                                     >
-                                        <PanelRight size={15} strokeWidth={1.85} className={`transition-transform duration-500 ease-[cubic-bezier(0.25,1,0.4,1)] ${isSidebarHidden ? 'rotate-180 opacity-70 scale-95' : 'rotate-0 opacity-100 scale-100'}`} />
+                                        <PanelRight size={15} strokeWidth={1.85} className={`transition-transform duration-500 ease-[cubic-bezier(0.25,1,0.4,1)] ${(isOverlaySidebarMode ? !isSidebarPeeking : isSidebarHidden) ? 'rotate-180 opacity-70 scale-95' : 'rotate-0 opacity-100 scale-100'}`} />
                                     </button>
+                                )}
+                                {isHiddenSidebarMode && (
+                                    <div className="flex items-center gap-1 ml-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => togglePopover('user')}
+                                            className={`w-7 h-7 rounded-full flex items-center justify-center border transition active:scale-90 cursor-pointer ${isBright ? 'bg-white/75 border-black/15 text-zinc-800' : 'bg-white/10 border-white/20 text-white/85'}`}
+                                            style={{ borderColor: activeProfile?.color || '#d4bc94' }}
+                                            title={activeProfile?.name || 'Profile'}
+                                        >
+                                            {activeProfile?.avatarUrl ? (
+                                                <img src={activeProfile.avatarUrl} alt="" className={`w-full h-full rounded-full ${activeProfile?.avatarFit === 'contain' ? 'object-contain' : 'object-cover'}`} onError={(e) => { e.target.style.display = 'none'; }} />
+                                            ) : (
+                                                renderProfileAvatar(activeProfile?.avatar, 12, isBright ? 'text-zinc-900' : 'text-white', activeProfile?.name)
+                                            )}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => openModal('settings')}
+                                            className={`p-1.5 rounded-full transition cursor-pointer ${isBright ? 'text-zinc-600 hover:bg-black/[0.06]' : 'text-white/70 hover:bg-white/10'}`}
+                                            title={t('nav.settings', null, 'Settings')}
+                                        >
+                                            <Settings size={14} />
+                                        </button>
+                                    </div>
+                                )}
+                                {isHiddenSidebarMode && isSidebarRight && (
+                                    <WindowControls
+                                        isBright={isBright}
+                                        frameCurvature={frameCurvature}
+                                        style={windowControlsStyle}
+                                        order={windowControlsOrder}
+                                        dockSide="right"
+                                        compact
+                                    />
                                 )}
                             </div>
                         );

@@ -29,7 +29,8 @@ export default function Overlays() {
     const [isExiting, setIsExiting] = useState(false);
     const exitTimerRef = useRef(null);
 
-    const shouldShow = Boolean(hoverPreview && hoverPreview.tab && !isSidebarHidden && !isFullscreen && !tabContextMenu && !draggedItem);
+    const isTopTabLayout = settings?.tabLayout === 'top';
+    const shouldShow = Boolean(hoverPreview && hoverPreview.tab && (isTopTabLayout || !isSidebarHidden) && !isFullscreen && !tabContextMenu && !draggedItem);
 
     useEffect(() => {
         if (shouldShow) {
@@ -62,8 +63,12 @@ export default function Overlays() {
                             : getLiquidGlassSurfaceClasses(isBright)
                     } rounded-2xl overflow-hidden pointer-events-none ${isExiting ? 'animate-dissolve-out' : 'animate-pop-in'}`}
                     style={{
-                        top: Math.min(activeCard.top || 0, window.innerHeight - 200),
-                        left: activeCard.left || 0,
+                        top: activeCard.placement === 'bottom'
+                            ? Math.min(activeCard.top || 60, window.innerHeight - 210)
+                            : Math.min(activeCard.top || 0, window.innerHeight - 200),
+                        left: activeCard.placement === 'bottom'
+                            ? Math.min(Math.max(12, activeCard.left || 0), window.innerWidth - 272)
+                            : (activeCard.left || 0),
                         ...(!isEco ? getLiquidGlassInlineStyle(isBright) : {})
                     }}
                 >

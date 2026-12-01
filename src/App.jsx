@@ -29,6 +29,7 @@ import ToolHubEdgeHandle from './components/features/ToolHubEdgeHandle';
 import { resolveActiveLanguage } from './i18n/index';
 import WallpaperEngine from './components/common/WallpaperEngine';
 import ExtensionPopoutModal from './components/modals/ExtensionPopoutModal';
+import SignOutWipeConfirmModal from './components/modals/SignOutWipeConfirmModal';
 import useTorrentStore from './store/useTorrentStore';
 import { isLikelyDownloadUrl } from './utils/downloadHelpers';
 
@@ -95,6 +96,9 @@ export default function App() {
     const isSystemReducedMotion = useUIStore(state => state.isSystemReducedMotion);
     const initSystemReducedMotion = useUIStore(state => state.initSystemReducedMotion);
     const sidebarPosition = useUIStore(state => state.settings?.sidebarPosition || 'left');
+    const sidebarStyle = useUIStore(state => state.settings?.sidebarStyle || 'classic');
+    const tabLayout = useUIStore(state => state.settings?.tabLayout || 'sidebar');
+    const shouldShowSidebarEdgeTrigger = tabLayout !== 'top' && (isChromeHidden || sidebarStyle === 'floating' || sidebarStyle === 'hidden');
     const frameCurvature = useUIStore(state => state.settings?.frameCurvature || 'default');
 
     const appFontType = useUIStore(state => state.settings?.appFontType);
@@ -279,6 +283,7 @@ export default function App() {
     useEffect(() => {
         const handleBeforeUnload = () => {
             try {
+                if (window.__qbrowseWipingLocalData) return;
                 useSyncStore.getState().flushDebouncedSync();
             } catch (_) {}
         };
@@ -535,6 +540,10 @@ export default function App() {
 
             let unsubPermissionReq = null;
             let unsubPermissionDismiss = null;
+            let unsubDevOpen = null;
+            let unsubDevUpdate = null;
+            let unsubDevClose = null;
+            let unsubBtPair = null;
             if (window.electronAPI.onPermissionRequest) {
                 unsubPermissionReq = window.electronAPI.onPermissionRequest((data) => {
                     useUIStore.getState().enqueuePermissionPrompt(data);
@@ -547,6 +556,30 @@ export default function App() {
                     }
                 });
             }
+            if (window.electronAPI.onDeviceChooserOpen) {
+                unsubDevOpen = window.electronAPI.onDeviceChooserOpen((data) => {
+                    useUIStore.getState().enqueueDeviceChooser(data);
+                });
+            }
+            if (window.electronAPI.onDeviceChooserUpdate) {
+                unsubDevUpdate = window.electronAPI.onDeviceChooserUpdate((data) => {
+                    if (data?.requestId) {
+                        useUIStore.getState().updateDeviceChooserDevices(data.requestId, data.devices);
+                    }
+                });
+            }
+            if (window.electronAPI.onDeviceChooserClose) {
+                unsubDevClose = window.electronAPI.onDeviceChooserClose((data) => {
+                    if (data?.requestId) {
+                        useUIStore.getState().dismissDeviceChooser(data.requestId);
+                    }
+                });
+            }
+            if (window.electronAPI.onBluetoothPairingRequest) {
+                unsubBtPair = window.electronAPI.onBluetoothPairingRequest((data) => {
+                    useUIStore.getState().setBluetoothPairingPrompt(data);
+                });
+            }
 
             if (window.electronAPI.onJsDialogDismiss) {
                 window.electronAPI.onJsDialogDismiss(({ dialogId }) => {
@@ -557,7 +590,15 @@ export default function App() {
                 });
             }
             const unsubTorrents = useTorrentStore.getState().initListeners();
-            window.__qbrowsePermUnsubs = [unsubPermissionReq, unsubPermissionDismiss, unsubTorrents];
+            window.__qbrowsePermUnsubs = [
+                unsubPermissionReq,
+                unsubPermissionDismiss,
+                unsubDevOpen,
+                unsubDevUpdate,
+                unsubDevClose,
+                unsubBtPair,
+                unsubTorrents
+            ];
         }
 
         return () => {
@@ -618,8 +659,8 @@ export default function App() {
                 } catch (_) {}
             }
 
-            // 2. Ignore if internal tab drag is in progress
-            if (useTabStore.getState().draggedItem) return;
+            // 2. Ignore if internal tab or pinned app drag is in progress
+            if (useTabStore.getState().draggedItem || e.dataTransfer?.types?.includes('application/qbrowse-pinned-app')) return;
 
             // 3. Local file dropped
             if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
@@ -875,8 +916,8 @@ export default function App() {
             >
                 {/* Hardware-Optimized Live Wallpaper Engine (Zero Stacking, Live Video/GIF, Background Pausing) */}
                 <WallpaperEngine />
-                {/* Arc-Style Zen Fullscreen / Frameless Edge Peek Hit Triggers */}
-                {isChromeHidden && (
+                {/* Arc-Style Zen Fullscreen / Frameless / Floating / Hidden Sidebar Edge Peek Hit Triggers */}
+                {shouldShowSidebarEdgeTrigger && (
                     <>
                         {sidebarPosition === 'right' ? (
                             <div 
@@ -891,11 +932,13 @@ export default function App() {
                                 onMouseEnter={() => useUIStore.getState().setIsSidebarPeeking(true)}
                             />
                         )}
-                        <div 
-                            id="zen-top-peek-trigger"
-                            className={`fixed ${useUIStore.getState().settings?.topBarPosition === 'bottom' ? 'bottom-0' : 'top-0'} left-0 right-0 h-2.5 z-[99975] pointer-events-auto bg-transparent`}
-                            onMouseEnter={() => useUIStore.getState().setIsTopBarPeeking(true)}
-                        />
+                        {isChromeHidden && (
+                            <div 
+                                id="zen-top-peek-trigger"
+                                className={`fixed ${useUIStore.getState().settings?.topBarPosition === 'bottom' ? 'bottom-0' : 'top-0'} left-0 right-0 h-2.5 z-[99975] pointer-events-auto bg-transparent`}
+                                onMouseEnter={() => useUIStore.getState().setIsTopBarPeeking(true)}
+                            />
+                        )}
                     </>
                 )}
                 <Sidebar />
@@ -967,6 +1010,7 @@ export default function App() {
                 <TabSwitcherOverlay />
                 <LanguageWarpOverlay />
                 <DefaultBrowserBanner />
+                <SignOutWipeConfirmModal />
 
                 {/* USER PROFILE & CLOUD SYNC POPOVER */}
                 {((activePopover === 'user' || activePopover === 'userProfile') || (isPopoverClosing && (activePopover === 'user' || activePopover === 'userProfile'))) && (

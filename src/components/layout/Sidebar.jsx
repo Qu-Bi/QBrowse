@@ -8,6 +8,7 @@ import {
     Copy, Columns, Moon, Trash2, SplitSquareHorizontal, SplitSquareVertical, LayoutGrid, ArrowLeftRight
 } from 'lucide-react';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses } from '../common/ContextMenuProvider';
+import WindowControls from '../common/WindowControls';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import useSyncStore from '../../store/useSyncStore';
@@ -81,19 +82,17 @@ export default function Sidebar() {
     const uiScale = useUIStore(state => state.settings?.uiScale);
     const settings = useUIStore(state => state.settings);
     const sidebarPosition = useUIStore(state => state.settings?.sidebarPosition || 'left');
+    const sidebarStyle = useUIStore(state => state.settings?.sidebarStyle || 'classic');
+    const tabLayout = useUIStore(state => state.settings?.tabLayout || 'sidebar');
     const frameCurvature = useUIStore(state => state.settings?.frameCurvature || 'default');
     const tabPresentation = useUIStore(state => state.settings?.tabPresentation || 'pills');
     const windowControlsStyle = useUIStore(state => state.settings?.windowControlsStyle || 'mac');
     const windowControlsOrder = useUIStore(state => state.settings?.windowControlsOrder || 'auto');
 
-    // Natural corner-aware window controls layout:
-    // - 'close-first': [Close, Minimize, Maximize] (natural when controls are docked on the left corner)
-    // - 'minimize-first': [Minimize, Maximize, Close] (natural when controls are docked on the right corner)
-    const effectiveControlsOrder = (windowControlsOrder === 'close-first' || windowControlsOrder === 'left')
-        ? 'close-first'
-        : (windowControlsOrder === 'minimize-first' || windowControlsOrder === 'right')
-            ? 'minimize-first'
-            : (sidebarPosition === 'right' ? 'minimize-first' : 'close-first');
+    const isTopTabLayout = tabLayout === 'top';
+    const isFloatingMode = !isTopTabLayout && sidebarStyle === 'floating';
+    const isHiddenMode = !isTopTabLayout && sidebarStyle === 'hidden';
+    const isAutoPeekOverlay = isChromeHidden || isFloatingMode || isHiddenMode;
     const isHomeActive = useUIStore(state => !state.currentUrl || state.currentUrl === 'about:blank');
     const setHoverPreview = useUIStore(state => state.setHoverPreview);
     const showToast = useUIStore(state => state.showToast);
@@ -127,6 +126,8 @@ export default function Sidebar() {
     const clearParkedSplitGroup = useUIStore(state => state.clearParkedSplitGroup);
     const [editingSplitGroupKey, setEditingSplitGroupKey] = React.useState(null);
     const [editingSplitGroupDraft, setEditingSplitGroupDraft] = React.useState('');
+    const [draggedPinId, setDraggedPinId] = React.useState(null);
+    const [dragOverPinId, setDragOverPinId] = React.useState(null);
 
     const NARROW_BREAKPOINT = 900;
     const activeProfileId = useProfileStore(state => state.activeProfileId);
@@ -177,13 +178,13 @@ export default function Sidebar() {
         };
     }, []);
 
-    const isFloatingOverlay = isChromeHidden || isNarrowViewport;
-    const isOverlayVisible = isChromeHidden ? isSidebarPeeking : !isSidebarHidden;
-    const isPeeking = isChromeHidden && isSidebarPeeking;
-    const isActuallyHidden = isChromeHidden ? !isPeeking : isSidebarHidden;
-    const clampedSidebarWidth = isNarrowViewport && typeof window !== 'undefined'
+    const isFloatingOverlay = isAutoPeekOverlay || isNarrowViewport;
+    const isOverlayVisible = isAutoPeekOverlay ? isSidebarPeeking : !isSidebarHidden;
+    const isPeeking = isAutoPeekOverlay && isSidebarPeeking;
+    const isActuallyHidden = isAutoPeekOverlay ? !isPeeking : isSidebarHidden;
+    const clampedSidebarWidth = (isNarrowViewport && typeof window !== 'undefined'
         ? Math.min(uiScale === 'compact' ? 240 : 256, Math.max(200, window.innerWidth - 24))
-        : (uiScale === 'compact' ? 240 : 256);
+        : (uiScale === 'compact' ? 240 : 256));
     const peekLeaveTimeoutRef = useRef(null);
 
     const handleSidebarMouseEnter = () => {
@@ -194,10 +195,10 @@ export default function Sidebar() {
     };
 
     const handleSidebarMouseLeave = () => {
-        if (isChromeHidden && isSidebarPeeking) {
+        if (isAutoPeekOverlay && isSidebarPeeking) {
             peekLeaveTimeoutRef.current = setTimeout(() => {
                 setIsSidebarPeeking(false);
-            }, 200);
+            }, 220);
         }
     };
     const profiles = useProfileStore(state => state.profiles);
@@ -274,7 +275,7 @@ export default function Sidebar() {
 
     React.useEffect(() => {
         useGitHubStore.getState().syncWithConfig();
-    }, [activeProfileId]);
+    }, [activeProfileId, settings?.githubIntegrationEnabled]);
 
     // Vault Store state for folder open logic (since they belong to folders)
     const [isPrivateFolderOpen, setIsPrivateFolderOpen] = [true, () => { }]; // TODO: Link from useVaultStore or local state?
@@ -717,7 +718,7 @@ export default function Sidebar() {
             );
         };
 
-        // 1. Compact High-Density Row Mode
+        // Compact High-Density Row Mode
         if (tabPresentation === 'compact') {
             return (
                 <div
@@ -1351,6 +1352,10 @@ export default function Sidebar() {
     const syncStatus = useSyncStore(state => state.syncStatus);
     const isSyncing = useSyncStore(state => state.isSyncing);
 
+    if (isTopTabLayout) {
+        return null;
+    }
+
     return (
         <>
             {isNarrowViewport && !isChromeHidden && isOverlayVisible && (
@@ -1465,138 +1470,14 @@ export default function Sidebar() {
                             }
                         }}
                     >
-                        {(() => {
-                            const isCloseFirst = effectiveControlsOrder === 'close-first';
-
-                            if (windowControlsStyle === 'windows') {
-                                const btnClose = (
-                                    <button
-                                        key="win-close"
-                                        onClick={() => window.electronAPI?.close?.()}
-                                        className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer hover:bg-red-500 hover:text-white ${isBright ? 'text-zinc-600' : 'text-white/70'
-                                            }`}
-                                        title={t('common.close', null, 'Close')}
-                                    >
-                                        <X size={12} strokeWidth={2} />
-                                    </button>
-                                );
-                                const btnMin = (
-                                    <button
-                                        key="win-min"
-                                        onClick={() => window.electronAPI?.minimize?.()}
-                                        className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'
-                                            }`}
-                                        title={t('chrome.windowMinimize', null, 'Minimize')}
-                                    >
-                                        <Minus size={11} strokeWidth={2} />
-                                    </button>
-                                );
-                                const btnMax = (
-                                    <button
-                                        key="win-max"
-                                        onClick={() => window.electronAPI?.maximize?.()}
-                                        className={`w-6 h-6 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-md'} flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'
-                                            }`}
-                                        title={t('chrome.windowMaximize', null, 'Maximize')}
-                                    >
-                                        <Square size={10} strokeWidth={1.8} />
-                                    </button>
-                                );
-
-                                return (
-                                    <div className="flex items-center gap-0.5 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
-                                        {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
-                                    </div>
-                                );
-                            }
-
-                            if (windowControlsStyle === 'minimal') {
-                                const btnClose = (
-                                    <button
-                                        key="min-close"
-                                        onClick={() => window.electronAPI?.close?.()}
-                                        className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${isBright
-                                            ? 'bg-black/10 border-black/15 hover:bg-red-500/20 hover:border-red-400 hover:shadow-[0_0_10px_rgba(239,68,68,0.4)]'
-                                            : 'bg-white/15 border-white/20 hover:bg-red-500/30 hover:border-red-400 hover:shadow-[0_0_10px_rgba(239,68,68,0.5)]'
-                                            }`}
-                                        title={t('common.close', null, 'Close')}
-                                    >
-                                        <X size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-red-400 transition-opacity duration-150" />
-                                    </button>
-                                );
-                                const btnMin = (
-                                    <button
-                                        key="min-min"
-                                        onClick={() => window.electronAPI?.minimize?.()}
-                                        className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${isBright
-                                            ? 'bg-black/10 border-black/15 hover:bg-amber-500/20 hover:border-amber-400 hover:shadow-[0_0_10px_rgba(245,158,11,0.4)]'
-                                            : 'bg-white/15 border-white/20 hover:bg-amber-500/30 hover:border-amber-400 hover:shadow-[0_0_10px_rgba(245,158,11,0.5)]'
-                                            }`}
-                                        title={t('chrome.windowMinimize', null, 'Minimize')}
-                                    >
-                                        <Minus size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-amber-300 transition-opacity duration-150" />
-                                    </button>
-                                );
-                                const btnMax = (
-                                    <button
-                                        key="min-max"
-                                        onClick={() => window.electronAPI?.maximize?.()}
-                                        className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} border transition-all duration-200 hover:scale-110 active:scale-90 flex items-center justify-center group/btn cursor-pointer ${isBright
-                                            ? 'bg-black/10 border-black/15 hover:bg-emerald-500/20 hover:border-emerald-400 hover:shadow-[0_0_10px_rgba(16,185,129,0.4)]'
-                                            : 'bg-white/15 border-white/20 hover:bg-emerald-500/30 hover:border-emerald-400 hover:shadow-[0_0_10px_rgba(16,185,129,0.5)]'
-                                            }`}
-                                        title={t('chrome.windowMaximize', null, 'Maximize')}
-                                    >
-                                        <Maximize2 size={8} strokeWidth={2.5} className="opacity-0 group-hover/btn:opacity-100 text-emerald-300 transition-opacity duration-150" />
-                                    </button>
-                                );
-
-                                return (
-                                    <div className="flex items-center gap-2 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
-                                        {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
-                                    </div>
-                                );
-                            }
-
-                            // macOS Window Controls (Default)
-                            const btnClose = (
-                                <button
-                                    key="mac-close"
-                                    onClick={() => window.electronAPI?.close?.()}
-                                    className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-red-500/80 hover:bg-red-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(239,68,68,0.5)] flex items-center justify-center group/btn cursor-pointer`}
-                                    title={t('common.close', null, 'Close')}
-                                >
-                                    <X size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
-                                </button>
-                            );
-                            const btnMin = (
-                                <button
-                                    key="mac-min"
-                                    onClick={() => window.electronAPI?.minimize?.()}
-                                    className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-yellow-500/80 hover:bg-yellow-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(234,179,8,0.5)] flex items-center justify-center group/btn cursor-pointer`}
-                                    title={t('chrome.windowMinimize', null, 'Minimize')}
-                                >
-                                    <Minus size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
-                                </button>
-                            );
-                            const btnMax = (
-                                <button
-                                    key="mac-max"
-                                    onClick={() => window.electronAPI?.maximize?.()}
-                                    className={`w-3.5 h-3.5 ${frameCurvature === 'square' ? 'rounded-none' : 'rounded-full'} bg-green-500/80 hover:bg-green-400 transition-all duration-150 hover:scale-110 active:scale-90 shadow-[0_0_8px_rgba(34,197,94,0.5)] flex items-center justify-center group/btn cursor-pointer`}
-                                    title={t('chrome.windowMaximize', null, 'Maximize')}
-                                >
-                                    <Maximize2 size={10} className="opacity-0 group-hover/btn:opacity-100 text-black transition-opacity duration-150" />
-                                </button>
-                            );
-
-                            return (
-                                <div className="flex gap-2 flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
-                                    {isCloseFirst ? [btnClose, btnMin, btnMax] : [btnMin, btnMax, btnClose]}
-                                </div>
-                            );
-                        })()}
-                        <div className="flex gap-1.5 text-[color:var(--sidebar-text-muted)] items-center flex-row" style={{ WebkitAppRegion: 'no-drag' }}>
+                        <WindowControls
+                            isBright={isBright}
+                            frameCurvature={frameCurvature}
+                            style={windowControlsStyle}
+                            order={windowControlsOrder}
+                            dockSide={sidebarPosition}
+                        />
+                        <div className="flex gap-1.5 flex-row text-[color:var(--sidebar-text-muted)] items-center" style={{ WebkitAppRegion: 'no-drag' }}>
                             <button
                                 onClick={() => togglePopover('user')}
                                 className={`w-[25px] h-[25px] rounded-full flex items-center justify-center border transition-all duration-200 hover:scale-110 active:scale-90 cursor-pointer relative ${activePopover === 'user' || activePopover === 'userProfile'
@@ -1608,10 +1489,10 @@ export default function Sidebar() {
                                     name: activeProfile?.name || t('chrome.defaultProfileName', null, 'Default')
                                 }, `Profile: ${activeProfile?.name || 'Default'} & Cloud Sync`)}
                             >
-                                {localStorage.getItem('qbrowse_profile_avatar_url') ? (
-                                    <img src={localStorage.getItem('qbrowse_profile_avatar_url')} alt="Avatar" className="w-full h-full rounded-full object-cover" />
+                                {activeProfile?.avatarUrl ? (
+                                    <img src={activeProfile.avatarUrl} alt="Avatar" className={`w-full h-full rounded-full ${activeProfile?.avatarFit === 'contain' ? 'object-contain' : 'object-cover'}`} onError={(e) => { e.target.style.display = 'none'; }} />
                                 ) : (
-                                    renderProfileAvatar(activeProfile?.avatar, 13, isBright ? 'text-zinc-900' : 'text-white')
+                                    renderProfileAvatar(activeProfile?.avatar, 13, isBright ? 'text-zinc-900' : 'text-white', activeProfile?.name)
                                 )}
                                 {syncUser && (
                                     <span className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-black ${isSyncing ? 'bg-blue-400 animate-ping' :
@@ -1660,7 +1541,50 @@ export default function Sidebar() {
                             const isGitHubPin = pin.domain && pin.domain.toLowerCase().includes('github.com');
 
                             return (
-                                <div key={pin.id} className="relative group flex justify-center animate-pin-in">
+                                <div
+                                    key={pin.id}
+                                    draggable
+                                    onDragStart={(e) => {
+                                        e.stopPropagation();
+                                        if (ghHoverTimeoutRef.current) {
+                                            clearTimeout(ghHoverTimeoutRef.current);
+                                            ghHoverTimeoutRef.current = null;
+                                        }
+                                        if (isGitHubPin) useGitHubStore.getState().closeHoverGlance();
+                                        setDraggedPinId(pin.id);
+                                        if (e.dataTransfer) {
+                                            e.dataTransfer.setData('application/qbrowse-pinned-app', pin.id);
+                                            e.dataTransfer.effectAllowed = 'move';
+                                        }
+                                    }}
+                                    onDragOver={(e) => {
+                                        if (!e.dataTransfer?.types?.includes('application/qbrowse-pinned-app') && !draggedPinId) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                                        if (dragOverPinId !== pin.id) setDragOverPinId(pin.id);
+                                    }}
+                                    onDragLeave={(e) => {
+                                        if (e.currentTarget && e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return;
+                                        if (dragOverPinId === pin.id) setDragOverPinId(null);
+                                    }}
+                                    onDrop={(e) => {
+                                        const srcId = e.dataTransfer?.getData('application/qbrowse-pinned-app') || draggedPinId;
+                                        if (!srcId) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setDraggedPinId(null);
+                                        setDragOverPinId(null);
+                                        useTabStore.getState().reorderPinnedTabs?.(srcId, pin.id, activeSpace);
+                                    }}
+                                    onDragEnd={() => {
+                                        setDraggedPinId(null);
+                                        setDragOverPinId(null);
+                                    }}
+                                    className={`relative group flex justify-center animate-pin-in transition-all duration-150 ${
+                                        draggedPinId === pin.id ? 'opacity-45 scale-95' : ''
+                                    }`}
+                                >
                                     <button
                                         onClick={(e) => {
                                             if (isGitHubPin) useGitHubStore.getState().closeHoverGlance();
@@ -1694,11 +1618,16 @@ export default function Sidebar() {
                                                 useGitHubStore.getState().scheduleCloseHoverGlance(180);
                                             }
                                         }}
-                                        className={`relative w-10 h-10 flex flex-col items-center justify-center border rounded-xl transition-all duration-200 active:scale-95 shadow-sm overflow-hidden ${hasActiveTab
-                                            ? 'bg-[color:var(--sidebar-bg-active)] border-accent/60 shadow-[0_0_12px_var(--accent)] scale-105'
-                                            : isPopupOpen
-                                                ? 'bg-[color:var(--sidebar-bg-active)] border-white/40 scale-105'
-                                                : 'bg-[color:var(--sidebar-bg-hover)] hover:bg-[color:var(--sidebar-bg-active)] border-[color:var(--sidebar-border)] group-hover:scale-105'
+                                        className={`relative w-10 h-10 flex flex-col items-center justify-center border rounded-xl transition-all duration-200 active:scale-95 shadow-sm overflow-hidden ${
+                                            dragOverPinId === pin.id && draggedPinId !== pin.id
+                                                ? (isBright
+                                                    ? 'bg-accent/14 border-accent/45 shadow-[0_0_12px_rgba(var(--accent-rgb),0.16),inset_0_1px_0_rgba(255,255,255,0.65)] scale-[1.03]'
+                                                    : 'bg-accent/14 border-accent/40 shadow-[0_0_14px_rgba(var(--accent-rgb),0.20),inset_0_1px_0_rgba(255,255,255,0.18)] scale-[1.03]')
+                                                : hasActiveTab
+                                                    ? 'bg-[color:var(--sidebar-bg-active)] border-accent/60 shadow-[0_0_12px_var(--accent)] scale-105'
+                                                    : isPopupOpen
+                                                        ? 'bg-[color:var(--sidebar-bg-active)] border-white/40 scale-105'
+                                                        : 'bg-[color:var(--sidebar-bg-hover)] hover:bg-[color:var(--sidebar-bg-active)] border-[color:var(--sidebar-border)] group-hover:scale-105'
                                             }`}
                                         title={(() => {
                                             if (pinTabs.length > 0) {
@@ -1724,7 +1653,8 @@ export default function Sidebar() {
                                             <img
                                                 src={getSafeFaviconUrl(pin.domain, settings, 64)}
                                                 alt={pin.title}
-                                                className={`w-5 h-5 rounded-md drop-shadow-md transition-transform duration-200 ${pinTabs.length > 0 ? '-translate-y-1' : ''}`}
+                                                draggable={false}
+                                                className={`w-5 h-5 rounded-md drop-shadow-md transition-transform duration-200 pointer-events-none ${pinTabs.length > 0 ? '-translate-y-1' : ''}`}
                                                 onError={(e) => { e.target.style.display = 'none'; }}
                                             />
                                         ) : (
@@ -2239,7 +2169,7 @@ export default function Sidebar() {
                                     handleQuickAddSpace();
                                 }
                             }}
-                            className={`relative flex-1 flex p-1 rounded-full border shadow-xs transition-colors duration-200 select-none overflow-hidden ${isBright
+                            className={`relative flex-1 flex flex-row rounded-full p-1 border shadow-xs transition-colors duration-200 select-none overflow-hidden ${isBright
                                 ? 'bg-black/[0.03] border-black/[0.05]'
                                 : 'bg-white/[0.04] border-white/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.15)]'
                                 }`}>
@@ -2287,12 +2217,13 @@ export default function Sidebar() {
                             </div>
 
                             {(() => {
-                                const showSpaceLabels =
+                                const showSpaceLabels = (
                                     customSpaces.length === 1
                                         ? getSpaceDisplayName(customSpaces[0]).length <= 18
                                         : customSpaces.length === 2
                                             ? customSpaces.every(s => getSpaceDisplayName(s).length <= 10)
-                                            : false;
+                                            : false
+                                );
 
                                 return customSpaces.map((sp, spIdx) => {
                                     const isActive = activeSpace === sp.id && !isIncognito && !isTor;

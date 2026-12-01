@@ -225,6 +225,8 @@ const scheduleContextMenuClose = (key, stateKey, closingKey, get, set) => {
 
 const defaultSettings = {
     sidebarPosition: 'left', // 'left' | 'right'
+    sidebarStyle: 'classic', // 'classic' | 'floating' | 'hidden'
+    tabLayout: 'sidebar', // 'sidebar' | 'top'
     topBarPosition: 'top',    // 'top' | 'bottom'
     toolHubPosition: 'right', // 'right' | 'left'
     glassBlur: 'balanced', // 'subtle' | 'balanced' | 'frosted' | 'off'
@@ -315,6 +317,7 @@ const defaultSettings = {
     visualTabSwitcher: true, // Show Windows-style visual card switcher overlay on Ctrl+Tab
     tabSwitcherOrder: 'mru', // 'mru' (Recently Used) | 'sidebar' (Sidebar Order)
     touchpadSwipeNavigation: true,
+    invertTouchpadSwipe: false,
     playStartupSound: false,
     selectionToolsMode: 'popup', // 'popup' | 'contextMenu' | 'disabled'
 
@@ -405,6 +408,12 @@ const loadSettings = () => {
             }
             if (!parsed.sidebarPosition) {
                 parsed.sidebarPosition = 'left';
+            }
+            if (!['classic', 'floating', 'hidden'].includes(parsed.sidebarStyle)) {
+                parsed.sidebarStyle = 'classic';
+            }
+            if (parsed.tabLayout !== 'top' && parsed.tabLayout !== 'sidebar') {
+                parsed.tabLayout = 'sidebar';
             }
             if (!parsed.topBarPosition) {
                 parsed.topBarPosition = 'top';
@@ -2377,6 +2386,32 @@ const useUIStore = create((set, get) => ({
   }),
   clearPermissionPrompts: () => set({ permissionQueue: [] }),
 
+  // Physical Device Chooser Queue (WebHID, WebUSB, WebSerial, WebBluetooth) & Bluetooth Pairing
+  deviceChooserQueue: [],
+  enqueueDeviceChooser: (chooser) => set((state) => {
+    if (!chooser || !chooser.requestId) return state;
+    if ((state.deviceChooserQueue || []).some(c => c.requestId === chooser.requestId)) {
+      return state;
+    }
+    return { deviceChooserQueue: [...(state.deviceChooserQueue || []), chooser] };
+  }),
+  updateDeviceChooserDevices: (requestId, devices) => set((state) => {
+    if (!requestId) return state;
+    const list = state.deviceChooserQueue || [];
+    if (!list.some(c => c.requestId === requestId)) return state;
+    return {
+      deviceChooserQueue: list.map(c => c.requestId === requestId ? { ...c, devices: Array.isArray(devices) ? devices : [] } : c)
+    };
+  }),
+  dismissDeviceChooser: (requestId) => set((state) => {
+    if (!requestId) return state;
+    const next = (state.deviceChooserQueue || []).filter(c => c.requestId !== requestId);
+    if (next.length === (state.deviceChooserQueue || []).length) return state;
+    return { deviceChooserQueue: next };
+  }),
+  bluetoothPairingPrompt: null,
+  setBluetoothPairingPrompt: (prompt) => set({ bluetoothPairingPrompt: prompt || null }),
+
   // Browser In-Tab Dialogs (Alerts, Confirms, Prompts, HTTP Auth)
   activeDialog: null,
   setActiveDialog: (dialog) => set({ activeDialog: dialog }),
@@ -2418,12 +2453,25 @@ const useUIStore = create((set, get) => ({
       clearTimeout(globalModalCloseTimeout);
       globalModalCloseTimeout = null;
     }
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ activeModal: null, closingModal: null, isModalClosing: false, onboardingStep: 0, tutorialStep: 0 });
+    const currentModal = get().activeModal;
+    const returnModal = currentModal === 'presetStudio' ? get().presetStudioReturnModal : null;
+    if (returnModal) {
+      set({
+        activeModal: returnModal,
+        presetStudioReturnModal: null,
+        closingModal: null,
+        isModalClosing: false,
+        onboardingStep: 0,
+        tutorialStep: 0
+      });
       return;
     }
-    const targetModal = get().activeModal;
+    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
+    if (isReduced) {
+      set({ activeModal: null, presetStudioReturnModal: null, closingModal: null, isModalClosing: false, onboardingStep: 0, tutorialStep: 0 });
+      return;
+    }
+    const targetModal = currentModal;
     set({ isModalClosing: true, closingModal: targetModal });
     const tier = get().activePerformanceTier;
     const optimizeEcoVisuals = shouldOptimizeEcoVisuals(tier, get().reduceVisualsOnEco);
@@ -2432,7 +2480,7 @@ const useUIStore = create((set, get) => ({
       globalModalCloseTimeout = null;
       const state = get();
       if (state.isModalClosing && state.closingModal === targetModal) {
-        set({ activeModal: null, closingModal: null, isModalClosing: false, onboardingStep: 0, tutorialStep: 0 });
+        set({ activeModal: null, presetStudioReturnModal: null, closingModal: null, isModalClosing: false, onboardingStep: 0, tutorialStep: 0 });
       }
     }, timeout);
   },
@@ -3734,12 +3782,17 @@ const useUIStore = create((set, get) => ({
   customPresets: loadCustomPresets(),
   activePresetId: getSavedPresetId(),
   presetStudioInitialId: null,
+  presetStudioReturnModal: null,
 
   setPresetStudioInitialId: (id) => set({ presetStudioInitialId: id }),
 
   openPresetStudio: (presetId = null) => {
+      const normalizedPresetId = (typeof presetId === 'string' && presetId.trim()) ? presetId.trim() : null;
+      const currentModal = get().activeModal;
+      const returnModal = currentModal === 'settings' ? 'settings' : (currentModal === 'presetStudio' ? get().presetStudioReturnModal : null);
       set({ 
-          presetStudioInitialId: presetId, 
+          presetStudioInitialId: normalizedPresetId, 
+          presetStudioReturnModal: returnModal,
           activeModal: 'presetStudio', 
           closingModal: null, 
           isModalClosing: false, 
@@ -3884,6 +3937,8 @@ const useUIStore = create((set, get) => ({
           searchEngineName: s.searchEngine === 'duckduckgo' ? 'DuckDuckGo' : s.searchEngine === 'brave' ? 'Brave' : 'Google',
           uiScale: s.uiScale || 'comfortable',
           sidebarPosition: sidebarPos,
+          sidebarStyle: s.sidebarStyle || 'classic',
+          tabLayout: s.tabLayout || 'sidebar',
           topBarPosition: topBarPos,
           toolHubPosition: toolHubPos,
           omniboxStyle: s.omniboxStyle || 'capsule',

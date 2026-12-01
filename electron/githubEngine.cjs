@@ -268,8 +268,12 @@ function extractEmbeddedReactIssues(html, kind = 'issue', fallbackAuthor = '') {
                 }
                 const maybeNum = node.number;
                 const maybeTitle = node.title;
-                const maybeRepo = node.repository?.nameWithOwner || (node.repository?.owner?.login && node.repository?.name ? `${node.repository.owner.login}/${node.repository.name}` : null);
-                const maybeUrl = node.url || (maybeRepo && maybeNum ? `${GITHUB_WEB_BASE}/${maybeRepo}/${kind === 'pr' ? 'pull' : 'issues'}/${maybeNum}` : null);
+                const maybeRepo = node.repoNameWithOwner || node.repository?.nameWithOwner || (node.repository?.owner?.login && node.repository?.name ? `${node.repository.owner.login}/${node.repository.name}` : null);
+                const rawUrl = node.permalink || node.url || node.path || '';
+                const normalizedUrl = typeof rawUrl === 'string' && rawUrl.startsWith('/')
+                    ? `${GITHUB_WEB_BASE}${rawUrl}`
+                    : rawUrl;
+                const maybeUrl = normalizedUrl || (maybeRepo && maybeNum ? `${GITHUB_WEB_BASE}/${maybeRepo}/${kind === 'pr' ? 'pull' : 'issues'}/${maybeNum}` : null);
 
                 if (maybeTitle && maybeNum && maybeUrl && /github\.com\/[^/]+\/[^/]+\/(?:pull|issues)\/\d+/i.test(maybeUrl)) {
                     const isPrUrl = /\/pull\/\d+/i.test(maybeUrl);
@@ -286,7 +290,7 @@ function extractEmbeddedReactIssues(html, kind = 'issue', fallbackAuthor = '') {
                             author: node.author?.login || node.user?.login || fallbackAuthor || 'unknown',
                             avatar: node.author?.avatarUrl || node.user?.avatar_url || '',
                             isDraft: !!(node.isDraft || node.draft),
-                            comments: Number(node.commentsCount ?? node.comments?.totalCount ?? node.comments) || 0,
+                            comments: Number(node.commentCount ?? node.commentsCount ?? node.comments?.totalCount ?? node.comments) || 0,
                             updatedAt: node.updatedAt || node.updated_at || new Date().toISOString()
                         });
                     }
@@ -462,9 +466,9 @@ class GitHubEngine {
 
         this.restartTimer();
 
-        // Immediate background fetch if transitioning from disabled to enabled
-        if (!wasEnabled && this.config.enabled) {
-            this.fetchWorkData(this.activeProfileId, true)
+        // Immediate background fetch if transitioning from disabled to enabled (coalesced via currentFetchPromise)
+        if (!wasEnabled && this.config.enabled && !this.currentFetchPromise) {
+            this.fetchWorkData(this.activeProfileId, false)
                 .then((data) => this.broadcastData(data))
                 .catch(() => {});
         }
@@ -995,18 +999,36 @@ class GitHubEngine {
                 }
 
                 let result = null;
+                const includeDrafts = Boolean(this.config.includeDrafts);
                 if (auth.mode === 'token' && auth.token) {
-                    result = await rustBridge.githubFetchDashboard('token', auth.token, auth.username || null, this.config.repoFilter || null);
+                    result = await rustBridge.githubFetchDashboard('token', auth.token, auth.username || null, this.config.repoFilter || null, includeDrafts);
                 } else if (auth.mode === 'session') {
-                    const sess = session?.fromPartition ? session.fromPartition(`persist:profile_${profileId}`) : null;
+                    const sess = this.getPartitionSession(profileId);
                     let cookieHeader = '';
                     if (sess?.cookies) {
-                        const cookies = await sess.cookies.get({ domain: 'github.com' });
-                        cookieHeader = cookies.map(c => `${c.name}=${c.value}`).join('; ');
+                        const [urlCookies, domainCookies] = await Promise.all([
+                            sess.cookies.get({ url: GITHUB_WEB_BASE }).catch(() => []),
+                            sess.cookies.get({ domain: 'github.com' }).catch(() => [])
+                        ]);
+                        const cookieMap = new Map();
+                        for (const c of domainCookies || []) {
+                            const dom = String(c?.domain || '').toLowerCase().replace(/^\./, '');
+                            if ((dom === 'github.com' || dom === 'www.github.com') && c?.name) {
+                                cookieMap.set(c.name, c.value);
+                            }
+                        }
+                        for (const c of urlCookies || []) {
+                            if (c?.name) {
+                                cookieMap.set(c.name, c.value);
+                            }
+                        }
+                        cookieHeader = Array.from(cookieMap.entries())
+                            .map(([k, v]) => `${k}=${v}`)
+                            .join('; ');
                     }
-                    result = await rustBridge.githubFetchDashboard('session', cookieHeader || null, auth.username || null, this.config.repoFilter || null);
+                    result = await rustBridge.githubFetchDashboard('session', cookieHeader || null, auth.username || null, this.config.repoFilter || null, includeDrafts);
                 } else if (auth.mode === 'public' && auth.username) {
-                    result = await rustBridge.githubFetchDashboard('public', null, auth.username, this.config.repoFilter || null);
+                    result = await rustBridge.githubFetchDashboard('public', null, auth.username, this.config.repoFilter || null, includeDrafts);
                 }
 
                 const payload = {
