@@ -1,0 +1,68 @@
+# QBrowse Android R8 / ProGuard rules
+
+# Native JNI bridge (Rust libqbrowse_mobile_ffi.so)
+-keep class com.qbrowse.android.nativecore.** { *; }
+-keep class com.qbrowse.android.media.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+
+# Kotlinx Serialization
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.qbrowse.android.model.**$$serializer { *; }
+-keepclassmembers class com.qbrowse.android.model.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.qbrowse.android.model.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep enum com.qbrowse.android.model.** { *; }
+
+# Room / WorkManager (R8 full mode strips no-arg <init>() on RoomDatabase_Impl subclasses)
+-keep class * extends androidx.room.RoomDatabase {
+    public <init>();
+}
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class androidx.work.** { *; }
+-keep class com.qbrowse.android.data.QSyncNotificationWorker { *; }
+
+# Mozilla GeckoView
+-keep class org.mozilla.geckoview.** { *; }
+-keep class org.mozilla.gecko.** { *; }
+-dontwarn org.mozilla.geckoview.**
+-dontwarn org.mozilla.gecko.**
+
+# Tor Android / JNI
+-keep class org.torproject.** { *; }
+-dontwarn org.torproject.**
+-keep class net.freehaven.tor.** { *; }
+-dontwarn net.freehaven.tor.**
+
+# Haze GPU Blur
+-keep class dev.chrisbanes.haze.** { *; }
+-dontwarn dev.chrisbanes.haze.**
+
+# Media3 / ExoPlayer, Coil, OkHttp, Biometric, Credentials, WorkManager, GenAI
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keep class com.google.mediapipe.** { *; }
+-dontwarn com.google.mediapipe.**
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class androidx.credentials.** { *; }
+-dontwarn androidx.credentials.**
+
+# CameraX & ZXing (Omnibox QR Scanner)
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**

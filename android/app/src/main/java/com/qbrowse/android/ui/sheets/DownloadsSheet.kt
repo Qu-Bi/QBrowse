@@ -1,0 +1,406 @@
+package com.qbrowse.android.ui.sheets
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.qbrowse.android.model.DownloadFileItem
+import com.qbrowse.android.model.DownloadsTab
+import com.qbrowse.android.model.TorrentSearchEngine
+import com.qbrowse.android.model.TorrentUiItem
+import com.qbrowse.android.theme.LocalQBrowseColors
+import com.qbrowse.android.theme.bounceClick
+import com.qbrowse.android.theme.glassCard
+import com.qbrowse.android.ui.components.DownloadSpeedGraph
+import com.qbrowse.android.ui.components.SlidingPillSwitcher
+import com.qbrowse.android.ui.components.formatBytes
+import com.qbrowse.android.ui.components.formatSpeed
+
+@Composable
+fun DownloadsSheet(
+    selectedTab: DownloadsTab,
+    downloads: List<DownloadFileItem>,
+    torrents: List<TorrentUiItem>,
+    torrentError: String?,
+    isTorActive: Boolean,
+    wifiOnlyTorrents: Boolean,
+    stopSeedingOnComplete: Boolean,
+    torrentSearchEngine: TorrentSearchEngine = TorrentSearchEngine.DUCKDUCKGO_ONION,
+    onSelectTab: (DownloadsTab) -> Unit,
+    onSearchTorrent: (String) -> Unit = {},
+    onAddMagnet: (String) -> Unit,
+    onPauseTorrent: (Int) -> Unit,
+    onResumeTorrent: (Int) -> Unit,
+    onDeleteTorrent: (Int) -> Unit,
+    onOpenDownloadedFile: (DownloadFileItem) -> Unit = {},
+    onDismiss: () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    var magnetInput by remember { mutableStateOf("") }
+    var torrentSearchQuery by remember { mutableStateOf("") }
+
+    GlassSheetContainer(
+        title = "Downloads",
+        expandable = true,
+        onDismiss = onDismiss,
+        leadingIcon = {
+            Icon(Icons.Rounded.Download, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(20.dp))
+        },
+    ) {
+        SlidingPillSwitcher(
+            items = listOf(
+                DownloadsTab.FILES to "Files (${downloads.size})",
+                DownloadsTab.TORRENTS to "Torrents (${torrents.size})",
+            ),
+            selected = selectedTab,
+            onSelect = onSelectTab,
+            modifier = Modifier.fillMaxWidth(),
+            heightDp = 38,
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            if (selectedTab == DownloadsTab.FILES) {
+                if (downloads.isEmpty()) {
+                    EmptyDownloadsState(
+                        title = "No file downloads yet",
+                        subtitle = "Files downloaded from websites will appear here with a live speed graph.",
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(downloads, key = { it.id }) { item ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassCard(
+                                        shape = RoundedCornerShape(18.dp),
+                                        backgroundColor = qColors.surfaceCard,
+                                        borderColor = qColors.uniformBorder,
+                                    )
+                                    .clickable { onOpenDownloadedFile(item) }
+                                    .padding(12.dp),
+                            ) {
+                                Text(item.fileName, color = qColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(4.dp))
+                                Text("${formatBytes(item.downloadedBytes)} • ${item.status}", color = qColors.textSecondary, fontSize = 11.sp)
+                                if (item.speedHistory.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    DownloadSpeedGraph(samples = item.speedHistory, accentColor = qColors.spaceAccent)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column {
+                    if (isTorActive) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(
+                                    shape = RoundedCornerShape(14.dp),
+                                    backgroundColor = qColors.torPurple.copy(alpha = 0.14f),
+                                    borderColor = qColors.torPurple.copy(alpha = 0.5f),
+                                )
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Security, contentDescription = null, tint = qColors.torPurple, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Torrents are blocked while Tor Onion Route is active to prevent IP leaks.",
+                                color = qColors.textPrimary,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+
+                    val searchStyle = TextStyle(
+                        color = qColors.textPrimary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassCard(
+                                shape = RoundedCornerShape(18.dp),
+                                backgroundColor = qColors.surfaceCard,
+                                borderColor = qColors.uniformBorder,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        BasicTextField(
+                            value = torrentSearchQuery,
+                            onValueChange = { torrentSearchQuery = it },
+                            singleLine = true,
+                            textStyle = searchStyle,
+                            cursorBrush = SolidColor(qColors.spaceAccent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    if (torrentSearchQuery.isNotBlank()) {
+                                        onSearchTorrent(torrentSearchQuery.trim())
+                                        torrentSearchQuery = ""
+                                    }
+                                },
+                            ),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (torrentSearchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search via ${torrentSearchEngine.label}…",
+                                            style = searchStyle.copy(color = qColors.textSecondary),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .glassCard(
+                                    shape = RoundedCornerShape(12.dp),
+                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.20f),
+                                    borderColor = qColors.spaceAccent.copy(alpha = 0.52f),
+                                )
+                                .bounceClick(enabled = torrentSearchQuery.isNotBlank()) {
+                                    onSearchTorrent(torrentSearchQuery.trim())
+                                    torrentSearchQuery = ""
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                        ) {
+                            Text("Search", color = qColors.spaceAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassCard(
+                                shape = RoundedCornerShape(18.dp),
+                                backgroundColor = qColors.surfaceCard,
+                                borderColor = qColors.uniformBorder,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (magnetInput.isEmpty()) {
+                                Text("Paste magnet:?xt=urn:btih:…", color = qColors.textSecondary, fontSize = 13.sp)
+                            }
+                            BasicTextField(
+                                value = magnetInput,
+                                onValueChange = { magnetInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = qColors.textPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(qColors.spaceAccent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .glassCard(
+                                    shape = CircleShape,
+                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.20f),
+                                    borderColor = qColors.spaceAccent.copy(alpha = 0.52f),
+                                )
+                                .bounceClick {
+                                    if (magnetInput.isNotBlank()) {
+                                        onAddMagnet(magnetInput)
+                                        magnetInput = ""
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add magnet", tint = qColors.spaceAccent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusPillBadge(if (wifiOnlyTorrents) "Wi-Fi Only" else "Wi-Fi + Cellular")
+                        StatusPillBadge(if (stopSeedingOnComplete) "Auto-Stop Seeding" else "Seeding Allowed")
+                    }
+
+                    if (!torrentError.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(torrentError, color = qColors.dangerRed, fontSize = 12.sp)
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    if (torrents.isEmpty()) {
+                        EmptyDownloadsState(
+                            title = "Built-in Rust Torrent Engine Ready",
+                            subtitle = "Paste a magnet link or tap any magnet:? link on a website. Zero background drain when idle.",
+                        )
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(torrents, key = { it.id }) { t ->
+                                val pct = if (t.totalBytes > 0L) (t.progressBytes.toFloat() / t.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .glassCard(
+                                            shape = RoundedCornerShape(18.dp),
+                                            backgroundColor = qColors.surfaceCard,
+                                            borderColor = qColors.uniformBorder,
+                                        )
+                                        .padding(12.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = t.name,
+                                            color = qColors.textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("${(pct * 100).toInt()}%", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    DownloadSpeedGraph(samples = t.speedHistory, accentColor = qColors.spaceAccent)
+                                    Spacer(Modifier.height(6.dp))
+                                    LinearProgressIndicator(
+                                        progress = { pct },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                                        color = qColors.spaceAccent,
+                                        trackColor = Color.White.copy(alpha = 0.08f),
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${formatBytes(t.progressBytes)} / ${formatBytes(t.totalBytes)} • ↓ ${formatSpeed(t.downloadSpeedBps)} • ${t.peersLive} peers",
+                                            color = qColors.textSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Row {
+                                            IconButton(
+                                                onClick = { if (t.paused) onResumeTorrent(t.id) else onPauseTorrent(t.id) },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (t.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                                    contentDescription = if (t.paused) "Resume" else "Pause",
+                                                    tint = qColors.textPrimary,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                            IconButton(onClick = { onDeleteTorrent(t.id) }, modifier = Modifier.size(28.dp)) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = qColors.dangerRed, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusPillBadge(text: String) {
+    val qColors = LocalQBrowseColors.current
+    Box(
+        modifier = Modifier
+            .glassCard(
+                shape = RoundedCornerShape(999.dp),
+                backgroundColor = qColors.surfaceCard,
+                borderColor = qColors.uniformBorder,
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(text = text, color = qColors.textSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun EmptyDownloadsState(title: String, subtitle: String) {
+    val qColors = LocalQBrowseColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Rounded.Download, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(36.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(title, color = qColors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(subtitle, color = qColors.textSecondary, fontSize = 12.sp)
+    }
+}

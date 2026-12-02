@@ -14,6 +14,7 @@ members = [
   "crates/qbrowse-torrent",
   "crates/qbrowse-extensions",
   "crates/qbrowse-napi",
+  "crates/qbrowse-mobile-ffi",
   "crates/qbrowse-installer",
 ]
 default-members = [
@@ -42,6 +43,14 @@ license = "MIT"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+strip = true
+
+[profile.release-mobile]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 strip = true
 
 [workspace.dependencies]

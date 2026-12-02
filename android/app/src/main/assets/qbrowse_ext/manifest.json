@@ -1,0 +1,31 @@
+{
+  "manifest_version": 2,
+  "name": "QBrowse Bridge",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "qbrowse-bridge@qbrowse.app"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons",
+    "proxy",
+    "webRequest",
+    "webRequestBlocking",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "web_accessible_resources": ["webauthn_page.js"],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["darkreader.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}

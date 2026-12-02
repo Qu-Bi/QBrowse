@@ -299,14 +299,21 @@ const useTabStore = create((set, get) => ({
   
   deleteFolder: (id) => {
     // move tabs out of the folder
-    const moveTabs = (list) => list.map(t => t.folderId === id ? { ...t, folderId: null } : t);
-    set(state => ({
-        privateTabs: moveTabs(state.privateTabs),
-        workTabs: moveTabs(state.workTabs),
-        ghostTabs: moveTabs(state.ghostTabs),
-        torTabs: moveTabs(state.torTabs || []),
-        folders: state.folders.filter(f => f.id !== id)
-    }));
+    const moveTabs = (list) => (list || []).map(t => t.folderId === id ? { ...t, folderId: null } : t);
+    set(state => {
+        const nextCustom = {};
+        for (const [spId, spTabs] of Object.entries(state.customSpaceTabs || {})) {
+            nextCustom[spId] = moveTabs(spTabs);
+        }
+        return {
+            privateTabs: moveTabs(state.privateTabs),
+            workTabs: moveTabs(state.workTabs),
+            ghostTabs: moveTabs(state.ghostTabs),
+            torTabs: moveTabs(state.torTabs || []),
+            customSpaceTabs: nextCustom,
+            folders: state.folders.filter(f => f.id !== id)
+        };
+    });
   },
   
   toggleFolder: (id) => {
@@ -3121,7 +3128,7 @@ const useTabStore = create((set, get) => ({
     const cleanUrl = isBlank ? '' : targetUrl;
     const cleanTitle = isBlank 
       ? (get().activeSpace === 'ghost' ? 'New Incognito Tab' : 'New Tab')
-      : (title || getHelpLegalPageTitle(targetUrl) || (targetUrl === 'qbrowse://flags' ? 'QBrowse Flags' : targetUrl));
+      : (title || getHelpLegalPageTitle(targetUrl) || (targetUrl === 'qbrowse://flags' ? 'QBrowse Flags' : (targetUrl.toLowerCase().startsWith('qbrowse://ghost') ? 'Ghost Hop' : targetUrl)));
 
     const update = (list) => (list || []).map(t => {
       if (t.id !== tabId) return t;

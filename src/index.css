@@ -1038,6 +1038,115 @@ aside#qbrowse-sidebar.is-hidden {
   animation: splitRowRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Desktop Sidebar Tab Folder Spring & Accordion Motion */
+@keyframes folderSpringIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.folder-shell {
+  display: grid;
+  grid-template-rows: 1fr;
+  margin-bottom: 4px;
+  transition: grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+              margin-bottom 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.2s ease;
+}
+
+.folder-shell[data-exiting="true"] {
+  grid-template-rows: 0fr;
+  margin-bottom: 0;
+  opacity: 0;
+}
+
+.folder-shell-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.folder-card {
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.22s ease;
+}
+
+.folder-card-enter {
+  animation: folderSpringIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.folder-card-exit {
+  opacity: 0;
+  transform: scale(0.94) translateY(-4px);
+  pointer-events: none;
+}
+
+.folder-drag-active {
+  transform: scale(1.016);
+  box-shadow: 0 0 22px var(--accent-20);
+}
+
+.folder-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.24s ease;
+}
+
+.folder-accordion[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.folder-accordion-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.folder-body-motion {
+  transform: translateY(-6px) scale(0.985);
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.folder-accordion[data-open="true"] .folder-body-motion {
+  transform: translateY(0) scale(1);
+}
+
+.folder-rail {
+  transform: scaleY(0);
+  transform-origin: top;
+  opacity: 0;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.24s ease;
+}
+
+.folder-accordion[data-open="true"] .folder-rail {
+  transform: scaleY(1);
+  opacity: 1;
+}
+
+.folder-tab-slot {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  transition-delay: 0ms;
+}
+
+.folder-accordion[data-open="true"] .folder-tab-slot {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: calc(min(var(--folder-idx, 0), 8) * 24ms);
+}
+
 .sidebar-container,
 .sidebar-container *,
 .sidebar-inner,
@@ -1820,7 +1929,14 @@ html.a11y-reduced-motion .tabmap-zone-spring,
 html.a11y-reduced-motion .tabmap-node-spring,
 html.a11y-reduced-motion .liquid-tab,
 html.a11y-reduced-motion .sidebar-item,
-html.a11y-reduced-motion .sidebar-item-active {
+html.a11y-reduced-motion .sidebar-item-active,
+html.a11y-reduced-motion .folder-shell,
+html.a11y-reduced-motion .folder-card,
+html.a11y-reduced-motion .folder-card-enter,
+html.a11y-reduced-motion .folder-accordion,
+html.a11y-reduced-motion .folder-body-motion,
+html.a11y-reduced-motion .folder-rail,
+html.a11y-reduced-motion .folder-tab-slot {
   animation: none !important;
   animation-duration: 0s !important;
   animation-delay: 0s !important;
@@ -1901,7 +2017,14 @@ html.a11y-reduced-motion .theme-transition-curtain {
   .tabmap-node-spring,
   .liquid-tab,
   .sidebar-item,
-  .sidebar-item-active {
+  .sidebar-item-active,
+  .folder-shell,
+  .folder-card,
+  .folder-card-enter,
+  .folder-accordion,
+  .folder-body-motion,
+  .folder-rail,
+  .folder-tab-slot {
     animation: none !important;
     animation-duration: 0s !important;
     animation-delay: 0s !important;

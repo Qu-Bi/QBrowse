@@ -1,0 +1,1150 @@
+package com.qbrowse.android.data
+
+import com.qbrowse.android.BuildConfig
+import com.qbrowse.android.model.BookmarkEntry
+import com.qbrowse.android.model.BrowserTab
+import com.qbrowse.android.model.CustomSpace
+import com.qbrowse.android.model.DesktopSyncedTab
+import com.qbrowse.android.model.HistoryEntry
+import com.qbrowse.android.model.PinnedSite
+import com.qbrowse.android.model.QSyncProfile
+import com.qbrowse.android.model.SpaceCustomization
+import com.qbrowse.android.model.SpaceType
+import com.qbrowse.android.model.VaultCredentialItem
+import com.qbrowse.android.model.extractHost
+import com.qbrowse.android.model.spaceTypeFromId
+import com.qbrowse.android.nativecore.QBrowseNativeBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+
+data class QSyncAuthResult(
+    val ok: Boolean,
+    val uid: String = "",
+    val email: String = "",
+    val idToken: String = "",
+    val refreshToken: String = "",
+    val error: String? = null,
+)
+
+data class SyncedDesktopSettings(
+    val accentColorHex: String? = null,
+    val customWallpaperUrl: String? = null,
+    val customWallpaperSource: String? = null,
+    val wallpaperDimming: Float? = null,
+    val blurWallpaper: Boolean? = null,
+    val wallpaperBlur: Float? = null,
+    val isForceDark: Boolean? = null,
+    val darkExcludeMedia: Boolean? = null,
+    val darkExclusions: List<String>? = null,
+    val isAdblockEnabled: Boolean? = null,
+    val adblockLevel: String? = null,
+    val cosmetic: Boolean? = null,
+    val adblockAnnoyances: Boolean? = null,
+    val adblockTelemetry: Boolean? = null,
+    val adblockMalware: Boolean? = null,
+    val adblockYoutubeAds: Boolean? = null,
+    val httpsOnly: Boolean? = null,
+    val block3rdParty: Boolean? = null,
+    val dnt: Boolean? = null,
+    val blockPopups: Boolean? = null,
+    val adblockAllowlist: List<String>? = null,
+    val adblockCustomBlockedDomains: List<String>? = null,
+    val searchEngine: String? = null,
+    val glassBlurDp: Float? = null,
+    val glassTintOpacity: Float? = null,
+    val textHighlightHex: String? = null,
+    val spaceCustomizations: Map<SpaceType, SpaceCustomization>? = null,
+    val customSpaces: List<CustomSpace>? = null,
+)
+
+data class QSyncPullResult(
+    val ok: Boolean,
+    val error: String? = null,
+    val desktopTabs: List<DesktopSyncedTab> = emptyList(),
+    val pinnedSites: List<PinnedSite>? = null,
+    val vaultItems: List<VaultCredentialItem> = emptyList(),
+    val vaultDeletedIds: Set<String> = emptySet(),
+    val historyEntries: List<HistoryEntry> = emptyList(),
+    val bookmarks: List<BookmarkEntry> = emptyList(),
+    val siteNotes: Map<String, String> = emptyMap(),
+    val syncedSettings: SyncedDesktopSettings? = null,
+    val syncedProfile: QSyncProfile? = null,
+    val customSpaces: List<CustomSpace>? = null,
+)
+
+/**
+ * Real Firebase Auth + Firestore REST + Rust AES-256-GCM E2EE sync client.
+ * 100% compatible with QBrowse Desktop's `users/{uid}` Firestore schema.
+ */
+object QSyncClient {
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
+
+    val isConfigured: Boolean
+        get() = BuildConfig.FIREBASE_API_KEY.isNotBlank() && BuildConfig.FIREBASE_PROJECT_ID.isNotBlank()
+
+    suspend fun signIn(email: String, password: String): QSyncAuthResult = withContext(Dispatchers.IO) {
+        if (!isConfigured) {
+            return@withContext QSyncAuthResult(ok = false, error = "Firebase keys not found in .env at build time.")
+        }
+        val url = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${BuildConfig.FIREBASE_API_KEY}"
+        val payload = JSONObject()
+            .put("email", email.trim())
+            .put("password", password)
+            .put("returnSecureToken", true)
+            .toString()
+        executeAuthRequest(url, payload, email.trim())
+    }
+
+    suspend fun signUp(email: String, password: String): QSyncAuthResult = withContext(Dispatchers.IO) {
+        if (!isConfigured) {
+            return@withContext QSyncAuthResult(ok = false, error = "Firebase keys not found in .env at build time.")
+        }
+        val url = "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${BuildConfig.FIREBASE_API_KEY}"
+        val payload = JSONObject()
+            .put("email", email.trim())
+            .put("password", password)
+            .put("returnSecureToken", true)
+            .toString()
+        executeAuthRequest(url, payload, email.trim())
+    }
+
+    suspend fun refreshIdToken(refreshToken: String): QSyncAuthResult = withContext(Dispatchers.IO) {
+        if (!isConfigured || refreshToken.isBlank()) {
+            return@withContext QSyncAuthResult(ok = false, error = "Missing refresh token")
+        }
+        val url = "https://securetoken.googleapis.com/v1/token?key=${BuildConfig.FIREBASE_API_KEY}"
+        val body = "grant_type=refresh_token&refresh_token=${java.net.URLEncoder.encode(refreshToken, "UTF-8")}"
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .post(body.toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val obj = JSONObject(text)
+                if (!resp.isSuccessful) {
+                    return@use QSyncAuthResult(ok = false, error = obj.optJSONObject("error")?.optString("message") ?: "Session expired")
+                }
+                QSyncAuthResult(
+                    ok = true,
+                    uid = obj.optString("user_id"),
+                    idToken = obj.optString("id_token"),
+                    refreshToken = obj.optString("refresh_token", refreshToken),
+                )
+            }
+        }.getOrElse { QSyncAuthResult(ok = false, error = it.message ?: "Network error") }
+    }
+
+    private fun executeAuthRequest(url: String, payload: String, email: String): QSyncAuthResult {
+        return runCatching {
+            val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMedia)).build()
+            http.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val obj = JSONObject(text)
+                if (!resp.isSuccessful) {
+                    val rawMsg = obj.optJSONObject("error")?.optString("message") ?: "Authentication failed"
+                    val friendly = when {
+                        rawMsg.contains("INVALID_LOGIN_CREDENTIALS") || rawMsg.contains("INVALID_PASSWORD") -> "Invalid email or password"
+                        rawMsg.contains("EMAIL_EXISTS") -> "Account already exists — try Sign In"
+                        rawMsg.contains("WEAK_PASSWORD") -> "Password must be at least 6 characters"
+                        else -> rawMsg
+                    }
+                    return@use QSyncAuthResult(ok = false, error = friendly)
+                }
+                QSyncAuthResult(
+                    ok = true,
+                    uid = obj.optString("localId"),
+                    email = obj.optString("email", email),
+                    idToken = obj.optString("idToken"),
+                    refreshToken = obj.optString("refreshToken"),
+                )
+            }
+        }.getOrElse { QSyncAuthResult(ok = false, error = it.message ?: "Network error") }
+    }
+
+    suspend fun pullAndDecryptUserDoc(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        currentAndroidDeviceId: String = "",
+    ): QSyncPullResult = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank()) {
+            return@withContext QSyncPullResult(ok = false, error = "Not authenticated")
+        }
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid"
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (resp.code == 404) {
+                    return@use QSyncPullResult(ok = true)
+                }
+                if (!resp.isSuccessful) {
+                    return@use QSyncPullResult(ok = false, error = "Cloud sync HTTP ${resp.code}")
+                }
+                val doc = JSONObject(text)
+                val fields = doc.optJSONObject("fields") ?: return@use QSyncPullResult(ok = true)
+
+                val desktopTabs = mutableListOf<DesktopSyncedTab>()
+                val pinnedFromDevices = mutableListOf<PinnedSite>()
+                var spacesFromDevices: List<CustomSpace>? = null
+                var pinnedSites: List<PinnedSite>? = null
+                val vaultItems = mutableListOf<VaultCredentialItem>()
+                val historyEntries = mutableListOf<HistoryEntry>()
+
+                // 1. Decrypt `devices` map (tabs per desktop/device)
+                val devicesMap = fields.optJSONObject("devices")
+                    ?.optJSONObject("mapValue")
+                    ?.optJSONObject("fields")
+                if (devicesMap != null) {
+                    val ownDevKey = if (currentAndroidDeviceId.isNotBlank()) "android_$currentAndroidDeviceId" else ""
+                    val keys = devicesMap.keys()
+                    while (keys.hasNext()) {
+                        val devId = keys.next()
+                        if (ownDevKey.isNotBlank() && devId == ownDevKey) continue
+                        val devFields = devicesMap.optJSONObject(devId)
+                            ?.optJSONObject("mapValue")
+                            ?.optJSONObject("fields") ?: continue
+                        val devName = devFields.optJSONObject("deviceName")?.optString("stringValue")
+                            ?: devFields.optJSONObject("name")?.optString("stringValue")
+                            ?: "Desktop"
+                        val fieldLastSyncedMs = parseFirestoreTimestampMs(devFields.optJSONObject("lastSynced"))
+                            ?: parseIsoToEpochMs(devFields.optJSONObject("updatedAt")?.optString("stringValue"))
+                            ?: System.currentTimeMillis()
+                        val encJson = decryptFirestoreField(devFields.optJSONObject("encrypted"), passphrase)
+                            ?: decryptFirestoreField(devFields.optJSONObject("tabs"), passphrase)
+                        if (encJson != null) {
+                            parseTabsJson(encJson, devId, devName, fieldLastSyncedMs, desktopTabs)
+                            if (pinnedFromDevices.isEmpty()) {
+                                pinnedFromDevices.addAll(parsePinnedSitesJson(encJson, onlyFromObject = true))
+                            }
+                            if (spacesFromDevices == null) {
+                                spacesFromDevices = parseCustomSpacesFromJsonString(encJson)
+                            }
+                        }
+                    }
+                }
+
+                // 2. Fallback: root `tabs.encrypted`
+                val rootTabsPlain = decryptEncryptedContainer(fields.optJSONObject("tabs"), passphrase)
+                if (desktopTabs.isEmpty() && rootTabsPlain != null) {
+                    val rootTs = parseIsoToEpochMs(
+                        fields.optJSONObject("tabs")?.optJSONObject("mapValue")?.optJSONObject("fields")
+                            ?.optJSONObject("updatedAt")?.optString("stringValue"),
+                    ) ?: System.currentTimeMillis()
+                    parseTabsJson(rootTabsPlain, "desktop_root", "Desktop", rootTs, desktopTabs)
+                }
+
+                // 3. Pinned tabs / shortcuts (root `pinnedTabs.encrypted` -> fallback `tabs.encrypted.pinnedTabs` -> device payload)
+                val pinnedPlain = decryptEncryptedContainer(fields.optJSONObject("pinnedTabs"), passphrase)
+                val parsedRootPinned = if (pinnedPlain != null) parsePinnedSitesJson(pinnedPlain, onlyFromObject = false) else emptyList()
+                val parsedTabsPinned = if (parsedRootPinned.isEmpty() && rootTabsPlain != null) parsePinnedSitesJson(rootTabsPlain, onlyFromObject = true) else emptyList()
+                val resolvedPinned = when {
+                    parsedRootPinned.isNotEmpty() -> parsedRootPinned
+                    parsedTabsPinned.isNotEmpty() -> parsedTabsPinned
+                    pinnedFromDevices.isNotEmpty() -> pinnedFromDevices
+                    else -> null
+                }
+                if (!resolvedPinned.isNullOrEmpty()) {
+                    pinnedSites = resolvedPinned.distinctBy { "${it.effectiveSpaceId}|${com.qbrowse.android.model.extractHost(it.url).lowercase()}" }
+                }
+
+                // 4. Vault items
+                val vaultPlain = decryptEncryptedContainer(fields.optJSONObject("vault"), passphrase)
+                if (vaultPlain != null) {
+                    val trimmed = vaultPlain.trimStart()
+                    val arr = when {
+                        trimmed.startsWith("[") -> JSONArray(trimmed)
+                        trimmed.startsWith("{") -> JSONObject(trimmed).optJSONArray("items")
+                        else -> null
+                    }
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val domain = o.optNonNullString("url").orEmpty()
+                            val rawTitle = o.optNonNullString("title").orEmpty()
+                            var cleanTitle = rawTitle
+                            var metaObj: JSONObject? = null
+                            val sepIdx = rawTitle.indexOf("|||")
+                            if (sepIdx != -1) {
+                                cleanTitle = rawTitle.substring(0, sepIdx)
+                                val metaStr = rawTitle.substring(sepIdx + 3)
+                                metaObj = runCatching { JSONObject(metaStr) }.getOrNull()
+                            }
+                            if (cleanTitle.isBlank()) cleanTitle = domain
+
+                            val passkeyObj = o.optJSONObject("passkeyData") ?: metaObj?.optJSONObject("passkeyData")
+                            val cardObj = o.optJSONObject("cardData") ?: metaObj?.optJSONObject("cardData")
+                            val addressObj = o.optJSONObject("addressData") ?: metaObj?.optJSONObject("addressData")
+
+                            val rawType = o.optNonNullString("itemType")
+                                ?: o.optNonNullString("type")
+                                ?: metaObj?.optNonNullString("type")
+                                ?: metaObj?.optNonNullString("itemType")
+                                ?: "login"
+                            val effectiveType = when {
+                                passkeyObj != null || rawType == "passkey" -> "passkey"
+                                cardObj != null || rawType == "card" -> "card"
+                                addressObj != null || rawType == "address" -> "address"
+                                rawType == "totp" -> "totp"
+                                else -> "login"
+                            }
+
+                            val rawPass = o.optNonNullString("password").orEmpty()
+                            val totp = o.optNonNullString("totpSecret")
+                                ?: metaObj?.optNonNullString("totpSecret")
+                                ?: if (effectiveType == "totp") rawPass.takeIf { it.isNotBlank() } else null
+                            val notes = o.optNonNullString("notes")
+                                ?: metaObj?.optNonNullString("notes")
+                                ?: ""
+
+                            val expMonth = cardObj?.optNonNullString("expMonth")
+                            val expYear = cardObj?.optNonNullString("expYear")
+                            val cardExpiry = if (expMonth != null && expYear != null) "$expMonth/${expYear.takeLast(2)}" else null
+
+                            val addrParts = listOfNotNull(
+                                addressObj?.optNonNullString("fullName"),
+                                addressObj?.optNonNullString("streetAddress"),
+                                addressObj?.optNonNullString("city"),
+                                addressObj?.optNonNullString("postalCode"),
+                                addressObj?.optNonNullString("country"),
+                            )
+
+                            vaultItems.add(
+                                VaultCredentialItem(
+                                    id = o.optNonNullString("id") ?: "v_$i",
+                                    title = cleanTitle,
+                                    username = o.optNonNullString("username").orEmpty(),
+                                    password = rawPass,
+                                    domain = domain,
+                                    totpSecret = totp,
+                                    notes = notes,
+                                    itemType = effectiveType,
+                                    passkeyRpId = passkeyObj?.optNonNullString("rpId"),
+                                    passkeyCredentialId = passkeyObj?.optNonNullString("credentialId"),
+                                    passkeyPrivateKeyJson = passkeyObj?.optJSONObject("privateKey")?.toString(),
+                                    passkeyPublicKeyJson = passkeyObj?.optJSONObject("publicKey")?.toString(),
+                                    passkeyUserHandle = passkeyObj?.optNonNullString("userHandle"),
+                                    passkeyBackupEligible = passkeyObj?.optBoolean("backupEligible", true) ?: true,
+                                    cardholderName = cardObj?.optNonNullString("cardholderName"),
+                                    cardNumber = cardObj?.optNonNullString("number"),
+                                    cardExpiry = cardExpiry,
+                                    cardCvv = cardObj?.optNonNullString("cvv"),
+                                    cardBrand = cardObj?.optNonNullString("brand"),
+                                    addressSummary = addrParts.takeIf { it.isNotEmpty() }?.joinToString(", "),
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                // 5. History (up to 200 items, safe unique IDs + lastVisit/timestamp support)
+                val histPlain = decryptEncryptedContainer(fields.optJSONObject("history"), passphrase)
+                if (histPlain != null && histPlain.trimStart().startsWith("[")) {
+                    val arr = JSONArray(histPlain)
+                    for (i in 0 until minOf(arr.length(), 200)) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val u = o.optNonNullString("url") ?: continue
+                        val rawId = o.optNonNullString("id")
+                        val entryId = if (rawId != null) "${rawId}_$i" else "h_${i}_${u.hashCode()}"
+                        val ts = o.optLong("lastVisit", 0L).takeIf { it > 0L }
+                            ?: o.optLong("timestamp", 0L).takeIf { it > 0L }
+                            ?: parseIsoToEpochMs(o.optNonNullString("lastVisit"))
+                            ?: parseIsoToEpochMs(o.optNonNullString("timestamp"))
+                            ?: System.currentTimeMillis()
+                        historyEntries.add(
+                            HistoryEntry(
+                                id = entryId,
+                                url = u,
+                                title = o.optNonNullString("title") ?: u,
+                                visitedAtMs = ts,
+                            ),
+                        )
+                    }
+                }
+
+                // 5b. Vault deleted tombstones
+                val vaultDeletedIds = mutableSetOf<String>()
+                val deletedPlain = decryptEncryptedContainer(fields.optJSONObject("vaultDeletedIds"), passphrase)
+                if (deletedPlain != null && deletedPlain.trimStart().startsWith("[")) {
+                    val arr = JSONArray(deletedPlain)
+                    for (i in 0 until arr.length()) {
+                        val idStr = arr.optString(i).trim()
+                        if (idStr.isNotBlank()) vaultDeletedIds.add(idStr)
+                    }
+                }
+
+                // 5c. Bookmarks
+                val bookmarksList = mutableListOf<BookmarkEntry>()
+                val bookmarksPlain = decryptEncryptedContainer(fields.optJSONObject("bookmarks"), passphrase)
+                if (bookmarksPlain != null && bookmarksPlain.trimStart().startsWith("[")) {
+                    val arr = JSONArray(bookmarksPlain)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val u = o.optNonNullString("url") ?: continue
+                        val rawSpaceId = o.optNonNullString("spaceId") ?: CustomSpace.PERSONAL_ID
+                        val sp = spaceTypeFromId(rawSpaceId)
+                        val rawId = o.optNonNullString("id")
+                        bookmarksList.add(
+                            BookmarkEntry(
+                                id = if (rawId != null) "${rawId}_$i" else "bm_${i}_${u.hashCode()}",
+                                url = u,
+                                title = o.optNonNullString("title") ?: u,
+                                space = sp,
+                                spaceId = rawSpaceId,
+                                createdAtMs = o.optLong("createdAt", System.currentTimeMillis()),
+                            ),
+                        )
+                    }
+                }
+
+                // 5d. Annotations -> Site Notes
+                val pulledSiteNotes = mutableMapOf<String, String>()
+                val annPlain = decryptEncryptedContainer(fields.optJSONObject("annotations"), passphrase)
+                if (annPlain != null && annPlain.trimStart().startsWith("[")) {
+                    val arr = JSONArray(annPlain)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val note = o.optNonNullString("note") ?: continue
+                        val rawUrl = o.optNonNullString("url") ?: o.optNonNullString("host") ?: continue
+                        val host = extractHost(rawUrl).lowercase()
+                        if (host.isNotBlank()) {
+                            val existing = pulledSiteNotes[host]
+                            pulledSiteNotes[host] = if (existing.isNullOrBlank()) note else "$existing\n$note"
+                        }
+                    }
+                }
+
+                // 6. Desktop Settings (accent color, URL/live wallpaper, dimming/blur, Shield & Smart Dark)
+                var syncedSettings: SyncedDesktopSettings? = null
+                val settingsPlain = decryptEncryptedContainer(fields.optJSONObject("settings"), passphrase)
+                if (settingsPlain != null && settingsPlain.trimStart().startsWith("{")) {
+                    val sObj = JSONObject(settingsPlain)
+                    val wpSource = sObj.optString("customWallpaperSource").takeIf { it.isNotBlank() }
+                    val wpUrl = sObj.optString("customWallpaperOriginalUrl").takeIf { it.isNotBlank() }
+                        ?: sObj.optString("customWallpaper").takeIf { it.isNotBlank() }
+                    val dimPct = if (sObj.has("wallpaperDimming")) sObj.optDouble("wallpaperDimming", 25.0).toFloat() / 100f else null
+                    val blurOn = if (sObj.has("blurWallpaper")) sObj.optBoolean("blurWallpaper", false) else null
+                    val blurPx = if (sObj.has("wallpaperBlur")) sObj.optDouble("wallpaperBlur", 16.0).toFloat() else null
+
+                    syncedSettings = SyncedDesktopSettings(
+                        accentColorHex = sObj.optString("_syncAccentColor").takeIf { it.isNotBlank() },
+                        customWallpaperUrl = wpUrl,
+                        customWallpaperSource = wpSource,
+                        wallpaperDimming = dimPct?.coerceIn(0f, 0.85f),
+                        blurWallpaper = blurOn,
+                        wallpaperBlur = blurPx?.coerceIn(4f, 40f),
+                        isForceDark = if (sObj.has("_syncIsForceDark")) sObj.optBoolean("_syncIsForceDark") else null,
+                        darkExcludeMedia = if (sObj.has("_syncDarkExcludeMedia")) sObj.optBoolean("_syncDarkExcludeMedia") else null,
+                        darkExclusions = sObj.optJSONArray("_syncDarkExclusions")?.toStringList(),
+                        isAdblockEnabled = if (sObj.has("_syncIsAdblockEnabled")) sObj.optBoolean("_syncIsAdblockEnabled") else null,
+                        adblockLevel = sObj.optString("adblockLevel").takeIf { it.isNotBlank() },
+                        cosmetic = if (sObj.has("cosmetic")) sObj.optBoolean("cosmetic") else null,
+                        adblockAnnoyances = if (sObj.has("adblockAnnoyances")) sObj.optBoolean("adblockAnnoyances") else null,
+                        adblockTelemetry = if (sObj.has("adblockTelemetry")) sObj.optBoolean("adblockTelemetry") else null,
+                        adblockMalware = if (sObj.has("adblockMalware")) sObj.optBoolean("adblockMalware") else null,
+                        adblockYoutubeAds = if (sObj.has("adblockYoutubeAds")) sObj.optBoolean("adblockYoutubeAds") else null,
+                        httpsOnly = if (sObj.has("httpsOnly")) sObj.optBoolean("httpsOnly") else null,
+                        block3rdParty = if (sObj.has("block3rdParty")) sObj.optBoolean("block3rdParty") else null,
+                        dnt = if (sObj.has("dnt")) sObj.optBoolean("dnt") else null,
+                        blockPopups = if (sObj.has("blockPopups")) sObj.optBoolean("blockPopups") else null,
+                        adblockAllowlist = sObj.optJSONArray("adblockAllowlist")?.toStringList(),
+                        adblockCustomBlockedDomains = sObj.optJSONArray("adblockCustomBlockedDomains")?.toStringList(),
+                        searchEngine = sObj.optString("searchEngine").takeIf { it.isNotBlank() },
+                        glassBlurDp = if (sObj.has("glassBlur")) sObj.optDouble("glassBlur", 22.0).toFloat().coerceIn(8f, 36f) else null,
+                        glassTintOpacity = if (sObj.has("glassOpacity")) sObj.optDouble("glassOpacity", 0.46).toFloat().coerceIn(0.22f, 0.85f) else null,
+                        textHighlightHex = sObj.optNonNullString("textHighlightColor"),
+                        spaceCustomizations = buildMap {
+                            val scObj = sObj.optJSONObject("spaceCustomizations")
+                            if (scObj != null) {
+                                SpaceType.entries.forEach { sp ->
+                                    val entry = scObj.optJSONObject(sp.name.lowercase()) ?: scObj.optJSONObject(sp.name)
+                                    if (entry != null) {
+                                        put(
+                                            sp,
+                                            SpaceCustomization(
+                                                customLabel = entry.optNonNullString("customLabel") ?: entry.optNonNullString("name").orEmpty(),
+                                                accentHex = entry.optNonNullString("accentHex") ?: entry.optNonNullString("color").orEmpty(),
+                                                iconId = entry.optNonNullString("iconId") ?: entry.optNonNullString("icon").orEmpty(),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }.takeIf { it.isNotEmpty() },
+                        customSpaces = parseCustomSpacesFromObject(sObj),
+                    )
+                }
+
+                val resolvedCustomSpaces = syncedSettings?.customSpaces
+                    ?: rootTabsPlain?.let { parseCustomSpacesFromJsonString(it) }
+                    ?: spacesFromDevices
+
+                // 7. Profile (username, statusQuote, avatarPreset, customAvatarUrl)
+                var syncedProfile: QSyncProfile? = null
+                val profileField = fields.optJSONObject("profile")
+                val profilePlain = decryptEncryptedContainer(profileField, passphrase)
+                if (profilePlain != null && profilePlain.trimStart().startsWith("{")) {
+                    val pObj = JSONObject(profilePlain)
+                    syncedProfile = QSyncProfile(
+                        username = pObj.optNonNullString("username") ?: pObj.optNonNullString("name").orEmpty(),
+                        statusQuote = pObj.optNonNullString("statusQuote").orEmpty(),
+                        avatarPreset = pObj.optNonNullString("avatarPreset") ?: pObj.optNonNullString("avatar") ?: "rocket",
+                        customAvatarUrl = pObj.optNonNullString("customAvatarUrl") ?: pObj.optNonNullString("avatarUrl").orEmpty(),
+                        updatedAt = pObj.optNonNullString("updatedAt").orEmpty(),
+                    )
+                } else {
+                    val pFields = profileField?.optJSONObject("mapValue")?.optJSONObject("fields")
+                    val plainName = pFields?.optJSONObject("username")?.optString("stringValue")?.takeIf { it.isNotBlank() }
+                        ?: pFields?.optJSONObject("name")?.optString("stringValue")?.takeIf { it.isNotBlank() }
+                    val plainAvatar = pFields?.optJSONObject("customAvatarUrl")?.optString("stringValue")?.takeIf { it.isNotBlank() }
+                        ?: pFields?.optJSONObject("avatarUrl")?.optString("stringValue")?.takeIf { it.isNotBlank() }
+                    if (plainName != null || plainAvatar != null) {
+                        syncedProfile = QSyncProfile(
+                            username = plainName.orEmpty(),
+                            customAvatarUrl = plainAvatar.orEmpty(),
+                        )
+                    } else if (settingsPlain != null && settingsPlain.trimStart().startsWith("{")) {
+                        val sObj = JSONObject(settingsPlain)
+                        val sName = sObj.optNonNullString("obUsername") ?: sObj.optNonNullString("profileUsername").orEmpty()
+                        val sAvatar = sObj.optNonNullString("customAvatarUrl") ?: sObj.optNonNullString("avatarUrl").orEmpty()
+                        if (sName.isNotBlank() || sAvatar.isNotBlank()) {
+                            syncedProfile = QSyncProfile(username = sName, customAvatarUrl = sAvatar)
+                        }
+                    }
+                }
+
+                // 8. Pushed tabs (shared via "Send to Device")
+                val pushedPlain = decryptEncryptedContainer(fields.optJSONObject("pushedTabs"), passphrase)
+                if (pushedPlain != null) {
+                    parseTabsJson(pushedPlain, "pushed_device", "Shared from Device", System.currentTimeMillis(), desktopTabs)
+                }
+
+                QSyncPullResult(
+                    ok = true,
+                    desktopTabs = desktopTabs.distinctBy { "${it.deviceId}|${it.url}" },
+                    pinnedSites = pinnedSites,
+                    vaultItems = vaultItems,
+                    vaultDeletedIds = vaultDeletedIds,
+                    historyEntries = historyEntries,
+                    bookmarks = bookmarksList,
+                    siteNotes = pulledSiteNotes,
+                    syncedSettings = syncedSettings,
+                    syncedProfile = syncedProfile,
+                    customSpaces = resolvedCustomSpaces,
+                )
+            }
+        }.getOrElse { QSyncPullResult(ok = false, error = it.message ?: "Sync failed") }
+    }
+
+    suspend fun pushAndroidTabs(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        deviceId: String,
+        tabs: List<BrowserTab>,
+        customSpaces: List<CustomSpace> = CustomSpace.DEFAULT_SPACES,
+    ) = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext
+        val nonGhost = tabs.filter { it.space != SpaceType.GHOST && !it.isNewTab }
+        val payloadArr = JSONArray().apply {
+            nonGhost.forEach { t ->
+                put(
+                    JSONObject()
+                        .put("id", t.id.toString())
+                        .put("title", t.title)
+                        .put("url", t.url)
+                        .put("spaceId", t.effectiveSpaceId),
+                )
+            }
+        }
+        val spacesArr = JSONArray().apply {
+            customSpaces.forEach { sp ->
+                put(
+                    JSONObject()
+                        .put("id", sp.id)
+                        .put("name", sp.name)
+                        .put("icon", sp.icon)
+                        .put("showGitHub", sp.showGitHub)
+                        .put("isBuiltIn", sp.isBuiltIn)
+                        .apply { if (sp.accentHex.isNotBlank()) put("accentHex", sp.accentHex) },
+                )
+            }
+        }
+        val orderArr = JSONArray().apply { customSpaces.forEach { put(it.id) } }
+        val nowMs = System.currentTimeMillis()
+        val nowIso = Instant.ofEpochMilli(nowMs).toString()
+        val env = QBrowseNativeBridge.syncEncrypt(
+            passphrase,
+            JSONObject()
+                .put("tabs", payloadArr)
+                .put("customSpaces", spacesArr)
+                .put("spaceOrder", orderArr)
+                .put("deviceName", "QBrowse Android")
+                .put("lastSynced", nowMs)
+                .toString(),
+        ) ?: return@withContext
+
+        val devKey = "android_$deviceId"
+        val body = JSONObject().put(
+            "fields",
+            JSONObject().put(
+                "devices",
+                JSONObject().put(
+                    "mapValue",
+                    JSONObject().put(
+                        "fields",
+                        JSONObject().put(
+                            devKey,
+                            JSONObject().put(
+                                "mapValue",
+                                JSONObject().put(
+                                    "fields",
+                                    JSONObject()
+                                        .put("deviceName", JSONObject().put("stringValue", "QBrowse Android"))
+                                        .put("lastSynced", JSONObject().put("integerValue", nowMs.toString()))
+                                        .put("updatedAt", JSONObject().put("stringValue", nowIso))
+                                        .put(
+                                            "encrypted",
+                                            JSONObject().put(
+                                                "mapValue",
+                                                JSONObject().put(
+                                                    "fields",
+                                                    JSONObject()
+                                                        .put("salt", JSONObject().put("stringValue", env.salt))
+                                                        .put("iv", JSONObject().put("stringValue", env.iv))
+                                                        .put("cipher", JSONObject().put("stringValue", env.cipher)),
+                                                ),
+                                            ),
+                                        ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=devices.%60$devKey%60"
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().close()
+        }
+    }
+
+    suspend fun pushPinnedSites(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        pinnedSites: List<PinnedSite>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext false
+        val payloadArr = JSONArray().apply {
+            pinnedSites.forEach { p ->
+                val cleanHost = com.qbrowse.android.model.extractHost(p.url)
+                put(
+                    JSONObject()
+                        .put("id", p.id)
+                        .put("title", p.title)
+                        .put("domain", cleanHost)
+                        .put("url", p.url)
+                        .put("spaceId", p.effectiveSpaceId),
+                )
+            }
+        }
+        val env = QBrowseNativeBridge.syncEncrypt(passphrase, payloadArr.toString()) ?: return@withContext false
+        val body = JSONObject().put(
+            "fields",
+            JSONObject().put(
+                "pinnedTabs",
+                JSONObject().put(
+                    "mapValue",
+                    JSONObject().put(
+                        "fields",
+                        JSONObject().put(
+                            "encrypted",
+                            JSONObject().put(
+                                "mapValue",
+                                JSONObject().put(
+                                    "fields",
+                                    JSONObject()
+                                        .put("salt", JSONObject().put("stringValue", env.salt))
+                                        .put("iv", JSONObject().put("stringValue", env.iv))
+                                        .put("cipher", JSONObject().put("stringValue", env.cipher)),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=pinnedTabs"
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun pushProfile(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        profile: QSyncProfile,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext false
+        val nowIso = Instant.now().toString()
+        val payload = JSONObject()
+            .put("username", profile.username)
+            .put("statusQuote", profile.statusQuote)
+            .put("avatarPreset", profile.avatarPreset)
+            .put("customAvatarUrl", profile.customAvatarUrl)
+            .put("updatedAt", nowIso)
+            .toString()
+        val env = QBrowseNativeBridge.syncEncrypt(passphrase, payload) ?: return@withContext false
+        val body = JSONObject().put(
+            "fields",
+            JSONObject().put(
+                "profile",
+                JSONObject().put(
+                    "mapValue",
+                    JSONObject().put(
+                        "fields",
+                        JSONObject()
+                            .put("updatedAt", JSONObject().put("stringValue", nowIso))
+                            .put(
+                                "encrypted",
+                                JSONObject().put(
+                                    "mapValue",
+                                    JSONObject().put(
+                                        "fields",
+                                        JSONObject()
+                                            .put("salt", JSONObject().put("stringValue", env.salt))
+                                            .put("iv", JSONObject().put("stringValue", env.iv))
+                                            .put("cipher", JSONObject().put("stringValue", env.cipher)),
+                                    ),
+                                ),
+                            ),
+                    ),
+                ),
+            ),
+        )
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=profile"
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun pushTabToDevices(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        title: String,
+        tabUrl: String,
+        spaceId: String = "personal",
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank() || tabUrl.isBlank()) {
+            return@withContext false
+        }
+        val nowMs = System.currentTimeMillis()
+        val nowIso = Instant.ofEpochMilli(nowMs).toString()
+        val arr = JSONArray().put(
+            JSONObject()
+                .put("id", "push_$nowMs")
+                .put("title", title.ifBlank { tabUrl })
+                .put("url", tabUrl)
+                .put("spaceId", spaceId),
+        )
+        val env = QBrowseNativeBridge.syncEncrypt(
+            passphrase,
+            JSONObject()
+                .put("tabs", arr)
+                .put("deviceName", "QBrowse Android")
+                .put("fromDeviceId", "android_${android.os.Build.MODEL.ifBlank { "mobile" }}")
+                .put("lastSynced", nowMs)
+                .toString(),
+        ) ?: return@withContext false
+
+        val body = JSONObject().put(
+            "fields",
+            JSONObject().put(
+                "pushedTabs",
+                JSONObject().put(
+                    "mapValue",
+                    JSONObject().put(
+                        "fields",
+                        JSONObject()
+                            .put("updatedAt", JSONObject().put("stringValue", nowIso))
+                            .put(
+                                "encrypted",
+                                JSONObject().put(
+                                    "mapValue",
+                                    JSONObject().put(
+                                        "fields",
+                                        JSONObject()
+                                            .put("salt", JSONObject().put("stringValue", env.salt))
+                                            .put("iv", JSONObject().put("stringValue", env.iv))
+                                            .put("cipher", JSONObject().put("stringValue", env.cipher)),
+                                    ),
+                                ),
+                            ),
+                    ),
+                ),
+            ),
+        )
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=pushedTabs"
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun pushHistory(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        history: List<HistoryEntry>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext false
+        val arr = JSONArray().apply {
+            history.take(200).forEach { h ->
+                put(
+                    JSONObject()
+                        .put("id", h.id)
+                        .put("url", h.url)
+                        .put("title", h.title)
+                        .put("timestamp", h.visitedAtMs)
+                        .put("lastVisit", h.visitedAtMs),
+                )
+            }
+        }
+        patchEncryptedContainer(uid, idToken, passphrase, "history", arr.toString())
+    }
+
+    suspend fun pushBookmarks(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        bookmarks: List<BookmarkEntry>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext false
+        val arr = JSONArray().apply {
+            bookmarks.forEach { b ->
+                put(
+                    JSONObject()
+                        .put("id", b.id)
+                        .put("url", b.url)
+                        .put("title", b.title)
+                        .put("spaceId", b.effectiveSpaceId)
+                        .put("createdAt", b.createdAtMs),
+                )
+            }
+        }
+        patchEncryptedContainer(uid, idToken, passphrase, "bookmarks", arr.toString())
+    }
+
+    suspend fun pushCustomSpacesToSettings(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        customSpaces: List<CustomSpace>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext false
+        val docUrl = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid"
+        val existingObj = runCatching {
+            val req = Request.Builder().url(docUrl).header("Authorization", "Bearer $idToken").get().build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching JSONObject()
+                val text = resp.body?.string().orEmpty()
+                val fields = JSONObject(text).optJSONObject("fields")
+                val plain = decryptEncryptedContainer(fields?.optJSONObject("settings"), passphrase)
+                if (plain != null && plain.trimStart().startsWith("{")) JSONObject(plain) else JSONObject()
+            }
+        }.getOrElse { JSONObject() }
+
+        val spacesArr = JSONArray().apply {
+            customSpaces.take(CustomSpace.MAX_SPACES).forEach { sp ->
+                put(
+                    JSONObject()
+                        .put("id", sp.id)
+                        .put("name", sp.name)
+                        .put("icon", sp.icon)
+                        .put("showGitHub", sp.showGitHub)
+                        .put("isBuiltIn", sp.isBuiltIn)
+                        .apply { if (sp.accentHex.isNotBlank()) put("accentHex", sp.accentHex) },
+                )
+            }
+        }
+        val orderArr = JSONArray().apply { customSpaces.take(CustomSpace.MAX_SPACES).forEach { put(it.id) } }
+        existingObj.put("customSpaces", spacesArr)
+        existingObj.put("_syncSpaceOrder", orderArr)
+        existingObj.put("spaceOrder", orderArr)
+        patchEncryptedContainer(uid, idToken, passphrase, "settings", existingObj.toString())
+    }
+
+    private fun patchEncryptedContainer(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        fieldName: String,
+        plainPayload: String,
+    ): Boolean {
+        val nowIso = Instant.ofEpochMilli(System.currentTimeMillis()).toString()
+        val env = QBrowseNativeBridge.syncEncrypt(passphrase, plainPayload) ?: return false
+        val body = JSONObject().put(
+            "fields",
+            JSONObject().put(
+                fieldName,
+                JSONObject().put(
+                    "mapValue",
+                    JSONObject().put(
+                        "fields",
+                        JSONObject()
+                            .put("updatedAt", JSONObject().put("stringValue", nowIso))
+                            .put(
+                                "encrypted",
+                                JSONObject().put(
+                                    "mapValue",
+                                    JSONObject().put(
+                                        "fields",
+                                        JSONObject()
+                                            .put("salt", JSONObject().put("stringValue", env.salt))
+                                            .put("iv", JSONObject().put("stringValue", env.iv))
+                                            .put("cipher", JSONObject().put("stringValue", env.cipher)),
+                                    ),
+                                ),
+                            ),
+                    ),
+                ),
+            ),
+        )
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=$fieldName"
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    private fun parsePinnedSitesJson(raw: String, onlyFromObject: Boolean): List<PinnedSite> {
+        val trimmed = raw.trimStart()
+        val arr = when {
+            !onlyFromObject && trimmed.startsWith("[") -> runCatching { JSONArray(trimmed) }.getOrNull()
+            trimmed.startsWith("{") -> runCatching {
+                val obj = JSONObject(trimmed)
+                obj.optJSONArray("pinnedTabs")
+                    ?: obj.optJSONArray("items")
+                    ?: obj.optJSONArray("pinned")
+            }.getOrNull()
+            else -> null
+        } ?: return emptyList()
+
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val rawUrl = o.optNonNullString("url")
+                ?: o.optNonNullString("domain")
+                ?: o.optNonNullString("href")
+                ?: return@mapNotNull null
+            if (rawUrl.startsWith("qbrowse://", ignoreCase = true)) return@mapNotNull null
+            val normalizedUrl = if (rawUrl.contains("://")) rawUrl else "https://$rawUrl"
+            val title = o.optNonNullString("title")
+                ?: o.optNonNullString("name")
+                ?: com.qbrowse.android.model.extractHost(normalizedUrl).ifBlank { normalizedUrl }
+            val rawSpaceId = o.optNonNullString("spaceId") ?: CustomSpace.PERSONAL_ID
+            val space = spaceTypeFromId(rawSpaceId)
+            PinnedSite(
+                id = o.optNonNullString("id") ?: "sync_pin_$i",
+                title = title,
+                url = normalizedUrl,
+                space = space,
+                spaceId = rawSpaceId,
+            )
+        }
+    }
+
+    private fun JSONObject.optNonNullString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        val s = optString(key).trim()
+        return s.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+    }
+
+    private fun JSONArray.toStringList(): List<String> =
+        (0 until length()).mapNotNull { i -> optString(i).trim().takeIf { it.isNotBlank() } }
+
+    private fun decryptEncryptedContainer(containerField: JSONObject?, passphrase: String): String? {
+        val fields = containerField?.optJSONObject("mapValue")?.optJSONObject("fields") ?: return null
+        val encField = fields.optJSONObject("encrypted") ?: return null
+        return decryptFirestoreField(encField, passphrase)
+    }
+
+    private fun decryptFirestoreField(encField: JSONObject?, passphrase: String): String? {
+        val encMap = encField?.optJSONObject("mapValue")?.optJSONObject("fields") ?: return null
+        val salt = encMap.optJSONObject("salt")?.optString("stringValue") ?: return null
+        val iv = encMap.optJSONObject("iv")?.optString("stringValue") ?: return null
+        val cipher = encMap.optJSONObject("cipher")?.optString("stringValue") ?: return null
+        return QBrowseNativeBridge.syncDecrypt(passphrase, salt, iv, cipher)
+    }
+
+    private fun parseFirestoreTimestampMs(fieldObj: JSONObject?): Long? {
+        if (fieldObj == null) return null
+        fieldObj.optString("integerValue").toLongOrNull()?.let { return it }
+        if (fieldObj.has("doubleValue")) {
+            val d = fieldObj.optDouble("doubleValue", -1.0)
+            if (d > 0) return d.toLong()
+        }
+        return parseIsoToEpochMs(fieldObj.optString("stringValue"))
+    }
+
+    private fun parseIsoToEpochMs(raw: String?): Long? {
+        val clean = raw?.trim().orEmpty()
+        if (clean.isBlank()) return null
+        clean.toLongOrNull()?.let { return it }
+        return runCatching { Instant.parse(clean).toEpochMilli() }.getOrNull()
+    }
+
+    private fun parseTabsJson(
+        raw: String,
+        deviceId: String,
+        deviceName: String,
+        fallbackLastSyncedMs: Long,
+        out: MutableList<DesktopSyncedTab>,
+    ) {
+        val trimmed = raw.trimStart()
+        val resolvedLastSynced = runCatching {
+            if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                val ts = obj.optLong("lastSynced", 0L)
+                if (ts > 0L) ts else fallbackLastSyncedMs
+            } else {
+                fallbackLastSyncedMs
+            }
+        }.getOrDefault(fallbackLastSyncedMs)
+
+        fun collectArr(arr: JSONArray?, forcedSpaceId: String? = null) {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val u = o.optString("url").trim()
+                if (u.isBlank() || (!u.startsWith("http://", ignoreCase = true) && !u.startsWith("https://", ignoreCase = true))) {
+                    continue
+                }
+                val resolvedSpaceId = forcedSpaceId ?: (o.optNonNullString("spaceId") ?: CustomSpace.PERSONAL_ID)
+                val space = spaceTypeFromId(resolvedSpaceId)
+                val rawId = o.optString("id").ifBlank { i.toString() }
+                out.add(
+                    DesktopSyncedTab(
+                        id = "${deviceId}_${rawId}_${u.hashCode()}",
+                        title = o.optString("title").ifBlank { u },
+                        url = u,
+                        space = space,
+                        spaceId = resolvedSpaceId,
+                        deviceId = deviceId,
+                        deviceName = deviceName,
+                        lastSyncedMs = resolvedLastSynced,
+                    ),
+                )
+            }
+        }
+
+        if (trimmed.startsWith("[")) {
+            runCatching { collectArr(JSONArray(trimmed)) }
+        } else if (trimmed.startsWith("{")) {
+            runCatching {
+                val obj = JSONObject(trimmed)
+                val mainArr = obj.optJSONArray("tabs")
+                if (mainArr != null && mainArr.length() > 0) {
+                    collectArr(mainArr)
+                } else {
+                    collectArr(obj.optJSONArray("privateTabs"), CustomSpace.PERSONAL_ID)
+                    collectArr(obj.optJSONArray("workTabs"), CustomSpace.WORK_ID)
+                    val customObj = obj.optJSONObject("customSpaceTabs")
+                    if (customObj != null) {
+                        val keys = customObj.keys()
+                        while (keys.hasNext()) {
+                            val sId = keys.next()
+                            collectArr(customObj.optJSONArray(sId), sId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parseCustomSpacesFromJsonString(raw: String): List<CustomSpace>? {
+        val trimmed = raw.trimStart()
+        if (!trimmed.startsWith("{")) return null
+        return runCatching { parseCustomSpacesFromObject(JSONObject(trimmed)) }.getOrNull()
+    }
+
+    private fun parseCustomSpacesFromObject(obj: JSONObject): List<CustomSpace>? {
+        val arr = obj.optJSONArray("customSpaces") ?: return null
+        if (arr.length() == 0) return null
+        val parsed = mutableListOf<CustomSpace>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optNonNullString("id") ?: continue
+            val name = o.optNonNullString("name") ?: id.replaceFirstChar { it.uppercase() }
+            parsed.add(
+                CustomSpace(
+                    id = id,
+                    name = name,
+                    icon = o.optNonNullString("icon") ?: if (id == CustomSpace.PERSONAL_ID) "User" else "Layers",
+                    showGitHub = o.optBoolean("showGitHub", id == CustomSpace.WORK_ID),
+                    isBuiltIn = o.optBoolean("isBuiltIn", id == CustomSpace.PERSONAL_ID),
+                    accentHex = o.optNonNullString("accentHex") ?: o.optNonNullString("color").orEmpty(),
+                ),
+            )
+        }
+        if (parsed.isEmpty()) return null
+        val orderArr = obj.optJSONArray("_syncSpaceOrder") ?: obj.optJSONArray("spaceOrder")
+        val ordered = if (orderArr != null && orderArr.length() > 0) {
+            val orderIds = orderArr.toStringList()
+            val byId = parsed.associateBy { it.id }
+            val result = orderIds.mapNotNull { byId[it] }.toMutableList()
+            parsed.forEach { sp -> if (result.none { it.id == sp.id }) result.add(sp) }
+            result
+        } else {
+            parsed
+        }
+        val withPersonal = if (ordered.any { it.id == CustomSpace.PERSONAL_ID }) {
+            ordered
+        } else {
+            listOf(CustomSpace.DEFAULT_SPACES.first()) + ordered
+        }
+        return withPersonal.take(CustomSpace.MAX_SPACES)
+    }
+}

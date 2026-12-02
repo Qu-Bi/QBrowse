@@ -12,6 +12,7 @@ import { checkIsArticle, CHECK_ARTICLE_DOM_SCRIPT } from '../../utils/readerExtr
 import { X, StickyNote, Trash2, Copy, Check, ArrowLeft, ArrowRight } from 'lucide-react';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses } from '../common/ContextMenuProvider';
 import FlagsPage from '../pages/FlagsPage';
+import GhostGamePage from '../pages/GhostGamePage';
 import LocalFileViewer from '../pages/LocalFileViewer';
 import HelpLegalContent from '../common/HelpLegalContent';
 import { resolveHelpLegalTabFromUrl } from '../../utils/helpLegalContent';
@@ -2052,6 +2053,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     }, [isActive, isSpaceActive]);
 
     const isFlagsPage = tab.url && (tab.url.startsWith('qbrowse://flags') || tab.url.startsWith('chrome://flags') || tab.url.startsWith('about:flags'));
+    const isGhostGamePage = Boolean(tab.url && /^qbrowse:\/\/ghost(?:[/?#].*)?$/i.test(tab.url.trim()));
     const helpLegalTab = resolveHelpLegalTabFromUrl(tab.url);
     const isLocalResource = isLocalViewerUrl(tab.url);
 
@@ -2256,7 +2258,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                         : 'left 340ms cubic-bezier(0.22,1,0.36,1), top 340ms cubic-bezier(0.22,1,0.36,1), width 340ms cubic-bezier(0.22,1,0.36,1), height 340ms cubic-bezier(0.22,1,0.36,1), padding-top 220ms ease-out, opacity 220ms ease-out'
             }}
         >
-            {shouldShow && !tab.isClosing && !isFlagsPage && !isLocalResource && (
+            {shouldShow && !tab.isClosing && !isFlagsPage && !isGhostGamePage && !isLocalResource && (
                 <DrmHandOffBanner
                     url={tab.url}
                     genericDrmError={genericDrmError}
@@ -2264,7 +2266,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     onDismiss={() => setIsDrmDismissed(true)}
                 />
             )}
-            {space === 'tor' && torStatus !== 'connected' && shouldShow && tab.url && tab.url !== 'about:blank' && !isFlagsPage && !isLocalResource && (
+            {space === 'tor' && torStatus !== 'connected' && shouldShow && tab.url && tab.url !== 'about:blank' && !isFlagsPage && !isGhostGamePage && !isLocalResource && (
                 <div className="absolute inset-0 z-30 bg-[#0a0a0c] flex flex-col items-center justify-center text-white select-none">
                     <div className={`w-16 h-16 rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center mb-4 shadow-[0_0_30px_rgba(168,85,247,0.2)] ${torStatus === 'starting' || torStatus === 'downloading' ? 'animate-pulse' : ''}`}>
                         <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="2" className="text-purple-400">
@@ -2313,6 +2315,11 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     <FlagsPage />
                 </div>
             )}
+            {isGhostGamePage && shouldShow && (
+                <div className="w-full h-full absolute inset-0 z-20 overflow-hidden">
+                    <GhostGamePage isBright={isBright} onNavigateHome={handleNavigateHome} />
+                </div>
+            )}
             {helpLegalTab && shouldShow && (
                 <div className={`w-full h-full absolute inset-0 z-20 overflow-hidden ${isBright ? 'bg-zinc-50' : 'bg-[#0a0a0f]'}`}>
                     <HelpLegalContent
@@ -2327,7 +2334,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     <LocalFileViewer tab={tab} />
                 </div>
             )}
-            {activeError && shouldShow && !isFlagsPage && !isLocalResource && (
+            {activeError && shouldShow && !isFlagsPage && !isGhostGamePage && !isLocalResource && (
                 <WebviewErrorOverlay
                     error={activeError}
                     tab={tab}
@@ -2344,7 +2351,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 src={initialUrl}
                 partition={space === 'ghost' ? 'ghost' : (space === 'tor' ? 'tor' : `persist:profile_${activeProfileId || 'default'}`)}
                 className={`w-full h-full ${isBright ? 'bg-white' : 'bg-[#0c0d14]'}`}
-                style={{ display: 'flex', visibility: shouldShow && !isFlagsPage && !helpLegalTab && !isLocalResource && !activeError ? 'visible' : 'hidden' }}
+                style={{ display: 'flex', visibility: shouldShow && !isFlagsPage && !isGhostGamePage && !helpLegalTab && !isLocalResource && !activeError ? 'visible' : 'hidden' }}
                 allowpopups="true"
                 plugins="true"
                 webpreferences={space === 'tor' && torSecurityLevel === 'safest' ? "javascript=no,autoplayPolicy=no-user-gesture-required,plugins=no" : "autoplayPolicy=no-user-gesture-required,plugins=yes"}
@@ -2620,7 +2627,7 @@ export default function WebViewContainer({ space }) {
           
           // Optimization: Do not spawn heavy Chromium webview renderers for blank / new tab pages.
           // Blank tabs use the lightweight React Zen Dashboard instead.
-          const isBlankTab = !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://newtab') || tab.url.startsWith('qbrowse://home') || tab.url.startsWith('qbrowse://blank') || (tab.url.startsWith('qbrowse://') && !tab.url.startsWith('qbrowse://flags') && !tab.url.startsWith('qbrowse://ai') && !resolveHelpLegalTabFromUrl(tab.url));
+          const isBlankTab = !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://newtab') || tab.url.startsWith('qbrowse://home') || tab.url.startsWith('qbrowse://blank') || (tab.url.startsWith('qbrowse://') && !tab.url.startsWith('qbrowse://flags') && !tab.url.toLowerCase().startsWith('qbrowse://ghost') && !tab.url.startsWith('qbrowse://ai') && !resolveHelpLegalTabFromUrl(tab.url));
           if (isBlankTab) return null;
 
           const slotIndex = tabSlotMap.get(tab.id);

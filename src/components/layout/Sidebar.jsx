@@ -246,9 +246,42 @@ export default function Sidebar() {
     const folders = useTabStore(state => state.folders);
     const createFolder = useTabStore(state => state.createFolder);
     const renameFolder = useTabStore(state => state.renameFolder);
+    const deleteFolder = useTabStore(state => state.deleteFolder);
     const toggleFolder = useTabStore(state => state.toggleFolder);
     const renamingFolderId = useTabStore(state => state.renamingFolderId);
     const setRenamingFolderId = useTabStore(state => state.setRenamingFolderId);
+    const [deletingFolderIds, setDeletingFolderIds] = React.useState(() => new Set());
+    const folderAutoOpenTimerRef = React.useRef(null);
+
+    React.useEffect(() => {
+        return () => {
+            if (folderAutoOpenTimerRef.current?.timer) {
+                clearTimeout(folderAutoOpenTimerRef.current.timer);
+            }
+        };
+    }, []);
+
+    const handleAnimatedDeleteFolder = React.useCallback((folderId) => {
+        if (isReducedMotion) {
+            deleteFolder(folderId);
+            return;
+        }
+        setDeletingFolderIds(prev => {
+            if (prev.has(folderId)) return prev;
+            const next = new Set(prev);
+            next.add(folderId);
+            return next;
+        });
+        setTimeout(() => {
+            deleteFolder(folderId);
+            setDeletingFolderIds(prev => {
+                if (!prev.has(folderId)) return prev;
+                const next = new Set(prev);
+                next.delete(folderId);
+                return next;
+            });
+        }, 230);
+    }, [deleteFolder, isReducedMotion]);
 
     const setPrivateTabs = useTabStore(state => state.setPrivateTabs);
     const setWorkTabs = useTabStore(state => state.setWorkTabs);
@@ -1314,8 +1347,202 @@ export default function Sidebar() {
             }
         }
 
+        const spaceFolders = (folders || []).filter(f => f && f.spaceType === spaceType);
+        const spaceFolderIds = new Set(spaceFolders.map(f => f.id));
+        const ungroupedTabs = filtered.filter(t => !t.folderId || !spaceFolderIds.has(t.folderId));
+
+        const renderFoldersAndUngrouped = () => (
+            <>
+                {spaceFolders.map(folder => {
+                    const folderTabs = filtered.filter(t => t.folderId === folder.id && !groupedTabIds.has(t.id));
+                    const isDragOverFolder = dragOverItem === `folder-${folder.id}`;
+                    const isRenaming = renamingFolderId === folder.id;
+                    const isDeleting = deletingFolderIds.has(folder.id);
+                    const hasActiveChild = folderTabs.some(t => t.active);
+                    const folderRadius = frameCurvature === 'square'
+                        ? 'rounded-none !rounded-none'
+                        : frameCurvature === 'cohesive'
+                            ? 'rounded-xl'
+                            : 'rounded-xl';
+                    const isIconOpen = folder.isOpen || isDragOverFolder;
+
+                    const clearFolderAutoOpen = () => {
+                        if (folderAutoOpenTimerRef.current?.timer) {
+                            clearTimeout(folderAutoOpenTimerRef.current.timer);
+                            folderAutoOpenTimerRef.current = null;
+                        }
+                    };
+
+                    return (
+                        <div
+                            key={folder.id}
+                            className="folder-shell"
+                            data-exiting={isDeleting ? 'true' : 'false'}
+                        >
+                            <div className="folder-shell-inner">
+                                <div
+                                    data-folder-id={folder.id}
+                                    onDragOver={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleDragOver(`folder-${folder.id}`);
+                                        if (!folder.isOpen && folderAutoOpenTimerRef.current?.id !== folder.id) {
+                                            clearFolderAutoOpen();
+                                            const timer = setTimeout(() => {
+                                                folderAutoOpenTimerRef.current = null;
+                                                toggleFolder(folder.id);
+                                            }, 420);
+                                            folderAutoOpenTimerRef.current = { id: folder.id, timer };
+                                        }
+                                    }}
+                                    onDragLeave={(e) => {
+                                        if (e.currentTarget.contains(e.relatedTarget)) return;
+                                        clearFolderAutoOpen();
+                                        handleDragLeave();
+                                    }}
+                                    onDrop={(e) => {
+                                        e.stopPropagation();
+                                        clearFolderAutoOpen();
+                                        handleDropFolder(e, spaceType, folder.id);
+                                    }}
+                                    className={`folder-card ${!isReducedMotion ? 'folder-card-enter' : ''} ${isDeleting ? 'folder-card-exit' : ''} ${folderRadius} border ${
+                                        isDragOverFolder
+                                            ? 'folder-drag-active border-accent border-dashed bg-accent-10'
+                                            : (isBright
+                                                ? 'border-black/[0.06] bg-black/[0.025] hover:bg-black/[0.04]'
+                                                : 'border-white/[0.06] bg-white/[0.025] hover:bg-white/[0.04]')
+                                    }`}
+                                >
+                                    <div
+                                        onClick={() => { if (!isRenaming) toggleFolder(folder.id); }}
+                                        className="group/folderhdr flex items-center justify-between gap-1.5 px-2.5 py-1.5 cursor-pointer select-none"
+                                    >
+                                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                                            <ChevronRight
+                                                size={12}
+                                                className={`shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] text-[color:var(--sidebar-text-muted)] ${folder.isOpen ? 'rotate-90 text-accent' : ''}`}
+                                            />
+                                            <span className="relative w-3.5 h-3.5 shrink-0 flex items-center justify-center">
+                                                <Folder
+                                                    size={13}
+                                                    className={`absolute transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] text-accent/80 ${isIconOpen ? 'opacity-0 scale-75 rotate-6' : 'opacity-100 scale-100 rotate-0'}`}
+                                                />
+                                                <FolderOpen
+                                                    size={13}
+                                                    className={`absolute transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] text-accent ${isIconOpen ? 'opacity-100 scale-110 -rotate-6' : 'opacity-0 scale-75 rotate-0'}`}
+                                                />
+                                            </span>
+                                            {isRenaming ? (
+                                                <input
+                                                    autoFocus
+                                                    defaultValue={folder.name}
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    onBlur={(e) => {
+                                                        const v = e.target.value.trim();
+                                                        if (v) renameFolder(folder.id, v);
+                                                        setRenamingFolderId(null);
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter') {
+                                                            const v = e.currentTarget.value.trim();
+                                                            if (v) renameFolder(folder.id, v);
+                                                            setRenamingFolderId(null);
+                                                        } else if (e.key === 'Escape') {
+                                                            setRenamingFolderId(null);
+                                                        }
+                                                    }}
+                                                    className="w-full min-w-0 bg-transparent text-xs font-semibold text-[color:var(--sidebar-text)] outline-none border-b border-accent/60"
+                                                />
+                                            ) : (
+                                                <span
+                                                    onDoubleClick={(e) => { e.stopPropagation(); setRenamingFolderId(folder.id); }}
+                                                    className="text-xs font-semibold text-[color:var(--sidebar-text)] truncate"
+                                                >
+                                                    {folder.name}
+                                                </span>
+                                            )}
+                                            {!folder.isOpen && hasActiveChild && (
+                                                <span
+                                                    className="w-1.5 h-1.5 rounded-full bg-accent shadow-[0_0_6px_var(--accent)] animate-pulse shrink-0"
+                                                    aria-hidden="true"
+                                                />
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full transition-colors duration-200 ${
+                                                folder.isOpen
+                                                    ? 'bg-accent/15 text-accent'
+                                                    : 'bg-[color:var(--sidebar-bg-hover)] text-[color:var(--sidebar-text-muted)]'
+                                            }`}>
+                                                {folderTabs.length}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => { e.stopPropagation(); setRenamingFolderId(folder.id); }}
+                                                className="opacity-0 translate-x-1 scale-90 group-hover/folderhdr:opacity-100 group-hover/folderhdr:translate-x-0 group-hover/folderhdr:scale-100 p-0.5 rounded text-[color:var(--sidebar-text-muted)] hover:text-accent transition-all duration-200"
+                                                title={t('chrome.renameFolder', null, 'Rename folder')}
+                                            >
+                                                <Edit2 size={11} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => { e.stopPropagation(); handleAnimatedDeleteFolder(folder.id); }}
+                                                className="opacity-0 translate-x-1 scale-90 group-hover/folderhdr:opacity-100 group-hover/folderhdr:translate-x-0 group-hover/folderhdr:scale-100 p-0.5 rounded text-[color:var(--sidebar-text-muted)] hover:text-red-400 transition-all duration-200"
+                                                title={t('chrome.deleteFolder', null, 'Delete folder')}
+                                            >
+                                                <Trash2 size={11} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div
+                                        className="folder-accordion"
+                                        data-open={folder.isOpen ? 'true' : 'false'}
+                                        aria-hidden={!folder.isOpen}
+                                    >
+                                        <div className="folder-accordion-inner">
+                                            <div className="folder-body-motion relative flex flex-col gap-0.5 pl-3.5 pr-1.5 pb-1.5">
+                                                <div
+                                                    className="folder-rail pointer-events-none absolute left-2 top-1 bottom-2 w-[2px] rounded-full bg-accent/45"
+                                                    aria-hidden="true"
+                                                />
+                                                {folderTabs.length === 0 ? (
+                                                    <div
+                                                        className="folder-tab-slot text-[11px] italic text-[color:var(--sidebar-text-muted)] px-2 py-1 opacity-70"
+                                                        style={{ '--folder-idx': 0 }}
+                                                    >
+                                                        {t('chrome.emptyFolderDrop', null, 'Drag tabs here')}
+                                                    </div>
+                                                ) : (
+                                                    folderTabs.map((tab, idx) => (
+                                                        <div
+                                                            key={tab.id}
+                                                            className="folder-tab-slot"
+                                                            style={{ '--folder-idx': idx }}
+                                                        >
+                                                            {renderTab(tab, spaceType, orderedIds)}
+                                                        </div>
+                                                    ))
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })}
+                {ungroupedTabs.map(tab => {
+                    if (groupedTabIds.has(tab.id)) {
+                        const list = anchorDescriptors.get(tab.id);
+                        return list ? list.map(renderDescriptor) : null;
+                    }
+                    return renderTab(tab, spaceType, orderedIds);
+                })}
+            </>
+        );
+
         if (groupedTabIds.size === 0) {
-            return filtered.map(tab => renderTab(tab, spaceType, orderedIds));
+            return renderFoldersAndUngrouped();
         }
 
         let groupNumberCounter = 0;
@@ -1337,13 +1564,7 @@ export default function Sidebar() {
         return (
             <>
                 {topNodes}
-                {filtered.map((tab) => {
-                    if (groupedTabIds.has(tab.id)) {
-                        const list = anchorDescriptors.get(tab.id);
-                        return list ? list.map(renderDescriptor) : null;
-                    }
-                    return renderTab(tab, spaceType, orderedIds);
-                })}
+                {renderFoldersAndUngrouped()}
             </>
         );
     };
@@ -1764,19 +1985,32 @@ export default function Sidebar() {
                                                     <h3 className="block text-[10px] uppercase font-bold text-[color:var(--sidebar-text-muted)] tracking-widest truncate">
                                                         {getSpaceDisplayName(sp)}
                                                     </h3>
-                                                    <button
-                                                        onClick={() => handleNewTab()}
-                                                        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
-                                                        onAuxClick={handleNewTabAuxClick}
-                                                        className="flex text-[color:var(--sidebar-text-muted)] hover:text-accent transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-[color:var(--sidebar-bg-hover)] rounded-md shrink-0"
-                                                        title={t('chrome.newTabInSpaceTooltip', { space: getSpaceDisplayName(sp) }, `New Tab in ${getSpaceDisplayName(sp)} (CMD+T) • Middle-click for background`)}
-                                                    >
-                                                        <Plus size={12} strokeWidth={2.5} />
-                                                    </button>
+                                                    <div className="flex items-center gap-0.5 shrink-0">
+                                                        <button
+                                                            onClick={() => {
+                                                                const id = createFolder(sp.id, t('chrome.newFolder', null, 'New Folder'));
+                                                                setRenamingFolderId(id);
+                                                            }}
+                                                            className="flex text-[color:var(--sidebar-text-muted)] hover:text-accent transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-[color:var(--sidebar-bg-hover)] rounded-md shrink-0"
+                                                            title={t('chrome.createFolderTooltip', null, 'New Tab Folder')}
+                                                        >
+                                                            <FolderPlus size={12} strokeWidth={2.3} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleNewTab()}
+                                                            onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+                                                            onAuxClick={handleNewTabAuxClick}
+                                                            className="flex text-[color:var(--sidebar-text-muted)] hover:text-accent transition-all duration-200 hover:scale-115 active:scale-90 p-1 hover:bg-[color:var(--sidebar-bg-hover)] rounded-md shrink-0"
+                                                            title={t('chrome.newTabInSpaceTooltip', { space: getSpaceDisplayName(sp) }, `New Tab in ${getSpaceDisplayName(sp)} (CMD+T) • Middle-click for background`)}
+                                                        >
+                                                            <Plus size={12} strokeWidth={2.5} />
+                                                        </button>
+                                                    </div>
                                                 </div>
                                                 {(() => {
                                                     const hasSplitInSpace = (isSplitView && sp.id === activeSpace) || parkedSplitGroups.some(pg => pg?.space === sp.id);
-                                                    if (filtered.length === 0 && !hasSplitInSpace) {
+                                                    const hasFoldersInSpace = (folders || []).some(f => f && f.spaceType === sp.id);
+                                                    if (filtered.length === 0 && !hasSplitInSpace && !hasFoldersInSpace) {
                                                         return (
                                                             <button
                                                                 onClick={() => handleNewTab()}

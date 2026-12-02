@@ -1,0 +1,1576 @@
+package com.qbrowse.android.ui.components
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
+import com.qbrowse.android.engine.GeckoEngine
+import com.qbrowse.android.media.MediaPlaybackController
+import com.qbrowse.android.model.BackdropSnapshot
+import com.qbrowse.android.model.BrowserTab
+import com.qbrowse.android.model.ShieldSettings
+import com.qbrowse.android.model.SiteCookieItem
+import com.qbrowse.android.model.SiteTlsInfo
+import com.qbrowse.android.model.SmartDarkSettings
+import com.qbrowse.android.model.SmartDarkSiteMode
+import com.qbrowse.android.model.SpaceType
+import com.qbrowse.android.model.WebContextMenuRequest
+import com.qbrowse.android.model.extractHost
+import com.qbrowse.android.nativecore.QBrowseNativeBridge
+import com.qbrowse.android.viewmodel.WebViewCommand
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import org.json.JSONArray
+import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.ContentBlocking
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.MediaSession
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebRequestError
+import org.mozilla.geckoview.WebResponse
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+private class GeckoTabHolder(
+    val tabId: Long,
+    var space: SpaceType,
+    var spaceId: String,
+    val session: GeckoSession,
+    var currentUrl: String = "",
+    var currentTitle: String = "",
+    var isLoading: Boolean = false,
+    var progress: Float = 0f,
+    var canGoBack: Boolean = false,
+    var canGoForward: Boolean = false,
+    var lastScrollY: Int = 0,
+    var isDesktopMode: Boolean = false,
+    var port: WebExtension.Port? = null,
+    var lastStyleSig: String = "",
+    var lastEraserSent: Boolean? = null,
+)
+
+@Composable
+fun WebViewPane(
+    activeTab: BrowserTab?,
+    allOpenTabIds: Set<Long> = emptySet(),
+    hibernatedTabIds: Set<Long> = emptySet(),
+    isVisible: Boolean = true,
+    shieldSettings: ShieldSettings,
+    pausedShieldDomains: List<String>,
+    smartDarkSettings: SmartDarkSettings,
+    pageZoomPercent: Int,
+    blurBackdrop: Boolean = false,
+    blurRadiusDp: Float = 28f,
+    captureBackdropEnabled: Boolean = true,
+    useTextureViewBackend: Boolean = false,
+    textHighlightHex: String = "#D4BC94",
+    javaScriptEnabled: Boolean = true,
+    backdropRefreshKey: Any = Unit,
+    erasedSelectors: List<String> = emptyList(),
+    isElementEraserActive: Boolean = false,
+    onElementErased: (host: String, selector: String) -> Unit = { _, _ -> },
+    onScreenshotCaptured: (String?) -> Unit = {},
+    onWebBackdropCaptured: (BackdropSnapshot?) -> Unit = {},
+    commands: SharedFlow<WebViewCommand>,
+    onScrollDelta: (dy: Int, scrollY: Int) -> Unit,
+    onNavigationChanged: (
+        tabId: Long,
+        url: String,
+        title: String,
+        isLoading: Boolean,
+        progress: Float,
+        canGoBack: Boolean,
+        canGoForward: Boolean,
+    ) -> Unit,
+    onAdBlocked: (Long) -> Unit,
+    onTlsInfoReady: (SiteTlsInfo?) -> Unit,
+    onLongPressContext: (WebContextMenuRequest) -> Unit,
+    onMagnetLink: (String) -> Unit,
+    onDownloadRequested: (fileName: String, url: String, userAgent: String, mimeType: String) -> Unit,
+    onReaderHtmlReady: (html: String, baseUrl: String) -> Unit,
+    onAiHtmlReady: (html: String, baseUrl: String) -> Unit,
+    onFindResult: (activeOrdinal: Int, numberOfMatches: Int) -> Unit,
+    onShowFileChooser: ((Array<Uri>) -> Unit) -> Unit,
+    onFullScreenChanged: (Boolean) -> Unit = {},
+    onRenderProcessCrash: () -> Unit = {},
+    onPageLoadError: (tabId: Long, error: com.qbrowse.android.model.WebPageError?) -> Unit = { _, _ -> },
+    onLoginFormFocus: (host: String, focused: Boolean) -> Unit = { _, _ -> },
+    onLoginFormSubmitted: (host: String, url: String, title: String, username: String, password: String) -> Unit = { _, _, _, _, _ -> },
+    onSiteDataInspected: (host: String, cookies: List<SiteCookieItem>, localStorageCount: Int, sessionStorageCount: Int) -> Unit = { _, _, _, _ -> },
+    onPullToRefreshProgress: (progress: Float, triggered: Boolean) -> Unit = { _, _ -> },
+    onPasskeyGetRequest: (reqId: String, rpId: String, allowCredIds: List<String>, reply: (JSONObject) -> Unit) -> Unit = { _, _, _, r ->
+        r(JSONObject().put("fallbackToSystem", true))
+    },
+    onPasskeyCreateRequest: (reqId: String, rpId: String, rpName: String, username: String, displayName: String, reply: (JSONObject) -> Unit) -> Unit = { _, _, _, _, _, r ->
+        r(JSONObject().put("fallbackToSystem", true))
+    },
+    onPasskeySaved: (
+        rpId: String,
+        rpName: String,
+        username: String,
+        displayName: String,
+        credIdHex: String,
+        userHandleHex: String,
+        pubJwkJson: String,
+        privJwkJson: String,
+        backupEligible: Boolean,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val runtime = remember(context) { GeckoEngine.getRuntime(context) }
+    val sessionCache = remember { mutableStateMapOf<Long, GeckoTabHolder>() }
+    var geckoViewRef by remember { mutableStateOf<GeckoView?>(null) }
+
+    val latestShieldSettings by rememberUpdatedState(shieldSettings)
+    val latestPausedDomains by rememberUpdatedState(pausedShieldDomains)
+    val latestSmartDark by rememberUpdatedState(smartDarkSettings)
+    val latestPageZoom by rememberUpdatedState(pageZoomPercent)
+    val latestHighlightHex by rememberUpdatedState(textHighlightHex)
+    val latestErasedSelectors by rememberUpdatedState(erasedSelectors)
+    val latestEraserActive by rememberUpdatedState(isElementEraserActive)
+    val latestOnAdBlocked by rememberUpdatedState(onAdBlocked)
+    val latestOnTlsInfo by rememberUpdatedState(onTlsInfoReady)
+    val latestOnLongPress by rememberUpdatedState(onLongPressContext)
+    val latestOnMagnet by rememberUpdatedState(onMagnetLink)
+    val latestOnDownload by rememberUpdatedState(onDownloadRequested)
+    val latestOnNav by rememberUpdatedState(onNavigationChanged)
+    val latestOnScroll by rememberUpdatedState(onScrollDelta)
+    val latestOnFindResult by rememberUpdatedState(onFindResult)
+    val latestOnReaderHtml by rememberUpdatedState(onReaderHtmlReady)
+    val latestOnAiHtml by rememberUpdatedState(onAiHtmlReady)
+    val latestOnShowFileChooser by rememberUpdatedState(onShowFileChooser)
+    val latestOnFullScreen by rememberUpdatedState(onFullScreenChanged)
+    val latestOnRenderCrash by rememberUpdatedState(onRenderProcessCrash)
+    val latestOnPageLoadError by rememberUpdatedState(onPageLoadError)
+    val latestOnLoginFormFocus by rememberUpdatedState(onLoginFormFocus)
+    val latestOnLoginFormSubmitted by rememberUpdatedState(onLoginFormSubmitted)
+    val latestOnSiteDataInspected by rememberUpdatedState(onSiteDataInspected)
+    val latestOnPullToRefreshProgress by rememberUpdatedState(onPullToRefreshProgress)
+    val latestOnElementErased by rememberUpdatedState(onElementErased)
+    val latestOnScreenshotCaptured by rememberUpdatedState(onScreenshotCaptured)
+    val latestOnWebBackdrop by rememberUpdatedState(onWebBackdropCaptured)
+    val latestCaptureBackdropEnabled by rememberUpdatedState(captureBackdropEnabled)
+    val latestOnPasskeyGetRequest by rememberUpdatedState(onPasskeyGetRequest)
+    val latestOnPasskeyCreateRequest by rememberUpdatedState(onPasskeyCreateRequest)
+    val latestOnPasskeySaved by rememberUpdatedState(onPasskeySaved)
+
+    val density = LocalDensity.current
+    val backdropBlurPx by animateFloatAsState(
+        targetValue = if (blurBackdrop) blurRadiusDp * density.density * 1.15f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "geckoBackdropBlur",
+    )
+    val pendingScrollshotResponses = remember { mutableMapOf<String, CompletableDeferred<JSONObject>>() }
+    val backdropCapturer = remember { GeckoBackdropCapturer(scope) }
+
+    fun pushStylesToHolder(holder: GeckoTabHolder, force: Boolean = false) {
+        val port = holder.port ?: return
+        val url = holder.currentUrl.ifBlank { activeTab?.url.orEmpty() }
+        val host = extractHost(url).lowercase()
+        val sd = latestSmartDark
+        val siteMode = sd.modeForHost(host)
+        val smartDarkActive = when (siteMode) {
+            SmartDarkSiteMode.OFF -> false
+            SmartDarkSiteMode.DYNAMIC, SmartDarkSiteMode.FILTER -> url.startsWith("http")
+            SmartDarkSiteMode.AUTO -> sd.enabled && url.startsWith("http")
+        }
+        val sh = latestShieldSettings
+        val shieldPaused = host.isNotBlank() && latestPausedDomains.any { it.equals(host, ignoreCase = true) }
+        val cosmetic = sh.enabled && !shieldPaused && sh.cosmeticHiding
+        val annoyances = sh.enabled && !shieldPaused && sh.blockAnnoyances
+        val ytAds = sh.enabled && !shieldPaused && sh.blockYoutubeAds
+        val erased = latestErasedSelectors
+        val sig = "$smartDarkActive|${siteMode.name}|${sd.engine.name}|${sd.oledTrueBlack}|${sd.excludeMedia}|${sd.brightness}|${sd.contrast}|$cosmetic|$annoyances|$ytAds|$latestHighlightHex|$latestPageZoom|${erased.joinToString(",")}"
+        if (!force && holder.lastStyleSig == sig) return
+        holder.lastStyleSig = sig
+
+        val msg = JSONObject()
+            .put("type", "applyStyles")
+            .put("smartDark", smartDarkActive)
+            .put("siteMode", siteMode.name)
+            .put("engine", sd.engine.name)
+            .put("oledTrueBlack", sd.oledTrueBlack)
+            .put("excludeMedia", sd.excludeMedia)
+            .put("brightness", sd.brightness.toDouble())
+            .put("contrast", sd.contrast.toDouble())
+            .put("cosmeticHiding", cosmetic)
+            .put("blockAnnoyances", annoyances)
+            .put("blockYoutubeAds", ytAds)
+            .put("highlightHex", latestHighlightHex)
+            .put("zoomPercent", latestPageZoom)
+            .put("erasedSelectors", JSONArray(erased))
+        runCatching { port.postMessage(msg) }
+    }
+
+    fun getOrCreateHolder(tab: BrowserTab): GeckoTabHolder {
+        val targetSpaceId = tab.effectiveSpaceId
+        sessionCache[tab.id]?.let { existing ->
+            if (existing.space == tab.space && existing.spaceId == targetSpaceId) return existing
+            runCatching {
+                if (geckoViewRef?.session === existing.session) {
+                    geckoViewRef?.releaseSession()
+                }
+                existing.port?.disconnect()
+                existing.session.close()
+            }
+            sessionCache.remove(tab.id)
+        }
+
+        val sessionSettings = GeckoSessionSettings.Builder()
+            .usePrivateMode(tab.space == SpaceType.GHOST)
+            .contextId(
+                if (tab.space == SpaceType.GHOST) null else "qbrowse_$targetSpaceId",
+            )
+            .userAgentMode(
+                if (tab.isDesktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                else GeckoSessionSettings.USER_AGENT_MODE_MOBILE,
+            )
+            .viewportMode(
+                if (tab.isDesktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                else GeckoSessionSettings.VIEWPORT_MODE_MOBILE,
+            )
+            .useTrackingProtection(latestShieldSettings.enabled)
+            .build()
+
+        val session = GeckoSession(sessionSettings)
+        val holder = GeckoTabHolder(
+            tabId = tab.id,
+            space = tab.space,
+            spaceId = targetSpaceId,
+            session = session,
+            currentUrl = tab.url,
+            currentTitle = tab.title,
+            isDesktopMode = tab.isDesktopMode,
+        )
+
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean,
+            ) {
+                val cleanUrl = url.orEmpty()
+                holder.currentUrl = cleanUrl
+                latestOnNav(
+                    holder.tabId,
+                    cleanUrl,
+                    holder.currentTitle.ifBlank { extractHost(cleanUrl).ifBlank { cleanUrl } },
+                    holder.isLoading,
+                    holder.progress,
+                    holder.canGoBack,
+                    holder.canGoForward,
+                )
+            }
+
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                holder.canGoBack = canGoBack
+                latestOnNav(
+                    holder.tabId,
+                    holder.currentUrl,
+                    holder.currentTitle,
+                    holder.isLoading,
+                    holder.progress,
+                    holder.canGoBack,
+                    holder.canGoForward,
+                )
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                holder.canGoForward = canGoForward
+                latestOnNav(
+                    holder.tabId,
+                    holder.currentUrl,
+                    holder.currentTitle,
+                    holder.isLoading,
+                    holder.progress,
+                    holder.canGoBack,
+                    holder.canGoForward,
+                )
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest,
+            ): GeckoResult<AllowOrDeny> {
+                val reqUrl = request.uri
+                if (reqUrl.startsWith("magnet:?", ignoreCase = true)) {
+                    latestOnMagnet(reqUrl)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                if (reqUrl.startsWith("intent://", ignoreCase = true)) {
+                    runCatching {
+                        val intent = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME).apply {
+                            addCategory(Intent.CATEGORY_BROWSABLE)
+                            component = null
+                            selector = null
+                        }
+                        val fallback = intent.getStringExtra("browser_fallback_url")
+                        val started = runCatching {
+                            context.startActivity(intent)
+                            true
+                        }.getOrDefault(false)
+                        if (!started && !fallback.isNullOrBlank()) {
+                            session.loadUri(fallback)
+                        }
+                    }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                if (reqUrl.startsWith("mailto:", ignoreCase = true) ||
+                    reqUrl.startsWith("tel:", ignoreCase = true) ||
+                    reqUrl.startsWith("sms:", ignoreCase = true)
+                ) {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(reqUrl))) }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+
+                val sh = latestShieldSettings
+                val pageHost = extractHost(holder.currentUrl).lowercase()
+                val shieldPaused = pageHost.isNotBlank() && latestPausedDomains.any { it.equals(pageHost, ignoreCase = true) }
+
+                if (sh.enabled && !shieldPaused && sh.httpsOnly && request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT && reqUrl.startsWith("http://", ignoreCase = true)) {
+                    val host = extractHost(reqUrl).lowercase()
+                    if (host.isNotBlank() && host != "localhost" && !host.startsWith("127.") && !host.startsWith("10.") && !host.startsWith("192.168.") && !host.endsWith(".onion")) {
+                        session.loadUri("https://" + reqUrl.substring(7))
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                }
+
+                if (sh.enabled && !shieldPaused) {
+                    val reqHost = extractHost(reqUrl).lowercase()
+                    val isCustomBlocked = sh.customBlockedDomains.any { d -> reqHost == d.lowercase() || reqHost.endsWith(".${d.lowercase()}") }
+                    val isCategoryBlocked = (sh.blockTelemetry && isTelemetryHost(reqHost)) ||
+                        (sh.blockMalware && isMalwareHost(reqHost)) ||
+                        (sh.blockAnnoyances && isAnnoyanceHost(reqHost))
+                    if (isCustomBlocked || isCategoryBlocked || QBrowseNativeBridge.checkShieldRequest(holder.tabId, reqUrl, holder.currentUrl, "main_frame")) {
+                        latestOnAdBlocked(1L)
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                }
+
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String,
+            ): GeckoResult<GeckoSession> {
+                val sh = latestShieldSettings
+                if (sh.enabled && sh.blockPopups && uri.isNotBlank()) {
+                    // Open user-triggered links cleanly in the active session unless blocked
+                    session.loadUri(uri)
+                } else if (uri.isNotBlank()) {
+                    session.loadUri(uri)
+                }
+                return GeckoResult.fromValue(null)
+            }
+
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: WebRequestError,
+            ): GeckoResult<String>? {
+                val targetUrl = uri?.takeIf { it.isNotBlank() } ?: holder.currentUrl
+                val mapped = mapGeckoLoadError(targetUrl, error)
+                latestOnPageLoadError(holder.tabId, mapped)
+                return GeckoResult.fromValue("about:blank")
+            }
+        }
+
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+                    latestOnPageLoadError(holder.tabId, null)
+                }
+                holder.currentUrl = url
+                holder.isLoading = true
+                holder.progress = 0.12f
+                latestOnNav(
+                    holder.tabId,
+                    url,
+                    holder.currentTitle.ifBlank { extractHost(url) },
+                    true,
+                    0.12f,
+                    holder.canGoBack,
+                    holder.canGoForward,
+                )
+            }
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                holder.progress = (progress / 100f).coerceIn(0f, 1f)
+                latestOnNav(
+                    holder.tabId,
+                    holder.currentUrl,
+                    holder.currentTitle,
+                    holder.isLoading,
+                    holder.progress,
+                    holder.canGoBack,
+                    holder.canGoForward,
+                )
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                holder.isLoading = false
+                holder.progress = 1f
+                latestOnNav(
+                    holder.tabId,
+                    holder.currentUrl,
+                    holder.currentTitle,
+                    false,
+                    1f,
+                    holder.canGoBack,
+                    holder.canGoForward,
+                )
+                pushStylesToHolder(holder, force = true)
+                geckoViewRef?.let { gv ->
+                    if (gv.session === session) {
+                        gv.postDelayed({
+                            captureGeckoThumbnail(holder.tabId, gv)
+                            if (latestCaptureBackdropEnabled) {
+                                backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
+                            }
+                        }, 180L)
+                        gv.postDelayed({
+                            captureGeckoThumbnail(holder.tabId, gv)
+                            if (latestCaptureBackdropEnabled) {
+                                backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
+                            }
+                        }, 680L)
+                    }
+                }
+            }
+
+            override fun onSecurityChange(
+                session: GeckoSession,
+                securityInfo: GeckoSession.ProgressDelegate.SecurityInformation,
+            ) {
+                val cert = securityInfo.certificate
+                if (cert != null) {
+                    val issuer = cert.issuerX500Principal?.name?.substringAfter("O=")?.substringBefore(",")
+                        ?: cert.issuerX500Principal?.name.orEmpty()
+                    val subject = cert.subjectX500Principal?.name?.substringAfter("CN=")?.substringBefore(",")
+                        ?: cert.subjectX500Principal?.name.orEmpty()
+                    val validUntil = runCatching {
+                        SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(cert.notAfter)
+                    }.getOrDefault("")
+                    latestOnTlsInfo(SiteTlsInfo(issuer = issuer, subject = subject, validUntil = validUntil))
+                } else {
+                    latestOnTlsInfo(null)
+                }
+            }
+        }
+
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                val t = title?.trim().orEmpty()
+                if (t.isNotBlank()) {
+                    holder.currentTitle = t
+                    latestOnNav(
+                        holder.tabId,
+                        holder.currentUrl,
+                        t,
+                        holder.isLoading,
+                        holder.progress,
+                        holder.canGoBack,
+                        holder.canGoForward,
+                    )
+                }
+            }
+
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                latestOnFullScreen(fullScreen)
+            }
+
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement,
+            ) {
+                val target = element.linkUri ?: element.srcUri ?: return
+                val isImg = element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE ||
+                    element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO
+                if (target.startsWith("http://") || target.startsWith("https://")) {
+                    latestOnLongPress(
+                        WebContextMenuRequest(
+                            url = target,
+                            imageUrl = element.srcUri,
+                            isImage = isImg,
+                        ),
+                    )
+                }
+            }
+
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                val url = response.uri
+                val disp = response.headers["Content-Disposition"].orEmpty()
+                val name = disp.substringAfter("filename=", "")
+                    .substringBefore(";")
+                    .trim('"', ' ')
+                    .takeIf { it.isNotBlank() }
+                    ?: Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() }
+                    ?: "download.bin"
+                val mime = response.headers["Content-Type"] ?: "*/*"
+                latestOnDownload(name, url, "", mime)
+            }
+
+            override fun onFirstComposite(session: GeckoSession) {
+                if (!latestCaptureBackdropEnabled) return
+                geckoViewRef?.let { gv ->
+                    if (gv.session === session) {
+                        backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
+                    }
+                }
+            }
+
+            override fun onCrash(session: GeckoSession) {
+                runCatching {
+                    session.open(runtime)
+                    if (holder.currentUrl.isNotBlank()) session.loadUri(holder.currentUrl)
+                }
+                latestOnRenderCrash()
+            }
+
+            override fun onKill(session: GeckoSession) {
+                runCatching {
+                    session.open(runtime)
+                    if (holder.currentUrl.isNotBlank()) session.loadUri(holder.currentUrl)
+                }
+                latestOnRenderCrash()
+            }
+        }
+
+        session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                val dy = scrollY - holder.lastScrollY
+                holder.lastScrollY = scrollY
+                latestOnScroll(dy, scrollY)
+                if (!latestCaptureBackdropEnabled) return
+                geckoViewRef?.let { gv ->
+                    if (gv.session === session) {
+                        backdropCapturer.captureNow(gv, scrollY = scrollY, force = false) { latestOnWebBackdrop(it) }
+                        backdropCapturer.scheduleSettleCapture(
+                            gv = gv,
+                            delayMs = 110L,
+                            scrollYProvider = { holder.lastScrollY },
+                            onCaptured = { latestOnWebBackdrop(it) },
+                        )
+                    }
+                }
+            }
+        }
+
+        session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onFilePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.FilePrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                latestOnShowFileChooser { uris ->
+                    if (uris.isNotEmpty()) {
+                        res.complete(prompt.confirm(context, uris))
+                    } else {
+                        res.complete(prompt.dismiss())
+                    }
+                }
+                return res
+            }
+        }
+
+        session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission,
+            ): GeckoResult<Int> {
+                val allow = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
+                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ||
+                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE ||
+                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS
+                return GeckoResult.fromValue(
+                    if (allow) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                    else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
+                )
+            }
+        }
+
+        session.mediaSessionDelegate = object : MediaSession.Delegate {
+            override fun onActivated(s: GeckoSession, mediaSession: MediaSession) {
+                MediaPlaybackController.onMediaActivated(
+                    context = context,
+                    tabId = holder.tabId,
+                    geckoSession = s,
+                    mediaSession = mediaSession,
+                    fallbackTitle = holder.currentTitle.ifBlank { extractHost(holder.currentUrl) },
+                )
+            }
+
+            override fun onDeactivated(s: GeckoSession, mediaSession: MediaSession) {
+                MediaPlaybackController.onMediaDeactivated(s)
+            }
+
+            override fun onMetadata(s: GeckoSession, mediaSession: MediaSession, meta: MediaSession.Metadata) {
+                MediaPlaybackController.onMetadata(
+                    context = context,
+                    geckoSession = s,
+                    meta = meta,
+                    fallbackTitle = holder.currentTitle.ifBlank { extractHost(holder.currentUrl) },
+                )
+            }
+
+            override fun onPlay(s: GeckoSession, mediaSession: MediaSession) {
+                MediaPlaybackController.onPlay(
+                    context = context,
+                    tabId = holder.tabId,
+                    geckoSession = s,
+                    mediaSession = mediaSession,
+                    fallbackTitle = holder.currentTitle.ifBlank { extractHost(holder.currentUrl) },
+                )
+            }
+
+            override fun onPause(s: GeckoSession, mediaSession: MediaSession) {
+                MediaPlaybackController.onPause(s)
+            }
+
+            override fun onStop(s: GeckoSession, mediaSession: MediaSession) {
+                MediaPlaybackController.onStop(s)
+            }
+
+            override fun onFullscreen(
+                s: GeckoSession,
+                mediaSession: MediaSession,
+                enabled: Boolean,
+                meta: MediaSession.ElementMetadata?,
+            ) {
+                MediaPlaybackController.onFullscreen(s, enabled)
+            }
+        }
+
+        GeckoEngine.withExtension(context) { ext ->
+            session.webExtensionController.setMessageDelegate(
+                ext,
+                object : WebExtension.MessageDelegate {
+                    override fun onConnect(port: WebExtension.Port) {
+                        holder.port = port
+                        port.setDelegate(
+                            object : WebExtension.PortDelegate {
+                                override fun onPortMessage(message: Any, p: WebExtension.Port) {
+                                    val obj = message as? JSONObject ?: return
+                                    when (obj.optString("type")) {
+                                        "ready" -> {
+                                            pushStylesToHolder(holder, force = true)
+                                            if (latestEraserActive) {
+                                                runCatching {
+                                                    p.postMessage(JSONObject().put("type", "setEraser").put("enabled", true))
+                                                }
+                                            }
+                                        }
+                                        "elementErased" -> {
+                                            val h = obj.optString("host")
+                                            val sel = obj.optString("selector")
+                                            if (h.isNotBlank() && sel.isNotBlank()) {
+                                                latestOnElementErased(h, sel)
+                                            }
+                                        }
+                                        "htmlExtracted" -> {
+                                            val target = obj.optString("target")
+                                            val html = obj.optString("html")
+                                            val u = obj.optString("url").ifBlank { holder.currentUrl }
+                                            if (target == "ai") latestOnAiHtml(html, u)
+                                            else latestOnReaderHtml(html, u)
+                                        }
+                                        "findResult" -> {
+                                            latestOnFindResult(obj.optInt("activeOrdinal", 0), obj.optInt("count", 0))
+                                        }
+                                        "scrollshotInitResult", "scrollshotStepReady" -> {
+                                            val reqId = obj.optString("reqId")
+                                            if (reqId.isNotBlank()) {
+                                                pendingScrollshotResponses.remove(reqId)?.complete(obj)
+                                            }
+                                        }
+                                        "qvaultPasskeyGet" -> {
+                                            val reqId = obj.optString("reqId")
+                                            val rpId = obj.optString("rpId")
+                                            val arr = obj.optJSONArray("allowCredentials")
+                                            val allowIds = buildList {
+                                                if (arr != null) {
+                                                    for (i in 0 until arr.length()) {
+                                                        val s = arr.optString(i).trim()
+                                                        if (s.isNotBlank()) add(s)
+                                                    }
+                                                }
+                                            }
+                                            latestOnPasskeyGetRequest(reqId, rpId, allowIds) { replyObj ->
+                                                runCatching {
+                                                    replyObj.put("type", "qvaultPasskeyReply").put("reqId", reqId)
+                                                    p.postMessage(replyObj)
+                                                }
+                                            }
+                                        }
+                                        "qvaultPasskeyCreate" -> {
+                                            val reqId = obj.optString("reqId")
+                                            val rpId = obj.optString("rpId")
+                                            val rpName = obj.optString("rpName")
+                                            val username = obj.optString("username")
+                                            val displayName = obj.optString("displayName")
+                                            latestOnPasskeyCreateRequest(reqId, rpId, rpName, username, displayName) { replyObj ->
+                                                runCatching {
+                                                    replyObj.put("type", "qvaultPasskeyReply").put("reqId", reqId)
+                                                    p.postMessage(replyObj)
+                                                }
+                                            }
+                                        }
+                                        "qvaultPasskeySave" -> {
+                                            val rpId = obj.optString("rpId")
+                                            val rpName = obj.optString("rpName")
+                                            val username = obj.optString("username")
+                                            val displayName = obj.optString("displayName")
+                                            val credIdHex = obj.optString("credentialIdHex")
+                                            val userHandleHex = obj.optString("userHandleHex")
+                                            val pubJwkJson = obj.optJSONObject("publicKeyJwk")?.toString().orEmpty()
+                                            val privJwkJson = obj.optJSONObject("privateKeyJwk")?.toString().orEmpty()
+                                            val backupEligible = obj.optBoolean("backupEligible", true)
+                                            latestOnPasskeySaved(
+                                                rpId,
+                                                rpName,
+                                                username,
+                                                displayName,
+                                                credIdHex,
+                                                userHandleHex,
+                                                pubJwkJson,
+                                                privJwkJson,
+                                                backupEligible,
+                                            )
+                                        }
+                                        "loginFormFocus" -> {
+                                            latestOnLoginFormFocus(
+                                                obj.optString("host"),
+                                                obj.optBoolean("focused", false),
+                                            )
+                                        }
+                                        "loginSubmitted" -> {
+                                            latestOnLoginFormSubmitted(
+                                                obj.optString("host"),
+                                                obj.optString("url"),
+                                                obj.optString("title"),
+                                                obj.optString("username"),
+                                                obj.optString("password"),
+                                            )
+                                        }
+                                        "siteDataResult" -> {
+                                            val host = obj.optString("host")
+                                            val arr = obj.optJSONArray("cookies")
+                                            val cookies = buildList {
+                                                if (arr != null) {
+                                                    for (i in 0 until arr.length()) {
+                                                        val item = arr.optJSONObject(i) ?: continue
+                                                        add(
+                                                            SiteCookieItem(
+                                                                name = item.optString("name"),
+                                                                value = item.optString("value"),
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            latestOnSiteDataInspected(
+                                                host,
+                                                cookies,
+                                                obj.optInt("localStorageCount", 0),
+                                                obj.optInt("sessionStorageCount", 0),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                override fun onDisconnect(p: WebExtension.Port) {
+                                    if (holder.port === p) holder.port = null
+                                }
+                            },
+                        )
+                        pushStylesToHolder(holder, force = true)
+                    }
+                },
+                "qbrowse_tab",
+            )
+        }
+
+        session.open(runtime)
+        if (tab.url.isNotBlank()) {
+            session.loadUri(tab.url)
+        }
+        sessionCache[tab.id] = holder
+        return holder
+    }
+
+    val activeHolder = activeTab?.takeIf { !it.isNewTab }?.let { getOrCreateHolder(it) }
+
+    LaunchedEffect(allOpenTabIds) {
+        if (allOpenTabIds.isNotEmpty()) {
+            val closedIds = sessionCache.keys.filter { it !in allOpenTabIds }
+            closedIds.forEach { cid ->
+                sessionCache.remove(cid)?.let { h ->
+                    runCatching {
+                        if (geckoViewRef?.session === h.session) {
+                            geckoViewRef?.releaseSession()
+                        }
+                        h.port?.disconnect()
+                        h.session.close()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(hibernatedTabIds, activeTab?.id) {
+        val activeId = activeTab?.id
+        hibernatedTabIds.forEach { hid ->
+            if (hid != activeId) {
+                sessionCache.remove(hid)?.let { h ->
+                    runCatching {
+                        if (geckoViewRef?.session === h.session) {
+                            geckoViewRef?.releaseSession()
+                        }
+                        h.port?.disconnect()
+                        h.session.close()
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(shieldSettings, pausedShieldDomains) {
+        GeckoEngine.setOnAdsBlockedListener { count ->
+            latestOnAdBlocked(count)
+        }
+        GeckoEngine.setShieldConfig(
+            JSONObject()
+                .put("type", "setShieldConfig")
+                .put("enabled", shieldSettings.enabled)
+                .put("blockYoutubeAds", shieldSettings.blockYoutubeAds)
+                .put("blockTelemetry", shieldSettings.blockTelemetry)
+                .put("blockMalware", shieldSettings.blockMalware)
+                .put("blockAnnoyances", shieldSettings.blockAnnoyances)
+                .put("stripTrackingParams", shieldSettings.stripTrackingParams)
+                .put("sendDnt", shieldSettings.sendDnt)
+                .put("pausedDomains", JSONArray(pausedShieldDomains))
+                .put("customBlockedDomains", JSONArray(shieldSettings.customBlockedDomains)),
+        )
+    }
+
+    LaunchedEffect(
+        activeHolder,
+        activeTab?.url,
+        smartDarkSettings,
+        shieldSettings,
+        pausedShieldDomains,
+        textHighlightHex,
+        pageZoomPercent,
+        erasedSelectors,
+        javaScriptEnabled,
+    ) {
+        val holder = activeHolder ?: return@LaunchedEffect
+        val tab = activeTab ?: return@LaunchedEffect
+        runtime.settings.javaScriptEnabled = javaScriptEnabled
+        runtime.settings.contentBlocking.setEnhancedTrackingProtectionLevel(
+            if (shieldSettings.enabled) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.NONE,
+        )
+        if (holder.isDesktopMode != tab.isDesktopMode) {
+            holder.isDesktopMode = tab.isDesktopMode
+            holder.session.settings.userAgentMode =
+                if (tab.isDesktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            holder.session.settings.viewportMode =
+                if (tab.isDesktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        }
+        pushStylesToHolder(holder, force = false)
+    }
+
+    LaunchedEffect(activeHolder, isElementEraserActive) {
+        val holder = activeHolder ?: return@LaunchedEffect
+        if (holder.lastEraserSent != isElementEraserActive) {
+            holder.lastEraserSent = isElementEraserActive
+            runCatching {
+                holder.port?.postMessage(
+                    JSONObject()
+                        .put("type", "setEraser")
+                        .put("enabled", isElementEraserActive),
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(geckoViewRef, activeTab?.id, backdropRefreshKey, blurBackdrop, isVisible, captureBackdropEnabled) {
+        if (!captureBackdropEnabled) return@LaunchedEffect
+        val gv = geckoViewRef ?: return@LaunchedEffect
+        val holder = activeHolder
+        if (isVisible && holder != null && !blurBackdrop) {
+            delay(40L)
+            backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
+        }
+    }
+
+    LaunchedEffect(commands) {
+        commands.collect { cmd ->
+            if (cmd is WebViewCommand.ClearCache) {
+                GeckoEngine.clearAllCaches()
+                return@collect
+            }
+            val targetId = when (cmd) {
+                is WebViewCommand.LoadUrl -> cmd.tabId
+                is WebViewCommand.GoBack -> cmd.tabId
+                is WebViewCommand.GoForward -> cmd.tabId
+                is WebViewCommand.Reload -> cmd.tabId
+                is WebViewCommand.StopLoading -> cmd.tabId
+                is WebViewCommand.ExtractReader -> cmd.tabId
+                is WebViewCommand.SummarizeWithAi -> cmd.tabId
+                is WebViewCommand.FindInPage -> cmd.tabId
+                is WebViewCommand.FindNext -> cmd.tabId
+                is WebViewCommand.ClearFind -> cmd.tabId
+                is WebViewCommand.AutofillCredentials -> cmd.tabId
+                is WebViewCommand.CaptureScreenshot -> cmd.tabId
+                is WebViewCommand.CaptureFullPageScreenshot -> cmd.tabId
+                is WebViewCommand.CaptureRegionScreenshot -> cmd.tabId
+                is WebViewCommand.CaptureThumbnail -> cmd.tabId
+                is WebViewCommand.InspectSiteData -> cmd.tabId
+                is WebViewCommand.ClearSiteStorage -> cmd.tabId
+                WebViewCommand.ClearCache -> return@collect
+            }
+            val targetHolder = sessionCache[targetId] ?: return@collect
+            val sess = targetHolder.session
+
+            when (cmd) {
+                is WebViewCommand.LoadUrl -> sess.loadUri(cmd.url)
+                is WebViewCommand.GoBack -> if (targetHolder.canGoBack) sess.goBack()
+                is WebViewCommand.GoForward -> if (targetHolder.canGoForward) sess.goForward()
+                is WebViewCommand.Reload -> sess.reload()
+                is WebViewCommand.StopLoading -> sess.stop()
+                is WebViewCommand.ExtractReader -> {
+                    targetHolder.port?.postMessage(JSONObject().put("type", "extractHtml").put("target", "reader"))
+                }
+                is WebViewCommand.SummarizeWithAi -> {
+                    targetHolder.port?.postMessage(JSONObject().put("type", "extractHtml").put("target", "ai"))
+                }
+                is WebViewCommand.FindInPage -> {
+                    targetHolder.port?.postMessage(
+                        JSONObject()
+                            .put("type", "find")
+                            .put("query", cmd.query)
+                            .put("forward", true)
+                            .put("stepOnly", false),
+                    )
+                }
+                is WebViewCommand.FindNext -> {
+                    targetHolder.port?.postMessage(
+                        JSONObject()
+                            .put("type", "find")
+                            .put("query", "")
+                            .put("forward", cmd.forward)
+                            .put("stepOnly", true),
+                    )
+                }
+                is WebViewCommand.ClearFind -> {
+                    targetHolder.port?.postMessage(JSONObject().put("type", "clearFind"))
+                }
+                is WebViewCommand.AutofillCredentials -> {
+                    targetHolder.port?.postMessage(
+                        JSONObject()
+                            .put("type", "autofill")
+                            .put("username", cmd.username)
+                            .put("password", cmd.password),
+                    )
+                }
+                is WebViewCommand.CaptureScreenshot -> {
+                    geckoViewRef?.let { gv ->
+                        gv.capturePixels().accept(
+                            { bmp ->
+                                if (bmp != null) {
+                                    scope.launch(Dispatchers.IO) {
+                                        val saved = saveBitmapToGallery(context, bmp)
+                                        bmp.recycle()
+                                        withContext(Dispatchers.Main) { latestOnScreenshotCaptured(saved) }
+                                    }
+                                } else {
+                                    latestOnScreenshotCaptured(null)
+                                }
+                            },
+                            { latestOnScreenshotCaptured(null) },
+                        )
+                    }
+                }
+                is WebViewCommand.CaptureFullPageScreenshot -> {
+                    val gv = geckoViewRef
+                    if (gv == null) {
+                        latestOnScreenshotCaptured(null)
+                    } else {
+                        scope.launch {
+                            val saved = captureFullPageScrollshot(
+                                gv = gv,
+                                holder = targetHolder,
+                                context = context,
+                                pendingResponses = pendingScrollshotResponses,
+                            )
+                            latestOnScreenshotCaptured(saved)
+                        }
+                    }
+                }
+                is WebViewCommand.CaptureRegionScreenshot -> {
+                    geckoViewRef?.let { gv ->
+                        gv.capturePixels().accept(
+                            { bmp ->
+                                if (bmp != null) {
+                                    scope.launch(Dispatchers.IO) {
+                                        val x0 = (bmp.width * cmd.leftFrac.coerceIn(0f, 0.95f)).toInt()
+                                        val y0 = (bmp.height * cmd.topFrac.coerceIn(0f, 0.95f)).toInt()
+                                        val x1 = (bmp.width * cmd.rightFrac.coerceIn(cmd.leftFrac + 0.05f, 1f)).toInt()
+                                        val y1 = (bmp.height * cmd.bottomFrac.coerceIn(cmd.topFrac + 0.05f, 1f)).toInt()
+                                        val cropW = (x1 - x0).coerceAtLeast(16)
+                                        val cropH = (y1 - y0).coerceAtLeast(16)
+                                        val cropped = Bitmap.createBitmap(bmp, x0, y0, cropW, cropH)
+                                        bmp.recycle()
+                                        val saved = saveBitmapToGallery(context, cropped)
+                                        cropped.recycle()
+                                        withContext(Dispatchers.Main) { latestOnScreenshotCaptured(saved) }
+                                    }
+                                } else {
+                                    latestOnScreenshotCaptured(null)
+                                }
+                            },
+                            { latestOnScreenshotCaptured(null) },
+                        )
+                    }
+                }
+                is WebViewCommand.CaptureThumbnail -> {
+                    geckoViewRef?.let { gv ->
+                        if (gv.session === sess) captureGeckoThumbnail(cmd.tabId, gv)
+                    }
+                }
+                is WebViewCommand.InspectSiteData -> {
+                    targetHolder.port?.postMessage(JSONObject().put("type", "getSiteData"))
+                }
+                is WebViewCommand.ClearSiteStorage -> {
+                    targetHolder.port?.postMessage(JSONObject().put("type", "clearSiteStorage"))
+                }
+                WebViewCommand.ClearCache -> Unit
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            backdropCapturer.dispose()
+            geckoViewRef?.releaseSession()
+            sessionCache.values.forEach { holder ->
+                runCatching {
+                    holder.port?.disconnect()
+                    holder.session.close()
+                }
+            }
+            sessionCache.clear()
+        }
+    }
+
+    val latestActiveHolder by rememberUpdatedState(activeHolder)
+
+    AndroidView(
+        factory = { ctx ->
+            FrameLayout(ctx).apply {
+                setBackgroundColor(android.graphics.Color.parseColor("#0B0D14"))
+                val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
+                val gv = GeckoView(ctx).apply {
+                    setViewBackend(targetBackend)
+                    tag = targetBackend
+                    coverUntilFirstPaint(android.graphics.Color.parseColor("#0B0D14"))
+                    var ptrDownX = 0f
+                    var ptrDownY = 0f
+                    var ptrTracking = false
+                    var ptrActive = false
+                    var ptrProgress = 0f
+                    setOnTouchListener { view, ev ->
+                        when (ev.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                ptrDownX = ev.rawX
+                                ptrDownY = ev.rawY
+                                ptrTracking = (latestActiveHolder?.lastScrollY ?: 0) <= 2 && ev.pointerCount == 1
+                                ptrActive = false
+                                ptrProgress = 0f
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                if (ptrTracking && ev.pointerCount == 1) {
+                                    val dx = ev.rawX - ptrDownX
+                                    val dy = ev.rawY - ptrDownY
+                                    if (!ptrActive && dy > 22f && dy > kotlin.math.abs(dx) * 1.4f && (latestActiveHolder?.lastScrollY ?: 0) <= 2) {
+                                        ptrActive = true
+                                    }
+                                    if (ptrActive) {
+                                        ptrProgress = ((dy - 22f) / 180f).coerceIn(0f, 1.15f)
+                                        latestOnPullToRefreshProgress(ptrProgress, false)
+                                    } else if (dy < -12f || kotlin.math.abs(dx) > 40f) {
+                                        ptrTracking = false
+                                    }
+                                } else if (ptrActive) {
+                                    ptrTracking = false
+                                    ptrActive = false
+                                    ptrProgress = 0f
+                                    latestOnPullToRefreshProgress(0f, false)
+                                }
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                if (ptrActive) {
+                                    val triggered = ev.actionMasked == MotionEvent.ACTION_UP && ptrProgress >= 1.0f
+                                    latestOnPullToRefreshProgress(0f, triggered)
+                                }
+                                ptrTracking = false
+                                ptrActive = false
+                                ptrProgress = 0f
+                                if (latestCaptureBackdropEnabled) {
+                                    (view as? GeckoView)?.let { g ->
+                                        backdropCapturer.scheduleSettleCapture(
+                                            gv = g,
+                                            delayMs = 130L,
+                                            scrollYProvider = { latestActiveHolder?.lastScrollY ?: 0 },
+                                            onCaptured = { latestOnWebBackdrop(it) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        false
+                    }
+                }
+                geckoViewRef = gv
+                addView(
+                    gv,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+        },
+        update = { container ->
+            val gv = geckoViewRef ?: (container.getChildAt(0) as? GeckoView)?.also { geckoViewRef = it }
+            val shouldShow = isVisible && activeHolder != null
+            container.visibility = if (shouldShow) View.VISIBLE else View.INVISIBLE
+            if (gv != null) {
+                val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
+                if (gv.tag != targetBackend) {
+                    gv.setViewBackend(targetBackend)
+                    gv.tag = targetBackend
+                }
+                gv.visibility = if (shouldShow) View.VISIBLE else View.INVISIBLE
+                if (activeHolder != null && gv.session !== activeHolder.session) {
+                    gv.releaseSession()
+                    gv.setSession(activeHolder.session)
+                }
+                val targetSess = activeHolder?.session ?: gv.session
+                targetSess?.setActive(shouldShow || MediaPlaybackController.isSessionPlaying(targetSess))
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+private fun captureGeckoThumbnail(tabId: Long, gv: GeckoView) {
+    if (gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow) return
+    gv.capturePixels().accept(
+        { full ->
+            if (full != null) {
+                runCatching {
+                    val maxW = 540f
+                    val scale = (maxW / full.width.toFloat().coerceAtLeast(1f)).coerceAtMost(1f)
+                    val targetW = (full.width * scale).toInt().coerceAtLeast(1)
+                    val targetH = (full.height * scale).toInt().coerceAtLeast(1)
+                    val scaled = Bitmap.createScaledBitmap(full, targetW, targetH, true)
+                    if (scaled !== full) full.recycle()
+                    TabThumbnailCache.put(tabId, scaled)
+                }
+            }
+        },
+        { },
+    )
+}
+
+private suspend fun captureGeckoPixelsSuspend(gv: GeckoView): Bitmap? =
+    suspendCancellableCoroutine { cont ->
+        runCatching {
+            gv.capturePixels().accept(
+                { bmp -> if (cont.isActive) cont.resume(bmp) },
+                { if (cont.isActive) cont.resume(null) },
+            )
+        }.onFailure {
+            if (cont.isActive) cont.resume(null)
+        }
+    }
+
+private suspend fun captureFullPageScrollshot(
+    gv: GeckoView,
+    holder: GeckoTabHolder,
+    context: Context,
+    pendingResponses: MutableMap<String, CompletableDeferred<JSONObject>>,
+): String? {
+    val port = holder.port
+    if (port == null) {
+        val single = captureGeckoPixelsSuspend(gv) ?: return null
+        return withContext(Dispatchers.IO) {
+            saveBitmapToGallery(context, single).also { single.recycle() }
+        }
+    }
+
+    val initReqId = "ss_init_${System.currentTimeMillis()}"
+    val initDeferred = CompletableDeferred<JSONObject>()
+    pendingResponses[initReqId] = initDeferred
+    runCatching {
+        port.postMessage(JSONObject().put("type", "scrollshotInit").put("reqId", initReqId))
+    }.onFailure {
+        pendingResponses.remove(initReqId)
+    }
+
+    val initObj = withTimeoutOrNull(1_500L) { initDeferred.await() }
+    pendingResponses.remove(initReqId)
+    if (initObj == null) {
+        val single = captureGeckoPixelsSuspend(gv) ?: return null
+        return withContext(Dispatchers.IO) {
+            saveBitmapToGallery(context, single).also { single.recycle() }
+        }
+    }
+
+    val originalY = initObj.optDouble("originalY", 0.0)
+    val scrollHeight = initObj.optDouble("scrollHeight", 0.0).coerceAtLeast(1.0)
+    val viewportHeight = initObj.optDouble("viewportHeight", 0.0).coerceAtLeast(1.0)
+
+    if (scrollHeight <= viewportHeight * 1.05) {
+        val single = captureGeckoPixelsSuspend(gv) ?: return null
+        return withContext(Dispatchers.IO) {
+            saveBitmapToGallery(context, single).also { single.recycle() }
+        }
+    }
+
+    val frames = mutableListOf<Pair<Double, Bitmap>>()
+    try {
+        val maxSteps = 8
+        var prevY = -1.0
+        for (step in 0 until maxSteps) {
+            val targetY = minOf(step * viewportHeight, (scrollHeight - viewportHeight).coerceAtLeast(0.0))
+            val stepReqId = "ss_step_${step}_${System.currentTimeMillis()}"
+            val stepDeferred = CompletableDeferred<JSONObject>()
+            pendingResponses[stepReqId] = stepDeferred
+            port.postMessage(
+                JSONObject()
+                    .put("type", "scrollshotStep")
+                    .put("reqId", stepReqId)
+                    .put("y", targetY)
+                    .put("hideFixed", step > 0),
+            )
+            val stepObj = withTimeoutOrNull(1_500L) { stepDeferred.await() }
+            pendingResponses.remove(stepReqId)
+            val actualY = stepObj?.optDouble("actualY", targetY) ?: targetY
+            if (step > 0 && kotlin.math.abs(actualY - prevY) < 4.0) break
+            prevY = actualY
+
+            delay(150L)
+            val frame = captureGeckoPixelsSuspend(gv) ?: break
+            frames.add(actualY to frame)
+            if (actualY + viewportHeight >= scrollHeight - 4.0) break
+        }
+
+        if (frames.isEmpty()) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val firstBmp = frames.first().second
+                val pxPerCss = firstBmp.height.toDouble() / viewportHeight
+                val maxCssCovered = frames.maxOf { it.first } + viewportHeight
+                val totalPxH = (maxCssCovered * pxPerCss).toInt().coerceIn(firstBmp.height, 10_000)
+                val outW = firstBmp.width.coerceAtLeast(1)
+                val stitched = Bitmap.createBitmap(outW, totalPxH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(stitched)
+                canvas.drawColor(android.graphics.Color.parseColor("#0B0D14"))
+                frames.forEach { (yCss, bmp) ->
+                    val topPx = (yCss * pxPerCss).toInt().coerceIn(0, (totalPxH - bmp.height).coerceAtLeast(0))
+                    canvas.drawBitmap(bmp, 0f, topPx.toFloat(), null)
+                }
+                val saved = saveBitmapToGallery(context, stitched)
+                stitched.recycle()
+                saved
+            }.getOrNull().also {
+                frames.forEach { (_, bmp) -> runCatching { bmp.recycle() } }
+            }
+        }
+    } finally {
+        runCatching {
+            port.postMessage(JSONObject().put("type", "scrollshotRestore").put("originalY", originalY))
+        }
+    }
+}
+
+private class GeckoBackdropCapturer(
+    private val scope: CoroutineScope,
+) {
+    private val inFlight = AtomicBoolean(false)
+    private var lastCaptureMs = 0L
+    private var versionCounter = 0L
+    private var settleJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var disposed = false
+
+    fun dispose() {
+        disposed = true
+        settleJob?.cancel()
+        settleJob = null
+    }
+
+    fun scheduleSettleCapture(
+        gv: GeckoView,
+        delayMs: Long = 130L,
+        scrollYProvider: () -> Int,
+        onCaptured: (BackdropSnapshot) -> Unit,
+    ) {
+        if (disposed) return
+        settleJob?.cancel()
+        settleJob = scope.launch(Dispatchers.Main) {
+            delay(delayMs)
+            if (!disposed) {
+                captureNow(gv, scrollY = scrollYProvider(), force = true, onCaptured = onCaptured)
+            }
+        }
+    }
+
+    fun captureNow(
+        gv: GeckoView,
+        scrollY: Int = 0,
+        force: Boolean = false,
+        onCaptured: (BackdropSnapshot) -> Unit,
+    ) {
+        if (disposed || gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow || gv.session == null) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastCaptureMs < 260L) return
+        if (!inFlight.compareAndSet(false, true)) return
+        lastCaptureMs = now
+
+        val loc = IntArray(2)
+        gv.getLocationInWindow(loc)
+        val viewW = gv.width
+        val viewH = gv.height
+
+        runCatching {
+            gv.capturePixels().accept(
+                { full ->
+                    if (full == null || disposed) {
+                        full?.recycle()
+                        inFlight.set(false)
+                        return@accept
+                    }
+                    scope.launch(Dispatchers.Default) {
+                        val snap = runCatching {
+                            val bmpW = (viewW * 0.12f).toInt().coerceIn(32, 192)
+                            val bmpH = (viewH * 0.12f).toInt().coerceIn(48, 384)
+                            val small = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                            val canvas = Canvas(small)
+                            canvas.drawBitmap(full, null, Rect(0, 0, bmpW, bmpH), null)
+                            full.recycle()
+                            versionCounter += 1L
+                            BackdropSnapshot(
+                                bitmap = small.asImageBitmap(),
+                                version = versionCounter,
+                                webOriginX = loc[0].toFloat(),
+                                webOriginY = loc[1].toFloat(),
+                                webWidthPx = viewW,
+                                webHeightPx = viewH,
+                                capturedScrollY = scrollY,
+                            )
+                        }.getOrNull()
+                        inFlight.set(false)
+                        if (snap != null && !disposed) {
+                            withContext(Dispatchers.Main) {
+                                onCaptured(snap)
+                            }
+                        }
+                    }
+                },
+                {
+                    inFlight.set(false)
+                },
+            )
+        }.onFailure {
+            inFlight.set(false)
+        }
+    }
+}
+
+private fun saveBitmapToGallery(context: Context, bmp: Bitmap): String? {
+    return runCatching {
+        val fileName = "QBrowse_${System.currentTimeMillis()}.png"
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/QBrowse")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        resolver.openOutputStream(uri)?.use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        uri.toString()
+    }.getOrNull()
+}
+
+private fun isTelemetryHost(host: String): Boolean =
+    host.contains("analytics") ||
+        host.contains("telemetry") ||
+        host.contains("mixpanel") ||
+        host.contains("segment.io") ||
+        host.contains("amplitude.com") ||
+        host.contains("hotjar.com") ||
+        host.contains("clarity.ms")
+
+private fun isMalwareHost(host: String): Boolean =
+    host.endsWith(".xyz.top") || host.contains("coinhive") || host.contains("cryptoloot")
+
+private fun isAnnoyanceHost(host: String): Boolean =
+    host.contains("cookielaw") ||
+        host.contains("onetrust") ||
+        host.contains("trustarc") ||
+        host.contains("quantcast.mgr")
+
+private fun mapGeckoLoadError(
+    url: String,
+    error: WebRequestError,
+): com.qbrowse.android.model.WebPageError {
+    val isSec = error.category == WebRequestError.ERROR_CATEGORY_SECURITY
+    val (title, msg, badge, label) = when (error.code) {
+        WebRequestError.ERROR_OFFLINE -> listOf(
+            "You're Offline",
+            "No internet connection is available. Check your Wi-Fi or mobile data and try again — or hop around with Ghost below.",
+            "NETWORK OFFLINE",
+            "ERR_INTERNET_DISCONNECTED",
+        )
+        WebRequestError.ERROR_UNKNOWN_HOST -> listOf(
+            "Server Not Found",
+            "QBrowse couldn't resolve this domain's DNS address. Check the spelling or verify your internet connection.",
+            "DNS RESOLUTION",
+            "DNS_PROBE_FINISHED_NXDOMAIN",
+        )
+        WebRequestError.ERROR_CONNECTION_REFUSED -> listOf(
+            "Connection Refused",
+            "The remote server actively refused the connection. The site may be down or blocking requests.",
+            "CONNECTION REFUSED",
+            "ERR_CONNECTION_REFUSED",
+        )
+        WebRequestError.ERROR_NET_TIMEOUT -> listOf(
+            "Connection Timed Out",
+            "The server took too long to respond. Your network may be slow or the site may be temporarily overloaded.",
+            "CONNECTION TIMEOUT",
+            "ERR_CONNECTION_TIMED_OUT",
+        )
+        WebRequestError.ERROR_NET_RESET,
+        WebRequestError.ERROR_NET_INTERRUPT -> listOf(
+            "Connection Interrupted",
+            "The network connection dropped while loading this page. Try reloading once your signal stabilizes.",
+            "CONNECTION RESET",
+            "ERR_CONNECTION_RESET",
+        )
+        WebRequestError.ERROR_PROXY_CONNECTION_REFUSED,
+        WebRequestError.ERROR_UNKNOWN_PROXY_HOST -> listOf(
+            "Proxy Tunnel Failed",
+            "QBrowse could not reach the configured proxy or Tor exit circuit. Try switching circuit or disabling proxy.",
+            "TUNNEL FAILED",
+            "ERR_PROXY_CONNECTION_FAILED",
+        )
+        WebRequestError.ERROR_REDIRECT_LOOP -> listOf(
+            "Too Many Redirects",
+            "This page redirected in an endless loop. Clearing site cookies often resolves this.",
+            "REDIRECT LOOP",
+            "ERR_TOO_MANY_REDIRECTS",
+        )
+        WebRequestError.ERROR_MALFORMED_URI -> listOf(
+            "Invalid Web Address",
+            "The address entered isn't a valid URL. Try searching the web instead.",
+            "INVALID ADDRESS",
+            "ERR_INVALID_URL",
+        )
+        WebRequestError.ERROR_SECURITY_SSL,
+        WebRequestError.ERROR_SECURITY_BAD_CERT -> listOf(
+            "Your Connection Is Not Private",
+            "The website's security certificate could not be verified. Attackers may be attempting to intercept your traffic.",
+            "SECURITY WARNING",
+            "ERR_CERT_AUTHORITY_INVALID",
+        )
+        else -> if (isSec) {
+            listOf(
+                "Security Check Failed",
+                "QBrowse blocked this page because a secure TLS handshake could not be established.",
+                "SECURITY WARNING",
+                "ERR_SSL_PROTOCOL_ERROR",
+            )
+        } else {
+            listOf(
+                "Page Failed to Load",
+                "Something interrupted the connection while reaching this site. Check your connection or try again.",
+                "CONNECTION FAILED",
+                "ERR_CONNECTION_FAILED",
+            )
+        }
+    }
+    return com.qbrowse.android.model.WebPageError(
+        url = url,
+        category = error.category,
+        code = error.code,
+        title = title,
+        message = msg,
+        badge = badge,
+        errorCodeLabel = label,
+        isSecurityError = isSec,
+    )
+}
