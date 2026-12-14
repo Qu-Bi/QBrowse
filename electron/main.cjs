@@ -24,6 +24,7 @@ const {
     compareSemver,
     normalizeLinuxArch,
     getLinuxMetadataFileName,
+    isRustEditionAsset,
     sanitizeUpdateFileName,
     detectLinuxInstallType,
     selectLinuxReleaseAsset,
@@ -60,6 +61,9 @@ const debugLog = (...args) => { if (DEBUG_LOGS) console.log(...args); };
 let autoUpdater = null;
 try {
     autoUpdater = require('electron-updater').autoUpdater;
+    if (autoUpdater && IS_RUST_EDITION) {
+        autoUpdater.channel = 'rust';
+    }
 } catch (e) {
     console.warn('[AutoUpdater] Module load warning:', e.message);
 }
@@ -5752,7 +5756,7 @@ function selectBestPlatformAsset(assets = [], version = '', ymlData = null) {
 
     if (process.platform === 'linux') {
         const installInfo = getPlatformInstallInfo();
-        return selectLinuxReleaseAsset(validAssets, installInfo.installType, process.arch, ymlData);
+        return selectLinuxReleaseAsset(validAssets, installInfo.installType, process.arch, ymlData, APP_EDITION);
     }
 
     // Fallback for macOS / other platforms
