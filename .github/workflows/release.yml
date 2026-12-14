@@ -249,7 +249,17 @@ jobs:
           fi
 
       - name: Submit WinGet Manifest Update
+        id: submit-winget
+        continue-on-error: true
         if: steps.check-token.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: QuBI.QBrowse
+          installers-regex: '^QBrowse-Setup-.*-x64\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+
+      - name: Retry WinGet Manifest Update
+        if: steps.check-token.outputs.enabled == 'true' && steps.submit-winget.outcome == 'failure'
         uses: vedantmgoyal9/winget-releaser@main
         with:
           identifier: QuBI.QBrowse
