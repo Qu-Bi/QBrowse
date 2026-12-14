@@ -631,16 +631,18 @@ const AuthModal = () => {
 
                                     {/* Smooth iOS-style Sliding Glass Switch */}
                                     <div 
-                                        className={`w-10 h-5.5 rounded-full transition-colors duration-300 relative flex items-center p-0.5 flex-shrink-0 ${
+                                        className={`w-10 h-5.5 rounded-full border transition-colors duration-300 relative flex items-center p-0.5 flex-shrink-0 ${
                                             useAccountPassAsMaster 
-                                                ? 'bg-accent shadow-[0_0_14px_var(--accent-40)]' 
-                                                : (isBright ? 'bg-black/15' : 'bg-white/15')
+                                                ? 'shadow-[0_0_14px_var(--accent-40)]' 
+                                                : (isBright ? 'bg-black/15 border-black/10' : 'bg-white/15 border-transparent')
                                         }`}
+                                        style={useAccountPassAsMaster ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
                                     >
                                         <div 
-                                            className={`w-4.5 h-4.5 rounded-full bg-white transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-sm ${
+                                            className={`w-4.5 h-4.5 rounded-full ring-1 ring-black/10 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shadow-sm ${
                                                 useAccountPassAsMaster ? 'translate-x-4.5' : 'translate-x-0'
                                             }`}
+                                            style={{ backgroundColor: useAccountPassAsMaster ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
                                         />
                                     </div>
                                 </div>

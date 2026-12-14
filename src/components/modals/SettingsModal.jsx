@@ -10,8 +10,10 @@ import {
     Type, Keyboard, VolumeX, ZoomIn, Filter, Minus, GitPullRequest, GitBranch,
     ArrowLeftRight, ListOrdered, User, Briefcase, Code, Bookmark, Coffee, Folder,
     Terminal, Heart, ChevronUp, ChevronDown, Ghost, AlertTriangle, GripVertical, Copy,
-    Layout, Sidebar, Languages, Play, Usb, KeyRound, HelpCircle, FileText, Scale, Magnet
+    Layout, Sidebar, Languages, Play, Usb, KeyRound, HelpCircle, FileText, Scale, Magnet,
+    Home, Clock, Calendar, Link2, FileCode2
 } from 'lucide-react';
+import UserscriptsSettings from '../settings/UserscriptsSettings';
 import { EXPERIENCE_PRESETS, applyExperiencePreset, getSavedPresetId, getPresetIcon } from '../../utils/experiencePresets';
 import PresetLayoutWireframe, { PRESET_TAGLINES } from '../common/PresetLayoutWireframe';
 import {
@@ -167,14 +169,16 @@ const SettingToggle = ({ isChecked, onToggle, disabled = false }) => {
                 e.stopPropagation();
                 if (!disabled && onToggle) onToggle();
             }}
-            className={`w-9 h-5 rounded-full flex items-center p-0.5 transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${disabled ? 'opacity-40 cursor-not-allowed' : 'active:scale-90 cursor-pointer'} ${isChecked
-                    ? (isBright ? 'bg-accent shadow-[0_2px_8px_var(--accent-40)]' : 'bg-accent shadow-[0_0_12px_var(--accent-40)]')
-                    : (isBright ? 'bg-zinc-200/90 hover:bg-zinc-300 border border-black/10' : 'bg-white/15 hover:bg-white/25')
+            className={`w-9 h-5 rounded-full border flex items-center p-0.5 transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${disabled ? 'opacity-40 cursor-not-allowed' : 'active:scale-90 cursor-pointer'} ${isChecked
+                    ? (isBright ? 'shadow-[0_2px_8px_var(--accent-40)]' : 'shadow-[0_0_12px_var(--accent-40)]')
+                    : (isBright ? 'bg-zinc-200/90 hover:bg-zinc-300 border-black/10' : 'bg-white/15 hover:bg-white/25 border-transparent')
                 }`}
+            style={isChecked ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
         >
             <div
-                className={`w-4 h-4 rounded-full bg-white shadow-md transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isChecked ? 'translate-x-4 scale-100' : 'translate-x-0 scale-90 opacity-90'
+                className={`w-4 h-4 rounded-full shadow-md ring-1 ring-black/10 transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isChecked ? 'translate-x-4 scale-100' : 'translate-x-0 scale-90 opacity-90'
                     }`}
+                style={{ backgroundColor: isChecked ? 'var(--accent-thumb, #ffffff)' : (isBright ? '#ffffff' : 'rgba(255, 255, 255, 0.92)') }}
             />
         </button>
     );
@@ -886,6 +890,7 @@ const SettingsModalContent = () => {
     const [isCheckingDefault, setIsCheckingDefault] = useState(false);
     const [isDefaultPdfViewer, setIsDefaultPdfViewer] = useState(false);
     const [isCheckingDefaultPdf, setIsCheckingDefaultPdf] = useState(false);
+    const pdfPollTimerRef = useRef(null);
     const [checkDefaultOnStartup, setCheckDefaultOnStartup] = useState(() => {
         return localStorage.getItem('qbrowse_dismiss_default_browser') !== 'true';
     });
@@ -1158,20 +1163,28 @@ const SettingsModalContent = () => {
                             ? t('cfg.about.toastOpenDefaultPdfLinux', null, 'Opening Default Applications. Select QBrowse for PDF documents.')
                             : t('cfg.about.toastOpenDefaultPdfWin', null, 'Opening Windows Default Apps. Select QBrowse for .pdf files.');
                     showToast(defaultPdfToast);
+                    if (pdfPollTimerRef.current) {
+                        clearInterval(pdfPollTimerRef.current);
+                        pdfPollTimerRef.current = null;
+                    }
                     let attempts = 0;
-                    const pollTimer = setInterval(async () => {
+                    pdfPollTimerRef.current = setInterval(async () => {
                         attempts++;
                         if (window.electronAPI && window.electronAPI.checkDefaultPdfViewer) {
                             try {
                                 const check = await window.electronAPI.checkDefaultPdfViewer({ force: true });
                                 if (check && check.isDefault) {
                                     setIsDefaultPdfViewer(true);
-                                    clearInterval(pollTimer);
+                                    clearInterval(pdfPollTimerRef.current);
+                                    pdfPollTimerRef.current = null;
                                     showToast(tStatic('cfg.about.toastNowDefaultPdf', null, 'QBrowse is now your default PDF viewer!'));
                                 }
                             } catch (_) { }
                         }
-                        if (attempts >= 14) clearInterval(pollTimer);
+                        if (attempts >= 30) {
+                            clearInterval(pdfPollTimerRef.current);
+                            pdfPollTimerRef.current = null;
+                        }
                     }, 1500);
                 }
             } catch (_) {
@@ -1219,11 +1232,23 @@ const SettingsModalContent = () => {
                 refreshDefaultBrowserStatus();
                 refreshDefaultPdfStatus();
             };
+            const handleVisibility = () => {
+                if (document.visibilityState === 'visible') {
+                    refreshDefaultBrowserStatus();
+                    refreshDefaultPdfStatus();
+                }
+            };
 
             window.addEventListener('focus', handleFocus);
+            document.addEventListener('visibilitychange', handleVisibility);
             return () => {
                 clearTimeout(timer);
                 window.removeEventListener('focus', handleFocus);
+                document.removeEventListener('visibilitychange', handleVisibility);
+                if (pdfPollTimerRef.current) {
+                    clearInterval(pdfPollTimerRef.current);
+                    pdfPollTimerRef.current = null;
+                }
             };
         }
     }, [settingsTab]);
@@ -1536,6 +1561,16 @@ const SettingsModalContent = () => {
             categoryLabel: t('settings.categories.advanced', null, 'Advanced'),
             localizedKeywords: t('cfg.navKeywords.adblock', null, ''),
             keywords: ['adblock', 'shields', 'trackers', 'ads', 'blocker', 'easylist', 'ublock', 'custom blocklist', 'rules', 'whitelisted domains', 'anti-adblock', 'dnr']
+        },
+        {
+            id: 'userscripts',
+            label: t('settings.tabs.userscripts', null, 'Userscripts & Dev'),
+            englishLabel: 'Userscripts & Dev',
+            icon: FileCode2,
+            color: 'text-violet-400',
+            category: 'Advanced',
+            categoryLabel: t('settings.categories.advanced', null, 'Advanced'),
+            keywords: ['userscripts', 'tampermonkey', 'greasyfork', 'developer mode', 'scripts', 'extensions', 'unpacked', 'violentmonkey']
         },
         {
             id: 'about',
@@ -2720,6 +2755,42 @@ const SettingsModalContent = () => {
                                             {/* Spatial Positioning */}
                                             {layoutSubTab === 'panels' && (
                                                 <>
+                                                    <div className="space-y-3">
+                                                        <SectionHeader
+                                                            icon={Home}
+                                                            title={t('home.customize.title', null, 'Home Screen')}
+                                                            description={t('home.customize.settingsDesc', null, 'Customize the minimalistic Zen Home Screen clock, greeting, and quick links.')}
+                                                        />
+                                                        <SettingCard
+                                                            icon={Clock}
+                                                            title={t('home.customize.showClock', null, 'Show Clock')}
+                                                            description={t('home.customize.clockDesc', null, 'Display the hero clock on empty space tabs.')}
+                                                        >
+                                                            <SettingToggle isChecked={settings.homeShowClock !== false} onToggle={() => setSettingValue('homeShowClock', settings.homeShowClock === false)} />
+                                                        </SettingCard>
+                                                        <SettingCard
+                                                            icon={Calendar}
+                                                            title={t('home.customize.showDate', null, 'Show Date')}
+                                                            description={t('home.customize.dateDesc', null, 'Display the current date above the clock.')}
+                                                        >
+                                                            <SettingToggle isChecked={settings.homeShowDate !== false} onToggle={() => setSettingValue('homeShowDate', settings.homeShowDate === false)} />
+                                                        </SettingCard>
+                                                        <SettingCard
+                                                            icon={Sparkles}
+                                                            title={t('home.customize.greeting', null, 'Greeting / Motto')}
+                                                            description={t('home.customize.greetingDesc', null, 'Show a subtle time-of-day greeting or custom note.')}
+                                                        >
+                                                            <SettingToggle isChecked={!!settings.homeShowGreeting} onToggle={() => toggleSetting('homeShowGreeting')} />
+                                                        </SettingCard>
+                                                        <SettingCard
+                                                            icon={Link2}
+                                                            title={t('home.customize.quickLinks', null, 'Quick Links')}
+                                                            description={t('home.customize.quickLinksDesc', null, 'Show a minimalistic row of pinned sites below the search bar.')}
+                                                        >
+                                                            <SettingToggle isChecked={!!settings.homeShowQuickLinks} onToggle={() => toggleSetting('homeShowQuickLinks')} />
+                                                        </SettingCard>
+                                                    </div>
+
                                                     <div className="space-y-3">
                                                         <SectionHeader
                                                             icon={Compass}
@@ -7316,6 +7387,10 @@ const SettingsModalContent = () => {
                                             </div>
                                         );
                                     })()}
+
+                                    {settingsTab === 'userscripts' && (
+                                        <UserscriptsSettings isBright={isBright} />
+                                    )}
 
                                     {settingsTab === 'shortcuts' && (
                                         <KeyboardShortcutsSettings isBright={isBright} showToast={showToast} t={t} />

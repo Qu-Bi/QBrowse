@@ -592,6 +592,48 @@ contextBridge.exposeInMainWorld('electronAPI', {
         const handler = (event, data) => callback(data);
         ipcRenderer.on('ext-webview-escape', handler);
         return () => ipcRenderer.removeListener('ext-webview-escape', handler);
+    },
+    extGetDevMode: () => ipcRenderer.invoke('ext-get-dev-mode'),
+    extSetDevMode: (enabled) => ipcRenderer.invoke('ext-set-dev-mode', { enabled }),
+    extSetAllowUserScripts: (extId, allow, profileId) => ipcRenderer.invoke('ext-set-allow-userscripts', { extId, allow, profileId }),
+    extInspectSw: (extId, profileId) => ipcRenderer.invoke('ext-inspect-sw', { extId, profileId }),
+    onExtDevModeChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-dev-mode-changed', handler);
+        return () => ipcRenderer.removeListener('ext-dev-mode-changed', handler);
+    },
+
+    // Built-in Userscripts Engine
+    userscriptsList: () => ipcRenderer.invoke('userscripts-list'),
+    userscriptsGetForUrl: (url) => ipcRenderer.invoke('userscripts-get-for-url', url),
+    userscriptsGetConfig: () => ipcRenderer.invoke('userscripts-get-config'),
+    userscriptsSetConfig: (patch) => ipcRenderer.invoke('userscripts-set-config', patch),
+    userscriptsFetchUrl: (url) => ipcRenderer.invoke('userscripts-fetch-url', url),
+    userscriptsSave: (payload) => ipcRenderer.invoke('userscripts-save', payload),
+    userscriptsUpdateScript: (id) => ipcRenderer.invoke('userscripts-update-script', id),
+    userscriptsUpdateSettings: (payload) => ipcRenderer.invoke('userscripts-update-settings', payload),
+    userscriptsGetStorage: (id) => ipcRenderer.invoke('userscripts-get-storage', id),
+    userscriptsClearStorage: (id) => ipcRenderer.invoke('userscripts-clear-storage', id),
+    userscriptsToggle: (id, enabled) => ipcRenderer.invoke('userscripts-toggle', { id, enabled }),
+    userscriptsDelete: (id) => ipcRenderer.invoke('userscripts-delete', id),
+    userscriptsImportFile: () => ipcRenderer.invoke('userscripts-import-file'),
+    userscriptsExportFile: (id) => ipcRenderer.invoke('userscripts-export-file', id),
+    userscriptsDownloadRaw: (url) => ipcRenderer.invoke('userscripts-download-raw', url),
+    userscriptsOpenInTab: (url) => ipcRenderer.invoke('userscripts-open-in-tab', url),
+    onUserscriptsChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('userscripts-changed', handler);
+        return () => ipcRenderer.removeListener('userscripts-changed', handler);
+    },
+    onUserscriptsConfigChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('userscripts-config-changed', handler);
+        return () => ipcRenderer.removeListener('userscripts-config-changed', handler);
+    },
+    onUserscriptInstallPrompt: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('userscript-install-prompt', handler);
+        return () => ipcRenderer.removeListener('userscript-install-prompt', handler);
     }
 });
 

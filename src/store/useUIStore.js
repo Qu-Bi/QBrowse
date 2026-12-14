@@ -110,6 +110,15 @@ export const syncRootAccentCssVariables = (accentHex, theme = 'dark') => {
             finalAccent = '#c08434';
         }
         const rgb = hexToRgbString(finalAccent);
+        const [r, g, b] = rgb.split(',').map((n) => parseInt(n.trim(), 10) || 0);
+        const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        const isHighLum = lum > 0.62;
+        const switchTrack = (isBright && lum > 0.80) ? '#18181b' : `rgb(${rgb})`;
+        const switchThumb = (isBright && lum > 0.80) ? '#ffffff' : (isHighLum ? '#18181b' : '#ffffff');
+        const switchBorder = isHighLum
+            ? (isBright ? 'rgba(0, 0, 0, 0.25)' : 'rgba(255, 255, 255, 0.35)')
+            : 'transparent';
+
         root.style.setProperty('--accent', `rgb(${rgb})`);
         root.style.setProperty('--accent-rgb', rgb);
         root.style.setProperty('--accent-10', `rgba(${rgb}, 0.1)`);
@@ -117,6 +126,10 @@ export const syncRootAccentCssVariables = (accentHex, theme = 'dark') => {
         root.style.setProperty('--accent-20', `rgba(${rgb}, 0.2)`);
         root.style.setProperty('--accent-30', `rgba(${rgb}, 0.3)`);
         root.style.setProperty('--accent-40', `rgba(${rgb}, 0.4)`);
+        root.style.setProperty('--accent-thumb', switchThumb);
+        root.style.setProperty('--accent-on', isHighLum ? '#09090b' : '#ffffff');
+        root.style.setProperty('--accent-switch-track', switchTrack);
+        root.style.setProperty('--accent-switch-border', switchBorder);
     } catch (_) {}
 };
 
@@ -320,6 +333,20 @@ const defaultSettings = {
     invertTouchpadSwipe: false,
     playStartupSound: false,
     selectionToolsMode: 'popup', // 'popup' | 'contextMenu' | 'disabled'
+
+    // Minimalistic Home Screen Customization
+    homeShowClock: true,
+    homeShowDate: true,
+    homeShowSearchBar: true,
+    homeClockFormat: '24h', // '24h' | '12h'
+    homeClockShowSeconds: false,
+    homeClockStyle: 'bold', // 'bold' | 'minimal' | 'thin' | 'compact'
+    homeVerticalAlign: 'upper', // 'upper' | 'center' | 'lower'
+    homeShowGreeting: false,
+    homeGreetingMode: 'auto', // 'auto' | 'custom'
+    homeCustomMotto: '',
+    homeShowQuickLinks: false,
+    homeQuickLinks: [],
 
     // Accessibility (EU European Accessibility Act / EN 301 549 & WCAG 2.1 AA)
     a11yHighContrast: false,
@@ -1224,14 +1251,53 @@ const useUIStore = create((set, get) => ({
   }),
 
   activeDownloadPopup: null,
+  activeDownloadPopupIds: [],
   dismissedDownloadPopupIds: [],
-  setActiveDownloadPopup: (popup) => set({ activeDownloadPopup: popup }),
-  dismissDownloadPopup: (id) => set((state) => ({
-    activeDownloadPopup: null,
-    dismissedDownloadPopupIds: id && !state.dismissedDownloadPopupIds.includes(id)
-      ? [...state.dismissedDownloadPopupIds, id]
-      : state.dismissedDownloadPopupIds
-  })),
+  addActiveDownloadPopup: (id) => set((state) => {
+    if (!id) return {};
+    const existing = Array.isArray(state.activeDownloadPopupIds) ? state.activeDownloadPopupIds : [];
+    const nextIds = [id, ...existing.filter(x => x !== id)].slice(0, 6);
+    return {
+      activeDownloadPopupIds: nextIds,
+      activeDownloadPopup: nextIds[0] || null,
+      dismissedDownloadPopupIds: (state.dismissedDownloadPopupIds || []).filter(x => x !== id)
+    };
+  }),
+  removeActiveDownloadPopup: (id) => set((state) => {
+    const existing = Array.isArray(state.activeDownloadPopupIds) ? state.activeDownloadPopupIds : [];
+    const nextIds = existing.filter(x => x !== id);
+    return {
+      activeDownloadPopupIds: nextIds,
+      activeDownloadPopup: nextIds[0] || null
+    };
+  }),
+  setActiveDownloadPopup: (popup) => {
+    if (!popup) {
+      set({ activeDownloadPopup: null, activeDownloadPopupIds: [] });
+      return;
+    }
+    get().addActiveDownloadPopup(popup);
+  },
+  dismissDownloadPopup: (id) => set((state) => {
+    const existing = Array.isArray(state.activeDownloadPopupIds) ? state.activeDownloadPopupIds : [];
+    const nextIds = id ? existing.filter(x => x !== id) : [];
+    return {
+      activeDownloadPopupIds: nextIds,
+      activeDownloadPopup: nextIds[0] || null,
+      dismissedDownloadPopupIds: id && !state.dismissedDownloadPopupIds.includes(id)
+        ? [...state.dismissedDownloadPopupIds, id]
+        : state.dismissedDownloadPopupIds
+    };
+  }),
+  dismissAllDownloadPopups: () => set((state) => {
+    const existing = Array.isArray(state.activeDownloadPopupIds) ? state.activeDownloadPopupIds : [];
+    const mergedDismissed = Array.from(new Set([...(state.dismissedDownloadPopupIds || []), ...existing]));
+    return {
+      activeDownloadPopupIds: [],
+      activeDownloadPopup: null,
+      dismissedDownloadPopupIds: mergedDismissed
+    };
+  }),
 
   registerScreenshotDownload: (res, title, type = 'Screenshot') => {
     if (!res || !res.success || !res.filePath) return;

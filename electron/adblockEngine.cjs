@@ -424,6 +424,28 @@ wp.pl##div[data-st-area="reklama"]
 wp.pl##[class*="ad-overlay"]
 `;
 
+const OUTSTREAM_VIDEO_AD_HOSTS = [
+    'veedmo.com',
+    'connatix.com',
+    'primis.tech',
+    'primis-d.openx.net',
+    'teads.tv',
+    'ex.co',
+    'cdn.taboola.com',
+    'trc.taboola.com',
+    'widgets.outbrain.com',
+    'outbrainimg.com',
+    'vidazoo.com',
+    'vdo.ai',
+    'anyclip.com',
+    'truvidplayer.com',
+    'showheroes.com',
+    'aniview.com',
+    'services.brid.tv',
+    'target-video.com',
+    'cedato.com'
+];
+
 // Filter list remote sources
 const FILTER_SOURCES = [
     { id: 'easylist', name: 'EasyList', url: 'https://easylist.to/easylist/easylist.txt' },
@@ -454,7 +476,7 @@ class AdblockEngine {
         isAdblockActive = settingsStore.adblockEnabled !== false;
 
         this.cacheDir = path.join(app.getPath('userData'), 'adblock_cache');
-        this.cacheFile = path.join(this.cacheDir, 'engine-rust-v6.bin');
+        this.cacheFile = path.join(this.cacheDir, 'engine-rust-v7.bin');
 
         try {
             if (!fs.existsSync(this.cacheDir)) {
@@ -757,6 +779,15 @@ class AdblockEngine {
             return true;
         }
 
+        // Outstream & sticky video ad networks (Veedmo, Connatix, Primis, Teads, Ex.co, Taboola/Outbrain, etc.)
+        for (let i = 0; i < OUTSTREAM_VIDEO_AD_HOSTS.length; i++) {
+            const adHost = OUTSTREAM_VIDEO_AD_HOSTS[i];
+            if (reqHost === adHost || reqHost.endsWith('.' + adHost)) {
+                notifyBlocked(url);
+                return true;
+            }
+        }
+
         // 5. Native Rust Shield Engine (network + custom + CNAME uncloaking in one pass)
         try {
             const wcId = typeof details.webContentsId === 'number' ? details.webContentsId : 0;
@@ -847,10 +878,14 @@ class AdblockEngine {
             .ad-banner, .advertisement, [id*="google_ads"], [class*="google_ads"],
             .taboola, .outbrain, [data-ad-unit], [data-ad-slot], .ad-container, .ad-placeholder,
             [class*="reklama"], [id*="reklama"], [id*="Reklama"], [class*="Reklama"],
-            [class*="Billboard"], [id*="Billboard"], [class*="Wallpaper"], [id*="Wallpaper"],
-            [class*="Tapeta"], [id*="Tapeta"],
             [id^="wp-ad-"], [class^="wp-ad-"], [class*=" wp-ad-"], [id^="gpt-ad"], [class*="gpt-ad"], [id^="ad-desktop"],
-            [class*="ad-desktop"], [class*="AdSlot"], [class*="ad-slot"], [class*="ad_slot"] {
+            [class*="ad-desktop"], [class*="AdSlot"], [class*="ad-slot"], [class*="ad_slot"],
+            [id*="veedmo"], [class*="veedmo"], iframe[src*="veedmo"], div[data-veedmo], [data-player*="veedmo"],
+            .cnx-main-container, .cnx-ui-ps, cnx-player, #connatix-player, .connatix-player,
+            #primis_playerSekindoSPlayer, .primis-player, .primis-player-container,
+            .teads-inread, .teads-player, .exco-player, [data-exco-player],
+            .OUTBRAIN, [data-widget-id*="taboola"], [id^="taboola-"], .trc_related_container,
+            .vdo_ai_div, #vdo_ai_div, .anyclip-player, #aniview-player, .truvid-player, .showheroes-player {
                 display: none !important;
                 visibility: hidden !important;
                 height: 0 !important;
@@ -864,10 +899,21 @@ class AdblockEngine {
             }
         `;
 
-        // 2b. Wallpaper / branding takeover cleanup (e.g. wp.pl)
+        // 2b. Polish portal wallpaper / billboard takeover cleanup
         let wpWallpaperCSS = '';
-        if (host === 'wp.pl' || host.endsWith('.wp.pl')) {
+        const isPolishPortal = ['wp.pl', 'onet.pl', 'interia.pl', 'o2.pl', 'gazeta.pl', 'pudelek.pl', 'money.pl']
+            .some(d => host === d || host.endsWith('.' + d));
+        if (isPolishPortal) {
             wpWallpaperCSS = `
+                [class*="Billboard"], [id*="Billboard"], [class*="Wallpaper"], [id*="Wallpaper"],
+                [class*="Tapeta"], [id*="Tapeta"] {
+                    display: none !important;
+                    height: 0 !important;
+                }
+            `;
+        }
+        if (host === 'wp.pl' || host.endsWith('.wp.pl')) {
+            wpWallpaperCSS += `
                 body, html, #root, #app {
                     background-image: none !important;
                 }

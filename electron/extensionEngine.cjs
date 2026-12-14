@@ -37,7 +37,10 @@ const ELECTRON_UNSUPPORTED_PERMISSIONS = new Set([
   'declarativeNetRequest',
   'declarativeNetRequestWithHostAccess',
   'declarativeNetRequestFeedback',
-  'webRequestBlocking'
+  'webRequestBlocking',
+  'cookies',
+  'chrome://favicon/',
+  'chrome://favicon/*'
 ]);
 
 class ExtensionEngine {
@@ -62,6 +65,10 @@ class ExtensionEngine {
     this.contextMenus = new Map(); // `${profileId}:${extId}` -> Map<menuItemId, item>
     this.grantedPermissions = new Map(); // `${profileId}:${extId}` -> { permissions: Set, origins: Set }
     this.dynamicScripts = new Map(); // `${profileId}:${extId}` -> Map<id, scriptDef>
+    this.userScripts = new Map(); // `${profileId}:${extId}` -> Map<id, userScriptDef>
+    this.userScriptWorlds = new Map(); // `${profileId}:${extId}` -> Map<worldId, worldConfig>
+    this.developerMode = false;
+    this.userScriptsPath = '';
     this.stagedPaths = new Map(); // extId -> { resolvedDir, stagingParent }
     this.extensionPopoutWindows = new Map(); // winId -> { inApp?, win?, shellWin?, extId, runtimeId, profileId, url, tabId, webContentsId? }
     this.attachedServiceWorkers = new WeakSet();
@@ -331,9 +338,16 @@ class ExtensionEngine {
     try {
       if (ses.serviceWorkers) {
         if (typeof ses.serviceWorkers.on === 'function') {
-          ses.serviceWorkers.on('running-status-changed', (details) => {
-            if (details && (details.runningStatus === 'starting' || details.runningStatus === 'running')) {
-              this.attachExtensionServiceWorkerIpc(ses, details.versionId, fallbackProfileId);
+          ses.serviceWorkers.on('running-status-changed', (details, maybeDetails) => {
+            const d = (maybeDetails && typeof maybeDetails === 'object') ? maybeDetails : details;
+            if (d && (d.runningStatus === 'starting' || d.runningStatus === 'running') && d.versionId !== undefined) {
+              this.attachExtensionServiceWorkerIpc(ses, d.versionId, fallbackProfileId);
+            }
+          });
+          ses.serviceWorkers.on('registration-completed', (details, maybeDetails) => {
+            const d = (maybeDetails && typeof maybeDetails === 'object') ? maybeDetails : details;
+            if (d && d.versionId !== undefined) {
+              this.attachExtensionServiceWorkerIpc(ses, d.versionId, fallbackProfileId);
             }
           });
           ses.serviceWorkers.on('console-message', (_ev, details) => {
@@ -343,19 +357,15 @@ class ExtensionEngine {
             const msg = String(details.message || '');
             if (
               msg.includes('Could not establish connection. Receiving end does not exist.') ||
-              msg.includes('The message port closed before a response was received.')
+              msg.includes('The message port closed before a response was received.') ||
+              msg.includes('No handler registered for')
             ) {
               return;
             }
             console.warn(`[ExtensionEngine:SW:err] ${msg}`);
           });
         }
-        if (typeof ses.serviceWorkers.getAllRunning === 'function') {
-          const running = ses.serviceWorkers.getAllRunning() || {};
-          for (const vid of Object.keys(running)) {
-            this.attachExtensionServiceWorkerIpc(ses, Number(vid), fallbackProfileId);
-          }
-        }
+        this.attachAllRunningServiceWorkers(ses, fallbackProfileId);
       }
     } catch (err) {
       console.warn(`[ExtensionEngine] serviceWorkers setup warning for ${partition}:`, err.message);
@@ -450,15 +460,146 @@ class ExtensionEngine {
     this.rustBridge = rustBridge;
     this.helpers = helpers;
 
+    this.developerMode = Boolean(helpers?.getDeveloperMode?.());
+
     const extensionsRoot = path.join(app.getPath('userData'), 'extensions');
     await fs.mkdir(extensionsRoot, { recursive: true });
     extensionDnrEngine.setStateRootDir(path.join(app.getPath('userData'), 'extensions_dnr'));
     this.registryPath = path.join(extensionsRoot, 'registry.json');
+    this.userScriptsPath = path.join(extensionsRoot, 'user_scripts.json');
 
     await this.loadRegistry();
+    await this.loadUserScripts();
     this.registerExtensionApiIpc();
     await this.initProfileExtensions('default');
     this.initialized = true;
+  }
+
+  async loadUserScripts() {
+    try {
+      if (this.userScriptsPath && fsSync.existsSync(this.userScriptsPath)) {
+        const raw = await fs.readFile(this.userScriptsPath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.scripts && typeof parsed.scripts === 'object') {
+            for (const [k, arr] of Object.entries(parsed.scripts)) {
+              if (Array.isArray(arr)) {
+                const map = new Map();
+                arr.forEach((s) => { if (s && s.id) map.set(String(s.id), s); });
+                this.userScripts.set(k, map);
+              }
+            }
+          }
+          if (parsed.worlds && typeof parsed.worlds === 'object') {
+            for (const [k, arr] of Object.entries(parsed.worlds)) {
+              if (Array.isArray(arr)) {
+                const map = new Map();
+                arr.forEach((w) => { if (w && typeof w === 'object') map.set(String(w.worldId || ''), w); });
+                this.userScriptWorlds.set(k, map);
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[ExtensionEngine] Failed to load user_scripts.json:', err.message);
+    }
+  }
+
+  async saveUserScripts() {
+    if (!this.userScriptsPath) return;
+    try {
+      const scriptsObj = {};
+      for (const [k, map] of this.userScripts.entries()) {
+        scriptsObj[k] = Array.from(map.values());
+      }
+      const worldsObj = {};
+      for (const [k, map] of this.userScriptWorlds.entries()) {
+        worldsObj[k] = Array.from(map.values());
+      }
+      const tmp = `${this.userScriptsPath}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify({ scripts: scriptsObj, worlds: worldsObj }, null, 2), 'utf8');
+      await fs.rename(tmp, this.userScriptsPath);
+    } catch (err) {
+      console.warn('[ExtensionEngine] Failed to save user_scripts.json:', err.message);
+    }
+  }
+
+  setDeveloperMode(enabled) {
+    this.developerMode = Boolean(enabled);
+    try {
+      this.helpers?.setDeveloperMode?.(this.developerMode);
+    } catch (_) {}
+    this.broadcastToShells('ext-dev-mode-changed', { developerMode: this.developerMode });
+    if (this.developerMode) {
+      for (const pid of Object.keys(this.registry || {})) {
+        const reg = this.getProfileRegistry(pid);
+        for (const [extId, entry] of Object.entries(reg)) {
+          if (entry && entry.enabled !== false && (entry.permissions || []).includes('userScripts')) {
+            this.reloadExtension(extId, pid).catch(() => {});
+          }
+        }
+      }
+    }
+    return { ok: true, developerMode: this.developerMode };
+  }
+
+  async setAllowUserScripts(extId, allow, profileId = 'default') {
+    const pid = this.normalizeProfileId(profileId);
+    const profileReg = this.getProfileRegistry(pid);
+    const entry = profileReg[extId];
+    if (!entry) return { ok: false, error: 'Extension not found' };
+    entry.allowUserScripts = Boolean(allow);
+    await this.saveRegistry();
+    const list = await this.listExtensions(pid);
+    this.broadcastToShells('ext-list-changed', { profileId: pid, extensions: list });
+    return { ok: true, allowUserScripts: entry.allowUserScripts };
+  }
+
+  async inspectExtensionServiceWorker(extId, profileId = 'default') {
+    const pid = this.normalizeProfileId(profileId);
+    const key = this.extKey(pid, extId);
+    const runtimeId = this.extKeyToRuntimeId.get(key) || this.getProfileRegistry(pid)[extId]?.runtimeId;
+    const ses = this.getProfileSession(pid);
+    if (!runtimeId) return { ok: false, error: 'Extension is not active' };
+    try {
+      const allWc = webContents.getAllWebContents();
+      for (const wc of allWc) {
+        if (wc.isDestroyed()) continue;
+        const u = wc.getURL() || '';
+        if (u.startsWith(`chrome-extension://${runtimeId}/`)) {
+          wc.openDevTools({ mode: 'detach' });
+          return { ok: true, inspected: u };
+        }
+      }
+      if (ses?.serviceWorkers && typeof ses.serviceWorkers.getAllRunning === 'function') {
+        const running = ses.serviceWorkers.getAllRunning();
+        for (const [vid, info] of Object.entries(running || {})) {
+          if (info?.scope && info.scope.includes(runtimeId)) {
+            if (typeof ses.serviceWorkers.startWorkerForScope === 'function') {
+              await ses.serviceWorkers.startWorkerForScope(info.scope).catch(() => {});
+            }
+            // Open options or popup in a small window with DevTools if SW cannot be directly opened
+            break;
+          }
+        }
+      }
+      const optUrl = this.getOptionsUrl(extId, pid) || this.getPopupUrl(extId, pid);
+      if (optUrl) {
+        const devWin = new BrowserWindow({
+          width: 820,
+          height: 600,
+          title: `Inspect: ${extId}`,
+          webPreferences: { session: ses }
+        });
+        await devWin.loadURL(optUrl);
+        devWin.webContents.openDevTools({ mode: 'right' });
+        return { ok: true, inspected: optUrl };
+      }
+      return { ok: false, error: 'No inspectable extension page or service worker active' };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
   }
 
   async loadRegistry() {
@@ -479,11 +620,27 @@ class ExtensionEngine {
 
   async saveRegistry() {
     if (!this.registryPath) return;
-    const dir = path.dirname(this.registryPath);
-    await fs.mkdir(dir, { recursive: true });
-    const tmpPath = `${this.registryPath}.tmp`;
-    await fs.writeFile(tmpPath, JSON.stringify(this.registry, null, 2), 'utf8');
-    await fs.rename(tmpPath, this.registryPath);
+    const run = async () => {
+      const dir = path.dirname(this.registryPath);
+      await fs.mkdir(dir, { recursive: true });
+      const data = JSON.stringify(this.registry, null, 2);
+      const tmpPath = `${this.registryPath}.tmp`;
+      try {
+        await fs.writeFile(tmpPath, data, 'utf8');
+        await fs.rename(tmpPath, this.registryPath);
+      } catch (err) {
+        if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
+          await fs.writeFile(this.registryPath, data, 'utf8');
+          await fs.unlink(tmpPath).catch(() => {});
+        } else {
+          await fs.unlink(tmpPath).catch(() => {});
+          throw err;
+        }
+      }
+    };
+    const next = (this._saveRegistryChain || Promise.resolve()).then(run, run);
+    this._saveRegistryChain = next.catch(() => {});
+    return next;
   }
 
   getProfileRegistry(profileId) {
@@ -727,11 +884,12 @@ class ExtensionEngine {
 
     // 4. Build and write patched manifest.json (strip Electron-unsupported permissions + wrap SW)
     const patchedManifest = { ...origManifest };
+    const isUnsupportedPerm = (p) => ELECTRON_UNSUPPORTED_PERMISSIONS.has(p) || String(p || '').startsWith('chrome://favicon');
     if (Array.isArray(origManifest.permissions)) {
-      patchedManifest.permissions = origManifest.permissions.filter((p) => !ELECTRON_UNSUPPORTED_PERMISSIONS.has(p));
+      patchedManifest.permissions = origManifest.permissions.filter((p) => !isUnsupportedPerm(p));
     }
     if (Array.isArray(origManifest.optional_permissions)) {
-      patchedManifest.optional_permissions = origManifest.optional_permissions.filter((p) => !ELECTRON_UNSUPPORTED_PERMISSIONS.has(p));
+      patchedManifest.optional_permissions = origManifest.optional_permissions.filter((p) => !isUnsupportedPerm(p));
     }
     // Strip declarative_net_request from Chromium's manifest since we stripped DNR permissions above and evaluate rulesets in extensionDnrEngine
     delete patchedManifest.declarative_net_request;
@@ -905,7 +1063,22 @@ class ExtensionEngine {
       state.enabled = entry.enabled !== false;
     }
 
+    this.attachAllRunningServiceWorkers(ses, pid);
+    setTimeout(() => this.attachAllRunningServiceWorkers(ses, pid), 150);
+    setTimeout(() => this.attachAllRunningServiceWorkers(ses, pid), 600);
+
     return loaded;
+  }
+
+  attachAllRunningServiceWorkers(ses, fallbackProfileId = 'default') {
+    try {
+      if (ses?.serviceWorkers && typeof ses.serviceWorkers.getAllRunning === 'function') {
+        const running = ses.serviceWorkers.getAllRunning() || {};
+        for (const vid of Object.keys(running)) {
+          this.attachExtensionServiceWorkerIpc(ses, Number(vid), fallbackProfileId);
+        }
+      }
+    } catch (_) {}
   }
 
   async unloadSingleExtension(entry, profileId) {
@@ -915,6 +1088,8 @@ class ExtensionEngine {
     extensionDnrEngine.unregisterExtension(pid, entry.id);
     this.grantedPermissions.delete(key);
     this.dynamicScripts.delete(key);
+    this.userScripts.delete(key);
+    this.userScriptWorlds.delete(key);
     const runtimeId = this.extKeyToRuntimeId.get(key) || entry.runtimeId;
     if (runtimeId) {
       try {
@@ -976,6 +1151,8 @@ class ExtensionEngine {
       ...entry,
       iconUrl: entry.iconDataUrl || null,
       isUnpacked: entry.source === 'unpacked',
+      allowUserScripts: Boolean(entry.allowUserScripts),
+      hasUserScriptsPermission: Boolean((entry.permissions || []).includes('userScripts')),
       profileId: pid,
       runtimeId,
       actionState,
@@ -1228,17 +1405,61 @@ class ExtensionEngine {
   }
 
   async removeExtension(extId, profileId = 'default') {
-    const pid = this.normalizeProfileId(profileId);
-    const profileReg = this.getProfileRegistry(pid);
-    const entry = profileReg[extId];
+    let targetPid = this.normalizeProfileId(profileId);
+    let profileReg = this.getProfileRegistry(targetPid);
+    let targetKey = extId;
+    let entry = profileReg[targetKey];
+
+    if (!entry && extId) {
+      const lower = String(extId).toLowerCase();
+      for (const [k, v] of Object.entries(profileReg)) {
+        if (String(k).toLowerCase() === lower || String(v?.runtimeId || '').toLowerCase() === lower) {
+          targetKey = k;
+          entry = v;
+          break;
+        }
+      }
+    }
+
+    if (!entry && extId) {
+      const lower = String(extId).toLowerCase();
+      for (const pidCandidate of Object.keys(this.registry || {})) {
+        const reg = this.registry[pidCandidate];
+        if (!reg || typeof reg !== 'object') continue;
+        for (const [k, v] of Object.entries(reg)) {
+          if (String(k).toLowerCase() === lower || String(v?.runtimeId || '').toLowerCase() === lower) {
+            targetPid = pidCandidate;
+            profileReg = reg;
+            targetKey = k;
+            entry = v;
+            break;
+          }
+        }
+        if (entry) break;
+      }
+    }
+
     if (!entry) return { removed: false };
 
-    this.closeExtensionPopouts(extId);
-    await this.unloadSingleExtension(entry, pid);
-    delete profileReg[extId];
+    const runtimeIdToClear = this.extKeyToRuntimeId.get(this.extKey(targetPid, targetKey)) || entry.runtimeId || null;
+    this.closeExtensionPopouts(targetKey);
+    await this.unloadSingleExtension(entry, targetPid);
+    delete profileReg[targetKey];
+
+    if (runtimeIdToClear) {
+      try {
+        const ses = this.getProfileSession(targetPid);
+        if (typeof ses.clearStorageData === 'function') {
+          await ses.clearStorageData({
+            origin: `chrome-extension://${runtimeIdToClear}`,
+            storages: ['serviceworkers']
+          }).catch(() => {});
+        }
+      } catch (_) {}
+    }
 
     if (entry.source === 'cws' && entry.installPath) {
-      const managedRoot = path.resolve(path.join(this.app.getPath('userData'), 'extensions', pid, extId));
+      const managedRoot = path.resolve(path.join(this.app.getPath('userData'), 'extensions', targetPid, targetKey));
       const resolvedInstall = path.resolve(entry.installPath);
       if (resolvedInstall.startsWith(managedRoot)) {
         await fs.rm(managedRoot, { recursive: true, force: true }).catch(() => {});
@@ -1246,8 +1467,9 @@ class ExtensionEngine {
     }
 
     await this.saveRegistry();
-    const list = await this.listExtensions(pid);
-    this.broadcastToShells('ext-list-changed', { profileId: pid, extensions: list });
+    const list = await this.listExtensions(targetPid);
+    this.broadcastToShells('ext-list-changed', { profileId: targetPid, extensions: list });
+    console.log(`[ExtensionEngine] Removed extension ${targetKey} from profile ${targetPid}`);
     return { removed: true };
   }
 
@@ -1462,6 +1684,158 @@ class ExtensionEngine {
       };
       this.broadcastExtensionEvent('tabs.onUpdated', [matchedTab.id, changeInfo, matchedTab], pid);
     }
+
+    if (url && tabId > 0) {
+      if (eventType === 'did-navigate' || eventType === 'committed') {
+        this.injectDynamicAndUserScripts(pid, tabId, url, 'document_start').catch(() => {});
+      } else if (eventType === 'dom-ready' || eventType === 'onDOMContentLoaded') {
+        this.injectDynamicAndUserScripts(pid, tabId, url, 'document_end').catch(() => {});
+      } else if (eventType === 'did-finish-load' || eventType === 'completed') {
+        this.injectDynamicAndUserScripts(pid, tabId, url, 'document_idle').catch(() => {});
+      } else if (eventType === 'did-navigate-in-page' || eventType === 'history-state-updated') {
+        this.injectDynamicAndUserScripts(pid, tabId, url, 'document_idle').catch(() => {});
+      }
+    }
+  }
+
+  matchPatternToRegex(pattern) {
+    if (!pattern || typeof pattern !== 'string') return null;
+    if (pattern === '<all_urls>') return /^(https?|file|ftp):\/\/.*/i;
+    const mp = pattern.match(/^(\*|https?|file|ftp):\/\/([^/]*)(\/.*)$/i);
+    if (!mp) return null;
+    const scheme = mp[1] === '*' ? 'https?' : mp[1];
+    const host = mp[2];
+    let hostRegex = '';
+    if (host === '*') hostRegex = '[^/]+';
+    else if (host.startsWith('*.')) {
+      const rest = host.slice(2).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      hostRegex = `(?:[^/]+\\.)?${rest}`;
+    } else {
+      hostRegex = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+    const pathRegex = mp[3].replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '.*');
+    try {
+      return new RegExp(`^${scheme}://${hostRegex}${pathRegex}$`, 'i');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  globPatternToRegex(glob) {
+    if (!glob || typeof glob !== 'string') return null;
+    const escaped = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    try {
+      return new RegExp(`^${escaped}$`, 'i');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  scriptMatchesUrl(def, url) {
+    if (!def || !url) return false;
+    const lower = url.toLowerCase();
+    if (lower.startsWith('chrome://') || lower.startsWith('qbrowse://') || lower.startsWith('devtools://') || lower.startsWith('about:')) {
+      return false;
+    }
+    if (Array.isArray(def.excludeMatches)) {
+      for (const pat of def.excludeMatches) {
+        const re = this.matchPatternToRegex(pat);
+        if (re && re.test(url)) return false;
+      }
+    }
+    if (Array.isArray(def.excludeGlobs)) {
+      for (const g of def.excludeGlobs) {
+        const re = this.globPatternToRegex(g);
+        if (re && re.test(url)) return false;
+      }
+    }
+    let matched = false;
+    if (Array.isArray(def.matches) && def.matches.length > 0) {
+      for (const pat of def.matches) {
+        const re = this.matchPatternToRegex(pat);
+        if (re && re.test(url)) { matched = true; break; }
+      }
+    }
+    if (!matched && Array.isArray(def.includeGlobs) && def.includeGlobs.length > 0) {
+      for (const g of def.includeGlobs) {
+        const re = this.globPatternToRegex(g);
+        if (re && re.test(url)) { matched = true; break; }
+      }
+    } else if (matched && Array.isArray(def.includeGlobs) && def.includeGlobs.length > 0) {
+      let globOk = false;
+      for (const g of def.includeGlobs) {
+        const re = this.globPatternToRegex(g);
+        if (re && re.test(url)) { globOk = true; break; }
+      }
+      matched = globOk;
+    }
+    return matched;
+  }
+
+  async injectDynamicAndUserScripts(pid, tabId, url, phase) {
+    const wc = webContents.fromId(tabId);
+    if (!wc || wc.isDestroyed()) return;
+    const profileReg = this.getProfileRegistry(pid);
+
+    const runScriptDef = async (entry, def, isUserScript) => {
+      const runAt = def.runAt || 'document_idle';
+      if (runAt !== phase) return;
+      if (!this.scriptMatchesUrl(def, url)) return;
+      const baseDir = entry?.loadedInstallPath || entry?.installPath || '';
+      const world = def.world || (isUserScript ? 'USER_SCRIPT' : 'ISOLATED');
+
+      const sources = [];
+      if (Array.isArray(def.js)) {
+        for (const item of def.js) {
+          if (typeof item === 'string') {
+            if (!baseDir) continue;
+            const full = path.resolve(baseDir, item.replace(/^\/+/, ''));
+            if (this.isPathInsideDir(baseDir, full) && fsSync.existsSync(full)) {
+              sources.push(await fs.readFile(full, 'utf8'));
+            }
+          } else if (item && typeof item.code === 'string') {
+            sources.push(item.code);
+          } else if (item && typeof item.file === 'string' && baseDir) {
+            const full = path.resolve(baseDir, item.file.replace(/^\/+/, ''));
+            if (this.isPathInsideDir(baseDir, full) && fsSync.existsSync(full)) {
+              sources.push(await fs.readFile(full, 'utf8'));
+            }
+          }
+        }
+      }
+      if (sources.length === 0) return;
+      const combined = sources.join('\n;\n');
+      try {
+        if (world === 'MAIN') {
+          await wc.executeJavaScript(combined, true);
+        } else {
+          // Wrap in IIFE in main world so scoped variables stay isolated while DOM/CustomEvent
+          // bridges (used by Tampermonkey MV3) can communicate seamlessly with content scripts.
+          await wc.executeJavaScript(`(() => {\n${combined}\n})();`, true);
+        }
+      } catch (_) {}
+    };
+
+    for (const [extId, entry] of Object.entries(profileReg)) {
+      if (!entry || entry.enabled === false) continue;
+      const key = this.extKey(pid, extId);
+      const dynMap = this.dynamicScripts.get(key);
+      if (dynMap) {
+        for (const def of dynMap.values()) {
+          await runScriptDef(entry, def, false);
+        }
+      }
+      const hasUsPerm = Array.isArray(entry.permissions) && entry.permissions.includes('userScripts');
+      const allowUs = entry.allowUserScripts === true || (hasUsPerm && entry.allowUserScripts !== false) || this.developerMode;
+      if (allowUs) {
+        const usMap = this.userScripts.get(key);
+        if (usMap) {
+          for (const def of usMap.values()) {
+            await runScriptDef(entry, def, true);
+          }
+        }
+      }
+    }
   }
 
   async triggerActionClick(extId, tabInfo = {}, profileId = 'default') {
@@ -1650,13 +2024,21 @@ class ExtensionEngine {
       }
       case 'tabs.create': {
         const props = (safeArgs[0] && typeof safeArgs[0] === 'object') ? safeArgs[0] : {};
+        const resolvedProps = { ...props };
+        if (resolvedProps.url && typeof resolvedProps.url === 'string' && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(resolvedProps.url) && runtimeId) {
+          resolvedProps.url = `chrome-extension://${runtimeId}/${resolvedProps.url.replace(/^\/+/, '')}`;
+        }
         const tempId = crypto.randomInt(100000, 9999999);
-        this.sendTabCommand({ type: 'create', action: 'create', ...props, extId, tempId });
-        return { id: tempId, url: props.url || 'qbrowse://newtab', active: props.active !== false };
+        this.sendTabCommand({ type: 'create', action: 'create', ...resolvedProps, extId, tempId });
+        return { id: tempId, url: resolvedProps.url || 'qbrowse://newtab', active: resolvedProps.active !== false };
       }
       case 'tabs.update': {
         const tabId = typeof safeArgs[0] === 'number' || typeof safeArgs[0] === 'string' ? safeArgs[0] : null;
-        const props = (tabId !== null ? safeArgs[1] : safeArgs[0]) || {};
+        const rawProps = (tabId !== null ? safeArgs[1] : safeArgs[0]) || {};
+        const props = { ...rawProps };
+        if (props.url && typeof props.url === 'string' && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(props.url) && runtimeId) {
+          props.url = `chrome-extension://${runtimeId}/${props.url.replace(/^\/+/, '')}`;
+        }
         for (const rec of this.extensionPopoutWindows.values()) {
           if (rec.tabId === tabId || (rec.webContentsId && rec.webContentsId === tabId)) {
             if (rec.inApp) {
@@ -2340,7 +2722,13 @@ class ExtensionEngine {
             const full = path.resolve(baseDir, String(rel).replace(/^\/+/, ''));
             if (!this.isPathInsideDir(baseDir, full) || !fsSync.existsSync(full)) continue;
             const code = await fs.readFile(full, 'utf8');
-            const res = await wc.executeJavaScript(code).catch(() => null);
+            const res = await wc.executeJavaScript(code, true).catch(() => null);
+            results.push({ frameId: 0, result: res });
+          }
+          if (typeof injection.func === 'string' && injection.func.trim()) {
+            const argsJson = JSON.stringify(Array.isArray(injection.args) ? injection.args : []);
+            const code = `(${injection.func}).apply(null, ${argsJson})`;
+            const res = await wc.executeJavaScript(code, true).catch(() => null);
             results.push({ frameId: 0, result: res });
           }
           return results;
@@ -2355,6 +2743,105 @@ class ExtensionEngine {
           }
           if (cssText.trim()) await wc.insertCSS(cssText).catch(() => {});
           return undefined;
+        }
+        return undefined;
+      }
+
+      case 'tabs.executeScript':
+      case 'tabs.insertCSS': {
+        const reqTabId = typeof safeArgs[0] === 'number' ? safeArgs[0] : null;
+        const details = (safeArgs[1] && typeof safeArgs[1] === 'object') ? safeArgs[1] : {};
+        let wc = reqTabId !== null ? webContents.fromId(reqTabId) : null;
+        if (!wc || wc.isDestroyed()) {
+          const active = this.getAllTabs().find((t) => t.active) || this.getAllTabs()[0];
+          if (active && typeof active.id === 'number') {
+            wc = webContents.fromId(active.id);
+          }
+        }
+        if (!wc || wc.isDestroyed()) return [];
+        const entry = this.getProfileRegistry(profileId)[extId];
+        const baseDir = entry?.loadedInstallPath || entry?.installPath || '';
+        let content = typeof details.code === 'string' ? details.code : '';
+        if (!content && typeof details.file === 'string' && baseDir) {
+          const full = path.resolve(baseDir, String(details.file).replace(/^\/+/, ''));
+          if (this.isPathInsideDir(baseDir, full) && fsSync.existsSync(full)) {
+            content = await fs.readFile(full, 'utf8');
+          }
+        }
+        if (!content) return [];
+        if (method === 'tabs.executeScript') {
+          const res = await wc.executeJavaScript(content, true).catch(() => null);
+          return [res];
+        }
+        await wc.insertCSS(content).catch(() => {});
+        return undefined;
+      }
+
+      case 'userScripts.register':
+      case 'userScripts.update':
+      case 'userScripts.unregister':
+      case 'userScripts.getScripts':
+      case 'userScripts.configureWorld':
+      case 'userScripts.resetWorldConfiguration':
+      case 'userScripts.getWorldConfigurations': {
+        const entry = this.getProfileRegistry(profileId)[extId];
+        const hasUsPerm = Array.isArray(entry?.permissions) && entry.permissions.includes('userScripts');
+        const allowUs = entry?.allowUserScripts === true || (hasUsPerm && entry?.allowUserScripts !== false) || this.developerMode;
+        if (!allowUs) {
+          throw new Error('User Scripts API is not enabled. Enable Developer Mode or Allow User Scripts in QBrowse Settings.');
+        }
+        if (!this.userScripts.has(key)) this.userScripts.set(key, new Map());
+        if (!this.userScriptWorlds.has(key)) this.userScriptWorlds.set(key, new Map());
+        const scriptMap = this.userScripts.get(key);
+        const worldMap = this.userScriptWorlds.get(key);
+
+        if (method === 'userScripts.getScripts') {
+          const filterIds = Array.isArray(safeArgs[0]?.ids) ? new Set(safeArgs[0].ids) : null;
+          const all = Array.from(scriptMap.values());
+          return filterIds ? all.filter((s) => filterIds.has(s.id)) : all;
+        }
+        if (method === 'userScripts.unregister') {
+          const ids = Array.isArray(safeArgs[0]?.ids) ? safeArgs[0].ids : null;
+          if (!ids) scriptMap.clear();
+          else ids.forEach((id) => scriptMap.delete(String(id)));
+          await this.saveUserScripts();
+          return undefined;
+        }
+        if (method === 'userScripts.register') {
+          const scripts = Array.isArray(safeArgs[0]) ? safeArgs[0] : [];
+          for (const s of scripts) {
+            if (s && s.id) scriptMap.set(String(s.id), { ...s });
+          }
+          await this.saveUserScripts();
+          return undefined;
+        }
+        if (method === 'userScripts.update') {
+          const scripts = Array.isArray(safeArgs[0]) ? safeArgs[0] : [];
+          for (const s of scripts) {
+            if (s && s.id) {
+              const id = String(s.id);
+              const prev = scriptMap.get(id) || {};
+              scriptMap.set(id, { ...prev, ...s });
+            }
+          }
+          await this.saveUserScripts();
+          return undefined;
+        }
+        if (method === 'userScripts.configureWorld') {
+          const props = safeArgs[0] && typeof safeArgs[0] === 'object' ? safeArgs[0] : {};
+          const wid = String(props.worldId || '');
+          worldMap.set(wid, { ...props });
+          await this.saveUserScripts();
+          return undefined;
+        }
+        if (method === 'userScripts.resetWorldConfiguration') {
+          const wid = String(safeArgs[0] || '');
+          worldMap.delete(wid);
+          await this.saveUserScripts();
+          return undefined;
+        }
+        if (method === 'userScripts.getWorldConfigurations') {
+          return Array.from(worldMap.values());
         }
         return undefined;
       }

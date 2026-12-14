@@ -45,6 +45,24 @@ const triggerExtensionsSyncPush = (delayMs = 5000) => {
 
 let listenersInitialized = false;
 let cleanupListeners = [];
+const recentlyRemovedExtIds = new Map();
+
+const markExtRecentlyRemoved = (extId) => {
+    if (!extId) return;
+    recentlyRemovedExtIds.set(String(extId).toLowerCase(), Date.now() + 30000);
+};
+
+const isExtRecentlyRemoved = (extId) => {
+    if (!extId) return false;
+    const key = String(extId).toLowerCase();
+    const exp = recentlyRemovedExtIds.get(key);
+    if (!exp) return false;
+    if (Date.now() > exp) {
+        recentlyRemovedExtIds.delete(key);
+        return false;
+    }
+    return true;
+};
 
 const useExtensionStore = create((set, get) => ({
     extensions: [],
@@ -56,6 +74,7 @@ const useExtensionStore = create((set, get) => ({
     isInstalling: false,
     installError: null,
     isReconcilingSync: false,
+    developerMode: false,
 
     initListeners: () => {
         if (listenersInitialized) {
@@ -68,6 +87,9 @@ const useExtensionStore = create((set, get) => ({
 
         if (api?.onExtListChanged) {
             const unsub = api.onExtListChanged((payload) => {
+                if (payload && !Array.isArray(payload) && payload.profileId && payload.profileId !== getActiveProfileId()) {
+                    return;
+                }
                 const list = Array.isArray(payload) ? payload : (Array.isArray(payload?.extensions) ? payload.extensions : []);
                 set({ extensions: list });
             });
@@ -131,8 +153,16 @@ const useExtensionStore = create((set, get) => ({
             if (typeof unsub === 'function') unsubs.push(unsub);
         }
 
+        if (api?.onExtDevModeChanged) {
+            const unsub = api.onExtDevModeChanged((payload) => {
+                set({ developerMode: Boolean(payload?.developerMode) });
+            });
+            if (typeof unsub === 'function') unsubs.push(unsub);
+        }
+
         cleanupListeners = unsubs;
         get().refreshExtensions();
+        get().fetchDeveloperMode();
 
         return () => {
             cleanupListeners.forEach((fn) => {
@@ -168,6 +198,7 @@ const useExtensionStore = create((set, get) => ({
         }
 
         const pid = getActiveProfileId(profileId);
+        recentlyRemovedExtIds.delete(extId.toLowerCase());
         set({ isInstalling: true, installError: null });
 
         try {
@@ -202,6 +233,7 @@ const useExtensionStore = create((set, get) => ({
         const pending = get().pendingInstall;
         if (!pending?.id) return { ok: false, error: 'No pending installation' };
 
+        recentlyRemovedExtIds.delete(String(pending.id).toLowerCase());
         set({ isInstalling: true, installError: null });
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
@@ -239,6 +271,7 @@ const useExtensionStore = create((set, get) => ({
 
     pickAndInstallUnpacked: async (profileId) => {
         const pid = getActiveProfileId(profileId);
+        recentlyRemovedExtIds.delete(extId.toLowerCase());
         set({ isInstalling: true, installError: null });
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
@@ -266,7 +299,8 @@ const useExtensionStore = create((set, get) => ({
         }
     },
 
-    setEnabled: async (extId, enabled) => {
+    setEnabled: async (extId, enabled, profileId) => {
+        const pid = getActiveProfileId(profileId);
         const targetExt = get().extensions.find((ext) => ext.id === extId);
         set((state) => ({
             extensions: state.extensions.map((ext) =>
@@ -277,8 +311,8 @@ const useExtensionStore = create((set, get) => ({
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
             if (api?.extSetEnabled) {
-                await api.extSetEnabled(extId, enabled);
-                await get().refreshExtensions();
+                await api.extSetEnabled(extId, enabled, pid);
+                await get().refreshExtensions(pid);
             }
             if (!get().isReconcilingSync && isCwsExtensionEntry(targetExt, extId)) {
                 triggerExtensionsSyncPush();
@@ -288,7 +322,8 @@ const useExtensionStore = create((set, get) => ({
         }
     },
 
-    setPinned: async (extId, pinned) => {
+    setPinned: async (extId, pinned, profileId) => {
+        const pid = getActiveProfileId(profileId);
         const targetExt = get().extensions.find((ext) => ext.id === extId);
         set((state) => ({
             extensions: state.extensions.map((ext) =>
@@ -298,8 +333,8 @@ const useExtensionStore = create((set, get) => ({
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
             if (api?.extSetPinned) {
-                await api.extSetPinned(extId, pinned);
-                await get().refreshExtensions();
+                await api.extSetPinned(extId, pinned, pid);
+                await get().refreshExtensions(pid);
             }
             if (!get().isReconcilingSync && isCwsExtensionEntry(targetExt, extId)) {
                 triggerExtensionsSyncPush();
@@ -309,35 +344,42 @@ const useExtensionStore = create((set, get) => ({
         }
     },
 
-    reloadExtension: async (extId) => {
+    reloadExtension: async (extId, profileId) => {
+        const pid = getActiveProfileId(profileId);
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
             if (api?.extReload) {
-                await api.extReload(extId);
-                await get().refreshExtensions();
+                await api.extReload(extId, pid);
+                await get().refreshExtensions(pid);
             }
         } catch (err) {
             console.error('[useExtensionStore] reloadExtension failed:', err);
         }
     },
 
-    removeExtension: async (extId) => {
+    removeExtension: async (extId, profileId) => {
+        const pid = getActiveProfileId(profileId);
         const targetExt = get().extensions.find((ext) => ext.id === extId);
+        markExtRecentlyRemoved(extId);
         set((state) => ({
             extensions: state.extensions.filter((ext) => ext.id !== extId),
             activePopupExtId: state.activePopupExtId === extId ? null : state.activePopupExtId
         }));
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
+            let res = null;
             if (api?.extRemove) {
-                await api.extRemove(extId);
-                await get().refreshExtensions();
+                res = await api.extRemove(extId, pid);
+                await get().refreshExtensions(pid);
             }
             if (!get().isReconcilingSync && isCwsExtensionEntry(targetExt, extId)) {
-                triggerExtensionsSyncPush();
+                triggerExtensionsSyncPush(600);
             }
+            return { ok: Boolean(res?.removed !== false), removed: Boolean(res?.removed) };
         } catch (err) {
             console.error('[useExtensionStore] removeExtension failed:', err);
+            await get().refreshExtensions(pid);
+            return { ok: false, error: err?.message || 'Failed to remove extension' };
         }
     },
 
@@ -358,6 +400,7 @@ const useExtensionStore = create((set, get) => ({
                 const desiredPinned = Boolean(item.pinned);
                 const local = localMap.get(cwsId);
                 if (!local) {
+                    if (isExtRecentlyRemoved(cwsId)) continue;
                     if (api?.extInstallCwsDirect) {
                         try {
                             await api.extInstallCwsDirect(cwsId, { enabled: desiredEnabled, pinned: desiredPinned }, pid);
@@ -402,7 +445,8 @@ const useExtensionStore = create((set, get) => ({
         }
     },
 
-    openOptionsPage: (extId) => {
+    openOptionsPage: (extId, profileId) => {
+        const pid = getActiveProfileId(profileId);
         const ext = get().extensions.find((e) => e.id === extId);
         if (!ext) return;
         const rawOpt = ext.optionsPage ? String(ext.optionsPage) : '';
@@ -412,7 +456,54 @@ const useExtensionStore = create((set, get) => ({
         if (optionsUrl) {
             useTabStore.getState().handleNewTab(optionsUrl, true);
         } else if (window.electronAPI?.extOpenOptions) {
-            window.electronAPI.extOpenOptions(extId);
+            window.electronAPI.extOpenOptions(extId, pid);
+        }
+    },
+
+    fetchDeveloperMode: async () => {
+        try {
+            const res = await window.electronAPI?.extGetDevMode?.();
+            if (res && typeof res.developerMode === 'boolean') {
+                set({ developerMode: res.developerMode });
+            }
+        } catch (_) {}
+    },
+
+    setDeveloperMode: async (enabled) => {
+        try {
+            const res = await window.electronAPI?.extSetDevMode?.(Boolean(enabled));
+            if (res && typeof res.developerMode === 'boolean') {
+                set({ developerMode: res.developerMode });
+            } else {
+                set({ developerMode: Boolean(enabled) });
+            }
+            return res;
+        } catch (e) {
+            return { ok: false, error: e.message };
+        }
+    },
+
+    setAllowUserScripts: async (extId, allow, profileId) => {
+        const pid = getActiveProfileId(profileId);
+        try {
+            const res = await window.electronAPI?.extSetAllowUserScripts?.(extId, Boolean(allow), pid);
+            if (res?.ok) {
+                set((state) => ({
+                    extensions: state.extensions.map((e) => e.id === extId ? { ...e, allowUserScripts: Boolean(allow) } : e)
+                }));
+            }
+            return res;
+        } catch (e) {
+            return { ok: false, error: e.message };
+        }
+    },
+
+    inspectServiceWorker: async (extId, profileId) => {
+        const pid = getActiveProfileId(profileId);
+        try {
+            return await window.electronAPI?.extInspectSw?.(extId, pid);
+        } catch (e) {
+            return { ok: false, error: e.message };
         }
     },
 

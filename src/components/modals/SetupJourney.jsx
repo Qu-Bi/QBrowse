@@ -1622,12 +1622,18 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                                                             </p>
                                                         </div>
                                                     </div>
-                                                    <div className={`w-9 h-5 rounded-full transition-colors relative flex items-center p-0.5 shrink-0 ${
-                                                        syncUseAccountPassAsMaster ? 'bg-accent' : 'bg-white/20'
-                                                    }`}>
-                                                        <div className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                                                            syncUseAccountPassAsMaster ? 'translate-x-4' : 'translate-x-0'
-                                                        }`} />
+                                                    <div
+                                                        className={`w-9 h-5 rounded-full border transition-colors relative flex items-center p-0.5 shrink-0 ${
+                                                            syncUseAccountPassAsMaster ? '' : 'bg-white/20 border-transparent'
+                                                        }`}
+                                                        style={syncUseAccountPassAsMaster ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
+                                                    >
+                                                        <div
+                                                            className={`w-4 h-4 rounded-full ring-1 ring-black/10 transition-transform ${
+                                                                syncUseAccountPassAsMaster ? 'translate-x-4' : 'translate-x-0'
+                                                            }`}
+                                                            style={{ backgroundColor: syncUseAccountPassAsMaster ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
+                                                        />
                                                     </div>
                                                 </div>
 

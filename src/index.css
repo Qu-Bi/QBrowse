@@ -80,6 +80,10 @@
   --accent-20: rgba(212, 188, 148, 0.2);
   --accent-30: rgba(212, 188, 148, 0.3);
   --accent-40: rgba(212, 188, 148, 0.4);
+  --accent-thumb: #ffffff;
+  --accent-on: #09090b;
+  --accent-switch-track: var(--accent);
+  --accent-switch-border: transparent;
 
   /* QBrowse App-Wide Typography Variables */
   --app-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

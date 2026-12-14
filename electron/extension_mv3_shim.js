@@ -186,7 +186,7 @@
   }
 
   const shimmedNamespaces = Object.create(null);
-  const OVERRIDE_BROWSER_NS = new Set(['permissions', 'declarativeNetRequest']);
+  const OVERRIDE_BROWSER_NS = new Set(['permissions', 'declarativeNetRequest', 'userScripts', 'scripting', 'storage', 'extension', 'cookies']);
 
   function ensureNamespace(name) {
     let ns = null;
@@ -245,6 +245,16 @@
             timer = setTimeout(() => reject(new Error(`Bridge IPC timeout: ${method}`)), 5000);
           })
         ]);
+      } catch (err) {
+        const msg = err?.message || String(err || '');
+        if (
+          !msg.includes('No handler registered') &&
+          !msg.includes('Bridge IPC timeout') &&
+          !msg.includes('reply was never sent')
+        ) {
+          throw err;
+        }
+        // Fall through to qbrowse-ext-rpc:// HTTP-style bridge when SW IPC isn't attached yet
       } finally {
         if (timer !== null) clearTimeout(timer);
       }
@@ -535,6 +545,78 @@
     safeDefine(runtime, 'getURL', (p) => `chrome-extension://${runtime.id || 'extension'}/${String(p || '').replace(/^\/+/, '')}`);
   }
 
+  // chrome.extension (MV2/MV3 compat — Violentmonkey 2.50.0 calls extension.isAllowedIncognitoAccess on startup)
+  (() => {
+    let nativeExt = null;
+    try {
+      if (chrome.extension && typeof chrome.extension === 'object') nativeExt = chrome.extension;
+    } catch (_) {}
+    const isAllowedIncognitoImpl = (cb) => resolveWithCallback(() => false, typeof cb === 'function' ? [cb] : []);
+    const isAllowedFileImpl = (cb) => resolveWithCallback(() => false, typeof cb === 'function' ? [cb] : []);
+    const getUrlImpl = (p) => runtime.getURL(p);
+    const getViewsImpl = () => [];
+    const getBgImpl = () => null;
+
+    if (nativeExt) {
+      if (typeof nativeExt.isAllowedIncognitoAccess !== 'function') safeDefine(nativeExt, 'isAllowedIncognitoAccess', isAllowedIncognitoImpl);
+      if (typeof nativeExt.isAllowedFileSchemeAccess !== 'function') safeDefine(nativeExt, 'isAllowedFileSchemeAccess', isAllowedFileImpl);
+      if (typeof nativeExt.getURL !== 'function') safeDefine(nativeExt, 'getURL', getUrlImpl);
+      if (typeof nativeExt.getViews !== 'function') safeDefine(nativeExt, 'getViews', getViewsImpl);
+      if (typeof nativeExt.getBackgroundPage !== 'function') safeDefine(nativeExt, 'getBackgroundPage', getBgImpl);
+      if (typeof nativeExt.inIncognitoContext === 'undefined') safeDefine(nativeExt, 'inIncognitoContext', false);
+    }
+
+    const fallbackExt = {
+      isAllowedIncognitoAccess: isAllowedIncognitoImpl,
+      isAllowedFileSchemeAccess: isAllowedFileImpl,
+      getURL: getUrlImpl,
+      getViews: getViewsImpl,
+      getBackgroundPage: getBgImpl,
+      inIncognitoContext: false,
+      get lastError() { return runtime.lastError; }
+    };
+
+    let exposedExt = nativeExt;
+    if (!nativeExt || typeof nativeExt.isAllowedIncognitoAccess !== 'function') {
+      exposedExt = nativeExt
+        ? new Proxy(nativeExt, {
+            get(target, prop, receiver) {
+              if (Object.prototype.hasOwnProperty.call(fallbackExt, prop)) {
+                try {
+                  const val = Reflect.get(target, prop, receiver);
+                  return typeof val !== 'undefined' ? val : fallbackExt[prop];
+                } catch (_) {
+                  return fallbackExt[prop];
+                }
+              }
+              try {
+                const val = Reflect.get(target, prop, receiver);
+                return typeof val === 'function' ? val.bind(target) : val;
+              } catch (_) {
+                return undefined;
+              }
+            }
+          })
+        : fallbackExt;
+      safeDefine(chrome, 'extension', exposedExt);
+    }
+    shimmedNamespaces.extension = exposedExt;
+    try {
+      if (globalThis.browser && globalThis.browser !== chrome) {
+        safeDefine(globalThis.browser, 'extension', exposedExt);
+      }
+    } catch (_) {}
+  })();
+
+  // chrome.cookies
+  const cookiesNs = ensureNamespace('cookies');
+  ensureAsyncMethod(cookiesNs, 'get', () => null);
+  ensureAsyncMethod(cookiesNs, 'getAll', () => []);
+  ensureAsyncMethod(cookiesNs, 'set', (details) => details || null);
+  ensureAsyncMethod(cookiesNs, 'remove', (details) => details || null);
+  ensureAsyncMethod(cookiesNs, 'getAllCookieStores', () => [{ id: '0', tabIds: [] }]);
+  ensureEvent(cookiesNs, 'onChanged');
+
   // chrome.webNavigation
   const webNavigation = ensureNamespace('webNavigation');
   [
@@ -788,15 +870,17 @@
   }
 
   // chrome.storage.session & storage.managed (preserve native storage.local/sync/onChanged)
+  // Always override storage.managed so Electron's stub never spams "managed is not available" lastError
   const storage = ensureNamespace('storage');
   ensureEvent(storage, 'onChanged');
-  if (!storage.managed || typeof storage.managed !== 'object') {
-    safeDefine(storage, 'managed', {
-      get(_keys, cb) {
-        return resolveWithCallback(() => ({}), typeof cb === 'function' ? [cb] : []);
-      }
-    });
-  }
+  safeDefine(storage, 'managed', {
+    get(_keys, cb) {
+      return resolveWithCallback(() => ({}), typeof cb === 'function' ? [cb] : []);
+    },
+    getBytesInUse(_keys, cb) {
+      return resolveWithCallback(() => 0, typeof cb === 'function' ? [cb] : []);
+    }
+  });
   if (!storage.session || typeof storage.session !== 'object') {
     const sessionData = new Map();
     const sessionChanged = makeEvent();
@@ -1054,6 +1138,16 @@
   bindBridgeMethod(tabs, 'update', 'tabs.update', (tabId, props) => ({ id: tabId || 1, ...(props || {}) }));
   bindBridgeMethod(tabs, 'remove', 'tabs.remove', () => undefined);
   bindBridgeMethod(tabs, 'reload', 'tabs.reload', () => undefined);
+  ensureAsyncMethod(tabs, 'executeScript', (tabIdOrDetails, maybeDetails) => {
+    const tabId = typeof tabIdOrDetails === 'number' ? tabIdOrDetails : null;
+    const details = typeof tabIdOrDetails === 'object' ? tabIdOrDetails : (maybeDetails || {});
+    return callBridge('tabs.executeScript', [tabId, details]).catch(() => []);
+  });
+  ensureAsyncMethod(tabs, 'insertCSS', (tabIdOrDetails, maybeDetails) => {
+    const tabId = typeof tabIdOrDetails === 'number' ? tabIdOrDetails : null;
+    const details = typeof tabIdOrDetails === 'object' ? tabIdOrDetails : (maybeDetails || {});
+    return callBridge('tabs.insertCSS', [tabId, details]).catch(() => undefined);
+  });
   ensureAsyncMethod(tabs, 'duplicate', () => null);
   ensureAsyncMethod(tabs, 'discard', () => null);
   ensureAsyncMethod(tabs, 'getZoom', () => 1);
@@ -1212,11 +1306,14 @@
 
   // chrome.userScripts
   const userScripts = ensureNamespace('userScripts');
-  ensureAsyncMethod(userScripts, 'register', () => undefined);
-  ensureAsyncMethod(userScripts, 'unregister', () => undefined);
-  ensureAsyncMethod(userScripts, 'update', () => undefined);
-  ensureAsyncMethod(userScripts, 'getScripts', () => []);
-  ensureAsyncMethod(userScripts, 'configureWorld', () => undefined);
+  ensureProp(userScripts, 'ExecutionWorld', { MAIN: 'MAIN', USER_SCRIPT: 'USER_SCRIPT' });
+  ensureAsyncMethod(userScripts, 'register', (scripts) => callBridge('userScripts.register', [scripts]));
+  ensureAsyncMethod(userScripts, 'unregister', (filter) => callBridge('userScripts.unregister', [filter]));
+  ensureAsyncMethod(userScripts, 'update', (scripts) => callBridge('userScripts.update', [scripts]));
+  ensureAsyncMethod(userScripts, 'getScripts', (filter) => callBridge('userScripts.getScripts', [filter]));
+  ensureAsyncMethod(userScripts, 'configureWorld', (properties) => callBridge('userScripts.configureWorld', [properties]));
+  ensureAsyncMethod(userScripts, 'resetWorldConfiguration', (worldId) => callBridge('userScripts.resetWorldConfiguration', [worldId]));
+  ensureAsyncMethod(userScripts, 'getWorldConfigurations', () => callBridge('userScripts.getWorldConfigurations', []));
 
   // chrome.declarativeContent
   const declarativeContent = ensureNamespace('declarativeContent');
@@ -1375,7 +1472,13 @@
     };
     hookStatus.regScripts = safeDefine(scripting, 'registerContentScripts', wrappedRegister);
   }
-  ensureAsyncMethod(scripting, 'executeScript', async (injection) => callBridge('scripting.executeScript', [injection || {}]).catch(() => []));
+  ensureAsyncMethod(scripting, 'executeScript', async (injection) => {
+    const payload = injection && typeof injection === 'object' ? { ...injection } : {};
+    if (typeof payload.func === 'function') {
+      payload.func = payload.func.toString();
+    }
+    return callBridge('scripting.executeScript', [payload]).catch(() => []);
+  });
   ensureAsyncMethod(scripting, 'insertCSS', async (injection) => callBridge('scripting.insertCSS', [injection || {}]).catch(() => undefined));
   ensureAsyncMethod(scripting, 'removeCSS', async (injection) => callBridge('scripting.removeCSS', [injection || {}]).catch(() => undefined));
   ensureAsyncMethod(scripting, 'registerContentScripts', async (scripts) => callBridge('scripting.registerContentScripts', [scripts || []]).catch(() => undefined));

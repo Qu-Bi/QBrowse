@@ -1,6 +1,10 @@
 (function () {
   'use strict';
 
+  if (typeof self !== 'undefined' && self.location && self.location.protocol && self.location.protocol !== 'chrome-extension:') {
+    return;
+  }
+
   let ipcRenderer = null;
   let contextBridge = null;
   try {

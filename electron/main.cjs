@@ -13,6 +13,7 @@ const githubEngine = require('./githubEngine.cjs');
 const { PermissionManager } = require('./permissionEngine.cjs');
 const extensionEngine = require('./extensionEngine.cjs');
 const extensionDnrEngine = require('./extensionDnrEngine.cjs');
+const userscriptEngine = require('./userscriptEngine.cjs');
 const {
     DEFAULT_DARK_EXCLUSIONS,
     normalizeWhitelist,
@@ -258,63 +259,22 @@ function injectOAuthSmartDarkCSS(childWindow) {
     try {
         childWindow.webContents.insertCSS(`
             @media screen {
-                html.qbrowse-smart-dark-active {
-                    filter: invert(1) hue-rotate(180deg) !important;
-                    background-color: #ffffff !important;
+                :root, html.qbrowse-smart-dark-active {
+                    color-scheme: dark !important;
+                    scrollbar-color: #4b5263 #14171d;
+                    background-color: #121418 !important;
+                    color: #e4e6eb !important;
                 }
-                html.qbrowse-smart-dark-active img,
-                html.qbrowse-smart-dark-active picture,
-                html.qbrowse-smart-dark-active video,
-                html.qbrowse-smart-dark-active canvas,
-                html.qbrowse-smart-dark-active svg image,
-                html.qbrowse-smart-dark-active [role="img"],
-                html.qbrowse-smart-dark-active [style*="background-image"],
-                html.qbrowse-smart-dark-active [style*="background: url"],
-                html.qbrowse-smart-dark-active [style*="background:url"],
-                html.qbrowse-smart-dark-active [class*="bg-image"],
-                html.qbrowse-smart-dark-active [class*="background-image"],
-                html.qbrowse-smart-dark-active [class*="background_image"],
-                html.qbrowse-smart-dark-active [class*="hero-image"],
-                html.qbrowse-smart-dark-active [class*="banner-image"],
-                html.qbrowse-smart-dark-active [class*="ext-background-image"],
-                html.qbrowse-smart-dark-active [id*="backgroundImage"],
-                html.qbrowse-smart-dark-active [id*="background-image"],
-                html.qbrowse-smart-dark-active .qbrowse-counter-invert {
-                    filter: invert(1) hue-rotate(180deg) !important;
-                }
-                html.qbrowse-smart-dark-active [style*="background-image"] img,
-                html.qbrowse-smart-dark-active [style*="background: url"] img,
-                html.qbrowse-smart-dark-active [style*="background:url"] img,
-                html.qbrowse-smart-dark-active [class*="bg-image"] img,
-                html.qbrowse-smart-dark-active [class*="background-image"] img,
-                html.qbrowse-smart-dark-active [role="img"] img,
-                html.qbrowse-smart-dark-active .qbrowse-counter-invert img {
-                    filter: none !important;
-                }
-                html.qbrowse-smart-dark-active .qbrowse-note-badge,
-                html.qbrowse-smart-dark-active #qbrowse-passkey-popup-modal,
-                html.qbrowse-smart-dark-active #qbrowse-oauth-header,
-                html.qbrowse-smart-dark-active #qbrowse-oauth-find-bar {
-                    filter: invert(1) hue-rotate(180deg) !important;
+                html.qbrowse-smart-dark-active body {
+                    background-color: #121418;
+                    color: #e4e6eb;
                 }
             }
             @media print {
                 html.qbrowse-smart-dark-active {
-                    filter: none !important;
+                    color-scheme: light !important;
                     background-color: #ffffff !important;
                     color: #000000 !important;
-                }
-                html.qbrowse-smart-dark-active img,
-                html.qbrowse-smart-dark-active picture,
-                html.qbrowse-smart-dark-active video,
-                html.qbrowse-smart-dark-active canvas {
-                    filter: none !important;
-                }
-                html.qbrowse-smart-dark-active .qbrowse-note-badge,
-                html.qbrowse-smart-dark-active #qbrowse-passkey-popup-modal,
-                html.qbrowse-smart-dark-active #qbrowse-oauth-header,
-                html.qbrowse-smart-dark-active #qbrowse-oauth-find-bar {
-                    filter: none !important;
                 }
             }
         `, { cssOrigin: 'user' });
@@ -2151,6 +2111,43 @@ function createWindow(options = {}) {
     }
 });
 
+const rawUserscriptDownloadBypass = new Set();
+
+function isGhostOrTorSession(ses) {
+    if (!ses) return false;
+    return ses === session.fromPartition('ghost') || ses === session.fromPartition('tor');
+}
+
+function isUserscriptInstallUrl(targetUrl) {
+    if (!targetUrl || typeof targetUrl !== 'string') return false;
+    return /^https?:\/\/.+\.user\.js(?:\?[^#]*)?(?:#.*)?$/i.test(targetUrl.trim());
+}
+
+function shouldInterceptUserscriptInstall() {
+    const cfg = userscriptEngine.getConfig();
+    return cfg.installTarget !== 'extension' && cfg.interceptInstall !== false;
+}
+
+async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
+    try {
+        const cfg = userscriptEngine.getConfig();
+        if (cfg.installTarget === 'extension' || cfg.interceptInstall === false) return false;
+        if (!isUserscriptInstallUrl(targetUrl)) return false;
+        if (rawUserscriptDownloadBypass.has(targetUrl)) return false;
+        const res = await userscriptEngine.fetchScriptFromUrl(targetUrl);
+        if (!res || !res.ok) return false;
+        const targetWin = resolvePermissionTargetWindow(sourceWc) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed() && targetWin.webContents && !targetWin.webContents.isDestroyed()) {
+            targetWin.webContents.send('userscript-install-prompt', {
+                ...res,
+                installTarget: cfg.installTarget || 'builtin'
+            });
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
+
     app.on('web-contents-created', (event, contents) => {
         contents.setMaxListeners(0);
 
@@ -2681,6 +2678,17 @@ function createWindow(options = {}) {
                     event.preventDefault();
                     return;
                 }
+                if (shouldInterceptUserscriptInstall() && isUserscriptInstallUrl(navUrl) && !rawUserscriptDownloadBypass.has(navUrl)) {
+                    event.preventDefault();
+                    tryInterceptUserscriptInstall(navUrl, contents).then((handled) => {
+                        if (!handled && !contents.isDestroyed()) {
+                            rawUserscriptDownloadBypass.add(navUrl);
+                            setTimeout(() => rawUserscriptDownloadBypass.delete(navUrl), 5000);
+                            contents.loadURL(navUrl).catch(() => {});
+                        }
+                    });
+                    return;
+                }
                 if (isAppProtocolUrl(navUrl)) {
                     event.preventDefault();
                     if (navUrl.toLowerCase().startsWith('magnet:')) {
@@ -2794,6 +2802,8 @@ function createWindow(options = {}) {
                             isMainFrame: true
                         });
                     }
+                    const isPrivateSpace = isGhostOrTorSession(contents.session);
+                    userscriptEngine.injectForWebContents(contents, url, 'document-start', { isPrivateSpace }).catch(() => {});
                 }
             });
             contents.on('did-navigate-in-page', (event, url, isMainFrame) => {
@@ -2822,6 +2832,10 @@ function createWindow(options = {}) {
                         isMainFrame: true
                     });
                 }
+                if (url && url !== 'about:blank') {
+                    const isPrivateSpace = isGhostOrTorSession(contents.session);
+                    userscriptEngine.injectForWebContents(contents, url, 'document-end', { isPrivateSpace }).catch(() => {});
+                }
             });
             contents.on('did-finish-load', () => {
                 const pid = resolveWebviewProfileId();
@@ -2832,6 +2846,10 @@ function createWindow(options = {}) {
                         url,
                         isMainFrame: true
                     });
+                }
+                if (url && url !== 'about:blank') {
+                    const isPrivateSpace = isGhostOrTorSession(contents.session);
+                    userscriptEngine.injectForWebContents(contents, url, 'document-idle', { isPrivateSpace }).catch(() => {});
                 }
             });
         }
@@ -3533,13 +3551,47 @@ async function verifyAndChecksumFile(filePath, expectedBytes = 0) {
 }
 
 const activeDownloadItems = new Map();
+const inFlightDownloadPaths = new Set();
+let downloadIdSeq = 0;
+
+function resolveUniqueDownloadPath(targetDir, rawFileName) {
+    const safeName = (rawFileName || 'download').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'download';
+    const ext = path.extname(safeName);
+    const base = ext ? safeName.slice(0, -ext.length) : safeName;
+    for (let idx = 0; idx < 9999; idx++) {
+        const candidateName = idx === 0 ? safeName : `${base} (${idx})${ext}`;
+        const candidatePath = path.join(targetDir, candidateName);
+        const key = candidatePath.toLowerCase();
+        if (!inFlightDownloadPaths.has(key) && !fsSync.existsSync(candidatePath)) {
+            return candidatePath;
+        }
+    }
+    return path.join(targetDir, `${base}_${Date.now()}${ext}`);
+}
 
 function setupDownloadHandler(sess) {
     if (!sess) return;
     sess.on('will-download', (event, item, webContents) => {
-        const id = Date.now().toString();
+        const dlUrl = item.getURL();
+        const dlFile = item.getFilename();
+        if (
+            shouldInterceptUserscriptInstall() &&
+            (isUserscriptInstallUrl(dlUrl) || /\.user\.js$/i.test(dlFile || '')) &&
+            !rawUserscriptDownloadBypass.has(dlUrl)
+        ) {
+            event.preventDefault();
+            tryInterceptUserscriptInstall(dlUrl, webContents).then((handled) => {
+                if (!handled && webContents && !webContents.isDestroyed()) {
+                    rawUserscriptDownloadBypass.add(dlUrl);
+                    setTimeout(() => rawUserscriptDownloadBypass.delete(dlUrl), 5000);
+                    webContents.downloadURL(dlUrl);
+                }
+            });
+            return;
+        }
+        const id = `dl_${Date.now()}_${++downloadIdSeq}_${crypto.randomBytes(3).toString('hex')}`;
         activeDownloadItems.set(id, item);
-        const fileName = item.getFilename();
+        const rawFileName = item.getFilename();
         const totalBytes = item.getTotalBytes();
         const url = item.getURL();
 
@@ -3552,7 +3604,7 @@ function setupDownloadHandler(sess) {
         let targetDir = settingsStore.downloadsPath || defaultDownloads;
 
         if (settingsStore.groupDownloads !== false) {
-            const ext = path.extname(fileName).toLowerCase().replace('.', '');
+            const ext = path.extname(rawFileName).toLowerCase().replace('.', '');
             let sub = '';
             if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'ico', 'avif'].includes(ext)) sub = 'Images';
             else if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'rtf', 'csv', 'md'].includes(ext)) sub = 'Documents';
@@ -3570,15 +3622,21 @@ function setupDownloadHandler(sess) {
         }
 
         const askSave = settingsStore.askSave === true;
-        const targetFilePath = path.join(targetDir, fileName);
+        const targetFilePath = askSave
+            ? path.join(targetDir, rawFileName)
+            : resolveUniqueDownloadPath(targetDir, rawFileName);
+        const fileName = path.basename(targetFilePath);
+        let reservedPathKey = null;
 
         if (!askSave) {
+            reservedPathKey = targetFilePath.toLowerCase();
+            inFlightDownloadPaths.add(reservedPathKey);
             try {
                 item.setSavePath(targetFilePath);
             } catch(e) {}
         } else {
             item.setSaveDialogOptions({
-                title: `Save ${fileName} - QBrowse`,
+                title: `Save ${rawFileName} - QBrowse`,
                 defaultPath: targetFilePath
             });
         }
@@ -3665,6 +3723,9 @@ function setupDownloadHandler(sess) {
         item.once('done', async (event, state) => {
             clearInterval(speedTicker);
             activeDownloadItems.delete(id);
+            if (reservedPathKey) {
+                inFlightDownloadPaths.delete(reservedPathKey);
+            }
             isDownloadFinished = true;
             const savePath = item.getSavePath();
             let verificationResult = { verified: false };
@@ -4642,9 +4703,23 @@ app.whenReady().then(async () => {
   // 1a-ext. Initialize Chrome MV3/MV2 extension engine (strictly isolated to profile sessions)
   extensionEngine.init(app, rustBridge, {
       getBrowserWindows: () => browserWindows,
-      getMainWindow: () => mainWindow
+      getMainWindow: () => mainWindow,
+      getDeveloperMode: () => Boolean(settingsStore.extensionDeveloperMode),
+      setDeveloperMode: (val) => {
+          settingsStore.extensionDeveloperMode = Boolean(val);
+          saveSettingsToDisk();
+      }
   }).catch(err => {
       console.warn('[ExtensionEngine] Init warning:', err.message);
+  });
+
+  // 1a-us. Initialize built-in lightweight QBrowse Userscripts manager
+  userscriptEngine.init(app, {
+      getBrowserWindows: () => browserWindows,
+      getMainWindow: () => mainWindow,
+      assertTrustedAppShell
+  }).catch(err => {
+      console.warn('[UserscriptEngine] Init warning:', err.message);
   });
 
   // 1b. Apply configured Secure DNS (DoH) / Custom DNS host resolver
@@ -9384,6 +9459,29 @@ let _cachedDefaultBrowserTimestamp = 0;
 let _cachedDefaultPdfViewerStatus = null;
 let _cachedDefaultPdfViewerTimestamp = 0;
 
+function queryWindowsRegProgId(keyPath) {
+    return new Promise((resolve) => {
+        try {
+            const { exec } = require('child_process');
+            exec(`reg.exe query "${keyPath}" /v "ProgId"`, {
+                encoding: 'utf8',
+                timeout: 3000
+            }, (err, stdout) => {
+                if (!err && stdout && /ProgId/i.test(stdout)) {
+                    const match = stdout.match(/ProgId\s+REG_SZ\s+(\S+)/i);
+                    if (match && match[1]) {
+                        resolve(match[1].trim());
+                        return;
+                    }
+                }
+                resolve('');
+            });
+        } catch (_) {
+            resolve('');
+        }
+    });
+}
+
 function checkIsDefaultPdfViewerAsync(forceFresh = false) {
     const now = Date.now();
     if (!forceFresh && _cachedDefaultPdfViewerStatus !== null && (now - _cachedDefaultPdfViewerTimestamp < 3000)) {
@@ -9393,22 +9491,18 @@ function checkIsDefaultPdfViewerAsync(forceFresh = false) {
     return new Promise((resolve) => {
         try {
             if (process.platform === 'win32') {
-                const { exec } = require('child_process');
-                exec('reg.exe query "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\FileExts\\.pdf\\UserChoice" /v "ProgId"', {
-                    encoding: 'utf8',
-                    timeout: 3000
-                }, (err, stdout) => {
-                    let isDefault = false;
-                    if (!err && stdout && /ProgId/i.test(stdout)) {
-                        const match = stdout.match(/ProgId\s+REG_SZ\s+(\S+)/i);
-                        if (match && match[1] && /qbrowse/i.test(match[1].trim())) {
-                            isDefault = true;
-                        }
-                    }
+                (async () => {
+                    const latestProgId = await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pdf\\UserChoiceLatest\\ProgId'
+                    );
+                    const progId = latestProgId || await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pdf\\UserChoice'
+                    );
+                    const isDefault = Boolean(progId && /qbrowse/i.test(progId));
                     _cachedDefaultPdfViewerStatus = isDefault;
                     _cachedDefaultPdfViewerTimestamp = Date.now();
                     resolve(isDefault);
-                });
+                })();
             } else if (process.platform === 'linux') {
                 const { exec } = require('child_process');
                 exec('xdg-mime query default application/pdf', { encoding: 'utf8', timeout: 2000 }, (err, stdout) => {
@@ -9439,49 +9533,40 @@ function checkIsDefaultBrowserAsync(forceFresh = false) {
     return new Promise((resolve) => {
         try {
             if (process.platform === 'win32') {
-                const { exec } = require('child_process');
-                exec('reg.exe query "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice" /v "ProgId"', {
-                    encoding: 'utf8',
-                    timeout: 3000
-                }, (err, stdout) => {
-                    let isDefault = false;
-                    let regQuerySucceeded = false;
+                (async () => {
+                    const httpLatest = await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoiceLatest\\ProgId'
+                    );
+                    const httpProgId = httpLatest || await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice'
+                    );
+                    const httpsLatest = await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoiceLatest\\ProgId'
+                    );
+                    const httpsProgId = httpsLatest || await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice'
+                    );
 
-                    if (!err && stdout && /ProgId/i.test(stdout)) {
-                        regQuerySucceeded = true;
-                        const match = stdout.match(/ProgId\s+REG_SZ\s+(\S+)/i);
-                        if (match && match[1] && /qbrowse/i.test(match[1].trim())) {
-                            isDefault = true;
-                        }
-                    }
+                    const regQuerySucceeded = Boolean(httpProgId || httpsProgId);
+                    let isDefault = Boolean(
+                        (httpProgId && /qbrowse/i.test(httpProgId)) ||
+                        (httpsProgId && /qbrowse/i.test(httpsProgId))
+                    );
 
-                    exec('reg.exe query "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice" /v "ProgId"', {
-                        encoding: 'utf8',
-                        timeout: 3000
-                    }, (err2, stdout2) => {
-                        if (!err2 && stdout2 && /ProgId/i.test(stdout2)) {
-                            regQuerySucceeded = true;
-                            const match2 = stdout2.match(/ProgId\s+REG_SZ\s+(\S+)/i);
-                            if (match2 && match2[1] && /qbrowse/i.test(match2[1].trim())) {
+                    // CRITICAL: Only fall back to app.isDefaultProtocolClient if regQuerySucceeded is false
+                    // (e.g. older Windows versions or where UserChoice does not exist)
+                    if (!regQuerySucceeded && typeof app.isDefaultProtocolClient === 'function') {
+                        try {
+                            if (app.isDefaultProtocolClient('http') || app.isDefaultProtocolClient('https')) {
                                 isDefault = true;
                             }
-                        }
+                        } catch (_) {}
+                    }
 
-                        // CRITICAL: Only fall back to app.isDefaultProtocolClient if regQuerySucceeded is false
-                        // (e.g. older Windows versions or where UserChoice does not exist)
-                        if (!regQuerySucceeded && typeof app.isDefaultProtocolClient === 'function') {
-                            try {
-                                if (app.isDefaultProtocolClient('http') || app.isDefaultProtocolClient('https')) {
-                                    isDefault = true;
-                                }
-                            } catch (_) {}
-                        }
-
-                        _cachedDefaultBrowserStatus = isDefault;
-                        _cachedDefaultBrowserTimestamp = Date.now();
-                        resolve(isDefault);
-                    });
-                });
+                    _cachedDefaultBrowserStatus = isDefault;
+                    _cachedDefaultBrowserTimestamp = Date.now();
+                    resolve(isDefault);
+                })();
             } else if (process.platform === 'linux') {
                 const { exec } = require('child_process');
                 const runQuery = (cmd) => new Promise((res) => {
@@ -10548,6 +10633,50 @@ ipcMain.handle('ext-popout-closed', (event, { winId } = {}) => {
     assertTrustedAppShell(event, 'ext-popout-closed');
     extensionEngine.closeInAppPopout(winId, { notifyRenderer: false });
     return { ok: true };
+});
+
+ipcMain.handle('ext-get-dev-mode', (event) => {
+    assertTrustedAppShell(event, 'ext-get-dev-mode');
+    return { developerMode: Boolean(extensionEngine.developerMode) };
+});
+
+ipcMain.handle('ext-set-dev-mode', (event, { enabled } = {}) => {
+    assertTrustedAppShell(event, 'ext-set-dev-mode');
+    return extensionEngine.setDeveloperMode(enabled);
+});
+
+ipcMain.handle('ext-set-allow-userscripts', async (event, { extId, allow, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-set-allow-userscripts');
+    return await extensionEngine.setAllowUserScripts(extId, allow, profileId);
+});
+
+ipcMain.handle('ext-inspect-sw', async (event, { extId, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-inspect-sw');
+    return await extensionEngine.inspectExtensionServiceWorker(extId, profileId);
+});
+
+ipcMain.handle('userscripts-download-raw', (event, url) => {
+    assertTrustedAppShell(event, 'userscripts-download-raw');
+    if (!url || !/^https?:\/\//i.test(url)) return { ok: false };
+    rawUserscriptDownloadBypass.add(url);
+    setTimeout(() => rawUserscriptDownloadBypass.delete(url), 8000);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.downloadURL(url);
+    }
+    return { ok: true };
+});
+
+ipcMain.handle('userscripts-open-in-tab', (event, url) => {
+    assertTrustedAppShell(event, 'userscripts-open-in-tab');
+    if (!url || !/^https?:\/\//i.test(url)) return { ok: false };
+    rawUserscriptDownloadBypass.add(url);
+    setTimeout(() => rawUserscriptDownloadBypass.delete(url), 12000);
+    const targetWin = resolvePermissionTargetWindow(event.sender) || mainWindow;
+    if (targetWin && !targetWin.isDestroyed() && targetWin.webContents && !targetWin.webContents.isDestroyed()) {
+        targetWin.webContents.send('open-new-tab-url', { url, disposition: 'foreground-tab' });
+        return { ok: true };
+    }
+    return { ok: false };
 });
 
 // --- Built-in Rust BitTorrent Engine ---

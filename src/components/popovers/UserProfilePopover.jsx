@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
     User, ShieldCheck, RefreshCw, LogOut, Key, 
     Check, Camera, Edit3, Globe, Image as ImageIcon, X,
-    Lock, ArrowRight, Sliders, Palette, Layers, History, Puzzle, 
+    Lock, ArrowRight, Sliders, Palette, Layers, History, Puzzle, FileCode2, 
     Cloud, UploadCloud, DownloadCloud, Trash2, Download, Upload,
     ChevronDown, ChevronUp, Plus, ExternalLink,
     Laptop, Monitor, Fingerprint, AlertCircle,
@@ -15,6 +15,7 @@ import useVaultStore from '../../store/useVaultStore';
 import { isLinuxPlatform } from '../../utils/platform';
 import useHistoryStore from '../../store/useHistoryStore';
 import useExtensionStore from '../../store/useExtensionStore';
+import useUserscriptStore from '../../store/useUserscriptStore';
 import useProfileStore from '../../store/useProfileStore';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses, getLiquidGlassCardClasses } from '../common/ContextMenuProvider';
 import { useTranslation } from '../../i18n/index';
@@ -140,6 +141,7 @@ export default function UserProfilePopover({ isClosing }) {
         () => (extensionsList || []).filter((ext) => ext && (ext.source === 'cws' || /^[a-p]{32}$/i.test(String(ext.id || '')))).length,
         [extensionsList]
     );
+    const userscriptsCount = useUserscriptStore(state => state.scripts?.length || 0);
 
     useEffect(() => {
         syncVaultStatus?.();
@@ -936,15 +938,17 @@ export default function UserProfilePopover({ isClosing }) {
                                         <button
                                             type="button"
                                             onClick={toggleAutoSync}
-                                            className={`w-8 h-4.5 rounded-full flex items-center p-0.5 transition-all duration-300 cursor-pointer ${
-                                                autoSyncEnabled ? 'bg-accent shadow-[0_0_8px_var(--accent-40)]' : (isBright ? 'bg-zinc-300' : 'bg-white/20')
+                                            className={`w-8 h-4.5 rounded-full border flex items-center p-0.5 transition-all duration-300 cursor-pointer ${
+                                                autoSyncEnabled ? 'shadow-[0_0_8px_var(--accent-40)]' : (isBright ? 'bg-zinc-300 border-black/10' : 'bg-white/20 border-transparent')
                                             }`}
+                                            style={autoSyncEnabled ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
                                             title={autoSyncEnabled ? t('pop.profile.disableAutoSync', null, 'Disable Auto-Sync') : t('pop.profile.enableAutoSync', null, 'Enable Auto-Sync')}
                                         >
                                             <div
-                                                className={`w-3.5 h-3.5 rounded-full bg-white shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                                                className={`w-3.5 h-3.5 rounded-full shadow-xs ring-1 ring-black/10 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
                                                     autoSyncEnabled ? 'translate-x-[14px]' : 'translate-x-0'
                                                 }`}
+                                                style={{ backgroundColor: autoSyncEnabled ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
                                             />
                                         </button>
                                     </div>
@@ -985,7 +989,8 @@ export default function UserProfilePopover({ isClosing }) {
                                             { key: 'tabs', label: t('pop.profile.openTabs', null, 'Open Tabs'), count: t('pop.profile.localTabsCount', { count: totalLocalActiveTabs }, '{count} local tabs'), icon: Layers },
                                             { key: 'settings', label: t('pop.profile.settingsTheme', null, 'Settings & Theme'), count: t('pop.profile.preferences', null, 'Preferences'), icon: Palette },
                                             { key: 'history', label: t('pop.profile.browsingHistory', null, 'Browsing History'), count: t('pop.profile.entriesCount', { count: historyCount }, '{count} entries'), icon: History },
-                                            { key: 'extensions', label: t('pop.profile.syncExtensions', null, 'Extensions'), count: t('pop.profile.syncExtensionsDesc', { count: extensionsCount }, '{count} extensions'), icon: Puzzle }
+                                            { key: 'extensions', label: t('pop.profile.syncExtensions', null, 'Extensions'), count: t('pop.profile.syncExtensionsDesc', { count: extensionsCount }, '{count} extensions'), icon: Puzzle },
+                                            { key: 'userscripts', label: t('pop.profile.syncUserscripts', null, 'Userscripts'), count: t('pop.profile.syncUserscriptsDesc', { count: userscriptsCount }, '{count} scripts'), icon: FileCode2 }
                                         ].map((cat) => {
                                             const Icon = cat.icon;
                                             const isEnabled = syncCategories ? syncCategories[cat.key] !== false : true;
@@ -1008,11 +1013,15 @@ export default function UserProfilePopover({ isClosing }) {
                                                         <span className={`text-[10px] ${isBright ? 'text-zinc-400' : 'text-white/40'}`}>{cat.count}</span>
                                                         <button 
                                                             type="button" 
-                                                            className={`w-7 h-4 rounded-full flex items-center p-0.5 transition-all duration-300 ${
-                                                                isEnabled ? 'bg-accent shadow-[0_0_8px_var(--accent-40)]' : (isBright ? 'bg-zinc-300' : 'bg-white/20')
+                                                            className={`w-7 h-4 rounded-full border flex items-center p-0.5 transition-all duration-300 ${
+                                                                isEnabled ? 'shadow-[0_0_8px_var(--accent-40)]' : (isBright ? 'bg-zinc-300 border-black/10' : 'bg-white/20 border-transparent')
                                                             }`}
+                                                            style={isEnabled ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
                                                         >
-                                                            <div className={`w-3 h-3 bg-white rounded-full transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isEnabled ? 'translate-x-[12px]' : 'translate-x-0'}`} />
+                                                            <div
+                                                                className={`w-3 h-3 rounded-full ring-1 ring-black/10 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isEnabled ? 'translate-x-[12px]' : 'translate-x-0'}`}
+                                                                style={{ backgroundColor: isEnabled ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
+                                                            />
                                                         </button>
                                                     </div>
                                                 </div>

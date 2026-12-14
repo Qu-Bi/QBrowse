@@ -812,7 +812,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             try {
                 wv.send('apply-a11y-settings', {
                     ...useUIStore.getState().settings,
-                    a11yReducedMotion: !!(useUIStore.getState().settings?.a11yReducedMotion || useUIStore.getState().isSystemReducedMotion)
+                    a11yReducedMotion: Boolean(useUIStore.getState().settings?.a11yReducedMotion)
                 });
             } catch (_) {}
 
@@ -2007,9 +2007,9 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         };
     }, [isForceDark, tab.url, darkExclusions, darkExcludeMedia, theme, isBrightTab]);
 
-    // Sync Accessibility Settings to webview
+    // Sync Accessibility Settings to webview (OS reduced motion is already exposed natively by Chromium;
+    // never force-strip CSS transitions on websites unless the user explicitly enables a11yReducedMotion)
     const a11ySettings = useUIStore(state => state.settings);
-    const isSystemReducedMotion = useUIStore(state => state.isSystemReducedMotion);
     useEffect(() => {
         const wv = wvRef.current;
         if (!wv || !isDomReadyRef.current) return;
@@ -2018,7 +2018,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 a11yHighContrast: a11ySettings?.a11yHighContrast,
                 a11yDyslexiaFont: a11ySettings?.a11yDyslexiaFont,
                 a11yMinFontSize: a11ySettings?.a11yMinFontSize,
-                a11yReducedMotion: !!(a11ySettings?.a11yReducedMotion || isSystemReducedMotion),
+                a11yReducedMotion: Boolean(a11ySettings?.a11yReducedMotion),
                 a11ySuppressAutoplay: a11ySettings?.a11ySuppressAutoplay,
                 a11yCaretBrowsing: a11ySettings?.a11yCaretBrowsing,
                 a11yFocusRings: a11ySettings?.a11yFocusRings,
@@ -2031,7 +2031,6 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         a11ySettings?.a11yDyslexiaFont,
         a11ySettings?.a11yMinFontSize,
         a11ySettings?.a11yReducedMotion,
-        isSystemReducedMotion,
         a11ySettings?.a11ySuppressAutoplay,
         a11ySettings?.a11yCaretBrowsing,
         a11ySettings?.a11yFocusRings,

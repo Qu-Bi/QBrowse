@@ -452,13 +452,32 @@ export default function SiteRecolorHUD() {
                         <button
                             type="button"
                             onClick={() => pushAutoPatchThrottled({ enabled: !autoTheme.enabled, color: draftColor }, true)}
-                            className={`w-9 h-5 rounded-full transition-colors duration-200 p-0.5 cursor-pointer flex items-center ${
-                                autoTheme.enabled ? 'justify-end' : (isBright ? 'justify-start bg-black/15' : 'justify-start bg-white/15')
+                            className={`w-9 h-5 rounded-full border transition-colors duration-200 p-0.5 cursor-pointer flex items-center ${
+                                autoTheme.enabled ? 'justify-end' : (isBright ? 'justify-start bg-black/15 border-black/10' : 'justify-start bg-white/15 border-transparent')
                             }`}
-                            style={autoTheme.enabled ? { backgroundColor: draftColor } : undefined}
+                            style={autoTheme.enabled ? {
+                                backgroundColor: draftColor,
+                                borderColor: (() => {
+                                    const hex = (draftColor || '').replace('#', '');
+                                    if (hex.length !== 6) return 'transparent';
+                                    const lum = (0.2126 * parseInt(hex.slice(0, 2), 16) + 0.7152 * parseInt(hex.slice(2, 4), 16) + 0.0722 * parseInt(hex.slice(4, 6), 16)) / 255;
+                                    return lum > 0.62 ? (isBright ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.35)') : 'transparent';
+                                })()
+                            } : undefined}
                             aria-pressed={autoTheme.enabled}
                         >
-                            <span className="w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 block" />
+                            <span
+                                className="w-4 h-4 rounded-full shadow-sm ring-1 ring-black/10 transition-transform duration-200 block"
+                                style={{
+                                    backgroundColor: (() => {
+                                        if (!autoTheme.enabled) return '#ffffff';
+                                        const hex = (draftColor || '').replace('#', '');
+                                        if (hex.length !== 6) return '#ffffff';
+                                        const lum = (0.2126 * parseInt(hex.slice(0, 2), 16) + 0.7152 * parseInt(hex.slice(2, 4), 16) + 0.0722 * parseInt(hex.slice(4, 6), 16)) / 255;
+                                        return lum > 0.62 ? '#18181b' : '#ffffff';
+                                    })()
+                                }}
+                            />
                         </button>
                     </div>
 

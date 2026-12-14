@@ -124,6 +124,9 @@ import SnippingOverlay from '../common/SnippingOverlay';
 import BrowserDialogOverlay from './BrowserDialogOverlay';
 import usePopoverAnchor from '../../hooks/usePopoverAnchor';
 import HomepageOmnibox from '../features/HomepageOmnibox';
+import HomeCustomizePopover from '../popovers/HomeCustomizePopover';
+import useUserscriptStore from '../../store/useUserscriptStore';
+import { SlidersHorizontal } from 'lucide-react';
 import ExtensionsPopover from '../popovers/ExtensionsPopover';
 
 const QVaultPopover = React.lazy(() => import('../popovers/QVaultPopover'));
@@ -138,38 +141,47 @@ function LazyPopoverGate({ when, children }) {
 const DownloadPopup = () => {
     const { t } = useTranslation();
     const downloads = useUIStore(state => state.downloads);
+    const activeDownloadPopupIds = useUIStore(state => state.activeDownloadPopupIds);
     const activeDownloadPopup = useUIStore(state => state.activeDownloadPopup);
     const dismissDownloadPopup = useUIStore(state => state.dismissDownloadPopup);
+    const dismissAllDownloadPopups = useUIStore(state => state.dismissAllDownloadPopups);
+    const setRightPanelTab = useUIStore(state => state.setRightPanelTab);
+    const setIsRightPanelOpen = useUIStore(state => state.setIsRightPanelOpen);
     const theme = useUIStore(state => state.theme);
     const activeSpace = useTabStore(state => state.activeSpace);
     const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
 
-    const [popupData, setPopupData] = useState(null);
+    const [popupItems, setPopupItems] = useState([]);
     const [isClosing, setIsClosing] = useState(false);
     const closeTimerRef = useRef(null);
 
-    const activePopupDownload = downloads.find(d => d.id === activeDownloadPopup);
+    const targetIds = (Array.isArray(activeDownloadPopupIds) && activeDownloadPopupIds.length > 0)
+        ? activeDownloadPopupIds
+        : (activeDownloadPopup ? [activeDownloadPopup] : []);
+    const activePopupDownloads = targetIds
+        .map(id => (downloads || []).find(d => d.id === id))
+        .filter(Boolean);
 
     useEffect(() => {
-        if (activePopupDownload) {
+        if (activePopupDownloads.length > 0) {
             if (closeTimerRef.current) {
                 clearTimeout(closeTimerRef.current);
                 closeTimerRef.current = null;
             }
-            setPopupData(activePopupDownload);
+            setPopupItems(activePopupDownloads);
             setIsClosing(false);
-        } else if (popupData && !isClosing) {
+        } else if (popupItems.length > 0 && !isClosing) {
             setIsClosing(true);
             if (closeTimerRef.current) {
                 clearTimeout(closeTimerRef.current);
             }
             closeTimerRef.current = setTimeout(() => {
                 closeTimerRef.current = null;
-                setPopupData(null);
+                setPopupItems([]);
                 setIsClosing(false);
             }, 200);
         }
-    }, [activeDownloadPopup, activePopupDownload, popupData, isClosing]);
+    }, [activeDownloadPopupIds, activeDownloadPopup, downloads]);
 
     useEffect(() => {
         return () => {
@@ -180,7 +192,171 @@ const DownloadPopup = () => {
         };
     }, []);
 
-    if (!popupData || typeof document === 'undefined') return null;
+    if (popupItems.length === 0 || typeof document === 'undefined') return null;
+
+    const isMulti = popupItems.length > 1;
+    const popupData = popupItems[0];
+    const activeCount = popupItems.filter(d => d.state === 'progressing' || d.state === 'paused').length;
+    const totalSpeed = popupItems.reduce((sum, d) => sum + (d.state === 'progressing' ? (d.speedBytesPerSec || 0) : 0), 0);
+
+    const handleCloseAll = (e) => {
+        if (e) e.stopPropagation();
+        if (dismissAllDownloadPopups) {
+            dismissAllDownloadPopups();
+        } else if (popupData) {
+            dismissDownloadPopup(popupData.id);
+        }
+    };
+
+    const handleOpenDownloadsHub = (e) => {
+        if (e) e.stopPropagation();
+        setRightPanelTab?.('downloads');
+        setIsRightPanelOpen?.(true);
+    };
+
+    if (isMulti) {
+        return (
+            <div
+                id="download-toast-popup"
+                onClick={e => e.stopPropagation()}
+                style={getLiquidGlassInlineStyle(isBright)}
+                className={`absolute top-4 right-5 w-80 rounded-2xl p-1.5 select-none outline-none origin-top-right z-[70000] ${getLiquidGlassSurfaceClasses(isBright)} ${isClosing ? 'animate-slide-up-fade-out pointer-events-none' : 'animate-slide-down-fade'}`}
+            >
+                <div className={`flex items-center justify-between px-2.5 py-1.5 text-xs font-semibold border-b mb-1 ${isBright ? 'text-zinc-700 border-black/[0.08]' : 'text-white/75 border-white/[0.08]'}`}>
+                    <div className="flex items-center gap-2 min-w-0">
+                        <Download size={13} className="text-accent flex-shrink-0" />
+                        <span className="truncate">
+                            {activeCount > 0
+                                ? t('chrome.downloadingMultiTitle', { count: activeCount }, `Downloading ${activeCount} files`)
+                                : t('chrome.downloadsMultiTitle', { count: popupItems.length }, `${popupItems.length} downloads`)}
+                        </span>
+                        {totalSpeed > 0 && (
+                            <span className="text-[10px] font-mono text-accent shrink-0">
+                                {totalSpeed < 1048576
+                                    ? `${(totalSpeed / 1024).toFixed(0)} KB/s`
+                                    : `${(totalSpeed / 1024 / 1024).toFixed(1)} MB/s`}
+                            </span>
+                        )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                        <button
+                            type="button"
+                            onClick={handleOpenDownloadsHub}
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/60 hover:text-white hover:bg-white/10'}`}
+                            title={t('chrome.openDownloadsManager', null, 'Open Downloads Manager')}
+                        >
+                            {t('common.all', null, 'All')}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleCloseAll}
+                            className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/55 hover:text-white hover:bg-white/10'}`}
+                        >
+                            <X size={12} />
+                        </button>
+                    </div>
+                </div>
+
+                <div className="max-h-[280px] overflow-y-auto space-y-1.5 pr-0.5">
+                    {popupItems.map((item) => {
+                        const pct = Math.min(100, Math.max(0, ((item.receivedBytes || 0) / (item.totalBytes || 1)) * 100));
+                        const isLive = item.state === 'progressing' || item.state === 'paused';
+                        return (
+                            <div key={item.id} className={`px-2.5 py-2 rounded-xl transition ${getLiquidGlassCardClasses(isBright)}`}>
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className={`text-xs font-medium truncate ${isBright ? 'text-zinc-900' : 'text-white/95'}`} title={item.fileName}>
+                                        {item.fileName}
+                                    </div>
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                        {isLive && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => item.state === 'paused' ? window.electronAPI?.resumeDownload?.(item.id) : window.electronAPI?.pauseDownload?.(item.id)}
+                                                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/65 hover:text-white hover:bg-white/10'}`}
+                                                    title={item.state === 'paused' ? t('chrome.resume', null, 'Resume') : t('chrome.pause', null, 'Pause')}
+                                                >
+                                                    {item.state === 'paused' ? <Play size={11} className="text-accent" /> : <Pause size={11} />}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => window.electronAPI?.cancelDownload?.(item.id)}
+                                                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-rose-600 hover:bg-rose-500/10' : 'text-rose-400 hover:bg-rose-500/10'}`}
+                                                    title={t('common.cancel', null, 'Cancel')}
+                                                >
+                                                    <XCircle size={11} />
+                                                </button>
+                                            </>
+                                        )}
+                                        {item.state === 'completed' && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => window.electronAPI?.openFile?.(item.savePath)}
+                                                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'}`}
+                                                    title={t('chrome.open', null, 'Open')}
+                                                >
+                                                    <ExternalLink size={11} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => window.electronAPI?.showItemInFolder?.(item.savePath)}
+                                                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'}`}
+                                                    title={t('chrome.folder', null, 'Folder')}
+                                                >
+                                                    <FolderOpen size={11} />
+                                                </button>
+                                            </>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => dismissDownloadPopup(item.id)}
+                                            className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.06]' : 'text-white/45 hover:text-white hover:bg-white/10'}`}
+                                            title={t('pop.savePwd.dismiss', null, 'Dismiss')}
+                                        >
+                                            <X size={11} />
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className={`flex items-center gap-2 text-[10px] font-mono mt-0.5 ${isBright ? 'text-zinc-600' : 'text-white/55'}`}>
+                                    <span>
+                                        {isLive
+                                            ? `${((item.receivedBytes || 0) / 1024 / 1024).toFixed(1)} / ${((item.totalBytes || 1) / 1024 / 1024).toFixed(1)} MB`
+                                            : item.state === 'cancelled'
+                                                ? <span className={isBright ? 'text-rose-600 font-semibold' : 'text-rose-400 font-semibold'}>{t('chrome.downloadCancelled', null, 'Cancelled')}</span>
+                                                : (item.state === 'failed' || item.state === 'interrupted')
+                                                    ? <span className={isBright ? 'text-rose-600 font-semibold' : 'text-rose-400 font-semibold'}>{item.error || t('chrome.downloadFailed', null, 'Failed')}</span>
+                                                    : (item.actualBytes || item.totalBytes) > 0
+                                                        ? (item.actualBytes || item.totalBytes) < 1048576
+                                                            ? `${((item.actualBytes || item.totalBytes) / 1024).toFixed(1)} KB`
+                                                            : `${((item.actualBytes || item.totalBytes) / 1024 / 1024).toFixed(1)} MB`
+                                                        : t('chrome.downloadSaved', null, 'Saved')}
+                                    </span>
+                                    {item.state === 'progressing' && item.speedBytesPerSec > 0 && (
+                                        <span className="text-accent font-semibold">
+                                            • {item.speedBytesPerSec < 1048576
+                                                ? `${(item.speedBytesPerSec / 1024).toFixed(0)} KB/s`
+                                                : `${(item.speedBytesPerSec / 1024 / 1024).toFixed(1)} MB/s`}
+                                        </span>
+                                    )}
+                                    {item.state === 'completed' && item.verified && (
+                                        <span className={`font-semibold flex items-center gap-0.5 ${isBright ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                                            • <ShieldCheck size={10} /> {t('chrome.downloadVerified', null, 'Verified')}
+                                        </span>
+                                    )}
+                                </div>
+                                {isLive && (
+                                    <div className={`w-full h-1 rounded-full overflow-hidden mt-1.5 ${isBright ? 'bg-black/10' : 'bg-white/10'}`}>
+                                        <div className={`h-full transition-all duration-200 ${item.state === 'paused' ? 'bg-amber-400' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        );
+    }
 
     const handleClose = (e) => {
         if (e) e.stopPropagation();
@@ -737,21 +913,84 @@ export default function MainFrame() {
     const accentColor = useUIStore(state => state.accentColor);
     const uiScale = useUIStore(state => state.settings?.uiScale);
     const frameCurvature = useUIStore(state => state.settings?.frameCurvature || 'default');
+    const homeSettings = useUIStore(state => state.settings) || {};
+    const setSettingValue = useUIStore(state => state.setSettingValue);
+    const handleNewTab = useTabStore(state => state.handleNewTab);
+
+    const homeShowClock = homeSettings.homeShowClock !== false;
+    const homeShowDate = homeSettings.homeShowDate !== false;
+    const homeShowSearchBar = homeSettings.homeShowSearchBar !== false;
+    const homeClockFormat = homeSettings.homeClockFormat || '24h';
+    const homeClockShowSeconds = Boolean(homeSettings.homeClockShowSeconds);
+    const homeClockStyle = homeSettings.homeClockStyle || 'bold';
+    const homeVerticalAlign = homeSettings.homeVerticalAlign || 'upper';
+    const homeShowGreeting = Boolean(homeSettings.homeShowGreeting);
+    const homeGreetingMode = homeSettings.homeGreetingMode || 'auto';
+    const homeCustomMotto = homeSettings.homeCustomMotto || '';
+    const homeShowQuickLinks = Boolean(homeSettings.homeShowQuickLinks);
+    const homeQuickLinks = Array.isArray(homeSettings.homeQuickLinks) ? homeSettings.homeQuickLinks : [];
+
+    const [isHomeCustomizeOpen, setIsHomeCustomizeOpen] = useState(false);
+    const [isAddingQuickLink, setIsAddingQuickLink] = useState(false);
+    const [quickLinkTitle, setQuickLinkTitle] = useState('');
+    const [quickLinkUrl, setQuickLinkUrl] = useState('');
+
+    useEffect(() => {
+        if (homeShowQuickLinks && homeQuickLinks.length === 0) {
+            setSettingValue('homeQuickLinks', [
+                { id: 'ql_github', title: 'GitHub', url: 'https://github.com' },
+                { id: 'ql_youtube', title: 'YouTube', url: 'https://youtube.com' },
+                { id: 'ql_wikipedia', title: 'Wikipedia', url: 'https://wikipedia.org' },
+                { id: 'ql_reddit', title: 'Reddit', url: 'https://reddit.com' }
+            ]);
+        }
+    }, [homeShowQuickLinks]);
 
     const [currentTime, setCurrentTime] = useState(() => new Date());
 
     useEffect(() => {
+        const intervalMs = homeClockShowSeconds ? 1000 : 5000;
         const timer = setInterval(() => {
             const now = new Date();
-            setCurrentTime(prev => (prev.getMinutes() !== now.getMinutes() ? now : prev));
-        }, 5000);
+            setCurrentTime(prev => (
+                homeClockShowSeconds
+                    ? (prev.getSeconds() !== now.getSeconds() ? now : prev)
+                    : (prev.getMinutes() !== now.getMinutes() ? now : prev)
+            ));
+        }, intervalMs);
         return () => clearInterval(timer);
-    }, []);
+    }, [homeClockShowSeconds]);
 
     const dateString = currentTime.toLocaleDateString(intlLocale, { weekday: 'long', month: 'long', day: 'numeric' });
-    const timeString = currentTime.toLocaleTimeString(intlLocale, { hour: '2-digit', minute: '2-digit', hour12: false });
+    const timeString = currentTime.toLocaleTimeString(intlLocale, {
+        hour: '2-digit',
+        minute: '2-digit',
+        ...(homeClockShowSeconds ? { second: '2-digit' } : {}),
+        hour12: homeClockFormat === '12h'
+    });
+
+    const getAutoGreeting = () => {
+        const h = currentTime.getHours();
+        if (h >= 5 && h < 12) return t('home.greeting.morning', null, 'Good morning');
+        if (h >= 12 && h < 17) return t('home.greeting.afternoon', null, 'Good afternoon');
+        if (h >= 17 && h < 22) return t('home.greeting.evening', null, 'Good evening');
+        return t('home.greeting.night', null, 'Good night');
+    };
 
     const [zenDropdownOpenBySpace, setZenDropdownOpenBySpace] = useState({});
+
+    const clockStyleClasses = {
+        bold: 'text-[5rem] md:text-[8rem] font-black tracking-tighter',
+        minimal: 'text-[4.25rem] md:text-[6.5rem] font-semibold tracking-tight',
+        thin: 'text-[5rem] md:text-[7.5rem] font-extralight tracking-normal',
+        compact: 'text-[3rem] md:text-[4.5rem] font-bold tracking-tight'
+    }[homeClockStyle] || 'text-[5rem] md:text-[8rem] font-black tracking-tighter';
+
+    const alignOffsetClass = {
+        upper: 'mt-[-10vh]',
+        center: 'mt-0',
+        lower: 'mt-[10vh]'
+    }[homeVerticalAlign] || 'mt-[-10vh]';
 
     const renderZenDashboard = (spaceName) => {
         const isDark = spaceName === 'ghost' || spaceName === 'tor' ? true : !isBright;
@@ -759,50 +998,201 @@ export default function MainFrame() {
         const isSpaceBright = spaceName === 'ghost' || spaceName === 'tor' ? false : isBright;
         const isActiveSpace = activeSpace === spaceName;
         const isZenDropdownOpen = Boolean(zenDropdownOpenBySpace[spaceName]);
+        const greetingText = homeShowGreeting
+            ? (homeGreetingMode === 'custom' ? homeCustomMotto.trim() : getAutoGreeting())
+            : '';
 
         return (
             <div className={`absolute inset-0 flex flex-col items-center justify-center overflow-visible z-10 w-full h-full ${isReducedMotion ? 'transition-none' : 'animate-pop-in'}`}>
                 <div
-                    className={`relative z-10 flex flex-col items-center origin-center w-full mt-[-10vh] ${isReducedMotion ? 'transition-none' : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
+                    className={`relative z-10 flex flex-col items-center origin-center w-full ${alignOffsetClass} ${isReducedMotion ? 'transition-none' : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
                     style={{ transform: `translateY(${isZenDropdownOpen ? '-10vh' : '0px'}) scale(${zoomLevel / 100})` }}
                 >
-                    <div className={`flex flex-col items-center px-4 w-full text-center ${isReducedMotion ? 'transition-none' : 'transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${isZenDropdownOpen ? 'mb-6 md:mb-8' : 'mb-10 md:mb-14'
-                        }`}>
-                        <span className={`text-sm font-bold uppercase tracking-[0.4em] mb-4 drop-shadow-sm transition-colors duration-500 ${isSpaceTor ? 'text-purple-300/60' : (isDark ? 'text-white/50' : 'text-zinc-700 font-bold')
-                            }`}>{dateString}</span>
-                        <h1
-                            className={`qbrowse-hero-clock text-[5rem] md:text-[8rem] leading-none font-black tracking-tighter text-transparent bg-clip-text bg-gradient-to-b ${isSpaceTor
-                                    ? 'from-purple-200 via-purple-300/85 to-purple-500/20'
-                                    : (isDark
-                                        ? 'from-white via-white/90 to-white/20'
-                                        : 'from-zinc-900 via-zinc-800 to-zinc-700')
-                                } select-none transition-colors duration-500 px-4`}
-                            style={{
-                                fontFamily: 'var(--clock-font-family)',
-                                filter: isSpaceTor
-                                    ? 'drop-shadow(0 16px 36px rgba(168,85,247,0.35)) drop-shadow(0 4px 12px rgba(0,0,0,0.45))'
-                                    : (isDark
-                                        ? 'drop-shadow(0 18px 40px rgba(0,0,0,0.55)) drop-shadow(0 0 28px rgba(var(--accent-rgb),0.14))'
-                                        : 'drop-shadow(0 16px 36px rgba(0,0,0,0.08))')
-                            }}
-                        >
-                            {timeString}
-                        </h1>
-                    </div>
+                    {(homeShowDate || homeShowClock || greetingText) && (
+                        <div className={`flex flex-col items-center px-4 w-full text-center ${isReducedMotion ? 'transition-none' : 'transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${isZenDropdownOpen ? 'mb-6 md:mb-8' : 'mb-10 md:mb-14'
+                            }`}>
+                            {homeShowDate && (
+                                <span className={`text-sm font-bold uppercase tracking-[0.4em] mb-4 drop-shadow-sm transition-colors duration-500 ${isSpaceTor ? 'text-purple-300/60' : (isDark ? 'text-white/50' : 'text-zinc-700 font-bold')
+                                    }`}>{dateString}</span>
+                            )}
+                            {homeShowClock && (
+                                <h1
+                                    className={`qbrowse-hero-clock ${clockStyleClasses} leading-none text-transparent bg-clip-text bg-gradient-to-b ${isSpaceTor
+                                            ? 'from-purple-200 via-purple-300/85 to-purple-500/20'
+                                            : (isDark
+                                                ? 'from-white via-white/90 to-white/20'
+                                                : 'from-zinc-900 via-zinc-800 to-zinc-700')
+                                        } select-none transition-colors duration-500 px-4`}
+                                    style={{
+                                        fontFamily: 'var(--clock-font-family)',
+                                        filter: isSpaceTor
+                                            ? 'drop-shadow(0 16px 36px rgba(168,85,247,0.35)) drop-shadow(0 4px 12px rgba(0,0,0,0.45))'
+                                            : (isDark
+                                                ? 'drop-shadow(0 18px 40px rgba(0,0,0,0.55)) drop-shadow(0 0 28px rgba(var(--accent-rgb),0.14))'
+                                                : 'drop-shadow(0 16px 36px rgba(0,0,0,0.08))')
+                                    }}
+                                >
+                                    {timeString}
+                                </h1>
+                            )}
+                            {greetingText && (
+                                <p
+                                    className={`${homeShowClock ? 'mt-4' : ''} text-sm md:text-[15px] font-medium tracking-[0.06em] select-none transition-colors duration-500 ${
+                                        isSpaceTor ? 'text-purple-200/75' : (isDark ? 'text-white/65' : 'text-zinc-700/85')
+                                    }`}
+                                    style={{
+                                        fontFamily: 'var(--app-font-family)',
+                                        textShadow: isDark ? '0 2px 12px rgba(0,0,0,0.45)' : '0 1px 8px rgba(0,0,0,0.08)'
+                                    }}
+                                >
+                                    {greetingText}
+                                </p>
+                            )}
+                        </div>
+                    )}
 
-                    <HomepageOmnibox
-                        isTor={isSpaceTor}
-                        isDark={isDark}
-                        isBright={isSpaceBright}
-                        isActiveSpace={isActiveSpace}
-                        onDropdownOpenChange={(isOpen) => {
-                            setZenDropdownOpenBySpace(prev => {
-                                if (Boolean(prev[spaceName]) === Boolean(isOpen)) return prev;
-                                return { ...prev, [spaceName]: Boolean(isOpen) };
-                            });
-                        }}
-                    />
+                    {homeShowSearchBar && (
+                        <HomepageOmnibox
+                            isTor={isSpaceTor}
+                            isDark={isDark}
+                            isBright={isSpaceBright}
+                            isActiveSpace={isActiveSpace}
+                            onDropdownOpenChange={(isOpen) => {
+                                setZenDropdownOpenBySpace(prev => {
+                                    if (Boolean(prev[spaceName]) === Boolean(isOpen)) return prev;
+                                    return { ...prev, [spaceName]: Boolean(isOpen) };
+                                });
+                            }}
+                        />
+                    )}
+
+                    {/* Minimalistic Quick Links Row */}
+                    {homeShowQuickLinks && (
+                        <div className={`mt-6 flex flex-wrap items-center justify-center gap-3 px-4 max-w-xl transition-opacity duration-300 ${isZenDropdownOpen ? 'opacity-20 pointer-events-none' : 'opacity-100'}`}>
+                            {homeQuickLinks.slice(0, 8).map((ql) => {
+                                let host = '';
+                                try { host = new URL(ql.url).hostname; } catch (_) {}
+                                const iconSrc = host ? `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host)}` : '';
+                                return (
+                                    <div key={ql.id} className="group relative flex flex-col items-center gap-1.5 w-14">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleNewTab(ql.url, true)}
+                                            style={getLiquidGlassInlineStyle(isSpaceBright)}
+                                            className={`w-11 h-11 rounded-2xl border flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${getLiquidGlassCardClasses(isSpaceBright)}`}
+                                            title={ql.title || ql.url}
+                                        >
+                                            {iconSrc ? (
+                                                <img src={iconSrc} alt="" className="w-5 h-5 rounded-md object-contain" />
+                                            ) : (
+                                                <Globe size={16} className="text-accent" />
+                                            )}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSettingValue('homeQuickLinks', homeQuickLinks.filter(x => x.id !== ql.id));
+                                            }}
+                                            className={`opacity-0 group-hover:opacity-100 absolute -top-1 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px] transition cursor-pointer ${isSpaceBright ? 'bg-zinc-900 text-white' : 'bg-white/20 text-white hover:bg-red-500/80'}`}
+                                            title={t('common.remove', null, 'Remove')}
+                                        >
+                                            <X size={9} />
+                                        </button>
+                                        <span className={`text-[10px] font-medium truncate w-full text-center ${isSpaceBright ? 'text-zinc-700' : 'text-white/70'}`}>
+                                            {ql.title || host}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                            {homeQuickLinks.length < 8 && (
+                                <div className="relative flex flex-col items-center gap-1.5 w-14">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsAddingQuickLink(v => !v)}
+                                        style={getLiquidGlassInlineStyle(isSpaceBright)}
+                                        className={`w-11 h-11 rounded-2xl border border-dashed flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${isSpaceBright ? 'border-black/20 text-zinc-600 hover:text-zinc-950' : 'border-white/20 text-white/60 hover:text-white'}`}
+                                        title={t('home.customize.addQuickLink', null, 'Add Quick Link')}
+                                    >
+                                        <Plus size={15} />
+                                    </button>
+                                    <span className={`text-[10px] font-medium ${isSpaceBright ? 'text-zinc-500' : 'text-white/45'}`}>
+                                        {t('common.add', null, 'Add')}
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {homeShowQuickLinks && isAddingQuickLink && (
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                const rawUrl = quickLinkUrl.trim();
+                                if (!rawUrl) return;
+                                const finalUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+                                let fallbackTitle = rawUrl;
+                                try { fallbackTitle = new URL(finalUrl).hostname.replace(/^www\./, ''); } catch (_) {}
+                                const next = [
+                                    ...homeQuickLinks,
+                                    { id: `ql_${Date.now()}`, title: quickLinkTitle.trim() || fallbackTitle, url: finalUrl }
+                                ].slice(0, 8);
+                                setSettingValue('homeQuickLinks', next);
+                                setQuickLinkTitle('');
+                                setQuickLinkUrl('');
+                                setIsAddingQuickLink(false);
+                            }}
+                            style={getLiquidGlassInlineStyle(isSpaceBright)}
+                            className={`mt-3 p-2.5 rounded-2xl border flex items-center gap-1.5 animate-pop-in ${getLiquidGlassSurfaceClasses(isSpaceBright)}`}
+                        >
+                            <input
+                                type="text"
+                                value={quickLinkTitle}
+                                onChange={(e) => setQuickLinkTitle(e.target.value)}
+                                placeholder={t('home.customize.linkTitlePlaceholder', null, 'Name')}
+                                className={`w-24 h-7 rounded-full px-2.5 text-xs outline-none border ${isSpaceBright ? 'bg-black/[0.04] border-black/10 text-zinc-900' : 'bg-black/30 border-white/10 text-white'}`}
+                            />
+                            <input
+                                type="text"
+                                value={quickLinkUrl}
+                                onChange={(e) => setQuickLinkUrl(e.target.value)}
+                                placeholder="https://..."
+                                className={`w-40 h-7 rounded-full px-2.5 text-xs outline-none border ${isSpaceBright ? 'bg-black/[0.04] border-black/10 text-zinc-900' : 'bg-black/30 border-white/10 text-white'}`}
+                                autoFocus
+                            />
+                            <button
+                                type="submit"
+                                className="px-3 h-7 rounded-full text-xs font-bold bg-accent text-zinc-950 hover:brightness-110 transition cursor-pointer"
+                            >
+                                {t('common.add', null, 'Add')}
+                            </button>
+                        </form>
+                    )}
                 </div>
+
+                {/* Discreet Bottom-Right Home Customize Trigger */}
+                {isActiveSpace && (
+                    <>
+                        <button
+                            type="button"
+                            data-home-customize-trigger="true"
+                            onClick={() => setIsHomeCustomizeOpen(v => !v)}
+                            style={getLiquidGlassInlineStyle(isSpaceBright)}
+                            className={`group absolute bottom-4 right-5 z-20 px-2.5 py-1.5 rounded-full border flex items-center gap-1.5 text-[11px] font-medium transition-all duration-200 cursor-pointer ${
+                                isHomeCustomizeOpen ? 'opacity-100' : 'opacity-45 hover:opacity-100'
+                            } ${getLiquidGlassCardClasses(isSpaceBright)}`}
+                            title={t('home.customize.title', null, 'Customize Home')}
+                        >
+                            <SlidersHorizontal size={12} className="text-accent" />
+                            <span className="hidden group-hover:inline">{t('home.customize.btn', null, 'Customize')}</span>
+                        </button>
+                        <HomeCustomizePopover
+                            isOpen={isHomeCustomizeOpen}
+                            onClose={() => setIsHomeCustomizeOpen(false)}
+                            isBright={isSpaceBright}
+                        />
+                    </>
+                )}
             </div>
         );
     };
@@ -846,18 +1236,27 @@ export default function MainFrame() {
     const activeModal = useUIStore(state => state.activeModal);
     const isModalClosing = useUIStore(state => state.isModalClosing);
     const closingModal = useUIStore(state => state.closingModal);
+    const isOmniboxOpen = useUIStore(state => state.isOmniboxOpen);
+    const isTabMapOpen = useUIStore(state => state.isTabMapOpen);
+    const passkeyPrompt = useUIStore(state => state.passkeyPrompt);
+    const activeDialog = useUIStore(state => state.activeDialog);
+    const pendingInstallPrompt = useUserscriptStore(state => state.pendingInstallPrompt);
+
+    const isOverlayAboveWebview = Boolean(
+        activeModal ||
+        (isModalClosing && closingModal) ||
+        isOmniboxOpen ||
+        isTabMapOpen ||
+        passkeyPrompt ||
+        activeDialog ||
+        pendingInstallPrompt
+    );
 
     useEffect(() => {
         if (!toast && !isToastClosing) return undefined;
 
-        const FULLSCREEN_MODALS = new Set([
-            'settings', 'history', 'cookies', 'tasks', 'resources', 'top',
-            'help', 'onboarding', 'setup', 'tutorial', 'tour', 'presetStudio'
-        ]);
-
         const updateToastCenter = () => {
-            const isFullscreenModalOpen = FULLSCREEN_MODALS.has(activeModal) || (isModalClosing && FULLSCREEN_MODALS.has(closingModal));
-            if (isFullscreenModalOpen) {
+            if (isOverlayAboveWebview) {
                 if (typeof window !== 'undefined') {
                     setToastCenterX(window.innerWidth / 2);
                 }
@@ -899,7 +1298,7 @@ export default function MainFrame() {
             window.removeEventListener('resize', scheduleToastCenter);
             if (ro) ro.disconnect();
         };
-    }, [toast, isToastClosing, sidebarPosition, activeModal, isModalClosing, closingModal]);
+    }, [toast, isToastClosing, sidebarPosition, isOverlayAboveWebview]);
     const currentRatioXRef = useRef(splitRatio);
     const currentRatioYRef = useRef(splitRatioY);
 
@@ -1237,10 +1636,14 @@ export default function MainFrame() {
                             <button
                                 type="button"
                                 onClick={() => setIsForceDark(!isForceDark)}
-                                className={`w-9 h-5 rounded-full flex items-center p-0.5 transition-colors duration-200 cursor-pointer ${isForceDark ? 'bg-accent shadow-[0_0_8px_var(--accent)]' : (isBright ? 'bg-zinc-300' : 'bg-white/20')
+                                className={`w-9 h-5 rounded-full border flex items-center p-0.5 transition-colors duration-200 cursor-pointer ${isForceDark ? 'shadow-[0_0_8px_var(--accent-40)]' : (isBright ? 'bg-zinc-300 border-black/10' : 'bg-white/20 border-transparent')
                                     }`}
+                                style={isForceDark ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
                             >
-                                <div className={`w-4 h-4 bg-white rounded-full transition-transform duration-200 shadow-sm ${isForceDark ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                                <div
+                                    className={`w-4 h-4 rounded-full ring-1 ring-black/10 transition-transform duration-200 shadow-sm ${isForceDark ? 'translate-x-4' : 'translate-x-0'}`}
+                                    style={{ backgroundColor: isForceDark ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
+                                ></div>
                             </button>
                         </div>
 
@@ -1252,10 +1655,14 @@ export default function MainFrame() {
                             <button
                                 type="button"
                                 onClick={() => setDarkExcludeMedia(!darkExcludeMedia)}
-                                className={`w-9 h-5 rounded-full flex items-center p-0.5 transition-colors duration-200 cursor-pointer ${darkExcludeMedia ? 'bg-accent shadow-[0_0_8px_var(--accent)]' : (isBright ? 'bg-zinc-300' : 'bg-white/20')
+                                className={`w-9 h-5 rounded-full border flex items-center p-0.5 transition-colors duration-200 cursor-pointer ${darkExcludeMedia ? 'shadow-[0_0_8px_var(--accent-40)]' : (isBright ? 'bg-zinc-300 border-black/10' : 'bg-white/20 border-transparent')
                                     }`}
+                                style={darkExcludeMedia ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
                             >
-                                <div className={`w-4 h-4 bg-white rounded-full transition-transform duration-200 shadow-sm ${darkExcludeMedia ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                                <div
+                                    className={`w-4 h-4 rounded-full ring-1 ring-black/10 transition-transform duration-200 shadow-sm ${darkExcludeMedia ? 'translate-x-4' : 'translate-x-0'}`}
+                                    style={{ backgroundColor: darkExcludeMedia ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
+                                ></div>
                             </button>
                         </div>
 
@@ -2246,7 +2653,7 @@ export default function MainFrame() {
                     aria-live="polite"
                     style={{
                         ...getLiquidGlassInlineStyle(isBright),
-                        left: `${toastCenterX}px`,
+                        left: isOverlayAboveWebview ? '50%' : `${toastCenterX}px`,
                         bottom: '24px'
                     }}
                     className={`fixed -translate-x-1/2 z-[99999] px-4 py-2 !rounded-full text-xs font-medium ${getLiquidGlassSurfaceClasses(isBright)} ${isToastClosing ? 'animate-toast-out' : 'animate-toast'

@@ -29,8 +29,10 @@ import ToolHubEdgeHandle from './components/features/ToolHubEdgeHandle';
 import { resolveActiveLanguage } from './i18n/index';
 import WallpaperEngine from './components/common/WallpaperEngine';
 import ExtensionPopoutModal from './components/modals/ExtensionPopoutModal';
+import InstallUserscriptModal from './components/modals/InstallUserscriptModal';
 import SignOutWipeConfirmModal from './components/modals/SignOutWipeConfirmModal';
 import useTorrentStore from './store/useTorrentStore';
+import useUserscriptStore from './store/useUserscriptStore';
 import { isLikelyDownloadUrl } from './utils/downloadHelpers';
 
 const TabMap = React.lazy(() => import('./components/features/TabMap'));
@@ -316,6 +318,8 @@ export default function App() {
                 window.electronAPI.setAdblock(useUIStore.getState().isAdblockActive);
             }
 
+            useUserscriptStore.getState().initListeners?.();
+
             if (window.electronAPI.onOpenNewTab) {
                 window.electronAPI.onOpenNewTab((data) => {
                     const targetUrl = typeof data === 'string' ? data : (data?.url || '');
@@ -363,8 +367,9 @@ export default function App() {
             if (window.electronAPI.onDownloadStarted) {
                 const downloadPopupTimers = new Map();
                 window.electronAPI.onDownloadStarted((data) => {
-                    useUIStore.getState().addDownload({ ...data, state: 'progressing', receivedBytes: 0, speedBytesPerSec: 0 });
-                    useUIStore.getState().setActiveDownloadPopup(data.id);
+                    const store = useUIStore.getState();
+                    store.addDownload({ ...data, state: 'progressing', receivedBytes: 0, speedBytesPerSec: 0 });
+                    store.addActiveDownloadPopup(data.id);
                     useTabStore.getState().closeDownloadTabIfOrphaned(data);
                 });
                 window.electronAPI.onDownloadUpdated((data) => {
@@ -374,8 +379,11 @@ export default function App() {
                         return;
                     }
                     store.updateDownload(data.id, data);
-                    if (store.activeDownloadPopup !== data.id && !store.dismissedDownloadPopupIds.includes(data.id)) {
-                        store.setActiveDownloadPopup(data.id);
+                    const isShown = Array.isArray(store.activeDownloadPopupIds)
+                        ? store.activeDownloadPopupIds.includes(data.id)
+                        : store.activeDownloadPopup === data.id;
+                    if (!isShown && !store.dismissedDownloadPopupIds.includes(data.id)) {
+                        store.addActiveDownloadPopup(data.id);
                     }
                 });
                 window.electronAPI.onDownloadDone((data) => {
@@ -402,26 +410,21 @@ export default function App() {
                     const isCancelledAfterDismissal = wasDismissed && data.state === 'cancelled';
 
                     if (!isCancelledAfterDismissal) {
-                        store.setActiveDownloadPopup(data.id);
+                        store.addActiveDownloadPopup(data.id);
                         if (data.state === 'completed' && data.verified !== false) {
                             const s = store.settings;
                             if (s?.downloadSound !== false) {
                                 playDownloadCompleteChime();
                             }
-                            // Keep popup open for a bit
                             const timer = setTimeout(() => {
                                 downloadPopupTimers.delete(data.id);
-                                if (useUIStore.getState().activeDownloadPopup === data.id) {
-                                    useUIStore.getState().setActiveDownloadPopup(null);
-                                }
+                                useUIStore.getState().removeActiveDownloadPopup(data.id);
                             }, 5000);
                             downloadPopupTimers.set(data.id, timer);
                         } else if (['cancelled', 'interrupted', 'failed'].includes(data.state)) {
                             const timer = setTimeout(() => {
                                 downloadPopupTimers.delete(data.id);
-                                if (useUIStore.getState().activeDownloadPopup === data.id) {
-                                    useUIStore.getState().setActiveDownloadPopup(null);
-                                }
+                                useUIStore.getState().removeActiveDownloadPopup(data.id);
                             }, 3800);
                             downloadPopupTimers.set(data.id, timer);
                         }
@@ -1005,6 +1008,7 @@ export default function App() {
                     <PasskeyVerificationModal />
                 </LazyGate>
                 <ExtensionPopoutModal />
+                <InstallUserscriptModal />
 
                 <Overlays />
                 <TabSwitcherOverlay />

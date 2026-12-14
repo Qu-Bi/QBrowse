@@ -7,6 +7,7 @@ import useTabStore, { isValidSyncTab, getCleanTabTitle } from './useTabStore';
 import { stripEphemeralTabMediaFields } from '../utils/mediaStateHelpers.js';
 import useHistoryStore from './useHistoryStore';
 import useExtensionStore from './useExtensionStore';
+import useUserscriptStore from './useUserscriptStore';
 import useAnnotationStore from './useAnnotationStore';
 import useAIStore from './useAIStore';
 import useProfileStore from './useProfileStore';
@@ -651,6 +652,7 @@ let lastSyncedSignatures = {
     history: '',
     presets: '',
     extensions: '',
+    userscripts: '',
     annotations: '',
     profile: ''
 };
@@ -839,9 +841,18 @@ function computeVaultPrefsSignature(vaultState) {
     });
 }
 
+const MAX_SYNC_FONT_DATA_BYTES = 700 * 1024;
+
 function buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, deletedPresetIds = null) {
     const uiSettings = { ...(uiState?.settings || {}) };
     delete uiSettings.syncedCloudSettings;
+    if (uiSettings.appFontType === 'file' && typeof uiSettings.appFontFileData === 'string' && uiSettings.appFontFileData) {
+        if (uiSettings.appFontFileData.length > MAX_SYNC_FONT_DATA_BYTES) {
+            delete uiSettings.appFontFileData;
+            uiSettings._syncAppFontFileSkippedTooLarge = true;
+            uiSettings._syncAppFontFileName = uiSettings.appFontFileName || '';
+        }
+    }
     if (uiSettings.customWallpaperSource !== 'url') {
         delete uiSettings.customWallpaper;
         delete uiSettings.customWallpaperOriginalUrl;
@@ -895,6 +906,36 @@ function buildSyncedExtensionsPayload() {
             version: ext.version || ''
         }))
         .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function buildSyncedUserscriptsPayload() {
+    const rawScripts = useUserscriptStore.getState()?.scripts || [];
+    const sorted = rawScripts
+        .filter((s) => s && typeof s.code === 'string' && s.code.trim())
+        .map((s) => ({
+            id: String(s.id || ''),
+            name: s.meta?.name || '',
+            namespace: s.meta?.namespace || '',
+            code: String(s.code),
+            enabled: s.enabled !== false,
+            sourceUrl: s.sourceUrl || '',
+            customMatches: Array.isArray(s.customMatches) ? s.customMatches : [],
+            customExcludes: Array.isArray(s.customExcludes) ? s.customExcludes : [],
+            runAtOverride: s.runAtOverride || 'auto',
+            updatedAt: Number(s.updatedAt) || 0
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+
+    const out = [];
+    let totalBytes = 2;
+    const MAX_BYTES = 450000;
+    for (const item of sorted) {
+        const size = JSON.stringify(item).length + 1;
+        if (totalBytes + size > MAX_BYTES) continue;
+        totalBytes += size;
+        out.push(item);
+    }
+    return out;
 }
 
 function buildSanitizedAnnotationsPayload() {
@@ -1325,6 +1366,15 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
         Object.keys(decryptedSettings).forEach(key => {
             if (key.startsWith('_sync')) return;
             if (key === 'customSpaces' && (!Array.isArray(decryptedSettings[key]) || decryptedSettings[key].length === 0)) {
+                return;
+            }
+            if (
+                decryptedSettings._syncAppFontFileSkippedTooLarge &&
+                (key === 'appFontFileData' || key === 'appFontType' || key === 'appFontFileName') &&
+                currentSettings.appFontType === 'file' &&
+                currentSettings.appFontFileData &&
+                currentSettings.appFontFileName === decryptedSettings._syncAppFontFileName
+            ) {
                 return;
             }
             const curVal = currentSettings[key];
@@ -2028,6 +2078,11 @@ async function applySnapshotPayload(get, payloadRoot, passToUse) {
         if (Array.isArray(payloadRoot.extensions) && payloadRoot.extensions.length > 0) {
             useExtensionStore.getState().reconcileSyncedExtensions?.(payloadRoot.extensions).catch(() => {});
         }
+
+        // 9. Restore Userscripts
+        if (Array.isArray(payloadRoot.userscripts) && payloadRoot.userscripts.length > 0) {
+            useUserscriptStore.getState().reconcileSyncedUserscripts?.(payloadRoot.userscripts).catch(() => {});
+        }
     } finally {
         endRemoteApply(0);
     }
@@ -2264,7 +2319,7 @@ const useSyncStore = create((set, get) => ({
     autoSyncIntervalMinutes: 15,
 
     syncCategories: (() => {
-        const defaults = { vault: true, settings: true, tabs: true, history: true, extensions: true };
+        const defaults = { vault: true, settings: true, tabs: true, history: true, extensions: true, userscripts: true };
         try {
             const stored = localStorage.getItem('qbrowse_sync_categories');
             if (stored) return { ...defaults, ...JSON.parse(stored) };
@@ -2984,7 +3039,7 @@ const useSyncStore = create((set, get) => ({
         }
         get().stopListening();
         get().stopAutoSync();
-        lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '', annotations: '' };
+        lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '', userscripts: '', annotations: '' };
         lastLocalWriteIso = '';
         hasSyncedThisSession = false;
         sessionSyncedUid = '';
@@ -3215,6 +3270,7 @@ const useSyncStore = create((set, get) => ({
                 const remotePresetsUpdatedAt = parseTimestampMs(existingData.presets?.updatedAt) || remoteSettingsUpdatedAt;
                 const remoteHistoryUpdatedAt = parseTimestampMs(existingData.history?.updatedAt);
                 const remoteExtensionsUpdatedAt = parseTimestampMs(existingData.extensions?.updatedAt);
+                const remoteUserscriptsUpdatedAt = parseTimestampMs(existingData.userscripts?.updatedAt);
                 const remoteVaultUpdatedAt = Math.max(
                     parseTimestampMs(existingData.vault?.updatedAt),
                     parseTimestampMs(existingData.vaultDeletedIds?.updatedAt)
@@ -3228,6 +3284,7 @@ const useSyncStore = create((set, get) => ({
                     || remotePresetsUpdatedAt > localPresetsUpdatedAt
                     || remoteHistoryUpdatedAt > 0
                     || remoteExtensionsUpdatedAt > 0
+                    || remoteUserscriptsUpdatedAt > 0
                     || remoteVaultUpdatedAt > 0;
 
                 if (shouldInspectRemote) {
@@ -3426,6 +3483,16 @@ const useSyncStore = create((set, get) => ({
                                 const remoteExtensions = await decryptData(existingData.extensions.encrypted, masterPassword);
                                 if (Array.isArray(remoteExtensions)) {
                                     await useExtensionStore.getState().reconcileSyncedExtensions?.(remoteExtensions);
+                                }
+                            } catch (_) {}
+                        }
+
+                        // 0f-2. Userscripts sync pull
+                        if (syncCategories?.userscripts !== false && existingData.userscripts?.encrypted) {
+                            try {
+                                const remoteScripts = await decryptData(existingData.userscripts.encrypted, masterPassword);
+                                if (Array.isArray(remoteScripts)) {
+                                    await useUserscriptStore.getState().reconcileSyncedUserscripts?.(remoteScripts);
                                 }
                             } catch (_) {}
                         }
@@ -3675,6 +3742,18 @@ const useSyncStore = create((set, get) => ({
                 }
             }
 
+            // 5b. Sync Built-in Userscripts
+            if (syncCategories?.userscripts !== false) {
+                const userscriptsPayload = buildSyncedUserscriptsPayload();
+                const userscriptsSig = JSON.stringify(userscriptsPayload.map(s => `${s.id}|${s.enabled ? 1 : 0}|${s.updatedAt || 0}|${s.code.length}`));
+                totalItems += userscriptsPayload.length;
+                if (!silent || userscriptsSig !== lastSyncedSignatures.userscripts) {
+                    const encryptedUserscripts = await encryptData(userscriptsPayload, masterPassword);
+                    rootBatchUpdate.userscripts = { encrypted: encryptedUserscripts, updatedAt: nowIso };
+                    updatedSigs.userscripts = userscriptsSig;
+                }
+            }
+
             // 6. Sync Annotations (Highlights & Web Notes)
             if (syncCategories?.settings !== false || syncCategories?.history !== false) {
                 const annotationsPayload = buildSanitizedAnnotationsPayload();
@@ -3915,7 +3994,8 @@ const useSyncStore = create((set, get) => ({
                 history: (useHistoryStore.getState().history || []).slice(0, 200),
                 pinnedTabs: tabState.pinnedTabs || [],
                 annotations: buildSanitizedAnnotationsPayload(),
-                extensions: buildSyncedExtensionsPayload()
+                extensions: buildSyncedExtensionsPayload(),
+                userscripts: buildSyncedUserscriptsPayload()
             };
 
             const customTabsCount = Object.values(cleanCustomSpaceTabs).reduce(
@@ -4621,7 +4701,8 @@ const useSyncStore = create((set, get) => ({
                 history: (useHistoryStore.getState().history || []).slice(0, 300),
                 pinnedTabs: tabState.pinnedTabs || [],
                 annotations: buildSanitizedAnnotationsPayload(),
-                extensions: buildSyncedExtensionsPayload()
+                extensions: buildSyncedExtensionsPayload(),
+                userscripts: buildSyncedUserscriptsPayload()
             };
             const encrypted = await encryptData(payload, passToUse);
             const blob = new Blob([JSON.stringify(encrypted, null, 2)], { type: 'application/json' });
@@ -4915,6 +4996,16 @@ const useSyncStore = create((set, get) => ({
                     } catch(e) {}
                 }
 
+                // Sync Userscripts
+                if (syncCategories?.userscripts !== false && data.userscripts?.encrypted) {
+                    try {
+                        const remoteScripts = await decryptData(data.userscripts.encrypted, masterPassword);
+                        if (Array.isArray(remoteScripts)) {
+                            await useUserscriptStore.getState().reconcileSyncedUserscripts?.(remoteScripts);
+                        }
+                    } catch(e) {}
+                }
+
                 // Sync Annotations (Highlights & Web Notes)
                 if ((syncCategories?.settings !== false || syncCategories?.history !== false) && data.annotations?.encrypted) {
                     try {
@@ -4988,7 +5079,7 @@ const useSyncStore = create((set, get) => ({
 
             const masterPass = await loadWrappedPassphrase();
             const lastSync = localStorage.getItem(syncKey) || null;
-            let cats = { vault: true, settings: true, tabs: true, history: true, extensions: true };
+            let cats = { vault: true, settings: true, tabs: true, history: true, extensions: true, userscripts: true };
             try {
                 const storedCats = localStorage.getItem(catKey);
                 if (storedCats) cats = { ...cats, ...JSON.parse(storedCats) };
