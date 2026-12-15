@@ -3,13 +3,27 @@ name: Build & Release QBrowse
 on:
   push:
     branches: [ "main" ]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - "android/**"
+      - ".github/dependabot.yml"
     tags:
       - "v*"
   pull_request:
     branches: [ "main" ]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - "android/**"
+      - ".github/dependabot.yml"
   release:
     types: [published]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') && github.event_name != 'release' }}
 
 permissions:
   contents: write
@@ -20,10 +34,10 @@ jobs:
     if: github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Use Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22.x'
           cache: 'npm'
@@ -85,7 +99,7 @@ jobs:
           ls dist_electron/QBrowse-Web-Setup-*.exe
 
       - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qbrowse-windows
           path: |
@@ -99,10 +113,10 @@ jobs:
     if: github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Use Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22.x'
           cache: 'npm'
@@ -172,7 +186,7 @@ jobs:
           done
 
       - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qbrowse-linux
           path: |
@@ -190,10 +204,10 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download All Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-dist
           merge-multiple: true
@@ -208,23 +222,16 @@ jobs:
           cp latest-linux.yml rust-linux.yml
           ls -la
 
-      - name: Write Release Notes
-        run: |
-          cat <<'EOF' > release-notes.md
-          ### QBrowse (Unified Rust-Powered Release)
-          QBrowse is now unified on the high-performance Rust (`napi-rs`) core for faster startup, lower memory usage, native SQLite FTS5 history, native adblock/shield, QVault crypto, and zero-copy local streaming.
-
-          ### Downloads
-          - **Windows Web Installer (`QBrowse-Web-Setup-*.exe`)** — Tiny, fast custom Rust web installer that fetches and verifies the latest build.
-          - **Windows Offline Installer (`QBrowse-Setup-*.exe`)** — Full offline NSIS installer (also used for WinGet & `.blockmap` delta auto-updates).
-          - **Linux Packages** — `.AppImage` (with delta auto-updates), `.deb`, `.rpm`, `.pacman`, and `.tar.gz`.
-          EOF
-
       - name: Publish all installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: release-dist/*
-          body_path: release-notes.md
+          generate_release_notes: true
+          body: |
+            ### Downloads
+            - **Windows Web Installer (`QBrowse-Web-Setup-*.exe`)**: Native Rust web installer with SHA-512 verification.
+            - **Windows Offline Installer (`QBrowse-Setup-*-x64.exe`)**: Standalone NSIS installer with `.blockmap` differential updates (also published to WinGet).
+            - **Linux Packages**: `.AppImage`, `.deb`, `.rpm`, `.pacman`, and `.tar.gz`.
           draft: false
           prerelease: false
         env:

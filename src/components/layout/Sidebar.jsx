@@ -310,9 +310,6 @@ export default function Sidebar() {
         useGitHubStore.getState().syncWithConfig();
     }, [activeProfileId, settings?.githubIntegrationEnabled]);
 
-    // Vault Store state for folder open logic (since they belong to folders)
-    const [isPrivateFolderOpen, setIsPrivateFolderOpen] = [true, () => { }]; // TODO: Link from useVaultStore or local state?
-    // Actually folder state was in App.jsx. I will manage it with local state in Sidebar for now since it's just visual toggle.
     const [localPrivateOpen, setLocalPrivateOpen] = React.useState(true);
     const [localWorkOpen, setLocalWorkOpen] = React.useState(true);
     const customSpaces = useUIStore(state => state.settings?.customSpaces) || [

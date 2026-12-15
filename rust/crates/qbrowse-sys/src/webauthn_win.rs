@@ -60,6 +60,7 @@ impl WebAuthnGetResponse {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn err(
         dom_error: impl Into<String>,
         error: impl Into<String>,
@@ -173,6 +174,7 @@ impl WebAuthnCreateResponse {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn err(
         dom_error: impl Into<String>,
         error: impl Into<String>,
@@ -1257,6 +1259,7 @@ mod platform {
 mod platform {
     use super::*;
 
+    #[allow(dead_code)]
     fn decode_cose_spki_from_auth_data(auth_data: &[u8]) -> (Option<i32>, Option<String>) {
         // authData layout: rpIdHash(32) + flags(1) + signCount(4) + [aaguid(16) + credIdLen(2) + credId + coseKey]
         if auth_data.len() < 55 || (auth_data[32] & 0x40) == 0 {

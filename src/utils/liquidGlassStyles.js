@@ -8,7 +8,7 @@ export const getLiquidGlassSurfaceClasses = (isBright) =>
     }`;
 
 export const getLiquidGlassMenuClasses = (isBright) =>
-    `p-1.5 rounded-2xl select-none outline-none ${getLiquidGlassSurfaceClasses(isBright)}`;
+    `liquid-glass-menu p-1.5 rounded-2xl select-none outline-none ${getLiquidGlassSurfaceClasses(isBright)}`;
 
 export const getLiquidGlassCardClasses = (isBright) =>
     isBright

@@ -157,7 +157,7 @@ export default function CustomSelect({
                 aria-label={ariaLabel}
                 aria-expanded={isOpen}
                 onClick={() => !disabled && setIsOpen(!isOpen)}
-                className={`flex items-center justify-between gap-2.5 rounded-xl border font-medium outline-none transition-all duration-150 cursor-pointer ${
+                className={`qb-select-trigger flex items-center justify-between gap-2.5 rounded-xl border font-medium outline-none transition-all duration-150 cursor-pointer ${
                     size === 'sm' ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-2 text-xs'
                 } ${
                     disabled ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''

@@ -267,7 +267,7 @@ export default function PermissionPromptPopup() {
             aria-label={meta.title}
             onClick={(e) => e.stopPropagation()}
             style={surfaceStyle}
-            className={`absolute ${topOffsetClass} right-5 z-[75000] w-[352px] max-w-[calc(100%-2.5rem)] rounded-2xl overflow-hidden select-none border transition-[top,opacity,transform] duration-200 origin-top-right ${
+            className={`liquid-glass-surface absolute ${topOffsetClass} right-5 z-[75000] w-[352px] max-w-[calc(100%-2.5rem)] rounded-2xl overflow-hidden select-none border transition-[top,opacity,transform] duration-200 origin-top-right ${
                 isBright
                     ? 'border-black/[0.10] text-zinc-900'
                     : (isEphemeral ? 'border-purple-400/25 text-white' : 'border-white/[0.12] text-white')

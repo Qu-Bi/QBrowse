@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 
 let globalSplitCloseTimer = null;
+function syncFrameCurvatureAttr(curvature) {
+  if (typeof document !== 'undefined') {
+    const norm = curvature === 'sharp' ? 'square' : (curvature || 'default');
+    document.documentElement.dataset.curvature = norm;
+  }
+}
 import { parseArticle } from '../utils/readerExtractor.js';
 import { playDownloadCompleteChime } from '../utils/bootAudio.js';
 import { 
@@ -3327,6 +3333,7 @@ const useUIStore = create((set, get) => ({
           }
 
           set({ settings: merged });
+          syncFrameCurvatureAttr(merged.frameCurvature);
           try {
             applyAppFont(merged);
           } catch (_) {}
@@ -3594,6 +3601,9 @@ const useUIStore = create((set, get) => ({
                   applyAppFont(newSettings);
               } catch (_) {}
           }
+          if (key === 'frameCurvature') {
+              syncFrameCurvatureAttr(value);
+          }
           return { settings: newSettings };
       });
   },
@@ -3616,6 +3626,9 @@ const useUIStore = create((set, get) => ({
               try {
                   applyAppFont(newSettings);
               } catch (_) {}
+          }
+          if ('frameCurvature' in partialSettings) {
+              syncFrameCurvatureAttr(newSettings.frameCurvature);
           }
           return { settings: newSettings };
       });
@@ -4980,8 +4993,15 @@ export const syncInitialSettingsToElectron = () => {
 if (typeof window !== 'undefined') {
   window.__uiStore = useUIStore;
   try {
-    applyAppFont(useUIStore.getState().settings);
     const st = useUIStore.getState();
+    applyAppFont(st.settings);
+    syncFrameCurvatureAttr(st.settings?.frameCurvature);
+    useUIStore.subscribe((state, prevState) => {
+      const nextCurv = state.settings?.frameCurvature;
+      if (nextCurv !== prevState?.settings?.frameCurvature) {
+        syncFrameCurvatureAttr(nextCurv);
+      }
+    });
     applyTextHighlightToDocument({
       style: st.textHighlightStyle,
       color: st.textHighlightColor,

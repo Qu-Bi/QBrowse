@@ -2552,3 +2552,61 @@ html.light #q-liquid-tooltip .q-tooltip-subtext {
     }
   }
 }
+
+/* =========================================================
+   Sharp Window Curvature Propagation (Issue #7)
+   Applies unified pure 0px corners to menus, dropdowns,
+   popovers, and rectangular controls while keeping status
+   dots, swatches, avatars, and toggle switches circular.
+   ========================================================= */
+html[data-curvature="square"] .liquid-glass-menu,
+html[data-curvature="square"] .liquid-glass-surface,
+html[data-curvature="square"] .qb-sharp-surface,
+html[data-curvature="square"] .qb-select-trigger,
+html[data-curvature="square"] #q-liquid-tooltip,
+html[data-curvature="square"] #q-liquid-tooltip .q-tooltip-kbd {
+  border-radius: 0px !important;
+}
+
+html[data-curvature="square"] .liquid-glass-menu .rounded-3xl,
+html[data-curvature="square"] .liquid-glass-menu .rounded-2xl,
+html[data-curvature="square"] .liquid-glass-menu .rounded-xl,
+html[data-curvature="square"] .liquid-glass-menu .rounded-lg,
+html[data-curvature="square"] .liquid-glass-menu .rounded-md,
+html[data-curvature="square"] .liquid-glass-menu .rounded-sm,
+html[data-curvature="square"] .liquid-glass-menu .rounded,
+html[data-curvature="square"] .liquid-glass-menu [class*="rounded-["],
+html[data-curvature="square"] .liquid-glass-surface .rounded-3xl,
+html[data-curvature="square"] .liquid-glass-surface .rounded-2xl,
+html[data-curvature="square"] .liquid-glass-surface .rounded-xl,
+html[data-curvature="square"] .liquid-glass-surface .rounded-lg,
+html[data-curvature="square"] .liquid-glass-surface .rounded-md,
+html[data-curvature="square"] .liquid-glass-surface .rounded-sm,
+html[data-curvature="square"] .liquid-glass-surface .rounded,
+html[data-curvature="square"] .liquid-glass-surface [class*="rounded-["],
+html[data-curvature="square"] .qb-sharp-surface .rounded-3xl,
+html[data-curvature="square"] .qb-sharp-surface .rounded-2xl,
+html[data-curvature="square"] .qb-sharp-surface .rounded-xl,
+html[data-curvature="square"] .qb-sharp-surface .rounded-lg,
+html[data-curvature="square"] .qb-sharp-surface .rounded-md,
+html[data-curvature="square"] .qb-sharp-surface .rounded-sm,
+html[data-curvature="square"] .qb-sharp-surface .rounded,
+html[data-curvature="square"] .qb-sharp-surface [class*="rounded-["],
+html[data-curvature="square"] .qb-pill-switcher,
+html[data-curvature="square"] .qb-pill-switcher > *,
+html[data-curvature="square"] .liquid-glass-surface div[class*="grid-cols-"].rounded-full,
+html[data-curvature="square"] .liquid-glass-surface div[class*="grid-cols-"].rounded-full > *,
+html[data-curvature="square"] .liquid-glass-surface div.inline-flex.rounded-full,
+html[data-curvature="square"] .liquid-glass-surface div.inline-flex.rounded-full > *,
+html[data-curvature="square"] .liquid-glass-surface input.rounded-full,
+html[data-curvature="square"] .liquid-glass-surface textarea.rounded-full,
+html[data-curvature="square"] .liquid-glass-surface button.rounded-full.w-full,
+html[data-curvature="square"] .liquid-glass-surface button.rounded-full.flex-1,
+html[data-curvature="square"] .liquid-glass-surface button.rounded-full[class*="px-"],
+html[data-curvature="square"] .liquid-glass-surface label.rounded-full[class*="px-"],
+html[data-curvature="square"] .liquid-glass-surface a.rounded-full[class*="px-"],
+html[data-curvature="square"] .liquid-glass-surface span.rounded-full[class*="px-"],
+html[data-curvature="square"] .liquid-glass-menu span.rounded-full[class*="px-"] {
+  border-radius: 0px !important;
+}
+
