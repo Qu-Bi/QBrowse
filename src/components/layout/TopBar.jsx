@@ -6,7 +6,7 @@ import useSyncStore from '../../store/useSyncStore';
 import useTorStore from '../../store/useTorStore';
 import useProfileStore from '../../store/useProfileStore';
 import useExtensionStore from '../../store/useExtensionStore';
-import { renderProfileAvatar } from '../popovers/UserProfilePopover';
+import { renderProfileAvatar } from '../common/profileAvatarRenderer';
 import WindowControls from '../common/WindowControls';
 import TopTabsBar from './TopTabsBar';
 import { onGlobalNavigateBack, onGlobalNavigateForward } from '../../services/electronIPC';

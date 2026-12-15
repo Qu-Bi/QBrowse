@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerStore } from './storeRegistry';
 import { t } from '../i18n/index';
 import useUIStore from './useUIStore';
 import { isBackgroundServiceAllowed } from '../utils/networkPrivacy';
@@ -5112,6 +5113,7 @@ const useSyncStore = create((set, get) => ({
 }));
 
 // Initialize Firebase auth observer and arm startup store watchers safely
+registerStore('sync', useSyncStore);
 useSyncStore.getState().initAuth();
 setupLocalStoreWatchers();
 

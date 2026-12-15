@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerStore, getStore } from './storeRegistry';
 import { t } from '../i18n/index';
 import { unlockVault, unlockVaultWindowsHello, getPasswords, addPassword, deletePassword, updatePassword } from '../services/electronIPC.js';
 import { isLinuxPlatform } from '../utils/platform';
@@ -87,13 +88,12 @@ const syncMasterPasswordToCloud = (mp) => {
 const triggerVaultSync = () => {
     const { isUnlocked, passwords } = useVaultStore.getState();
     if (!isUnlocked) return;
-    import('./useSyncStore').then(m => {
-        const syncStore = m.default.getState();
-        if (syncStore.syncCategories?.vault !== false && syncStore.user && syncStore.masterPassword) {
-            const cleanVault = (passwords || []).filter(item => !isRawCiphertextString(item.password));
-            syncStore.syncDataToCloud('vault', cleanVault);
-        }
-    }).catch(() => {});
+    const syncStoreRef = getStore('sync');
+    const syncStore = syncStoreRef?.getState?.();
+    if (syncStore && syncStore.syncCategories?.vault !== false && syncStore.user && syncStore.masterPassword) {
+        const cleanVault = (passwords || []).filter(item => !isRawCiphertextString(item.password));
+        syncStore.syncDataToCloud('vault', cleanVault);
+    }
 };
 
 let inactivityTimer = null;
@@ -934,6 +934,8 @@ const useVaultStore = create((set, get) => ({
         return true;
     }
 }));
+
+registerStore('vault', useVaultStore);
 
 if (typeof window !== 'undefined') {
     window.__vaultStore = useVaultStore;

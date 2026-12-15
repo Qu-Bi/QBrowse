@@ -11,6 +11,7 @@ import { parseArticle } from '../utils/readerExtractor.js';
 import { playDownloadCompleteChime } from '../utils/bootAudio.js';
 import { 
     EXPERIENCE_PRESETS, 
+    applyExperiencePreset,
     loadCustomPresets, 
     saveCustomPresetsToStorage, 
     getSavedPresetId, 
@@ -3480,7 +3481,6 @@ const useUIStore = create((set, get) => ({
     } catch (_) {}
 
     try {
-      const { applyExperiencePreset, EXPERIENCE_PRESETS } = await import('../utils/experiencePresets');
       applyExperiencePreset(EXPERIENCE_PRESETS[0], {
         uiStore: get(),
         tabStore: typeof window !== 'undefined' ? window.__tabStore?.getState?.() : null

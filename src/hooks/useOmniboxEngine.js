@@ -851,16 +851,12 @@ export default function useOmniboxEngine({
                 break;
 
             case 'tor': {
-                import('../store/useTorStore').then(m => {
-                    m.default.getState().toggleTorEnabled();
-                }).catch(() => {});
+                useTorStore.getState().toggleTorEnabled();
                 break;
             }
 
             case 'newnym': {
-                import('../store/useTorStore').then(m => {
-                    m.default.getState().newCircuit();
-                }).catch(() => {});
+                useTorStore.getState().newCircuit();
                 showToast(t('chrome.toastCmdNewnym', 'Terminal: Requesting new Tor identity...'));
                 break;
             }

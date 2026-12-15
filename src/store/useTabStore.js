@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import useUIStore from './useUIStore';
+import { registerStore, getStore } from './storeRegistry';
 import { t } from '../i18n/index';
 import { PLACEHOLDER_TAB_TITLE_SET } from '../i18n/helpers.js';
 import { stripEphemeralTabMediaFields } from '../utils/mediaStateHelpers.js';
@@ -172,8 +173,9 @@ const useTabStore = create((set, get) => ({
           if (window.electronAPI && window.electronAPI.clearTorSession) {
               window.electronAPI.clearTorSession().catch(() => {});
           }
-          import('./useTorStore').then(m => {
-              const torStore = m.default;
+          Promise.resolve().then(() => {
+              const torStore = getStore('tor');
+              if (!torStore) return;
               const torStatus = torStore.getState().status;
               if (torStatus === 'connected' || torStatus === 'starting') {
                   torStore.getState().stopTor({ keepSpace: true, silentToast: true });
@@ -181,8 +183,9 @@ const useTabStore = create((set, get) => ({
           }).catch(() => {});
       }
       if (space === 'tor') {
-          import('./useTorStore').then(m => {
-              const torStore = m.default;
+          Promise.resolve().then(() => {
+              const torStore = getStore('tor');
+              if (!torStore) return;
               torStore.setState({ isTorEnabled: true });
               try {
                   localStorage.setItem('qbrowse_tor_enabled', 'true');
@@ -3559,5 +3562,7 @@ if (typeof window !== 'undefined') {
     } catch (_) {}
   });
 }
+
+registerStore('tab', useTabStore);
 
 export default useTabStore;

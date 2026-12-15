@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import useUIStore from './useUIStore';
+import { registerStore, getStore } from './storeRegistry';
 import { t } from '../i18n/index';
 
 const defaultCircuit = [
@@ -34,14 +35,14 @@ const useTorStore = create((set, get) => ({
         } catch (_) {}
 
         try {
-            const { default: useTabStore } = await import('./useTabStore');
-            const currentSpace = useTabStore.getState().activeSpace;
+            const tabStore = getStore('tab');
+            const currentSpace = tabStore?.getState?.().activeSpace;
             const shouldSwitchSpace = options.switchSpace !== false;
 
             if (next) {
                 const targetSpace = options.targetSpace || (shouldSwitchSpace ? 'tor' : (currentSpace === 'ghost' ? 'tor' : null));
-                if (targetSpace && currentSpace !== targetSpace) {
-                    useTabStore.getState().setActiveSpace(targetSpace);
+                if (targetSpace && currentSpace !== targetSpace && tabStore) {
+                    tabStore.getState().setActiveSpace(targetSpace);
                 }
                 if (get().status !== 'connected' && get().status !== 'starting' && get().status !== 'downloading') {
                     get().startTor();
@@ -50,8 +51,8 @@ const useTorStore = create((set, get) => ({
                 }
             } else {
                 const fallbackSpace = options.fallbackSpace || 'ghost';
-                if (currentSpace === 'tor') {
-                    useTabStore.getState().setActiveSpace(fallbackSpace);
+                if (currentSpace === 'tor' && tabStore) {
+                    tabStore.getState().setActiveSpace(fallbackSpace);
                     useUIStore.getState().showToast(fallbackSpace === 'ghost' ? t('stores.tor.switchedToGhost', 'Switched to Ghost Mode') : t('stores.tor.spaceDeactivated', 'Tor Space: Deactivated'));
                 } else {
                     useUIStore.getState().showToast(t('stores.tor.switchedPrivateToGhost', 'Switched private mode to Ghost'));
@@ -84,8 +85,8 @@ const useTorStore = create((set, get) => ({
                 get().fetchCircuit();
                 get().checkExitIp();
             } else {
-                const { default: useTabStore } = await import('./useTabStore');
-                if (useTabStore.getState().activeSpace === 'tor' && data.status !== 'starting' && data.status !== 'downloading') {
+                const tabStore = getStore('tab');
+                if (tabStore?.getState?.().activeSpace === 'tor' && data.status !== 'starting' && data.status !== 'downloading') {
                     get().startTor();
                 }
             }
@@ -144,10 +145,10 @@ const useTorStore = create((set, get) => ({
                 useUIStore.getState().showToast(t('stores.tor.disconnected', 'Tor Network disconnected'));
             }
             if (!options.keepSpace) {
-                const { default: useTabStore } = await import('./useTabStore');
-                if (useTabStore.getState().activeSpace === 'tor') {
-                    const fallback = options.fallbackSpace || useTabStore.getState().lastNormalSpace || 'personal';
-                    useTabStore.getState().setActiveSpace(fallback);
+                const tabStore = getStore('tab');
+                if (tabStore?.getState?.().activeSpace === 'tor') {
+                    const fallback = options.fallbackSpace || tabStore.getState().lastNormalSpace || 'personal';
+                    tabStore.getState().setActiveSpace(fallback);
                 }
             }
         } catch (err) {
@@ -282,6 +283,8 @@ const useTorStore = create((set, get) => ({
         get().fetchStatus();
     }
 }));
+
+registerStore('tor', useTorStore);
 
 if (typeof window !== 'undefined') {
     window.__torStore = useTorStore;
