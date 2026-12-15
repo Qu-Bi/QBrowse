@@ -44,7 +44,7 @@
     "electron-builder": "^26.18.1",
     "electron-is-dev": "^3.0.1",
     "firebase": "^12.19.0",
-    "lucide-react": "^0.300.0",
+    "lucide-react": "^1.91.0",
     "pdfjs-dist": "^6.5.438",
     "postcss": "^8.5.33",
     "react": "^18.2.0",
