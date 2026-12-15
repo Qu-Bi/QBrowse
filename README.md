@@ -58,7 +58,6 @@
 
 ### Android Companion App (Alpha)
 - Native Kotlin and Jetpack Compose browser in [`android/`](android/) sharing `qbrowse-shield`, `qbrowse-reader`, `qbrowse-sync`, `qbrowse-vault`, and `qbrowse-torrent` through the `qbrowse-mobile-ffi` JNI bridge.
-- Implementation progress and open items are tracked in [`docs/MOBILE_TODO.md`](docs/MOBILE_TODO.md).
 
 ---
 
