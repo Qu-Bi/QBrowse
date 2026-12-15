@@ -7,7 +7,6 @@ edition.workspace = true
 anyhow.workspace = true
 dashmap.workspace = true
 flate2.workspace = true
-image.workspace = true
 lopdf.workspace = true
 once_cell.workspace = true
 quick-xml.workspace = true
@@ -20,7 +19,11 @@ tokio.workspace = true
 url.workspace = true
 zip.workspace = true
 
+[dev-dependencies]
+image.workspace = true
+
 [target.'cfg(windows)'.dependencies]
+image.workspace = true
 reqwest = { workspace = true, features = ["native-tls"] }
 windows = { version = "0.58", features = ["Foundation", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
 

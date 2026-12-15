@@ -24,13 +24,13 @@ async function run() {
     console.log('Running QBrowse Rust Core Parity Suite...');
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qbrowse-rust-parity-'));
 
-    await test('01. N-API bridge loads and reports all 10 crates', () => {
+    await test('01. N-API bridge loads and reports all 12 crates', () => {
         const ver = rust.version();
         assert(ver.includes('qbrowse-core'), ver);
         for (const crate of [
             'qbrowse-storage', 'qbrowse-sync', 'qbrowse-shield', 'qbrowse-reader',
             'qbrowse-github', 'qbrowse-vault', 'qbrowse-media', 'qbrowse-sys',
-            'qbrowse-ai', 'qbrowse-tor'
+            'qbrowse-ai', 'qbrowse-tor', 'qbrowse-torrent', 'qbrowse-extensions'
         ]) {
             assert(ver.includes(crate), `Missing ${crate} in ${ver}`);
         }
@@ -174,6 +174,69 @@ async function run() {
             cookieAuthentication: true
         });
         assert(torrc.includes('SocksPort 9050') && torrc.includes('ControlPort 9051'));
+    });
+
+    await test('09. Extensions: extInspectUnpacked parses MV3 manifest, i18n, permissions, and icon', () => {
+        const extDir = path.join(tmpDir, 'sample-ext');
+        fs.mkdirSync(path.join(extDir, '_locales', 'en'), { recursive: true });
+        fs.writeFileSync(
+            path.join(extDir, 'manifest.json'),
+            '\uFEFF' + JSON.stringify({
+                manifest_version: 3,
+                name: '__MSG_extName__',
+                description: '__MSG_extDesc__',
+                version: '2.1.0',
+                default_locale: 'en',
+                permissions: ['storage', 'declarativeNetRequest'],
+                action: { default_icon: { '48': 'icon48.png' } }
+            }),
+            'utf8'
+        );
+        fs.writeFileSync(
+            path.join(extDir, '_locales', 'en', 'messages.json'),
+            JSON.stringify({
+                extName: { message: 'Parity Test Extension' },
+                extDesc: { message: 'Verifies unpacked MV3 inspection' }
+            }),
+            'utf8'
+        );
+        fs.writeFileSync(
+            path.join(extDir, 'icon48.png'),
+            Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        );
+
+        const meta = rust.extInspectUnpacked(extDir);
+        assert.strictEqual(meta.name, 'Parity Test Extension');
+        assert.strictEqual(meta.description, 'Verifies unpacked MV3 inspection');
+        assert.strictEqual(meta.version, '2.1.0');
+        assert.strictEqual(meta.manifestVersion, 3);
+        assert.deepStrictEqual(meta.permissions, ['storage', 'declarativeNetRequest']);
+        assert(meta.iconDataUrl && meta.iconDataUrl.startsWith('data:image/png;base64,'));
+    });
+
+    await test('10. Torrent: torrentInit, torrentList, torrentSessionStats, torrentShutdown lifecycle', async () => {
+        const dlDir = path.join(tmpDir, 'torrents-dl');
+        const persistDir = path.join(tmpDir, 'torrents-persist');
+        fs.mkdirSync(dlDir, { recursive: true });
+        fs.mkdirSync(persistDir, { recursive: true });
+
+        const okInit = await rust.torrentInit(dlDir, persistDir, {
+            enableDht: false,
+            enableLsd: false,
+            enableUpnp: false,
+            enableUtp: false,
+            disableTrackers: true
+        });
+        assert.strictEqual(okInit, true);
+
+        const list = await rust.torrentList();
+        assert(Array.isArray(list) && list.length === 0);
+
+        const stats = await rust.torrentSessionStats();
+        assert(stats && typeof stats === 'object');
+
+        const okShutdown = await rust.torrentShutdown();
+        assert.strictEqual(okShutdown, true);
     });
 
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}

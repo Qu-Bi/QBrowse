@@ -11,7 +11,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
-image.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,6 +19,7 @@ sha2.workspace = true
 tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+image.workspace = true
 reqwest = { workspace = true, features = ["native-tls"] }
 windows = { version = "0.58", features = [
   "Win32_Foundation",

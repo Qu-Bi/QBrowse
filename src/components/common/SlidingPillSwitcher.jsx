@@ -78,7 +78,7 @@ export const SlidingPillSwitcher = ({
 
     return (
         <div
-            className={`relative grid items-center ${containerHeight}${padding} rounded-full border transition-colors duration-200 ${
+            className={`qb-pill-switcher relative grid items-center ${containerHeight}${padding} rounded-full border transition-colors duration-200 ${
                 opaque
                     ? ''
                     : `backdrop-blur-xl ${isBright ? 'bg-black/[0.04] border-black/[0.08]' : 'bg-black/40 border-white/[0.07]'}`

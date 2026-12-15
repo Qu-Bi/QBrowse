@@ -748,10 +748,31 @@ mod tests {
 
         let server = tokio::spawn(async move {
             for _ in 0..2 {
-                let (mut sock, _) = listener.accept().await.unwrap();
-                let mut buf = [0u8; 1024];
-                let n = sock.read(&mut buf).await.unwrap();
-                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let (mut sock, _) =
+                    tokio::time::timeout(Duration::from_secs(20), listener.accept())
+                        .await
+                        .expect("accept timed out")
+                        .unwrap();
+
+                let mut req_buf = Vec::with_capacity(1024);
+                let mut tmp_buf = [0u8; 512];
+                let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let n = sock.read(&mut tmp_buf).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        req_buf.extend_from_slice(&tmp_buf[..n]);
+                        if req_buf.windows(4).any(|w| w == b"\r\n\r\n")
+                            || req_buf.len() >= 8192
+                        {
+                            break;
+                        }
+                    }
+                })
+                .await;
+
+                let req_str = String::from_utf8_lossy(&req_buf);
                 if let Some(line) = req_str
                     .lines()
                     .find(|l| l.to_ascii_lowercase().starts_with("range:"))
@@ -772,16 +793,17 @@ mod tests {
                         payload.len() - 1,
                         payload.len()
                     );
-                    sock.write_all(resp.as_bytes()).await.unwrap();
-                    sock.write_all(slice).await.unwrap();
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.write_all(slice).await;
                 } else {
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         payload.len()
                     );
-                    sock.write_all(resp.as_bytes()).await.unwrap();
-                    sock.write_all(payload).await.unwrap();
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.write_all(payload).await;
                 }
+                let _ = sock.shutdown().await;
             }
         });
 
@@ -792,24 +814,37 @@ mod tests {
 
         let progress_map = DashMap::new();
         let url = format!("http://{}/model.gguf", addr);
-        let out = download_file_resumable(&url, &dest, "task-1", &progress_map, None)
-            .await
-            .unwrap();
+        let out = tokio::time::timeout(
+            Duration::from_secs(20),
+            download_file_resumable(&url, &dest, "task-1", &progress_map, None),
+        )
+        .await
+        .expect("resumable download timed out")
+        .unwrap();
         assert_eq!(out, dest);
         assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
         assert!(!part.exists());
-        let prog = progress_map.get("task-1").unwrap();
-        assert_eq!(prog.status, "completed");
-        assert_eq!(prog.downloaded_bytes, payload.len() as u64);
+        {
+            let prog = progress_map.get("task-1").unwrap();
+            assert_eq!(prog.status, "completed");
+            assert_eq!(prog.downloaded_bytes, payload.len() as u64);
+        }
 
         // Test cancellation
         let dest2 = tmp.path().join("cancelled.gguf");
         let cancel = Arc::new(AtomicBool::new(true));
-        let res =
-            download_file_resumable(&url, &dest2, "task-2", &progress_map, Some(cancel)).await;
+        let res = tokio::time::timeout(
+            Duration::from_secs(20),
+            download_file_resumable(&url, &dest2, "task-2", &progress_map, Some(cancel)),
+        )
+        .await
+        .expect("cancelled download timed out");
         assert!(res.is_err());
         assert_eq!(progress_map.get("task-2").unwrap().status, "cancelled");
 
-        server.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(10), server)
+            .await
+            .expect("mock server timed out")
+            .unwrap();
     }
 }

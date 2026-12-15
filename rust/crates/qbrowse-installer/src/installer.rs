@@ -15,6 +15,7 @@ pub const GITHUB_DIRECT_LATEST_YML_URL: &str =
     "https://github.com/Qu-Bi/QBrowse/releases/latest/download/latest.yml";
 pub const GITHUB_DIRECT_DOWNLOAD_BASE: &str =
     "https://github.com/Qu-Bi/QBrowse/releases/latest/download";
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const GITHUB_RELEASES_PAGE_URL: &str = "https://github.com/Qu-Bi/QBrowse/releases";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,7 @@ pub enum InstallStage {
     Downloading {
         downloaded_bytes: u64,
         total_bytes: u64,
+        #[cfg_attr(not(windows), allow(dead_code))]
         bytes_per_sec: f64,
     },
     Verifying,

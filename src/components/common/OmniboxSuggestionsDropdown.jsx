@@ -117,7 +117,7 @@ export default function OmniboxSuggestionsDropdown({
                 transformOrigin: 'top center',
                 ...style
             }}
-            className={`w-full ${compact ? 'p-2' : 'p-2.5'} rounded-[1.75rem] border select-none outline-none overflow-y-auto hide-scroll [&::-webkit-scrollbar]:hidden transition-colors ${
+            className={`liquid-glass-surface w-full ${compact ? 'p-2' : 'p-2.5'} rounded-[1.75rem] border select-none outline-none overflow-y-auto hide-scroll [&::-webkit-scrollbar]:hidden transition-colors ${
                 isClosing ? 'animate-pop-out pointer-events-none' : 'animate-pop-in'
             } ${maxHeightClass} ${
                 isBright

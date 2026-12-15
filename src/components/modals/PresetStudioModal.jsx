@@ -333,8 +333,12 @@ export default function PresetStudioModal({ initialPresetId = null }) {
         if (setPresetStudioInitialId) {
             setPresetStudioInitialId(null);
         }
+        const restoredCurvature = settings?.frameCurvature || 'default';
+        if (typeof document !== 'undefined') {
+            document.documentElement.dataset.curvature = restoredCurvature === 'sharp' ? 'square' : restoredCurvature;
+        }
         if (window.electronAPI?.setWindowCornerPreference) {
-            window.electronAPI.setWindowCornerPreference(settings?.frameCurvature || 'default');
+            window.electronAPI.setWindowCornerPreference(restoredCurvature);
         }
         closeModal();
     };
@@ -381,8 +385,13 @@ export default function PresetStudioModal({ initialPresetId = null }) {
     // Helper: update draft property
     const updateDraft = (key, value) => {
         setDraft(prev => ({ ...prev, [key]: value }));
-        if (key === 'frameCurvature' && window.electronAPI?.setWindowCornerPreference) {
-            window.electronAPI.setWindowCornerPreference(value);
+        if (key === 'frameCurvature') {
+            if (typeof document !== 'undefined') {
+                document.documentElement.dataset.curvature = value === 'sharp' ? 'square' : (value || 'default');
+            }
+            if (window.electronAPI?.setWindowCornerPreference) {
+                window.electronAPI.setWindowCornerPreference(value);
+            }
         }
     };
 

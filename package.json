@@ -2,7 +2,7 @@
   "name": "qbrowse",
   "productName": "QBrowse",
   "desktopName": "QBrowse",
-  "description": "Next-generation privacy-first browser with built-in Tor onion routing, local Gemma AI, and encrypted cloud sync.",
+  "description": "Privacy-first desktop browser powered by an in-process Rust core, with isolated spaces, built-in Tor, local AI, BitTorrent, and zero-knowledge sync.",
   "author": {
     "name": "QuBI",
     "email": "qu@qubirpi3b.tk"
@@ -172,8 +172,8 @@
       "icon": "icon.png",
       "maintainer": "QuBI <qu@qubirpi3b.tk>",
       "vendor": "QuBI",
-      "synopsis": "Next-generation privacy browser with Tor, AI & Cloud Sync",
-      "description": "Next-generation privacy-first browser with built-in Tor onion routing, local Gemma AI, and encrypted cloud sync.",
+      "synopsis": "Privacy-first desktop browser with Rust core, Tor, local AI, and sync",
+      "description": "Privacy-first desktop browser powered by an in-process Rust core, with isolated spaces, built-in Tor, local AI, BitTorrent, and zero-knowledge sync.",
       "mimeTypes": [
         "text/html",
         "text/xml",
@@ -187,7 +187,7 @@
         "entry": {
           "Name": "QBrowse",
           "GenericName": "Web Browser",
-          "Comment": "Next-generation privacy-first browser with built-in Tor onion routing, local Gemma AI, and encrypted cloud sync.",
+          "Comment": "Privacy-first desktop browser powered by an in-process Rust core, with isolated spaces, built-in Tor, local AI, BitTorrent, and zero-knowledge sync.",
           "StartupWMClass": "QBrowse",
           "StartupNotify": "true",
           "Keywords": "browser;web;internet;privacy;tor;ai;"
