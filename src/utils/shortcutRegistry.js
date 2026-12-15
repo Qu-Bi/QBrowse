@@ -160,8 +160,8 @@ export function eventToCombo(e, isMac = isMacPlatform()) {
     if (!e) return null;
     let mainKey = normalizeKeyName(e.key, e.code);
     if (!mainKey) return null;
-    // Fallback to physical key when Alt/AltGr produces a composed non-ASCII character (e.g., Polish AltGr+S -> ś)
-    if (e.altKey && mainKey.charCodeAt(0) > 127 && typeof e.code === 'string') {
+    // Fallback to physical key when modifiers produce a composed non-ASCII character (e.g., Polish AltGr+S -> ś, Cyrillic Ctrl+Ц -> w)
+    if ((e.altKey || e.ctrlKey || e.metaKey) && mainKey.charCodeAt(0) > 127 && typeof e.code === 'string') {
         if (/^Key[A-Z]$/.test(e.code)) {
             mainKey = e.code.slice(3).toLowerCase();
         } else if (/^Digit[0-9]$/.test(e.code)) {

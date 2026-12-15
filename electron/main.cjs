@@ -2712,7 +2712,11 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
                     } else if (isCmdOrCtrl && input.alt && codeRaw === 'KeyF') {
                         shortcut = 'cmd+f';
                     } else if (keyLower) {
-                        shortcut = `cmd+${keyLower}`;
+                        if (keyLower.length === 1 && keyLower.charCodeAt(0) > 127 && /^Key[A-Z]$/.test(codeRaw)) {
+                            shortcut = `cmd+${codeRaw.slice(3).toLowerCase()}`;
+                        } else {
+                            shortcut = `cmd+${keyLower}`;
+                        }
                     }
                 } else if (keyRaw === 'F1' || keyRaw === 'F11' || keyRaw === 'F12' || keyRaw === 'Escape' || keyRaw === 'F3' || keyRaw === 'F7') {
                     shortcut = keyLower;

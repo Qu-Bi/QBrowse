@@ -542,7 +542,7 @@ module.exports = function registerDownloadsAndWindowIpc(ctx) {
     });
     ipcMain.on('window-close', (event) => {
         const win = BrowserWindow.fromWebContents(event.sender) || ctx.mainWindow;
-        if (win) win.close();
+        if (win && !win.isDestroyed()) win.close();
     });
     ipcMain.handle('window-get-focus-state', (event) => {
         const win = BrowserWindow.fromWebContents(event.sender) || ctx.mainWindow;
