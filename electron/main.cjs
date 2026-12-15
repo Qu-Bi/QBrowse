@@ -5,11 +5,15 @@ const fs = require('fs/promises');
 const fsSync = require('fs');
 const os = require('os');
 const http = require('http');
+const tls = require('tls');
 const { pathToFileURL, fileURLToPath } = require('url');
 const performanceEngine = require('./performanceEngine.cjs');
 const rustBridge = require('./rustBridge.cjs');
 const githubEngine = require('./githubEngine.cjs');
 const { PermissionManager } = require('./permissionEngine.cjs');
+const extensionEngine = require('./extensionEngine.cjs');
+const extensionDnrEngine = require('./extensionDnrEngine.cjs');
+const userscriptEngine = require('./userscriptEngine.cjs');
 const {
     DEFAULT_DARK_EXCLUSIONS,
     normalizeWhitelist,
@@ -20,7 +24,6 @@ const {
     compareSemver,
     normalizeLinuxArch,
     getLinuxMetadataFileName,
-    isRustEditionAsset,
     sanitizeUpdateFileName,
     detectLinuxInstallType,
     selectLinuxReleaseAsset,
@@ -32,12 +35,31 @@ const {
 
 const APP_EDITION = 'rust';
 
+function resolveWebviewPreloadPath() {
+    const minPreloadPath = path.join(__dirname, 'webview_preload.min.cjs');
+    if (fsSync.existsSync(minPreloadPath)) {
+        return minPreloadPath;
+    }
+    return path.join(__dirname, 'webview_preload.cjs');
+}
+
+function syncPhysicalCtrlToWindowWebviews(targetWin, isPressed) {
+    if (!targetWin || targetWin.isDestroyed()) return;
+    try {
+        const hostId = targetWin.webContents.id;
+        for (const wc of webContents.getAllWebContents()) {
+            if (!wc.isDestroyed() && wc.getType() === 'webview' && wc.hostWebContents && wc.hostWebContents.id === hostId) {
+                wc.send('qbrowse-physical-ctrl', Boolean(isPressed));
+            }
+        }
+    } catch (_) {}
+}
+const DEBUG_LOGS = process.env.QBROWSE_DEBUG_LOGS === '1';
+const debugLog = (...args) => { if (DEBUG_LOGS) console.log(...args); };
+
 let autoUpdater = null;
 try {
     autoUpdater = require('electron-updater').autoUpdater;
-    if (autoUpdater && IS_RUST_EDITION) {
-        autoUpdater.channel = 'rust';
-    }
 } catch (e) {
     console.warn('[AutoUpdater] Module load warning:', e.message);
 }
@@ -111,8 +133,15 @@ let liveTextHighlightState = {
 };
 let livePasskeyState = {
     passkeyProviderMode: null,
-    passkeyHardwareFallback: null
+    passkeyHardwareFallback: null,
+    vaultProvider: null
 };
+
+const VALID_VAULT_PROVIDER_RE = /^(qvault|ext:[a-zA-Z0-9_-]{1,64})$/;
+
+function normalizeVaultProvider(val) {
+    return (typeof val === 'string' && VALID_VAULT_PROVIDER_RE.test(val)) ? val : 'qvault';
+}
 
 function resolvePasskeyConfig(sender) {
     const providerMode = (livePasskeyState.passkeyProviderMode === 'hardware' || livePasskeyState.passkeyProviderMode === 'qvault')
@@ -127,9 +156,15 @@ function resolvePasskeyConfig(sender) {
             isEphemeral = !sender.session.isPersistent();
         }
     } catch (_) {}
+    const vaultProvider = isEphemeral
+        ? 'qvault'
+        : (livePasskeyState.vaultProvider
+            ? normalizeVaultProvider(livePasskeyState.vaultProvider)
+            : normalizeVaultProvider(settingsStore?.vaultProvider));
     return {
         passkeyProviderMode: providerMode,
         passkeyHardwareFallback: hardwareFallback,
+        vaultProvider,
         isEphemeral
     };
 }
@@ -224,63 +259,22 @@ function injectOAuthSmartDarkCSS(childWindow) {
     try {
         childWindow.webContents.insertCSS(`
             @media screen {
-                html.qbrowse-smart-dark-active {
-                    filter: invert(1) hue-rotate(180deg) !important;
-                    background-color: #ffffff !important;
+                :root, html.qbrowse-smart-dark-active {
+                    color-scheme: dark !important;
+                    scrollbar-color: #4b5263 #14171d;
+                    background-color: #121418 !important;
+                    color: #e4e6eb !important;
                 }
-                html.qbrowse-smart-dark-active img,
-                html.qbrowse-smart-dark-active picture,
-                html.qbrowse-smart-dark-active video,
-                html.qbrowse-smart-dark-active canvas,
-                html.qbrowse-smart-dark-active svg image,
-                html.qbrowse-smart-dark-active [role="img"],
-                html.qbrowse-smart-dark-active [style*="background-image"],
-                html.qbrowse-smart-dark-active [style*="background: url"],
-                html.qbrowse-smart-dark-active [style*="background:url"],
-                html.qbrowse-smart-dark-active [class*="bg-image"],
-                html.qbrowse-smart-dark-active [class*="background-image"],
-                html.qbrowse-smart-dark-active [class*="background_image"],
-                html.qbrowse-smart-dark-active [class*="hero-image"],
-                html.qbrowse-smart-dark-active [class*="banner-image"],
-                html.qbrowse-smart-dark-active [class*="ext-background-image"],
-                html.qbrowse-smart-dark-active [id*="backgroundImage"],
-                html.qbrowse-smart-dark-active [id*="background-image"],
-                html.qbrowse-smart-dark-active .qbrowse-counter-invert {
-                    filter: invert(1) hue-rotate(180deg) !important;
-                }
-                html.qbrowse-smart-dark-active [style*="background-image"] img,
-                html.qbrowse-smart-dark-active [style*="background: url"] img,
-                html.qbrowse-smart-dark-active [style*="background:url"] img,
-                html.qbrowse-smart-dark-active [class*="bg-image"] img,
-                html.qbrowse-smart-dark-active [class*="background-image"] img,
-                html.qbrowse-smart-dark-active [role="img"] img,
-                html.qbrowse-smart-dark-active .qbrowse-counter-invert img {
-                    filter: none !important;
-                }
-                html.qbrowse-smart-dark-active .qbrowse-note-badge,
-                html.qbrowse-smart-dark-active #qbrowse-passkey-popup-modal,
-                html.qbrowse-smart-dark-active #qbrowse-oauth-header,
-                html.qbrowse-smart-dark-active #qbrowse-oauth-find-bar {
-                    filter: invert(1) hue-rotate(180deg) !important;
+                html.qbrowse-smart-dark-active body {
+                    background-color: #121418;
+                    color: #e4e6eb;
                 }
             }
             @media print {
                 html.qbrowse-smart-dark-active {
-                    filter: none !important;
+                    color-scheme: light !important;
                     background-color: #ffffff !important;
                     color: #000000 !important;
-                }
-                html.qbrowse-smart-dark-active img,
-                html.qbrowse-smart-dark-active picture,
-                html.qbrowse-smart-dark-active video,
-                html.qbrowse-smart-dark-active canvas {
-                    filter: none !important;
-                }
-                html.qbrowse-smart-dark-active .qbrowse-note-badge,
-                html.qbrowse-smart-dark-active #qbrowse-passkey-popup-modal,
-                html.qbrowse-smart-dark-active #qbrowse-oauth-header,
-                html.qbrowse-smart-dark-active #qbrowse-oauth-find-bar {
-                    filter: none !important;
                 }
             }
         `, { cssOrigin: 'user' });
@@ -310,7 +304,7 @@ function syncOAuthWindowSmartDark(childWindow) {
         try { url = childWindow.webContents.getURL() || ''; } catch (_) {}
         const isExcluded = isUrlExcludedFromDarkMode(url, exclusions);
 
-        console.log('[Electron Main] syncOAuthWindowSmartDark -> url:', url, 'isForceDark:', isForceDark, 'isExcluded:', isExcluded);
+        debugLog('[Electron Main] syncOAuthWindowSmartDark -> url:', url, 'isForceDark:', isForceDark, 'isExcluded:', isExcluded);
         if (childWindow.webContents && typeof childWindow.webContents.setEmulatedMedia === 'function') {
             try {
                 childWindow.webContents.setEmulatedMedia({ colorScheme: isForceDark && !isExcluded ? 'dark' : getEffectiveColorScheme() });
@@ -354,7 +348,11 @@ function broadcastSmartDarkToOAuthWindows() {
 
 // Internal dialog bridge server for synchronous window.alert, confirm, and prompt calls
 const localDialogServer = http.createServer((req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    const reqOrigin = req.headers.origin;
+    if (reqOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+        res.setHeader('Vary', 'Origin');
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', '*');
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
@@ -381,9 +379,24 @@ const localDialogServer = http.createServer((req, res) => {
     }
 
     if (req.method === 'POST' && (parsedPathname === '/dialog' || parsedPathname === '/prompt')) {
+        const MAX_DIALOG_BODY_BYTES = 64 * 1024;
         let body = '';
-        req.on('data', chunk => { body += chunk; });
+        let bodyBytes = 0;
+        let aborted = false;
+        req.on('data', chunk => {
+            if (aborted) return;
+            bodyBytes += Buffer.byteLength(chunk);
+            if (bodyBytes > MAX_DIALOG_BODY_BYTES) {
+                aborted = true;
+                res.writeHead(413, { 'Content-Type': 'text/plain' });
+                res.end('Payload Too Large');
+                req.destroy();
+                return;
+            }
+            body += chunk;
+        });
         req.on('end', () => {
+            if (aborted) return;
             try {
                 const data = JSON.parse(body || '{}');
                 const dialogId = 'dlg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
@@ -427,15 +440,19 @@ const localDialogServer = http.createServer((req, res) => {
                 });
 
                 let hostname = '';
-                try {
-                    if (data.hostname && data.hostname !== 'about:blank') {
-                        hostname = data.hostname;
-                    } else if (data.origin && data.origin !== 'about:blank') {
-                        hostname = new URL(data.origin).hostname;
-                    } else if (latestActiveWebviewUrl) {
-                        hostname = new URL(latestActiveWebviewUrl).hostname;
-                    }
-                } catch (_) {}
+                const parseHttpHostname = (rawUrl) => {
+                    if (!rawUrl || typeof rawUrl !== 'string' || rawUrl === 'about:blank') return '';
+                    try {
+                        const parsed = new URL(rawUrl);
+                        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                            return parsed.hostname || '';
+                        }
+                    } catch (_) {}
+                    return '';
+                };
+                hostname = parseHttpHostname(req.headers.origin)
+                    || parseHttpHostname(latestActiveWebviewUrl)
+                    || ((data.hostname && data.hostname !== 'about:blank') ? String(data.hostname) : '');
                 if (!hostname) hostname = 'Website';
 
                 const dialogType = data.type || (parsedPathname === '/prompt' ? 'prompt' : 'alert');
@@ -468,7 +485,7 @@ const localDialogServer = http.createServer((req, res) => {
 
 localDialogServer.listen(0, '127.0.0.1', () => {
     localDialogPort = localDialogServer.address().port;
-    console.log('[Electron Main] Local dialog server listening on port:', localDialogPort);
+    debugLog('[Electron Main] Local dialog server listening on port:', localDialogPort);
 });
 
 ipcMain.on('get-dialog-port', (event) => {
@@ -481,13 +498,13 @@ const originalShowMessageBox = dialog.showMessageBox;
 
 dialog.showMessageBoxSync = function(targetWindow, options) {
     const opts = (options && typeof options === 'object') ? options : (targetWindow && typeof targetWindow === 'object' ? targetWindow : {});
-    console.log('[Electron Main] Suppressed native message box sync:', opts.message || opts.title || opts);
+    debugLog('[Electron Main] Suppressed native message box sync:', opts.message || opts.title || opts);
     return 0; // Return OK index without opening native OS dialog
 };
 
 dialog.showMessageBox = function(targetWindow, options) {
     const opts = (options && typeof options === 'object') ? options : (targetWindow && typeof targetWindow === 'object' ? targetWindow : {});
-    console.log('[Electron Main] showMessageBox intercepted, awaiting in-tab user response:', opts.message || opts.title || opts);
+    debugLog('[Electron Main] showMessageBox intercepted, awaiting in-tab user response:', opts.message || opts.title || opts);
 
     return new Promise((resolve) => {
         const dialogId = 'msgbox_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
@@ -536,7 +553,8 @@ protocol.registerSchemesAsPrivileged([
     { scheme: 'qbrowse', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
     { scheme: 'qbrowse-media', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
     { scheme: 'qbrowse-local', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
-    { scheme: 'qbrowse-thumb', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }
+    { scheme: 'qbrowse-thumb', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+    { scheme: 'qbrowse-ext-rpc', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true } }
 ]);
 
 function stripWindowsExtendedPrefix(p) {
@@ -565,7 +583,8 @@ function isAuthorizedLocalPath(p) {
     }
 }
 
-ipcMain.handle('read-clipboard-text', () => {
+ipcMain.handle('read-clipboard-text', (event) => {
+    assertTrustedAppShell(event, 'read-clipboard-text');
     try {
         return clipboard.readText();
     } catch {
@@ -574,6 +593,7 @@ ipcMain.handle('read-clipboard-text', () => {
 });
 
 ipcMain.handle('write-clipboard-text', (event, text) => {
+    assertTrustedAppShell(event, 'write-clipboard-text');
     try {
         clipboard.writeText(text || '');
         return true;
@@ -653,7 +673,7 @@ ipcMain.handle('save-firebase-config', async (event, config) => {
         if (!config || typeof config !== 'object') return false;
         const userConfigPath = path.join(app.getPath('userData'), 'firebase.json');
         await fs.writeFile(userConfigPath, JSON.stringify(config, null, 2), 'utf8');
-        console.log('[Main] Saved Firebase config to:', userConfigPath);
+        debugLog('[Main] Saved Firebase config to:', userConfigPath);
         return true;
     } catch (e) {
         console.error('[Main] Failed to save Firebase config:', e);
@@ -911,7 +931,9 @@ ipcMain.handle('open-path', async (event, dirUrlOrPath) => {
 });
 
 const INTERNAL_BROWSER_SCHEMES = new Set([
-    'http:', 'https:', 'qbrowse:', 'about:', 'chrome:', 'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'
+    'http:', 'https:', 'qbrowse:', 'qbrowse-media:', 'qbrowse-local:', 'qbrowse-thumb:', 'qbrowse-ext-rpc:',
+    'about:', 'chrome:', 'chrome-extension:', 'chrome-untrusted:', 'chrome-search:', 'devtools:', 'view-source:',
+    'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'
 ]);
 
 const DANGEROUS_EXTERNAL_SCHEMES = new Set([
@@ -998,6 +1020,7 @@ function isSafeExternalUrl(urlStr) {
 }
 
 ipcMain.handle('open-external', async (event, url) => {
+    assertTrustedAppShell(event, 'open-external');
     try {
         if (!isSafeExternalUrl(url)) {
             console.warn('[Security] Blocked unsafe external URL launch:', url);
@@ -1019,6 +1042,9 @@ ipcMain.handle('open-app-protocol', async (event, args = {}) => {
     const fallbackUrl = typeof args === 'object' ? args?.fallbackUrl : undefined;
 
     if (protocolUrl && isAppProtocolUrl(protocolUrl)) {
+        if (protocolUrl.toLowerCase().startsWith('magnet:')) {
+            return await handleIncomingMagnet(protocolUrl, event?.sender);
+        }
         try {
             await shell.openExternal(protocolUrl);
             notifyAppProtocolLaunched(protocolUrl);
@@ -1039,6 +1065,7 @@ ipcMain.handle('open-app-protocol', async (event, args = {}) => {
 });
 
 ipcMain.handle('open-with-dialog', async (event, url) => {
+    assertTrustedAppShell(event, 'open-with-dialog');
     if (!isSafeExternalUrl(url)) {
         console.warn('[Security] Blocked unsafe URL in open-with-dialog:', url);
         return false;
@@ -1071,7 +1098,6 @@ ipcMain.handle('open-with-dialog', async (event, url) => {
 });
 const { spawn, execFile } = require('child_process');
 const { adblockEngine } = require('./adblockEngine.cjs');
-const fetch = require('cross-fetch');
 const torEngine = require('./torEngine.cjs');
 
 crashReporter.start({
@@ -1347,6 +1373,7 @@ try {
 } catch (_) {}
 livePasskeyState.passkeyProviderMode = settingsStore.passkeyProviderMode === 'hardware' ? 'hardware' : 'qvault';
 livePasskeyState.passkeyHardwareFallback = settingsStore.passkeyHardwareFallback !== false;
+livePasskeyState.vaultProvider = normalizeVaultProvider(settingsStore.vaultProvider);
 if (settingsStore.hardware === false) {
     try { app.disableHardwareAcceleration(); } catch (_) {}
 }
@@ -1679,21 +1706,27 @@ let _cachedWindowsReducedMotion = false;
 let _lastWindowsReducedMotionCheck = 0;
 
 function checkWindowsReducedMotion() {
+    if (process.platform === 'win32') {
+        try {
+            const val = Boolean(rustBridge.sysIsReducedMotionEnabled());
+            _cachedWindowsReducedMotion = val;
+            _lastWindowsReducedMotionCheck = Date.now();
+            return val;
+        } catch (_) {
+            try {
+                if (nativeTheme && typeof nativeTheme.prefersReducedMotion === 'boolean') {
+                    return nativeTheme.prefersReducedMotion;
+                }
+            } catch (__) {}
+            return _cachedWindowsReducedMotion;
+        }
+    }
+
     try {
         if (nativeTheme && typeof nativeTheme.prefersReducedMotion === 'boolean') {
             return nativeTheme.prefersReducedMotion;
         }
     } catch (_) {}
-
-    if (process.platform === 'win32') {
-        try {
-            const val = Boolean(rustBridge.sysIsReducedMotionEnabled());
-            _cachedWindowsReducedMotion = val;
-            return val;
-        } catch (_) {
-            return _cachedWindowsReducedMotion;
-        }
-    }
 
     return false;
 }
@@ -1855,8 +1888,8 @@ function createWindow(options = {}) {
     },
     width: options.width || 1580,
     height: options.height || 1000,
-    minWidth: 1280,
-    minHeight: 820,
+    minWidth: 480,
+    minHeight: 400,
     show: false,
     backgroundColor: '#0a0a0c',
     icon: resolveAppIconPath(),
@@ -2022,23 +2055,42 @@ function createWindow(options = {}) {
   return win;
 }
 
-  const bypassedInsecureHosts = new Set();
+  const INSECURE_HOST_TTL_MS = 30 * 60 * 1000;
+  const bypassedInsecureHosts = new Map();
+
+  function isInsecureHostBypassed(host) {
+      if (!host) return false;
+      const now = Date.now();
+      for (const key of [host, host.replace(/^www\./, '')]) {
+          const expiresAt = bypassedInsecureHosts.get(key);
+          if (expiresAt !== undefined) {
+              if (expiresAt > now) return true;
+              bypassedInsecureHosts.delete(key);
+          }
+      }
+      return false;
+  }
 
   ipcMain.handle('allow-insecure-host', (event, hostname) => {
+      assertTrustedAppShell(event, 'allow-insecure-host');
       if (hostname && typeof hostname === 'string') {
           const clean = hostname.toLowerCase().trim();
-          bypassedInsecureHosts.add(clean);
-          bypassedInsecureHosts.add(clean.replace(/^www\./, ''));
-          bypassedInsecureHosts.add('www.' + clean.replace(/^www\./, ''));
+          const expiresAt = Date.now() + INSECURE_HOST_TTL_MS;
+          bypassedInsecureHosts.set(clean, expiresAt);
+          bypassedInsecureHosts.set(clean.replace(/^www\./, ''), expiresAt);
+          bypassedInsecureHosts.set('www.' + clean.replace(/^www\./, ''), expiresAt);
       }
       return true;
   });
 
   app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
       try {
+          if (webContents?.session === session.fromPartition('tor')) {
+              return callback(false);
+          }
           const parsed = new URL(url);
           const host = parsed.hostname.toLowerCase();
-          if (bypassedInsecureHosts.has(host) || bypassedInsecureHosts.has(host.replace(/^www\./, ''))) {
+          if (isInsecureHostBypassed(host)) {
               event.preventDefault();
               return callback(true);
           }
@@ -2053,11 +2105,48 @@ function createWindow(options = {}) {
     ipcMain.on('debug-terminal-log', (event, message, data) => {
     const timestamp = new Date().toLocaleTimeString();
     if (data !== undefined) {
-        console.log(`\x1b[36m[QBrowse Terminal ${timestamp}]\x1b[0m ${message}`, data);
+        debugLog(`\x1b[36m[QBrowse Terminal ${timestamp}]\x1b[0m ${message}`, data);
     } else {
-        console.log(`\x1b[36m[QBrowse Terminal ${timestamp}]\x1b[0m ${message}`);
+        debugLog(`\x1b[36m[QBrowse Terminal ${timestamp}]\x1b[0m ${message}`);
     }
 });
+
+const rawUserscriptDownloadBypass = new Set();
+
+function isGhostOrTorSession(ses) {
+    if (!ses) return false;
+    return ses === session.fromPartition('ghost') || ses === session.fromPartition('tor');
+}
+
+function isUserscriptInstallUrl(targetUrl) {
+    if (!targetUrl || typeof targetUrl !== 'string') return false;
+    return /^https?:\/\/.+\.user\.js(?:\?[^#]*)?(?:#.*)?$/i.test(targetUrl.trim());
+}
+
+function shouldInterceptUserscriptInstall() {
+    const cfg = userscriptEngine.getConfig();
+    return cfg.installTarget !== 'extension' && cfg.interceptInstall !== false;
+}
+
+async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
+    try {
+        const cfg = userscriptEngine.getConfig();
+        if (cfg.installTarget === 'extension' || cfg.interceptInstall === false) return false;
+        if (!isUserscriptInstallUrl(targetUrl)) return false;
+        if (rawUserscriptDownloadBypass.has(targetUrl)) return false;
+        const res = await userscriptEngine.fetchScriptFromUrl(targetUrl);
+        if (!res || !res.ok) return false;
+        const targetWin = resolvePermissionTargetWindow(sourceWc) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed() && targetWin.webContents && !targetWin.webContents.isDestroyed()) {
+            targetWin.webContents.send('userscript-install-prompt', {
+                ...res,
+                installTarget: cfg.installTarget || 'builtin'
+            });
+            return true;
+        }
+    } catch (_) {}
+    return false;
+}
 
     app.on('web-contents-created', (event, contents) => {
         contents.setMaxListeners(0);
@@ -2078,6 +2167,47 @@ function createWindow(options = {}) {
                     contents.setVisualZoomLevelLimits(1, 5).catch(() => {});
                 } catch (_) {}
             });
+            contents.on('select-bluetooth-device', (btEvent, devices, callback) => {
+                try {
+                    if (isInternalAppShellWebContents(contents)) return;
+                    btEvent.preventDefault();
+                    const wcId = contents.id;
+                    const existingReqId = activeBluetoothChooserByWcId.get(wcId);
+                    if (existingReqId) {
+                        const existingEntry = pendingDeviceChoosers.get(existingReqId);
+                        if (existingEntry && !existingEntry.settled) {
+                            let changed = false;
+                            for (const d of (devices || [])) {
+                                const ser = serializeChooserDevice('bluetooth', d);
+                                if (ser.id && !existingEntry.devicesMap.has(ser.id)) {
+                                    existingEntry.devicesMap.set(ser.id, ser);
+                                    changed = true;
+                                }
+                            }
+                            if (changed && existingEntry.targetWin && !existingEntry.targetWin.isDestroyed()) {
+                                try {
+                                    existingEntry.targetWin.webContents.send('qbrowse-device-chooser-update', {
+                                        requestId: existingEntry.requestId,
+                                        devices: Array.from(existingEntry.devicesMap.values()).map(({ raw, ...pub }) => pub)
+                                    });
+                                } catch (_) {}
+                            }
+                            return;
+                        }
+                    }
+                    openDeviceChooser({
+                        kind: 'bluetooth',
+                        sess: contents.session,
+                        wc: contents,
+                        originUrl: resolveFrameOriginUrl(null, contents),
+                        initialDevices: devices || [],
+                        callback,
+                        cancelWithEmptyString: true
+                    });
+                } catch (_) {
+                    try { callback(''); } catch (__) {}
+                }
+            });
         } else {
             contents.on('did-finish-load', () => {
                 try {
@@ -2091,8 +2221,19 @@ function createWindow(options = {}) {
 
         // Security: Strictly enforce sandbox and process isolation on any attached <webview>
         contents.on('will-attach-webview', (attachEvent, webPreferences, params) => {
+            const rawSrc = typeof params?.src === 'string' ? params.src.trim().toLowerCase() : '';
+            if (
+                rawSrc.startsWith('javascript:') ||
+                rawSrc.startsWith('vbscript:') ||
+                rawSrc.startsWith('qbrowse-local:') ||
+                rawSrc.startsWith('qbrowse-thumb:')
+            ) {
+                attachEvent.preventDefault();
+                return;
+            }
+
             // Guarantee our approved preload script is used
-            webPreferences.preload = path.join(__dirname, 'webview_preload.cjs');
+            webPreferences.preload = resolveWebviewPreloadPath();
 
             // Strictly disable Node.js integration and enforce context isolation
             webPreferences.nodeIntegration = false;
@@ -2199,7 +2340,7 @@ function createWindow(options = {}) {
 
         // Handle window.open: Distinguish genuine OAuth/Auth popups from normal website link navigations
         contents.setWindowOpenHandler(({ url, frameName, disposition, features }) => {
-            console.log('\x1b[33m[QBrowse Main] window.open intercepted:\x1b[0m', {
+            debugLog('\x1b[33m[QBrowse Main] window.open intercepted:\x1b[0m', {
                 url: url || '(blank/script)',
                 frameName: frameName || '(none)',
                 disposition,
@@ -2208,7 +2349,11 @@ function createWindow(options = {}) {
 
             // Detect external app protocol links (e.g. slack://, zoommtg://, discord://, spotify://)
             if (isAppProtocolUrl(url)) {
-                console.log('[Electron Main] setWindowOpenHandler launching app protocol:', url);
+                if (url.toLowerCase().startsWith('magnet:')) {
+                    handleIncomingMagnet(url, contents).catch(() => {});
+                    return { action: 'deny' };
+                }
+                debugLog('[Electron Main] setWindowOpenHandler launching app protocol:', url);
                 shell.openExternal(url).catch(e => console.warn('[Main] shell.openExternal failed:', e.message));
                 notifyAppProtocolLaunched(url);
                 return { action: 'deny' };
@@ -2217,6 +2362,7 @@ function createWindow(options = {}) {
             const featLower = (features || '').toLowerCase();
             const hasNoOpener = featLower.includes('noopener') || featLower.includes('noreferrer');
             const hasPopupFeatures = typeof features === 'string' && /\b(width|height|popup)\s*=/i.test(features);
+            const isAuthPopup = isLikelyAuthOrOAuthPopupUrl(url, frameName);
             const isExplicitPopupDisposition = disposition === 'new-window' || disposition === 'new-popup' || hasPopupFeatures;
             const isTabDisposition = (disposition === 'foreground-tab' || disposition === 'background-tab') && !hasPopupFeatures;
 
@@ -2224,14 +2370,14 @@ function createWindow(options = {}) {
                 if (url && url !== 'about:blank') {
                     const targetWin = getTargetWindow();
                     if (targetWin && !targetWin.isDestroyed()) {
-                        targetWin.webContents.send('open-new-tab-url', { url, disposition });
+                        targetWin.webContents.send('open-new-tab-url', { url, disposition, openerWebContentsId: contents.id });
                     }
                 }
                 return { action: 'deny' };
             };
 
-            // Tab dispositions (and noopener/noreferrer links) without explicit popup features ALWAYS open in a QBrowse tab
-            if (isTabDisposition || hasNoOpener) {
+            // Tab dispositions (and noopener/noreferrer links) route to a QBrowse tab unless this is an active OAuth popup needing window.opener
+            if (hasNoOpener || (isTabDisposition && !isAuthPopup) || disposition === 'background-tab') {
                 return routeToNewTab();
             }
 
@@ -2240,10 +2386,8 @@ function createWindow(options = {}) {
                 return routeToNewTab();
             }
 
-            const isAuthPopup = isLikelyAuthOrOAuthPopupUrl(url, frameName);
-
-            // Only open a separate child popup window for explicit popup intents (explicit popup features or known auth/OAuth popup flows)
-            const shouldOpenAsPopupWindow = isExplicitPopupDisposition && (hasPopupFeatures || isAuthPopup);
+            // Open a separate child popup window for explicit popup intents OR auth/OAuth flows requiring window.opener
+            const shouldOpenAsPopupWindow = (isExplicitPopupDisposition && (hasPopupFeatures || isAuthPopup)) || (isAuthPopup && !hasNoOpener);
 
             if (shouldOpenAsPopupWindow) {
                 let popupWidth = 800;
@@ -2260,11 +2404,30 @@ function createWindow(options = {}) {
                         if (parsedH >= 400 && parsedH <= 1400) popupHeight = parsedH;
                     }
                 }
-                console.log('\x1b[32m[QBrowse Main] Allowing popup window for:\x1b[0m', {
+                debugLog('\x1b[32m[QBrowse Main] Allowing popup window for:\x1b[0m', {
                     url: url || '(blank/script)',
                     dimensions: `${popupWidth}x${popupHeight}`,
                     frameName: frameName || '(none)'
                 });
+                const resolvedPreloadPath = resolveWebviewPreloadPath();
+                const sessionRegisteredPreloads = typeof contents.session?.getPreloadScripts === 'function'
+                    ? contents.session.getPreloadScripts()
+                    : [];
+                const sessionLegacyPreloads = typeof contents.session?.getPreloads === 'function'
+                    ? contents.session.getPreloads()
+                    : [];
+                const hasWebviewPreloadOnSession =
+                    (Array.isArray(sessionRegisteredPreloads) && sessionRegisteredPreloads.some(s => s && typeof s.filePath === 'string' && path.basename(s.filePath).startsWith('webview_preload'))) ||
+                    (Array.isArray(sessionLegacyPreloads) && sessionLegacyPreloads.some(p => typeof p === 'string' && path.basename(p).startsWith('webview_preload')));
+                const popupWebPreferences = {
+                    session: contents.session, // CRITICAL: share session with the caller webview for cookies & auth state
+                    contextIsolation: true,
+                    nodeIntegration: false,
+                    additionalArguments: ['--is-oauth-popup']
+                };
+                if (!hasWebviewPreloadOnSession) {
+                    popupWebPreferences.preload = resolvedPreloadPath;
+                }
                 return {
                     action: 'allow',
                     overrideBrowserWindowOptions: {
@@ -2282,13 +2445,7 @@ function createWindow(options = {}) {
                         autoHideMenuBar: true,
                         backgroundColor: '#121214',
                         userAgent: CHROME_USER_AGENT,
-                        webPreferences: {
-                            preload: path.join(__dirname, 'webview_preload.cjs'),
-                            session: contents.session, // CRITICAL: share session with the caller webview for cookies & auth state
-                            contextIsolation: true,
-                            nodeIntegration: false,
-                            additionalArguments: ['--is-oauth-popup']
-                        }
+                        webPreferences: popupWebPreferences
                     }
                 };
             }
@@ -2300,7 +2457,7 @@ function createWindow(options = {}) {
         // Handle child windows created via window.open (e.g. OAuth popup windows)
         contents.on('did-create-window', (childWindow, details) => {
             if (!childWindow || childWindow.isDestroyed()) return;
-            console.log('\x1b[32m[QBrowse Main] Child OAuth Popup Window Created:\x1b[0m', {
+            debugLog('\x1b[32m[QBrowse Main] Child OAuth Popup Window Created:\x1b[0m', {
                 windowId: childWindow.id,
                 url: details?.url || '(empty)'
             });
@@ -2521,9 +2678,24 @@ function createWindow(options = {}) {
                     event.preventDefault();
                     return;
                 }
+                if (shouldInterceptUserscriptInstall() && isUserscriptInstallUrl(navUrl) && !rawUserscriptDownloadBypass.has(navUrl)) {
+                    event.preventDefault();
+                    tryInterceptUserscriptInstall(navUrl, contents).then((handled) => {
+                        if (!handled && !contents.isDestroyed()) {
+                            rawUserscriptDownloadBypass.add(navUrl);
+                            setTimeout(() => rawUserscriptDownloadBypass.delete(navUrl), 5000);
+                            contents.loadURL(navUrl).catch(() => {});
+                        }
+                    });
+                    return;
+                }
                 if (isAppProtocolUrl(navUrl)) {
                     event.preventDefault();
-                    console.log('[Electron Main] webview will-navigate launching app protocol:', navUrl);
+                    if (navUrl.toLowerCase().startsWith('magnet:')) {
+                        handleIncomingMagnet(navUrl, contents).catch(() => {});
+                        return;
+                    }
+                    debugLog('[Electron Main] webview will-navigate launching app protocol:', navUrl);
                     shell.openExternal(navUrl).catch(e => console.warn('[Main] shell.openExternal failed:', e.message));
                     notifyAppProtocolLaunched(navUrl);
                     return;
@@ -2532,7 +2704,11 @@ function createWindow(options = {}) {
             contents.on('will-redirect', (event, redirectUrl) => {
                 if (isAppProtocolUrl(redirectUrl)) {
                     event.preventDefault();
-                    console.log('[Electron Main] webview will-redirect launching app protocol:', redirectUrl);
+                    if (redirectUrl.toLowerCase().startsWith('magnet:')) {
+                        handleIncomingMagnet(redirectUrl, contents).catch(() => {});
+                        return;
+                    }
+                    debugLog('[Electron Main] webview will-redirect launching app protocol:', redirectUrl);
                     shell.openExternal(redirectUrl).catch(e => console.warn('[Main] shell.openExternal failed:', e.message));
                     notifyAppProtocolLaunched(redirectUrl);
                     return;
@@ -2542,7 +2718,11 @@ function createWindow(options = {}) {
                 const targetUrl = event.url;
                 if (isAppProtocolUrl(targetUrl)) {
                     event.preventDefault();
-                    console.log('[Electron Main] webview will-frame-navigate launching app protocol:', targetUrl);
+                    if (targetUrl.toLowerCase().startsWith('magnet:')) {
+                        handleIncomingMagnet(targetUrl, contents).catch(() => {});
+                        return;
+                    }
+                    debugLog('[Electron Main] webview will-frame-navigate launching app protocol:', targetUrl);
                     shell.openExternal(targetUrl).catch(e => console.warn('[Main] shell.openExternal failed:', e.message));
                     notifyAppProtocolLaunched(targetUrl);
                     return;
@@ -2578,16 +2758,52 @@ function createWindow(options = {}) {
                     adblockEngine.injectCosmetics(contents, targetUrl, settingsStore);
                 }
             };
+            const resolveWebviewProfileId = () => {
+                try {
+                    const ses = contents.session;
+                    if (!ses) return 'default';
+                    if (ses === session.fromPartition('ghost') || ses === session.fromPartition('tor')) {
+                        return null;
+                    }
+                    for (const pid of Object.keys(extensionEngine.registry || {})) {
+                        if (ses === session.fromPartition(extensionEngine.getProfilePartition(pid))) {
+                            return pid;
+                        }
+                    }
+                    return 'default';
+                } catch (_) {
+                    return 'default';
+                }
+            };
 
             contents.on('did-start-navigation', (event, url, isInPlace, isMainFrame) => {
                 if (isMainFrame !== false && url && url !== 'about:blank') {
                     latestActiveWebviewUrl = url;
+                    const pid = resolveWebviewProfileId();
+                    if (pid) {
+                        extensionEngine.notifyNavigation(pid, 'did-start-navigation', {
+                            tabId: contents.id,
+                            url,
+                            isInPlace,
+                            isMainFrame
+                        });
+                    }
                 }
             });
             contents.on('did-navigate', (event, url) => {
                 if (url && url !== 'about:blank') {
                     latestActiveWebviewUrl = url;
                     injectCosmeticsNow(url);
+                    const pid = resolveWebviewProfileId();
+                    if (pid) {
+                        extensionEngine.notifyNavigation(pid, 'did-navigate', {
+                            tabId: contents.id,
+                            url,
+                            isMainFrame: true
+                        });
+                    }
+                    const isPrivateSpace = isGhostOrTorSession(contents.session);
+                    userscriptEngine.injectForWebContents(contents, url, 'document-start', { isPrivateSpace }).catch(() => {});
                 }
             });
             contents.on('did-navigate-in-page', (event, url, isMainFrame) => {
@@ -2595,14 +2811,69 @@ function createWindow(options = {}) {
                 if (url && url !== 'about:blank') {
                     latestActiveWebviewUrl = url;
                     injectCosmeticsNow(url);
+                    const pid = resolveWebviewProfileId();
+                    if (pid) {
+                        extensionEngine.notifyNavigation(pid, 'did-navigate-in-page', {
+                            tabId: contents.id,
+                            url,
+                            isMainFrame: true
+                        });
+                    }
                 }
             });
             contents.on('dom-ready', () => {
                 injectCosmeticsNow();
+                const pid = resolveWebviewProfileId();
+                const url = contents.getURL() || '';
+                if (pid && url && url !== 'about:blank') {
+                    extensionEngine.notifyNavigation(pid, 'dom-ready', {
+                        tabId: contents.id,
+                        url,
+                        isMainFrame: true
+                    });
+                }
+                if (url && url !== 'about:blank') {
+                    const isPrivateSpace = isGhostOrTorSession(contents.session);
+                    userscriptEngine.injectForWebContents(contents, url, 'document-end', { isPrivateSpace }).catch(() => {});
+                }
+            });
+            contents.on('did-finish-load', () => {
+                const pid = resolveWebviewProfileId();
+                const url = contents.getURL() || '';
+                if (pid && url && url !== 'about:blank') {
+                    extensionEngine.notifyNavigation(pid, 'did-finish-load', {
+                        tabId: contents.id,
+                        url,
+                        isMainFrame: true
+                    });
+                }
+                if (url && url !== 'about:blank') {
+                    const isPrivateSpace = isGhostOrTorSession(contents.session);
+                    userscriptEngine.injectForWebContents(contents, url, 'document-idle', { isPrivateSpace }).catch(() => {});
+                }
             });
         }
 
         contents.on('before-input-event', (event, input) => {
+            if (
+                input.type === 'keyDown' &&
+                input.key === 'Escape' &&
+                !input.control && !input.alt && !input.meta &&
+                contents.getType() === 'webview'
+            ) {
+                const currentUrl = typeof contents.getURL === 'function' ? contents.getURL() : '';
+                if (currentUrl.startsWith('chrome-extension://')) {
+                    event.preventDefault();
+                    const hostWin = (contents.hostWebContents && BrowserWindow.fromWebContents(contents.hostWebContents)) || mainWindow;
+                    if (hostWin && !hostWin.isDestroyed() && hostWin.webContents && !hostWin.webContents.isDestroyed()) {
+                        hostWin.webContents.send('ext-webview-escape', {
+                            webContentsId: contents.id,
+                            url: currentUrl
+                        });
+                    }
+                    return;
+                }
+            }
             const selfWin = BrowserWindow.fromWebContents(contents);
             if (selfWin && !selfWin.isDestroyed() && activeOAuthWindows.has(selfWin)) {
                 if (input.type === 'keyDown') {
@@ -2660,6 +2931,7 @@ function createWindow(options = {}) {
                 const keyLower = String(input.key || '').toLowerCase();
                 const codeLower = String(input.code || '').toLowerCase();
                 if (keyLower === 'control' || keyLower === 'meta' || codeLower.startsWith('control') || codeLower.startsWith('meta')) {
+                    syncPhysicalCtrlToWindowWebviews(targetWin, false);
                     try {
                         targetWin.webContents.send('global-keyup', { key: input.key, code: input.code, control: input.control, meta: input.meta });
                     } catch(e) {}
@@ -2667,6 +2939,14 @@ function createWindow(options = {}) {
                 return;
             }
             if (input.type !== 'keyDown') return;
+
+            if (!input.isAutoRepeat) {
+                const downKeyLower = String(input.key || '').toLowerCase();
+                const downCodeLower = String(input.code || '').toLowerCase();
+                if (downKeyLower === 'control' || downKeyLower === 'meta' || downCodeLower.startsWith('control') || downCodeLower.startsWith('meta')) {
+                    syncPhysicalCtrlToWindowWebviews(targetWin, true);
+                }
+            }
 
             // Shift+Escape -> Task Manager
             if (input.shift && (input.key === 'Escape' || input.key === 'escape')) {
@@ -3057,34 +3337,93 @@ function deleteHeadersCaseInsensitive(headersObj, targetLowerName) {
     }
 }
 
+function getHeaderCaseInsensitive(headersObj, targetLowerName) {
+    if (!headersObj) return { key: null, value: undefined };
+    for (const key of Object.keys(headersObj)) {
+        if (key.toLowerCase() === targetLowerName) {
+            return { key, value: headersObj[key] };
+        }
+    }
+    return { key: null, value: undefined };
+}
+
+function setHeaderCaseInsensitive(headersObj, preferredName, value) {
+    if (!headersObj) return;
+    deleteHeadersCaseInsensitive(headersObj, preferredName.toLowerCase());
+    headersObj[preferredName] = value;
+}
+
+function buildChromeSecChUaHeader(existingHeaderVal, versionStr, defaultGreaseVer) {
+    const raw = Array.isArray(existingHeaderVal) ? existingHeaderVal.join(', ') : String(existingHeaderVal || '');
+    let greaseToken = '';
+    if (raw) {
+        const parts = raw.match(/"[^"]+"\s*;\s*v="[^"]+"/g) || [];
+        for (const part of parts) {
+            const lower = part.toLowerCase();
+            if (lower.includes('not') && lower.includes('brand')) {
+                greaseToken = part.replace(/\s*;\s*v=/, ';v=');
+                break;
+            }
+        }
+    }
+    if (!greaseToken) {
+        greaseToken = `"Not_A Brand";v="${defaultGreaseVer}"`;
+    }
+    return `"Google Chrome";v="${versionStr}", "Chromium";v="${versionStr}", ${greaseToken}`;
+}
+
 function setupHeadersHandler(sess) {
     if (!sess || !sess.webRequest) return;
 
     const secChUaPlatform = process.platform === 'linux' ? '"Linux"' : process.platform === 'darwin' ? '"macOS"' : '"Windows"';
+    const chromeMajor = (process.versions.chrome || '134').split('.')[0];
 
     sess.webRequest.onBeforeSendHeaders((details, callback) => {
-        delete details.requestHeaders['X-Electron-Version'];
+        deleteHeadersCaseInsensitive(details.requestHeaders, 'x-electron-version');
 
         const cookieCtx = resolveCookieRequestContext(details);
 
-        // Provide clean Chrome desktop identity for all web browsing and OAuth
-        details.requestHeaders['User-Agent'] = CHROME_USER_AGENT;
-        const chromeMajor = (process.versions.chrome || '134').split('.')[0];
-        details.requestHeaders['sec-ch-ua'] = `"Google Chrome";v="${chromeMajor}", "Chromium";v="${chromeMajor}", "Not_A Brand";v="24"`;
-        details.requestHeaders['sec-ch-ua-mobile'] = '?0';
-        details.requestHeaders['sec-ch-ua-platform'] = secChUaPlatform;
-        if (details.requestHeaders['sec-ch-ua-full-version-list']) {
-            details.requestHeaders['sec-ch-ua-full-version-list'] = `"Google Chrome";v="${CHROME_VERSION}", "Chromium";v="${CHROME_VERSION}", "Not_A Brand";v="24.0.0.0"`;
+        // Provide clean Chrome desktop identity without duplicate mixed-case headers
+        setHeaderCaseInsensitive(details.requestHeaders, 'User-Agent', CHROME_USER_AGENT);
+
+        const reqUrl = String(details.url || '');
+        const isTrustworthyOrigin = reqUrl.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(reqUrl);
+        const existingChUa = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua');
+        if (existingChUa.key || isTrustworthyOrigin) {
+            const existingMobile = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-mobile');
+            const existingPlatform = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-platform');
+            setHeaderCaseInsensitive(
+                details.requestHeaders,
+                existingChUa.key || 'sec-ch-ua',
+                buildChromeSecChUaHeader(existingChUa.value, chromeMajor, '24')
+            );
+            setHeaderCaseInsensitive(details.requestHeaders, existingMobile.key || 'sec-ch-ua-mobile', '?0');
+            setHeaderCaseInsensitive(details.requestHeaders, existingPlatform.key || 'sec-ch-ua-platform', secChUaPlatform);
+        }
+
+        const existingFullList = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-full-version-list');
+        if (existingFullList.key) {
+            setHeaderCaseInsensitive(
+                details.requestHeaders,
+                existingFullList.key,
+                buildChromeSecChUaHeader(existingFullList.value, CHROME_VERSION, '24.0.0.0')
+            );
+        }
+        const existingFullVer = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-full-version');
+        if (existingFullVer.key) {
+            setHeaderCaseInsensitive(details.requestHeaders, existingFullVer.key, `"${CHROME_VERSION}"`);
         }
 
         if (settingsStore.dnt !== false) {
-            details.requestHeaders['DNT'] = '1';
+            setHeaderCaseInsensitive(details.requestHeaders, 'DNT', '1');
         }
 
         // Top-level document navigations, SSO redirects, and first-party/related families must NEVER have cookies stripped
         if (shouldStripThirdPartyCookies(details, cookieCtx)) {
             deleteHeadersCaseInsensitive(details.requestHeaders, 'cookie');
         }
+
+        extensionDnrEngine.applyRequestHeadersForSession(sess, details);
 
         callback({ cancel: false, requestHeaders: details.requestHeaders });
     });
@@ -3120,6 +3459,7 @@ function setupHeadersHandler(sess) {
                 }
             }
         }
+        extensionDnrEngine.applyResponseHeadersForSession(sess, details, responseHeaders);
         callback({ responseHeaders });
     });
 }
@@ -3210,11 +3550,48 @@ async function verifyAndChecksumFile(filePath, expectedBytes = 0) {
     }
 }
 
+const activeDownloadItems = new Map();
+const inFlightDownloadPaths = new Set();
+let downloadIdSeq = 0;
+
+function resolveUniqueDownloadPath(targetDir, rawFileName) {
+    const safeName = (rawFileName || 'download').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'download';
+    const ext = path.extname(safeName);
+    const base = ext ? safeName.slice(0, -ext.length) : safeName;
+    for (let idx = 0; idx < 9999; idx++) {
+        const candidateName = idx === 0 ? safeName : `${base} (${idx})${ext}`;
+        const candidatePath = path.join(targetDir, candidateName);
+        const key = candidatePath.toLowerCase();
+        if (!inFlightDownloadPaths.has(key) && !fsSync.existsSync(candidatePath)) {
+            return candidatePath;
+        }
+    }
+    return path.join(targetDir, `${base}_${Date.now()}${ext}`);
+}
+
 function setupDownloadHandler(sess) {
     if (!sess) return;
     sess.on('will-download', (event, item, webContents) => {
-        const id = Date.now().toString();
-        const fileName = item.getFilename();
+        const dlUrl = item.getURL();
+        const dlFile = item.getFilename();
+        if (
+            shouldInterceptUserscriptInstall() &&
+            (isUserscriptInstallUrl(dlUrl) || /\.user\.js$/i.test(dlFile || '')) &&
+            !rawUserscriptDownloadBypass.has(dlUrl)
+        ) {
+            event.preventDefault();
+            tryInterceptUserscriptInstall(dlUrl, webContents).then((handled) => {
+                if (!handled && webContents && !webContents.isDestroyed()) {
+                    rawUserscriptDownloadBypass.add(dlUrl);
+                    setTimeout(() => rawUserscriptDownloadBypass.delete(dlUrl), 5000);
+                    webContents.downloadURL(dlUrl);
+                }
+            });
+            return;
+        }
+        const id = `dl_${Date.now()}_${++downloadIdSeq}_${crypto.randomBytes(3).toString('hex')}`;
+        activeDownloadItems.set(id, item);
+        const rawFileName = item.getFilename();
         const totalBytes = item.getTotalBytes();
         const url = item.getURL();
 
@@ -3227,13 +3604,14 @@ function setupDownloadHandler(sess) {
         let targetDir = settingsStore.downloadsPath || defaultDownloads;
 
         if (settingsStore.groupDownloads !== false) {
-            const ext = path.extname(fileName).toLowerCase().replace('.', '');
+            const ext = path.extname(rawFileName).toLowerCase().replace('.', '');
             let sub = '';
             if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'ico', 'avif'].includes(ext)) sub = 'Images';
             else if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'rtf', 'csv', 'md'].includes(ext)) sub = 'Documents';
             else if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'iso', 'xz', '7zip'].includes(ext)) sub = 'Archives';
             else if (['exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'apk'].includes(ext)) sub = 'Programs';
             else if (['mp4', 'mkv', 'avi', 'mov', 'webm', 'mp3', 'wav', 'flac', 'ogg', 'm4a'].includes(ext)) sub = 'Media';
+            else if (['torrent'].includes(ext)) sub = 'Torrents';
 
             if (sub) {
                 targetDir = path.join(targetDir, sub);
@@ -3244,15 +3622,21 @@ function setupDownloadHandler(sess) {
         }
 
         const askSave = settingsStore.askSave === true;
-        const targetFilePath = path.join(targetDir, fileName);
+        const targetFilePath = askSave
+            ? path.join(targetDir, rawFileName)
+            : resolveUniqueDownloadPath(targetDir, rawFileName);
+        const fileName = path.basename(targetFilePath);
+        let reservedPathKey = null;
 
         if (!askSave) {
+            reservedPathKey = targetFilePath.toLowerCase();
+            inFlightDownloadPaths.add(reservedPathKey);
             try {
                 item.setSavePath(targetFilePath);
             } catch(e) {}
         } else {
             item.setSaveDialogOptions({
-                title: `Save ${fileName} - QBrowse`,
+                title: `Save ${rawFileName} - QBrowse`,
                 defaultPath: targetFilePath
             });
         }
@@ -3294,38 +3678,54 @@ function setupDownloadHandler(sess) {
 
         let lastDownloadUpdateTime = Date.now();
         let lastReceivedBytes = 0;
+        let currentSpeedBytesPerSec = 0;
         let isDownloadFinished = false;
+
+        const emitDownloadProgress = () => {
+            if (isDownloadFinished) return;
+            try {
+                if (item.isPaused()) {
+                    currentSpeedBytesPerSec = 0;
+                    sendDownloadEvent('download-updated', { id, state: 'paused', speedBytesPerSec: 0 });
+                    return;
+                }
+                const now = Date.now();
+                const receivedBytes = item.getReceivedBytes();
+                const timeDiff = (now - lastDownloadUpdateTime) / 1000;
+                if (timeDiff >= 0.18) {
+                    const instant = Math.max(0, (receivedBytes - lastReceivedBytes) / timeDiff);
+                    currentSpeedBytesPerSec = currentSpeedBytesPerSec > 0
+                        ? (0.65 * instant + 0.35 * currentSpeedBytesPerSec)
+                        : instant;
+                    lastDownloadUpdateTime = now;
+                    lastReceivedBytes = receivedBytes;
+                }
+                sendDownloadEvent('download-updated', {
+                    id,
+                    state: 'progressing',
+                    receivedBytes,
+                    speedBytesPerSec: currentSpeedBytesPerSec
+                });
+            } catch (_) {}
+        };
+
+        const speedTicker = setInterval(emitDownloadProgress, 200);
 
         item.on('updated', (event, state) => {
             if (isDownloadFinished) return;
             if (state === 'interrupted') {
                 sendDownloadEvent('download-updated', { id, state: 'interrupted', speedBytesPerSec: 0 });
             } else if (state === 'progressing') {
-                if (item.isPaused()) {
-                    sendDownloadEvent('download-updated', { id, state: 'paused', speedBytesPerSec: 0 });
-                } else {
-                    const now = Date.now();
-                    const receivedBytes = item.getReceivedBytes();
-                    const timeDiff = (now - lastDownloadUpdateTime) / 1000;
-                    
-                    let speedBytesPerSec = 0;
-                    if (timeDiff > 0.5) {
-                        speedBytesPerSec = (receivedBytes - lastReceivedBytes) / timeDiff;
-                        lastDownloadUpdateTime = now;
-                        lastReceivedBytes = receivedBytes;
-                    }
-
-                    sendDownloadEvent('download-updated', { 
-                        id, 
-                        state: 'progressing', 
-                        receivedBytes,
-                        speedBytesPerSec
-                    });
-                }
+                emitDownloadProgress();
             }
         });
 
         item.once('done', async (event, state) => {
+            clearInterval(speedTicker);
+            activeDownloadItems.delete(id);
+            if (reservedPathKey) {
+                inFlightDownloadPaths.delete(reservedPathKey);
+            }
             isDownloadFinished = true;
             const savePath = item.getSavePath();
             let verificationResult = { verified: false };
@@ -3341,7 +3741,7 @@ function setupDownloadHandler(sess) {
                     console.warn('[Download Verification] File verification failed for:', savePath, verificationResult.error);
                     finalState = 'interrupted';
                 } else {
-                    console.log(`[Download Verification] Verified: ${fileName} (${verificationResult.size} bytes, SHA-256: ${verificationResult.checksum.slice(0, 12)}...)`);
+                    debugLog(`[Download Verification] Verified: ${fileName} (${verificationResult.size} bytes, SHA-256: ${verificationResult.checksum.slice(0, 12)}...)`);
                 }
             }
 
@@ -3357,6 +3757,22 @@ function setupDownloadHandler(sess) {
                 error: finalState === 'cancelled' ? 'Download cancelled' : (verificationResult.error || null),
                 verifiedAt: verificationResult.verifiedAt || null
             });
+
+            if (
+                finalState === 'completed' &&
+                savePath &&
+                savePath.toLowerCase().endsWith('.torrent') &&
+                settingsStore.builtInTorrentEnabled !== false
+            ) {
+                if (sess === session.fromPartition('persist:tor')) {
+                    const targetWin = resolvePermissionTargetWindow(webContents) || mainWindow;
+                    if (targetWin && !targetWin.isDestroyed()) {
+                        targetWin.webContents.send('torrent-tor-blocked', { fileName, url });
+                    }
+                } else {
+                    handleIncomingTorrentFile(savePath, fileName, webContents).catch(() => {});
+                }
+            }
         });
     });
 }
@@ -3371,6 +3787,22 @@ function isInternalAppShellWebContents(wc) {
         return browserWindows.has(win) || win === mainWindow;
     } catch (_) {
         return false;
+    }
+}
+
+function isTrustedAppShellSender(event) {
+    if (!event || !event.sender) return false;
+    if (!isInternalAppShellWebContents(event.sender)) return false;
+    if (event.senderFrame && event.sender.mainFrame && event.senderFrame !== event.sender.mainFrame) {
+        return false;
+    }
+    return true;
+}
+
+function assertTrustedAppShell(event, channelName = '') {
+    if (!isTrustedAppShellSender(event)) {
+        console.warn(`[Security] Blocked unauthorized IPC call${channelName ? ` (${channelName})` : ''} from non-shell webContents.`);
+        throw new Error('Unauthorized IPC sender');
     }
 }
 
@@ -3429,11 +3861,23 @@ function setupWebviewSession(sess, explicitPartitionKey) {
 
     permissionManager.registerSession(sess, explicitPartitionKey);
 
+    if (typeof sess.setUserAgent === 'function') {
+        try {
+            sess.setUserAgent(CHROME_USER_AGENT);
+        } catch (_) {}
+    }
+
+    if (typeof sess.clearStorageData === 'function') {
+        try {
+            sess.clearStorageData({
+                origin: 'https://accounts.google.com',
+                storages: ['serviceworkers', 'cachestorage']
+            }).catch(() => {});
+        } catch (_) {}
+    }
+
     if (sess !== session.defaultSession) {
-        const minPreloadPath = path.join(__dirname, 'webview_preload.min.cjs');
-        const preloadScriptPath = fsSync.existsSync(minPreloadPath)
-            ? minPreloadPath
-            : path.join(__dirname, 'webview_preload.cjs');
+        const preloadScriptPath = resolveWebviewPreloadPath();
         if (typeof sess.registerPreloadScript === 'function') {
             try {
                 sess.registerPreloadScript({ type: 'frame', filePath: preloadScriptPath });
@@ -3633,9 +4077,14 @@ function setupWebviewSession(sess, explicitPartitionKey) {
         });
     }
 
-    if (typeof sess.setDevicePermissionHandler === 'function') {
-        sess.setDevicePermissionHandler(() => true);
+    if (typeof sess.setUSBProtectedClassesHandler === 'function') {
+        sess.setUSBProtectedClassesHandler(({ protectedClasses }) => {
+            // Allow WebUSB access to FIDO/CTAP (hid), smart-card (CCID), and vendor-specific interfaces on hardware security keys
+            return (protectedClasses || []).filter(c => !['hid', 'smart-card', 'vendor-specific'].includes(c));
+        });
     }
+
+    setupSessionDeviceHandlers(sess);
 
     if (sess.setWebAuthenticationHandler) {
         sess.setWebAuthenticationHandler((details, callback) => {
@@ -3645,6 +4094,366 @@ function setupWebviewSession(sess, explicitPartitionKey) {
     }
 
     setupDownloadHandler(sess);
+}
+
+const pendingDeviceChoosers = new Map();
+const activeBluetoothChooserByWcId = new Map();
+const pendingBluetoothPairings = new Map();
+
+function resolveFrameOriginUrl(frame, wc) {
+    try {
+        if (frame && frame.url && frame.url !== 'about:blank') return frame.url;
+    } catch (_) {}
+    try {
+        if (wc && !wc.isDestroyed()) return wc.getURL() || '';
+    } catch (_) {}
+    return '';
+}
+
+function serializeChooserDevice(kind, device = {}) {
+    const id = String(
+        kind === 'serial'
+            ? (device.portId || device.portName || device.deviceInstanceId || '')
+            : (device.deviceId || device.guid || device.serialNumber || `${device.vendorId ?? 0}:${device.productId ?? 0}:${device.productName || 'dev'}`)
+    );
+    const name = device.productName || device.displayName || device.deviceName || device.name || device.portName || 'Physical Device';
+    const detailParts = [];
+    if (device.vendorId != null && device.productId != null) {
+        detailParts.push(`${Number(device.vendorId).toString(16).padStart(4, '0')}:${Number(device.productId).toString(16).padStart(4, '0')}`);
+    }
+    if (device.serialNumber) detailParts.push(`SN:${device.serialNumber}`);
+    if (device.portName && device.portName !== name) detailParts.push(device.portName);
+    return {
+        id,
+        name: String(name),
+        detail: detailParts.join(' · '),
+        vendorId: device.vendorId ?? null,
+        productId: device.productId ?? null,
+        serialNumber: device.serialNumber || null,
+        portName: device.portName || null,
+        raw: device
+    };
+}
+
+function settleDeviceChooser(requestId, selectedId, remember = false) {
+    const entry = pendingDeviceChoosers.get(requestId);
+    if (!entry || entry.settled) return false;
+    entry.settled = true;
+    pendingDeviceChoosers.delete(requestId);
+    if (entry.kind === 'bluetooth' && entry.wcId) {
+        activeBluetoothChooserByWcId.delete(entry.wcId);
+    }
+    if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+    }
+    if (typeof entry.cleanup === 'function') {
+        try { entry.cleanup(); } catch (_) {}
+    }
+
+    const validId = typeof selectedId === 'string' && selectedId.length > 0 && entry.devicesMap.has(selectedId)
+        ? selectedId
+        : '';
+
+    if (validId) {
+        const picked = entry.devicesMap.get(validId);
+        if (picked?.raw) {
+            permissionManager.grantDevice(entry.origin, entry.kind, picked.raw, {
+                remember: Boolean(remember),
+                isPersistent: entry.isPersistent,
+                sessionKey: entry.sessionKey
+            });
+        }
+        try {
+            entry.callback(validId);
+        } catch (_) {}
+    } else {
+        try {
+            if (entry.cancelWithEmptyString) entry.callback('');
+            else entry.callback();
+        } catch (_) {}
+    }
+
+    if (entry.targetWin && !entry.targetWin.isDestroyed()) {
+        try {
+            entry.targetWin.webContents.send('qbrowse-device-chooser-close', { requestId });
+        } catch (_) {}
+    }
+    return Boolean(validId);
+}
+
+function openDeviceChooser({ kind, sess, wc, originUrl, initialDevices, callback, cancelWithEmptyString = false, attachHotplug }) {
+    const { isPersistent, sessionKey } = permissionManager.getSessionInfo(sess);
+    const origin = originUrl || '';
+    const isBlocked = origin && permissionManager.getEffectiveDecision(origin, kind, { isPersistent, sessionKey }) === 'block';
+    const targetWin = resolvePermissionTargetWindow(wc) || mainWindow;
+
+    if (isBlocked || !targetWin || targetWin.isDestroyed()) {
+        try {
+            if (cancelWithEmptyString) callback('');
+            else callback();
+        } catch (_) {}
+        return null;
+    }
+
+    const requestId = `dev_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const devicesMap = new Map();
+    for (const d of (initialDevices || [])) {
+        const ser = serializeChooserDevice(kind, d);
+        if (ser.id) devicesMap.set(ser.id, ser);
+    }
+
+    let hostLabel = 'Website';
+    try {
+        hostLabel = origin ? new URL(origin).host || origin : 'Website';
+    } catch (_) {
+        hostLabel = origin || 'Website';
+    }
+
+    const cleanupFns = [];
+    const entry = {
+        requestId,
+        kind,
+        sess,
+        wc,
+        wcId: wc && !wc.isDestroyed() ? wc.id : null,
+        origin,
+        host: hostLabel,
+        isPersistent,
+        sessionKey,
+        targetWin,
+        devicesMap,
+        callback,
+        cancelWithEmptyString,
+        settled: false,
+        timer: null,
+        cleanup: () => {
+            for (const fn of cleanupFns) {
+                try { fn(); } catch (_) {}
+            }
+        }
+    };
+
+    if (typeof attachHotplug === 'function') {
+        const detachHotplug = attachHotplug({
+            onAdd: (dev) => {
+                if (entry.settled) return;
+                const ser = serializeChooserDevice(kind, dev);
+                if (!ser.id) return;
+                entry.devicesMap.set(ser.id, ser);
+                if (entry.targetWin && !entry.targetWin.isDestroyed()) {
+                    try {
+                        entry.targetWin.webContents.send('qbrowse-device-chooser-update', {
+                            requestId,
+                            devices: Array.from(entry.devicesMap.values()).map(({ raw, ...pub }) => pub)
+                        });
+                    } catch (_) {}
+                }
+            },
+            onRemove: (dev) => {
+                if (entry.settled) return;
+                const ser = serializeChooserDevice(kind, dev);
+                if (!ser.id || !entry.devicesMap.has(ser.id)) return;
+                entry.devicesMap.delete(ser.id);
+                if (entry.targetWin && !entry.targetWin.isDestroyed()) {
+                    try {
+                        entry.targetWin.webContents.send('qbrowse-device-chooser-update', {
+                            requestId,
+                            devices: Array.from(entry.devicesMap.values()).map(({ raw, ...pub }) => pub)
+                        });
+                    } catch (_) {}
+                }
+            }
+        });
+        if (typeof detachHotplug === 'function') cleanupFns.push(detachHotplug);
+    }
+
+    if (wc && !wc.isDestroyed()) {
+        const onDestroyed = () => settleDeviceChooser(requestId, '', false);
+        wc.once('destroyed', onDestroyed);
+        cleanupFns.push(() => {
+            try { wc.removeListener('destroyed', onDestroyed); } catch (_) {}
+        });
+    }
+
+    entry.timer = setTimeout(() => {
+        settleDeviceChooser(requestId, '', false);
+    }, 60000);
+
+    pendingDeviceChoosers.set(requestId, entry);
+    if (kind === 'bluetooth' && entry.wcId) {
+        activeBluetoothChooserByWcId.set(entry.wcId, requestId);
+    }
+
+    try {
+        targetWin.webContents.send('qbrowse-device-chooser-open', {
+            requestId,
+            kind,
+            origin,
+            host: hostLabel,
+            isEphemeral: !isPersistent,
+            devices: Array.from(devicesMap.values()).map(({ raw, ...pub }) => pub)
+        });
+    } catch (_) {
+        settleDeviceChooser(requestId, '', false);
+        return null;
+    }
+
+    return requestId;
+}
+
+function settleBluetoothPairing(requestId, confirmed, pin = '') {
+    const entry = pendingBluetoothPairings.get(requestId);
+    if (!entry || entry.settled) return false;
+    entry.settled = true;
+    pendingBluetoothPairings.delete(requestId);
+    if (entry.timer) clearTimeout(entry.timer);
+    try {
+        entry.callback({
+            confirmed: Boolean(confirmed),
+            pin: pin != null ? String(pin) : ''
+        });
+    } catch (_) {}
+    return true;
+}
+
+function setupSessionDeviceHandlers(sess) {
+    if (!sess) return;
+    const { isPersistent, sessionKey } = permissionManager.getSessionInfo(sess);
+
+    if (typeof sess.setDevicePermissionHandler === 'function') {
+        sess.setDevicePermissionHandler((details) => {
+            try {
+                return permissionManager.isDeviceGranted(
+                    details?.origin || '',
+                    details?.deviceType || '',
+                    details?.device || {},
+                    { isPersistent, sessionKey }
+                );
+            } catch (_) {
+                return false;
+            }
+        });
+    }
+
+    const attachSessionHotplug = (addEvt, removeEvt, extractDevice) => ({ onAdd, onRemove }) => {
+        const addHandler = (_ev, details) => {
+            const dev = extractDevice(details);
+            if (dev) onAdd(dev);
+        };
+        const removeHandler = (_ev, details) => {
+            const dev = extractDevice(details);
+            if (dev) onRemove(dev);
+        };
+        sess.on(addEvt, addHandler);
+        sess.on(removeEvt, removeHandler);
+        return () => {
+            sess.removeListener(addEvt, addHandler);
+            sess.removeListener(removeEvt, removeHandler);
+        };
+    };
+
+    sess.on('select-hid-device', (event, details, callback) => {
+        try {
+            const frame = details?.frame;
+            const wc = frame ? webContents.fromFrame(frame) : null;
+            if (isInternalAppShellWebContents(wc)) return;
+            event.preventDefault();
+            openDeviceChooser({
+                kind: 'hid',
+                sess,
+                wc,
+                originUrl: resolveFrameOriginUrl(frame, wc),
+                initialDevices: details?.deviceList || [],
+                callback,
+                cancelWithEmptyString: false,
+                attachHotplug: attachSessionHotplug('hid-device-added', 'hid-device-removed', d => d?.device)
+            });
+        } catch (_) {
+            try { callback(); } catch (__) {}
+        }
+    });
+
+    sess.on('hid-device-revoked', (_ev, details) => {
+        try {
+            permissionManager.revokeDevice(details?.origin || '', 'hid', details?.device, { isPersistent, sessionKey });
+        } catch (_) {}
+    });
+
+    sess.on('select-usb-device', (event, details, callback) => {
+        try {
+            const frame = details?.frame;
+            const wc = frame ? webContents.fromFrame(frame) : null;
+            if (isInternalAppShellWebContents(wc)) return;
+            event.preventDefault();
+            openDeviceChooser({
+                kind: 'usb',
+                sess,
+                wc,
+                originUrl: resolveFrameOriginUrl(frame, wc),
+                initialDevices: details?.deviceList || [],
+                callback,
+                cancelWithEmptyString: false,
+                attachHotplug: attachSessionHotplug('usb-device-added', 'usb-device-removed', d => d?.device)
+            });
+        } catch (_) {
+            try { callback(); } catch (__) {}
+        }
+    });
+
+    sess.on('usb-device-revoked', (_ev, details) => {
+        try {
+            permissionManager.revokeDevice(details?.origin || '', 'usb', details?.device, { isPersistent, sessionKey });
+        } catch (_) {}
+    });
+
+    sess.on('select-serial-port', (event, portList, webContentsTarget, callback) => {
+        try {
+            if (isInternalAppShellWebContents(webContentsTarget)) return;
+            event.preventDefault();
+            openDeviceChooser({
+                kind: 'serial',
+                sess,
+                wc: webContentsTarget,
+                originUrl: resolveFrameOriginUrl(null, webContentsTarget),
+                initialDevices: portList || [],
+                callback,
+                cancelWithEmptyString: true,
+                attachHotplug: attachSessionHotplug('serial-port-added', 'serial-port-removed', d => d?.port || d)
+            });
+        } catch (_) {
+            try { callback(''); } catch (__) {}
+        }
+    });
+
+    sess.on('serial-port-revoked', (_ev, details) => {
+        try {
+            permissionManager.revokeDevice(details?.origin || '', 'serial', details?.port || details, { isPersistent, sessionKey });
+        } catch (_) {}
+    });
+
+    if (typeof sess.setBluetoothPairingHandler === 'function') {
+        sess.setBluetoothPairingHandler((details, callback) => {
+            const targetWin = resolvePermissionTargetWindow(null) || mainWindow;
+            if (!targetWin || targetWin.isDestroyed()) {
+                try { callback({ confirmed: false }); } catch (_) {}
+                return;
+            }
+            const requestId = `btp_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+            const timer = setTimeout(() => settleBluetoothPairing(requestId, false, ''), 60000);
+            pendingBluetoothPairings.set(requestId, { callback, timer, settled: false });
+            try {
+                targetWin.webContents.send('qbrowse-bluetooth-pairing-request', {
+                    requestId,
+                    deviceId: details?.deviceId || '',
+                    pairingKind: details?.pairingKind || 'confirm',
+                    pin: details?.pin || ''
+                });
+            } catch (_) {
+                settleBluetoothPairing(requestId, false, '');
+            }
+        });
+    }
 }
 
 // Hardware-Aware Chromium Performance Flags
@@ -3744,7 +4553,7 @@ function applyDnsConfiguration(options = {}) {
                     secureDnsServers: []
                 });
             }
-            console.log('[DNS] Host resolver disabled: Mode = OFF (OS Default)');
+            debugLog('[DNS] Host resolver disabled: Mode = OFF (OS Default)');
             return { success: true, mode: 'off', servers: [] };
         }
 
@@ -3769,7 +4578,7 @@ function applyDnsConfiguration(options = {}) {
                 secureDnsServers: servers
             });
         }
-        console.log(`[DNS] Host resolver applied: Mode = ${secureDnsMode}, Server(s) = ${servers.join(', ')}`);
+        debugLog(`[DNS] Host resolver applied: Mode = ${secureDnsMode}, Server(s) = ${servers.join(', ')}`);
         return { success: true, mode: secureDnsMode, servers };
     } catch (err) {
         console.error('[DNS] Failed to configure host resolver:', err);
@@ -3891,6 +4700,28 @@ app.whenReady().then(async () => {
       console.warn('[AdblockEngine] Init warning:', err.message);
   });
 
+  // 1a-ext. Initialize Chrome MV3/MV2 extension engine (strictly isolated to profile sessions)
+  extensionEngine.init(app, rustBridge, {
+      getBrowserWindows: () => browserWindows,
+      getMainWindow: () => mainWindow,
+      getDeveloperMode: () => Boolean(settingsStore.extensionDeveloperMode),
+      setDeveloperMode: (val) => {
+          settingsStore.extensionDeveloperMode = Boolean(val);
+          saveSettingsToDisk();
+      }
+  }).catch(err => {
+      console.warn('[ExtensionEngine] Init warning:', err.message);
+  });
+
+  // 1a-us. Initialize built-in lightweight QBrowse Userscripts manager
+  userscriptEngine.init(app, {
+      getBrowserWindows: () => browserWindows,
+      getMainWindow: () => mainWindow,
+      assertTrustedAppShell
+  }).catch(err => {
+      console.warn('[UserscriptEngine] Init warning:', err.message);
+  });
+
   // 1b. Apply configured Secure DNS (DoH) / Custom DNS host resolver
   applyDnsConfiguration();
 
@@ -3927,7 +4758,13 @@ app.whenReady().then(async () => {
                   headers: request.headers
               });
               const responseHeaders = new Headers(response.headers);
-              responseHeaders.set('Access-Control-Allow-Origin', '*');
+              const reqOrigin = request.headers.get('origin');
+              if (reqOrigin === 'http://localhost:1420' || reqOrigin === 'http://127.0.0.1:1420') {
+                  responseHeaders.set('Access-Control-Allow-Origin', reqOrigin);
+                  responseHeaders.set('Vary', 'Origin');
+              } else {
+                  responseHeaders.delete('Access-Control-Allow-Origin');
+              }
               responseHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
               return new Response(response.body, {
                   status: response.status,
@@ -3967,7 +4804,7 @@ app.whenReady().then(async () => {
   // 3. Handle screen resolution / DPI changes to keep compositor and window geometry synchronized
   try {
       screen.on('display-metrics-changed', (event, display, changedMetrics) => {
-          console.log('[Display] Screen metrics changed:', changedMetrics);
+          debugLog('[Display] Screen metrics changed:', changedMetrics);
           for (const win of browserWindows) {
               if (win && !win.isDestroyed()) {
                   win.webContents.send('display-metrics-changed', {
@@ -4009,7 +4846,7 @@ app.whenReady().then(async () => {
       try {
           if (components && typeof components.whenReady === 'function') {
               await components.whenReady();
-              console.log('Widevine and components loaded successfully.');
+              debugLog('Widevine and components loaded successfully.');
           }
       } catch(e) {
           console.error('Components failed to load:', e);
@@ -4048,11 +4885,11 @@ app.whenReady().then(async () => {
       };
       setTimeout(() => {
           if (!isAutoUpdateAllowed()) {
-              console.log('[AutoUpdater] Silent startup check skipped (Strict Offline / Auto-Updates disabled).');
+              debugLog('[AutoUpdater] Silent startup check skipped (Strict Offline / Auto-Updates disabled).');
               return;
           }
           performGitHubUpdateCheck({ silent: true, autoDownload: shouldAutoDownloadInBackground() }).catch((err) => {
-              console.log('[AutoUpdater] Silent startup check skipped/failed:', err?.message || err);
+              debugLog('[AutoUpdater] Silent startup check skipped/failed:', err?.message || err);
           });
       }, 6000);
 
@@ -4070,6 +4907,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('open-file', async (event, path) => {
+      assertTrustedAppShell(event, 'open-file');
       try {
           if (path) {
               const res = await shell.openPath(path);
@@ -4177,6 +5015,7 @@ app.whenReady().then(async () => {
   });
   
   ipcMain.handle('show-item-in-folder', async (event, path) => {
+      assertTrustedAppShell(event, 'show-item-in-folder');
       try {
           if (path) {
               shell.showItemInFolder(path);
@@ -4190,10 +5029,12 @@ app.whenReady().then(async () => {
 
   // Download Verification IPC Handlers
   ipcMain.handle('verify-download-file', async (event, filePath) => {
+      assertTrustedAppShell(event, 'verify-download-file');
       return await verifyAndChecksumFile(filePath, 0);
   });
 
   ipcMain.handle('compare-download-checksum', async (event, { filePath, expectedChecksum, algorithm = 'sha256' }) => {
+      assertTrustedAppShell(event, 'compare-download-checksum');
       try {
           if (!filePath || !fsSync.existsSync(filePath)) {
               return { matches: false, error: 'File does not exist' };
@@ -4221,6 +5062,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('get-file-checksum', async (event, { filePath, algorithm = 'sha256' }) => {
+      assertTrustedAppShell(event, 'get-file-checksum');
       try {
           if (!filePath || !fsSync.existsSync(filePath)) {
               return { success: false, error: 'File does not exist' };
@@ -4238,6 +5080,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('delete-download-file', async (event, filePath) => {
+      assertTrustedAppShell(event, 'delete-download-file');
       try {
           if (!filePath || typeof filePath !== 'string') {
               return { success: false, error: 'No path specified' };
@@ -4256,6 +5099,157 @@ app.whenReady().then(async () => {
           console.error('[Download Delete] Error:', err);
           return { success: false, error: err.message };
       }
+  });
+
+  ipcMain.handle('download-cancel', async (event, id) => {
+      assertTrustedAppShell(event, 'download-cancel');
+      try {
+          const item = activeDownloadItems.get(String(id || ''));
+          if (!item) return { success: false, error: 'Download item not found' };
+          item.cancel();
+          return { success: true };
+      } catch (err) {
+          return { success: false, error: err.message };
+      }
+  });
+
+  ipcMain.handle('download-pause', async (event, id) => {
+      assertTrustedAppShell(event, 'download-pause');
+      try {
+          const item = activeDownloadItems.get(String(id || ''));
+          if (!item) return { success: false, error: 'Download item not found' };
+          if (!item.isPaused()) {
+              item.pause();
+          }
+          return { success: true, isPaused: item.isPaused() };
+      } catch (err) {
+          return { success: false, error: err.message };
+      }
+  });
+
+  ipcMain.handle('download-resume', async (event, id) => {
+      assertTrustedAppShell(event, 'download-resume');
+      try {
+          const item = activeDownloadItems.get(String(id || ''));
+          if (!item) return { success: false, error: 'Download item not found' };
+          if (!item.canResume()) {
+              return { success: false, error: 'Download cannot be resumed' };
+          }
+          item.resume();
+          return { success: true, isPaused: item.isPaused() };
+      } catch (err) {
+          return { success: false, error: err.message };
+      }
+  });
+
+  ipcMain.handle('site-security-inspect', async (event, rawUrl) => {
+      assertTrustedAppShell(event, 'site-security-inspect');
+      const emptyResult = {
+          ok: false,
+          valid: false,
+          protocol: null,
+          cipher: null,
+          issuer: null,
+          subject: null,
+          validFrom: null,
+          validTo: null,
+          daysRemaining: null,
+          errorCode: 'INVALID_URL',
+          errorMessage: 'Invalid or non-HTTPS URL'
+      };
+      if (!rawUrl || typeof rawUrl !== 'string') return emptyResult;
+      let parsed;
+      try {
+          parsed = new URL(rawUrl);
+      } catch (_) {
+          return emptyResult;
+      }
+      if (parsed.protocol !== 'https:' || !parsed.hostname) {
+          return { ...emptyResult, errorCode: 'NOT_HTTPS', errorMessage: 'Site does not use HTTPS' };
+      }
+      const host = parsed.hostname;
+      const port = parsed.port ? Number(parsed.port) : 443;
+      return await new Promise((resolve) => {
+          let settled = false;
+          const finish = (payload) => {
+              if (settled) return;
+              settled = true;
+              resolve(payload);
+          };
+          let socket;
+          try {
+              socket = tls.connect({
+                  host,
+                  port,
+                  servername: host,
+                  rejectUnauthorized: true,
+                  timeout: 4000
+              }, () => {
+                  try {
+                      const cert = socket.getPeerCertificate();
+                      const protocol = socket.getProtocol() || null;
+                      const cipherInfo = socket.getCipher() || null;
+                      const cipher = cipherInfo ? cipherInfo.name : null;
+                      const issuer = cert?.issuer?.O || cert?.issuer?.CN || null;
+                      const subject = cert?.subject?.CN || cert?.subject?.O || host;
+                      const validFrom = cert?.valid_from || null;
+                      const validTo = cert?.valid_to || null;
+                      let daysRemaining = null;
+                      if (validTo) {
+                          const ms = Date.parse(validTo) - Date.now();
+                          if (Number.isFinite(ms)) {
+                              daysRemaining = Math.floor(ms / 86400000);
+                          }
+                      }
+                      const authorized = Boolean(socket.authorized);
+                      try { socket.end(); } catch (_) {}
+                      try { socket.destroy(); } catch (_) {}
+                      finish({
+                          ok: true,
+                          valid: authorized,
+                          protocol,
+                          cipher,
+                          issuer,
+                          subject,
+                          validFrom,
+                          validTo,
+                          daysRemaining,
+                          errorCode: null,
+                          errorMessage: null
+                      });
+                  } catch (err) {
+                      try { socket.destroy(); } catch (_) {}
+                      finish({
+                          ...emptyResult,
+                          errorCode: err.code || 'TLS_INSPECT_ERROR',
+                          errorMessage: err.message || 'Failed to inspect certificate'
+                      });
+                  }
+              });
+              socket.on('timeout', () => {
+                  try { socket.destroy(); } catch (_) {}
+                  finish({
+                      ...emptyResult,
+                      errorCode: 'ETIMEDOUT',
+                      errorMessage: 'TLS inspection timed out'
+                  });
+              });
+              socket.on('error', (err) => {
+                  try { socket.destroy(); } catch (_) {}
+                  finish({
+                      ...emptyResult,
+                      errorCode: err?.code || 'TLS_ERROR',
+                      errorMessage: err?.message || 'TLS connection failed'
+                  });
+              });
+          } catch (err) {
+              finish({
+                  ...emptyResult,
+                  errorCode: err?.code || 'TLS_ERROR',
+                  errorMessage: err?.message || 'TLS connection failed'
+              });
+          }
+      });
   });
 
   // OAuth Popup Window IPC Handlers (Find in page, navigation, reload)
@@ -4349,7 +5343,7 @@ ipcMain.on('qbrowse-http-auth-response', (event, { requestId, username, password
 
 // Webview In-Tab JS Dialogs (Alert, Confirm, Prompt) Close Handler
 ipcMain.on('qbrowse-js-dialog-close', (event, { dialogId, accept, promptText }) => {
-    console.log('[Electron Main] qbrowse-js-dialog-close received:', { dialogId, accept, promptText });
+    debugLog('[Electron Main] qbrowse-js-dialog-close received:', { dialogId, accept, promptText });
 
     // 1. Resolve synchronous HTTP bridge dialogs
     const pendingHttp = pendingPromptResponses.get(dialogId);
@@ -4364,7 +5358,7 @@ ipcMain.on('qbrowse-js-dialog-close', (event, { dialogId, accept, promptText }) 
                 cancelled: !accept,
                 value: accept ? (promptText !== undefined ? String(promptText) : '') : null
             }));
-            console.log('[Electron Main] Responded to synchronous HTTP dialog:', dialogId, { accept, promptText });
+            debugLog('[Electron Main] Responded to synchronous HTTP dialog:', dialogId, { accept, promptText });
         } catch (e) {
             console.error('[Electron Main] Error responding to HTTP dialog:', e);
         }
@@ -4377,7 +5371,7 @@ ipcMain.on('qbrowse-js-dialog-close', (event, { dialogId, accept, promptText }) 
         activeWebviewDialogs.delete(dialogId);
         if (typeof dialog.resolve === 'function') {
             dialog.resolve({ response: accept ? 0 : 1, checkboxChecked: false });
-            console.log('[Electron Main] Resolved showMessageBox fallback:', dialogId);
+            debugLog('[Electron Main] Resolved showMessageBox fallback:', dialogId);
         }
         return;
     }
@@ -4494,7 +5488,6 @@ ipcMain.handle('get-hardware-specs', () => {
 // Auto-Updater & GitHub Releases Synchronization Engine
 const https = require('https');
 const updaterHttpsAgent = new https.Agent({
-    rejectUnauthorized: false,
     keepAlive: true
 });
 
@@ -4644,7 +5637,6 @@ function httpGetBuffer(targetUrl, { timeoutMs = 15000, maxRedirects = 5, headers
                     ...headers
                 },
                 agent: parsed.protocol === 'https:' ? updaterHttpsAgent : undefined,
-                rejectUnauthorized: false,
                 timeout: timeoutMs
             }, (res) => {
                 if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
@@ -4760,7 +5752,7 @@ function selectBestPlatformAsset(assets = [], version = '', ymlData = null) {
 
     if (process.platform === 'linux') {
         const installInfo = getPlatformInstallInfo();
-        return selectLinuxReleaseAsset(validAssets, installInfo.installType, process.arch, ymlData, APP_EDITION);
+        return selectLinuxReleaseAsset(validAssets, installInfo.installType, process.arch, ymlData);
     }
 
     // Fallback for macOS / other platforms
@@ -5162,7 +6154,7 @@ async function downloadGitHubUpdateAsset({ silent = false } = {}) {
                 silent
             });
 
-            console.log('[AutoUpdater] Update downloaded and verified at:', finalFilePath);
+            debugLog('[AutoUpdater] Update downloaded and verified at:', finalFilePath);
             return { status: 'downloaded', filePath: finalFilePath, version: updaterState.latestVersion, installCommand: resolvedInstallCommand };
         } catch (err) {
             console.error('[AutoUpdater] Download error:', err);
@@ -5196,7 +6188,6 @@ function streamDownloadToFile(targetUrl, destinationPath, expectedSha512, silent
                     'Accept': 'application/octet-stream, */*'
                 },
                 agent: parsed.protocol === 'https:' ? updaterHttpsAgent : undefined,
-                rejectUnauthorized: false,
                 timeout: 30000
             }, (res) => {
                 if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
@@ -5668,11 +6659,8 @@ function wrapMasterKeyForOS(vault, keyBuffer, masterPasswordStr) {
                 wrappedKeyBase64: safeStorage.encryptString(secretJson).toString('base64')
             };
         } else {
-            const machineKey = deriveLegacyKey(os.hostname() + (os.userInfo()?.username || 'user') + 'QBrowseOSKey');
-            vault.osKeyWrap = {
-                useSafeStorage: false,
-                wrappedKeyBase64: Buffer.from(encrypt(secretJson, machineKey), 'utf8').toString('base64')
-            };
+            console.warn('[Vault] OS credential encryption (safeStorage) unavailable; skipping OS key wrapping.');
+            return;
         }
     } catch (err) {
         console.warn('[Vault] Failed to wrap master key for OS:', err);
@@ -5747,6 +6735,7 @@ function tryUnwrapMasterKeyFromOS(vault) {
 }
 
 ipcMain.handle('vault-unlock', async (event, masterPassword) => {
+    assertTrustedAppShell(event, 'vault-unlock');
     try {
         if (!masterPassword || typeof masterPassword !== 'string') {
             return false;
@@ -5767,7 +6756,9 @@ ipcMain.handle('vault-unlock', async (event, masterPassword) => {
             masterKey = key;
             activeMasterPassword = masterPassword;
             healAndDecryptVaultItems(vault, masterKey, [masterPassword]);
-            wrapMasterKeyForOS(vault, masterKey, activeMasterPassword);
+            if (vault.bioConfig?.enabled === true) {
+                wrapMasterKeyForOS(vault, masterKey, activeMasterPassword);
+            }
             writeVaultSync(vault);
             return true;
         }
@@ -5841,7 +6832,9 @@ ipcMain.handle('vault-unlock', async (event, masterPassword) => {
 
             // Heal all legacy items
             healAndDecryptVaultItems(vault, masterKey, [masterPassword]);
-            wrapMasterKeyForOS(vault, masterKey, activeMasterPassword);
+            if (vault.bioConfig?.enabled === true) {
+                wrapMasterKeyForOS(vault, masterKey, activeMasterPassword);
+            }
 
             // If Windows Hello was enabled, refresh wrappedSecretBase64
             if (vault.bioConfig?.enabled) {
@@ -5867,7 +6860,8 @@ ipcMain.handle('vault-unlock', async (event, masterPassword) => {
     }
 });
 
-ipcMain.handle('vault-lock', async () => {
+ipcMain.handle('vault-lock', async (event) => {
+    assertTrustedAppShell(event, 'vault-lock');
     masterKey = null;
     activeMasterPassword = null;
     return true;
@@ -5978,6 +6972,152 @@ ipcMain.handle('vault-get-passkey-config', (event) => {
     return resolvePasskeyConfig(event.sender);
 });
 
+function getWindowHwndIsize(win) {
+    if (!win || win.isDestroyed()) return null;
+    try {
+        const buf = win.getNativeWindowHandle();
+        if (!buf || buf.length < 4) return null;
+        // Read unsigned pointer width so HWNDs with the high bit set are never rejected as negative
+        const hwndVal = buf.length >= 8
+            ? Number(buf.readBigUInt64LE(0))
+            : buf.readUInt32LE(0);
+        return (Number.isFinite(hwndVal) && hwndVal > 0) ? hwndVal : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+let cachedWebAuthnCapabilities = null;
+function getWebAuthnCapabilities() {
+    if (cachedWebAuthnCapabilities) return cachedWebAuthnCapabilities;
+    const caps = {
+        nativeSupported: Boolean(rustBridge.sysWebAuthnIsSupported && rustBridge.sysWebAuthnIsSupported()),
+        uvpaa: Boolean(rustBridge.sysWebAuthnIsUvpaa && rustBridge.sysWebAuthnIsUvpaa()),
+        apiVersion: Number(rustBridge.sysWebAuthnApiVersion ? rustBridge.sysWebAuthnApiVersion() : 0) || 0
+    };
+    cachedWebAuthnCapabilities = caps;
+    return caps;
+}
+
+ipcMain.on('vault-webauthn-capabilities-sync', (event) => {
+    try {
+        event.returnValue = getWebAuthnCapabilities();
+    } catch (_) {
+        event.returnValue = { nativeSupported: false, uvpaa: false, apiVersion: 0 };
+    }
+});
+
+ipcMain.handle('vault-webauthn-capabilities', () => getWebAuthnCapabilities());
+
+function validateNativeWebAuthnSender(event, req) {
+    let senderUrl = '';
+    try {
+        senderUrl = event.senderFrame?.url || event.sender?.getURL?.() || '';
+    } catch (_) {}
+    let host = '';
+    try {
+        host = senderUrl ? new URL(senderUrl).hostname.toLowerCase().replace(/\.$/, '') : '';
+    } catch (_) {}
+    const rpId = String(req?.rpId || host || '').trim().toLowerCase().replace(/\.$/, '');
+    if (!host || !rpId || !rpIdMatches(rpId, host, host)) {
+        return { valid: false, rpId };
+    }
+    return { valid: true, rpId };
+}
+
+ipcMain.on('vault-passkey-debug-log', (_event, entry = {}) => {
+    try {
+        if (!entry || typeof entry !== 'object') return;
+        console.log(
+            `[Passkey:Page] action=${entry.action || '?'} rpId=${entry.rpId || '-'} host=${entry.host || '-'} mediation=${entry.mediation || 'none'} allowCreds=${entry.allowCredentialsCount ?? 0} provider=${entry.vaultProvider || 'qvault'}/${entry.passkeyProviderMode || 'qvault'} outcome=${entry.outcome || '-'}${entry.error ? ` err="${entry.error}"` : ''}`
+        );
+    } catch (_) {}
+});
+
+ipcMain.handle('vault-native-webauthn-get', async (event, req = {}) => {
+    const { valid, rpId } = validateNativeWebAuthnSender(event, req);
+    const cfg = resolvePasskeyConfig(event.sender);
+    if (!valid) {
+        console.warn(`[Passkey:Native] get rejected SecurityError rpId=${rpId || '-'}`);
+        return { ok: false, domError: 'SecurityError', error: 'Invalid RP ID for origin' };
+    }
+    if (process.platform !== 'win32') {
+        return { unsupported: true };
+    }
+    try {
+        const hostWin = BrowserWindow.fromWebContents(event.sender.hostWebContents || event.sender) ||
+            ((mainWindow && !mainWindow.isDestroyed()) ? mainWindow : null);
+        const hwnd = getWindowHwndIsize(hostWin);
+        if (!hwnd) {
+            console.warn(`[Passkey:Native] get unsupported (no HWND) rpId=${rpId}`);
+            return { unsupported: true };
+        }
+        const safeReq = req && typeof req === 'object' ? req : {};
+        const allowCount = Array.isArray(safeReq.allowCredentials) ? safeReq.allowCredentials.length : 0;
+        const isInPrivate = typeof safeReq.isInPrivate === 'boolean' ? safeReq.isInPrivate : Boolean(cfg.isEphemeral);
+        console.log(`[Passkey:Native] get -> rpId=${rpId} hwnd=0x${hwnd.toString(16)} allowCreds=${allowCount} isInPrivate=${isInPrivate}`);
+        const res = await rustBridge.sysWebAuthnGetAssertion(hwnd, {
+            ...safeReq,
+            rpId,
+            isInPrivate
+        });
+        console.log(
+            `[Passkey:Native] get <- rpId=${rpId} ok=${Boolean(res?.ok)} unsupported=${Boolean(res?.unsupported)} api=${res?.apiVersion ?? '?'} hr=${res?.hresultHex || '-'} domError=${res?.domError || '-'} transport=${res?.usedTransport || '-'}${res?.error ? ` err="${res.error}"` : ''}`
+        );
+        return res;
+    } catch (err) {
+        console.warn(`[Passkey:Native] get exception rpId=${rpId}:`, err?.message || err);
+        return { ok: false, domError: 'NotAllowedError', error: err?.message || 'Native WebAuthn assertion failed' };
+    }
+});
+
+ipcMain.handle('vault-native-webauthn-create', async (event, req = {}) => {
+    const safeReq = req && typeof req === 'object' ? req : {};
+    const { valid, rpId } = validateNativeWebAuthnSender(event, { rpId: safeReq.rp?.id || safeReq.rpId });
+    const cfg = resolvePasskeyConfig(event.sender);
+    if (!valid) {
+        console.warn(`[Passkey:Native] create rejected SecurityError rpId=${rpId || '-'}`);
+        return { ok: false, domError: 'SecurityError', error: 'Invalid RP ID for origin' };
+    }
+    if (process.platform !== 'win32') {
+        return { unsupported: true };
+    }
+    try {
+        const hostWin = BrowserWindow.fromWebContents(event.sender.hostWebContents || event.sender) ||
+            ((mainWindow && !mainWindow.isDestroyed()) ? mainWindow : null);
+        const hwnd = getWindowHwndIsize(hostWin);
+        if (!hwnd) {
+            console.warn(`[Passkey:Native] create unsupported (no HWND) rpId=${rpId}`);
+            return { unsupported: true };
+        }
+        const isInPrivate = typeof safeReq.isInPrivate === 'boolean' ? safeReq.isInPrivate : Boolean(cfg.isEphemeral);
+        const normalizedReq = {
+            ...safeReq,
+            rp: {
+                id: rpId,
+                name: String(safeReq.rp?.name || safeReq.rpName || rpId),
+                ...(safeReq.rp?.icon ? { icon: safeReq.rp.icon } : {})
+            },
+            user: {
+                idHex: String(safeReq.user?.idHex || safeReq.userIdHex || ''),
+                name: String(safeReq.user?.name || safeReq.userName || 'user'),
+                displayName: String(safeReq.user?.displayName || safeReq.userDisplayName || safeReq.user?.name || safeReq.userName || 'user'),
+                ...(safeReq.user?.icon ? { icon: safeReq.user.icon } : {})
+            },
+            isInPrivate
+        };
+        console.log(`[Passkey:Native] create -> rpId=${rpId} hwnd=0x${hwnd.toString(16)} isInPrivate=${isInPrivate}`);
+        const res = await rustBridge.sysWebAuthnMakeCredential(hwnd, normalizedReq);
+        console.log(
+            `[Passkey:Native] create <- rpId=${rpId} ok=${Boolean(res?.ok)} unsupported=${Boolean(res?.unsupported)} api=${res?.apiVersion ?? '?'} hr=${res?.hresultHex || '-'} domError=${res?.domError || '-'}${res?.error ? ` err="${res.error}"` : ''}`
+        );
+        return res;
+    } catch (err) {
+        console.warn(`[Passkey:Native] create exception rpId=${rpId}:`, err?.message || err);
+        return { ok: false, domError: 'NotAllowedError', error: err?.message || 'Native WebAuthn credential creation failed' };
+    }
+});
+
 ipcMain.on('sync-passkey-settings', (event, data = {}) => {
     if (!data || typeof data !== 'object') return;
     if (data.passkeyProviderMode === 'hardware' || data.passkeyProviderMode === 'qvault') {
@@ -5987,6 +7127,10 @@ ipcMain.on('sync-passkey-settings', (event, data = {}) => {
     if (typeof data.passkeyHardwareFallback === 'boolean') {
         livePasskeyState.passkeyHardwareFallback = data.passkeyHardwareFallback;
         settingsStore.passkeyHardwareFallback = data.passkeyHardwareFallback;
+    }
+    if (typeof data.vaultProvider === 'string' && VALID_VAULT_PROVIDER_RE.test(data.vaultProvider)) {
+        livePasskeyState.vaultProvider = data.vaultProvider;
+        settingsStore.vaultProvider = data.vaultProvider;
     }
     scheduleSettingsDiskFlush();
 });
@@ -6007,6 +7151,7 @@ ipcMain.handle('vault-cancel-passkey-verification', async (event, { requestId } 
 });
 
 ipcMain.handle('respond-passkey-verification', async (event, payload = {}) => {
+    assertTrustedAppShell(event, 'respond-passkey-verification');
     const requestId = payload?.requestId;
     const approved = Boolean(payload?.approved ?? payload?.verified);
     const fallbackToNative = !approved && Boolean(payload?.fallbackToNative);
@@ -6045,6 +7190,7 @@ ipcMain.handle('vault-is-popup-window', async (event) => {
 });
 
 ipcMain.handle('verify-windows-hello', async (event, message) => {
+    assertTrustedAppShell(event, 'verify-windows-hello');
     const senderWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
     const verifyRes = await requestWindowsHelloVerification(message || "Verify your identity for QBrowse Passkey", senderWin);
     if (verifyRes && verifyRes.verified) {
@@ -6073,6 +7219,7 @@ ipcMain.handle('verify-windows-hello', async (event, message) => {
 });
 
 ipcMain.handle('vault-check-password', async (event, passwordToCheck) => {
+    assertTrustedAppShell(event, 'vault-check-password');
     try {
         if (!passwordToCheck || typeof passwordToCheck !== 'string') return false;
         await ensureVault();
@@ -6104,6 +7251,7 @@ ipcMain.handle('vault-check-password', async (event, passwordToCheck) => {
 });
 
 ipcMain.handle('vault-setup-pin', async (event, payload) => {
+    assertTrustedAppShell(event, 'vault-setup-pin');
     try {
         const pin = typeof payload === 'object' && payload !== null ? payload.pin : payload;
         const mp = typeof payload === 'object' && payload !== null ? payload.masterPassword : null;
@@ -6154,6 +7302,7 @@ ipcMain.handle('vault-setup-pin', async (event, payload) => {
 });
 
 ipcMain.handle('vault-unlock-pin', async (event, pin) => {
+    assertTrustedAppShell(event, 'vault-unlock-pin');
     try {
         await ensureVault();
         const vault = readVaultSync();
@@ -6211,7 +7360,8 @@ ipcMain.handle('vault-unlock-pin', async (event, pin) => {
     }
 });
 
-ipcMain.handle('vault-remove-pin', async () => {
+ipcMain.handle('vault-remove-pin', async (event) => {
+    assertTrustedAppShell(event, 'vault-remove-pin');
     try {
         await ensureVault();
         const vault = readVaultSync();
@@ -6224,6 +7374,7 @@ ipcMain.handle('vault-remove-pin', async () => {
 });
 
 ipcMain.handle('vault-setup-windows-hello', async (event, payload) => {
+    assertTrustedAppShell(event, 'vault-setup-windows-hello');
     try {
         const enable = typeof payload === 'object' && payload !== null ? Boolean(payload.enable) : Boolean(payload);
         const mp = typeof payload === 'object' && payload !== null ? payload.masterPassword : null;
@@ -6268,6 +7419,10 @@ ipcMain.handle('vault-setup-windows-hello', async (event, payload) => {
             return { success: false, error: 'Unlock vault with Master Password first' };
         }
 
+        if (!(safeStorage && safeStorage.isEncryptionAvailable())) {
+            return { success: false, error: 'OS credential encryption (safeStorage) is unavailable on this system.' };
+        }
+
         const senderWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
         const verifyRes = await requestWindowsHelloVerification('Confirm your identity to enable Windows Hello for QVault', senderWin);
         if (!verifyRes || !verifyRes.verified) {
@@ -6303,6 +7458,7 @@ ipcMain.handle('vault-setup-windows-hello', async (event, payload) => {
 });
 
 ipcMain.handle('vault-unlock-windows-hello', async (event) => {
+    assertTrustedAppShell(event, 'vault-unlock-windows-hello');
     try {
         await ensureVault();
         const vault = readVaultSync();
@@ -6362,6 +7518,7 @@ ipcMain.handle('vault-unlock-windows-hello', async (event) => {
 });
 
 ipcMain.handle('vault-add-password', async (event, title, url, username, passwordPlaintext) => {
+    assertTrustedAppShell(event, 'vault-add-password');
     await ensureVault();
     const vault = readVaultSync();
 
@@ -6530,6 +7687,7 @@ ipcMain.handle('vault-save-passkey', async (event, data = {}) => {
 });
 
 ipcMain.handle('vault-delete-password', async (event, id) => {
+    assertTrustedAppShell(event, 'vault-delete-password');
     try {
         await ensureVault();
         const vault = readVaultSync();
@@ -6550,6 +7708,7 @@ ipcMain.handle('vault-delete-password', async (event, id) => {
 });
 
 ipcMain.handle('vault-update-password', async (event, id, title, url, username, passwordPlaintext) => {
+    assertTrustedAppShell(event, 'vault-update-password');
     try {
         await ensureVault();
         const vault = readVaultSync();
@@ -6695,7 +7854,8 @@ function domainsMatch(d1, d2) {
     return roots1.some(r => roots2.includes(r));
 }
 
-ipcMain.handle('vault-get-passwords', async () => {
+ipcMain.handle('vault-get-passwords', async (event) => {
+    assertTrustedAppShell(event, 'vault-get-passwords');
     if (!masterKey) {
         return [];
     }
@@ -6732,6 +7892,9 @@ ipcMain.handle('vault-get-matching', async (event, query) => {
                 activeMasterPassword ? [activeMasterPassword] : []
             ).map(item => ({ ...item, locked: false }));
         } else {
+            if (targetRpId) {
+                console.log(`[Passkey:Vault] vault-get-matching locked (no masterKey) rpId=${targetRpId} host=${targetHost}`);
+            }
             items = vault.passwords.map(p => {
                 if (!p || typeof p !== 'object') return null;
                 const meta = extractVaultItemMeta(p);
@@ -6797,6 +7960,7 @@ ipcMain.handle('vault-get-matching', async (event, query) => {
 });
 
 ipcMain.handle('vault-change-password', async (event, oldPassword, newPassword) => {
+    assertTrustedAppShell(event, 'vault-change-password');
     try {
         if (!newPassword || typeof newPassword !== 'string') {
             return { success: false, error: 'Invalid new password' };
@@ -6880,7 +8044,8 @@ ipcMain.handle('vault-change-password', async (event, oldPassword, newPassword) 
     }
 });
 
-ipcMain.handle('vault-reset', async () => {
+ipcMain.handle('vault-reset', async (event) => {
+    assertTrustedAppShell(event, 'vault-reset');
     try {
         const vault = { canary: null, vaultSalt: null, passwords: [] };
         masterKey = null;
@@ -6893,6 +8058,7 @@ ipcMain.handle('vault-reset', async () => {
 });
 
 ipcMain.handle('vault-wrap-sync-secret', async (event, secret) => {
+    assertTrustedAppShell(event, 'vault-wrap-sync-secret');
     try {
         if (!secret) return null;
         if (safeStorage && safeStorage.isEncryptionAvailable()) {
@@ -6908,6 +8074,7 @@ ipcMain.handle('vault-wrap-sync-secret', async (event, secret) => {
 });
 
 ipcMain.handle('vault-unwrap-sync-secret', async (event, wrappedBase64) => {
+    assertTrustedAppShell(event, 'vault-unwrap-sync-secret');
     try {
         if (!wrappedBase64) return null;
         if (safeStorage && safeStorage.isEncryptionAvailable()) {
@@ -6958,6 +8125,7 @@ function getSessionByPartition(partition) {
 }
 
 ipcMain.handle('get-cookies', async (event, filter = {}) => {
+    assertTrustedAppShell(event, 'get-cookies');
     try {
         const targetSession = getSessionByPartition(filter.partition);
         const cookieFilter = { ...filter };
@@ -6979,6 +8147,7 @@ ipcMain.handle('get-cookies', async (event, filter = {}) => {
 });
 
 ipcMain.handle('remove-cookie', async (event, url, name, partition) => {
+    assertTrustedAppShell(event, 'remove-cookie');
     try {
         const targetSession = getSessionByPartition(partition);
         await targetSession.cookies.remove(url, name);
@@ -6989,6 +8158,7 @@ ipcMain.handle('remove-cookie', async (event, url, name, partition) => {
 });
 
 ipcMain.handle('clear-site-cookies', async (event, domain, partition) => {
+    assertTrustedAppShell(event, 'clear-site-cookies');
     try {
         const targetSession = getSessionByPartition(partition);
         const cleanDomain = domain.replace(/^www\./, '').toLowerCase();
@@ -7014,6 +8184,7 @@ ipcMain.handle('clear-site-cookies', async (event, domain, partition) => {
 });
 
 ipcMain.handle('clear-all-data', async (event, options = {}) => {
+    assertTrustedAppShell(event, 'clear-all-data');
     try {
         const storages = [];
         if (options.cookies) storages.push('cookies');
@@ -7066,13 +8237,14 @@ ipcMain.handle('get-app-metrics', async () => {
 });
 
 ipcMain.handle('kill-process', async (event, pid) => {
+    assertTrustedAppShell(event, 'kill-process');
     try {
         if (!pid || pid === process.pid) {
             console.warn('[TaskManager] Cannot terminate the main browser process via IPC.');
             return false;
         }
         process.kill(pid);
-        console.log(`[TaskManager] Terminated process ${pid}`);
+        debugLog(`[TaskManager] Terminated process ${pid}`);
         return true;
     } catch (err) {
         console.warn(`[TaskManager] Failed to terminate process ${pid}:`, err);
@@ -7145,7 +8317,7 @@ ipcMain.handle('clear-ghost-session', async () => {
         if (ghostSess) {
             await ghostSess.clearStorageData();
             await ghostSess.clearCache();
-            console.log('[Ghost Mode] In-memory ghost session data and cache cleared.');
+            debugLog('[Ghost Mode] In-memory ghost session data and cache cleared.');
         }
         permissionManager.clearSessionPermissions('ghost');
         return true;
@@ -7161,7 +8333,7 @@ ipcMain.handle('clear-tor-session', async () => {
         if (torSess) {
             await torSess.clearStorageData();
             await torSess.clearCache();
-            console.log('[Tor Mode] In-memory tor session data and cache cleared.');
+            debugLog('[Tor Mode] In-memory tor session data and cache cleared.');
         }
         permissionManager.clearSessionPermissions('tor');
         return true;
@@ -7206,6 +8378,113 @@ ipcMain.handle('get-all-site-permissions', async () => {
 ipcMain.handle('reset-site-permissions', async (event, originOrDomain, options = {}) => {
     if (!originOrDomain) return false;
     return permissionManager.resetSitePermissions(originOrDomain, options || {});
+});
+
+ipcMain.on('qbrowse-device-chooser-response', (_event, payload = {}) => {
+    settleDeviceChooser(payload?.requestId, payload?.selectedId, Boolean(payload?.remember));
+});
+
+ipcMain.on('qbrowse-bluetooth-pairing-response', (_event, payload = {}) => {
+    settleBluetoothPairing(payload?.requestId, Boolean(payload?.confirmed), payload?.pin || '');
+});
+
+ipcMain.handle('get-site-devices', async (_event, originOrDomain, options = {}) => {
+    if (!originOrDomain) return [];
+    return permissionManager.getGrantedDevices(originOrDomain, options || {});
+});
+
+ipcMain.handle('revoke-site-device', async (_event, originOrDomain, deviceType, deviceKey, options = {}) => {
+    if (!originOrDomain || !deviceType || !deviceKey) return false;
+    return permissionManager.revokeDevice(originOrDomain, deviceType, deviceKey, options || {});
+});
+
+ipcMain.handle('qsync-wipe-all-local-data', async () => {
+    const userDataPath = app.getPath('userData');
+
+    // 1. Wipe SQLite storage tables cleanly on the open handle
+    try {
+        if (typeof rustBridge.storageWipeAll === 'function') {
+            rustBridge.storageWipeAll();
+        } else if (typeof rustBridge.storageClearHistory === 'function') {
+            rustBridge.storageClearHistory(null);
+        }
+    } catch (err) {
+        console.warn('[QSync Wipe] storageWipeAll warning:', err?.message || err);
+    }
+
+    // 2. Wipe in-memory & persisted permissions and granted devices
+    try {
+        if (permissionManager) {
+            permissionManager.persistentStore = {};
+            permissionManager.persistentDevices = {};
+            permissionManager.sessionDecisions?.clear?.();
+            permissionManager.sessionDevices?.clear?.();
+        }
+    } catch (_) {}
+
+    // 3. Unload all extensions across profiles
+    try {
+        const reg = extensionEngine.registry || {};
+        for (const pid of Object.keys(reg)) {
+            const entries = reg[pid] || {};
+            for (const extId of Object.keys(entries)) {
+                try {
+                    await extensionEngine.unloadSingleExtension(entries[extId], pid);
+                } catch (_) {}
+            }
+        }
+        extensionEngine.registry = { default: {} };
+        await extensionEngine.saveRegistry().catch(() => {});
+    } catch (_) {}
+
+    // 4. Clear Electron session cookies, storage, and caches (default + profile partitions)
+    const partitionsToClear = new Set(['default']);
+    try {
+        const partDir = path.join(userDataPath, 'Partitions');
+        if (fsSync.existsSync(partDir)) {
+            for (const ent of fsSync.readdirSync(partDir)) {
+                partitionsToClear.add(`persist:${ent}`);
+            }
+        }
+    } catch (_) {}
+
+    for (const part of partitionsToClear) {
+        try {
+            const ses = part === 'default' ? session.defaultSession : session.fromPartition(part);
+            if (!ses) continue;
+            await ses.clearStorageData().catch(() => {});
+            await ses.clearCache().catch(() => {});
+            await ses.clearAuthCache().catch(() => {});
+        } catch (_) {}
+    }
+
+    // 5. Remove userData files/folders for personal data while preserving models/, bin/, firebase.json, .env, adblock-cache/
+    const wipeTargets = [
+        'site-permissions.json',
+        'site-devices.json',
+        'extensions',
+        'extensions_dnr',
+        'vault',
+        'vault.json',
+        'qvault.db',
+        'qvault.json',
+        'github.json',
+        'github-cache.json',
+        'settings.json',
+        'chrome-flags.json',
+        'profiles.json',
+        'backgrounds',
+        'thumbnails',
+        'torrents',
+        'tor_data'
+    ];
+    for (const rel of wipeTargets) {
+        try {
+            await fs.rm(path.join(userDataPath, rel), { recursive: true, force: true });
+        } catch (_) {}
+    }
+
+    return { ok: true };
 });
 
 ipcMain.handle('select-folder', async () => {
@@ -7374,6 +8653,8 @@ function scheduleSettingsDiskFlush() {
 }
 
 app.on('before-quit', () => {
+    stopTorrentPoller();
+    try { rustBridge.torrentShutdown?.().catch?.(() => {}); } catch (_) {}
     if (settingsFlushTimer) {
         clearTimeout(settingsFlushTimer);
         settingsFlushTimer = null;
@@ -7387,6 +8668,7 @@ app.on('before-quit', () => {
 });
 
 ipcMain.handle('save-setting', (event, data) => {
+    assertTrustedAppShell(event, 'save-setting');
     if (!settingsPath) {
         settingsPath = path.join(app.getPath('userData'), 'settings.json');
     }
@@ -7427,6 +8709,12 @@ ipcMain.handle('save-setting', (event, data) => {
                 if (k === 'passkeyHardwareFallback' && typeof v === 'boolean') {
                     livePasskeyState.passkeyHardwareFallback = v;
                 }
+                if (k === 'vaultProvider' && typeof v === 'string' && VALID_VAULT_PROVIDER_RE.test(v)) {
+                    livePasskeyState.vaultProvider = v;
+                }
+                if (k === 'torrentDownloadLimitKbps' || k === 'torrentUploadLimitKbps') {
+                    applyLiveTorrentRateLimits();
+                }
             }
         });
         scheduleSettingsDiskFlush();
@@ -7464,6 +8752,12 @@ ipcMain.handle('save-setting', (event, data) => {
         }
         if (rawKey === 'passkeyHardwareFallback' && typeof rawValue === 'boolean') {
             livePasskeyState.passkeyHardwareFallback = rawValue;
+        }
+        if (rawKey === 'vaultProvider' && typeof rawValue === 'string' && VALID_VAULT_PROVIDER_RE.test(rawValue)) {
+            livePasskeyState.vaultProvider = rawValue;
+        }
+        if (rawKey === 'torrentDownloadLimitKbps' || rawKey === 'torrentUploadLimitKbps') {
+            applyLiveTorrentRateLimits();
         }
         scheduleSettingsDiskFlush();
         if (rawKey === 'isForceDark' || rawKey === 'darkExclusions' || rawKey === 'darkExcludeMedia') {
@@ -7600,6 +8894,7 @@ ipcMain.handle('import-pick-html-bookmarks', async () => {
 const aiEngine = require('./aiEngine.cjs');
 
 ipcMain.handle('ai-start-server', async (event, options) => {
+    assertTrustedAppShell(event, 'ai-start-server');
     return aiEngine.startLlamaServer(
         options,
         (logLine) => {
@@ -7615,8 +8910,14 @@ ipcMain.handle('ai-start-server', async (event, options) => {
     );
 });
 
-ipcMain.handle('ai-stop-server', async () => {
+ipcMain.handle('ai-stop-server', async (event) => {
+    assertTrustedAppShell(event, 'ai-stop-server');
     return aiEngine.stopLlamaServer();
+});
+
+ipcMain.handle('ai-get-auth-token', (event) => {
+    assertTrustedAppShell(event, 'ai-get-auth-token');
+    return aiEngine.getAiApiToken ? aiEngine.getAiApiToken() : null;
 });
 
 ipcMain.handle('ai-update-engine', async () => {
@@ -7648,6 +8949,7 @@ ipcMain.handle('ai-pick-model-file', async () => {
 });
 
 ipcMain.handle('ai-download-model', async (event, { url, filename }) => {
+    assertTrustedAppShell(event, 'ai-download-model');
     return aiEngine.downloadModel(url, filename, (progress) => {
         if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('ai-download-progress', progress);
@@ -7677,6 +8979,7 @@ ipcMain.handle('ai-generate-completion', async (event, options) => {
 });
 
 ipcMain.handle('ai-parse-file', async (event, filePath) => {
+    assertTrustedAppShell(event, 'ai-parse-file');
     if (!fsSync.existsSync(filePath)) throw new Error('File not found');
     const ext = path.extname(filePath).toLowerCase();
 
@@ -7741,7 +9044,8 @@ ipcMain.handle('tor-get-status', async () => {
     return torEngine.getStatus();
 });
 
-ipcMain.handle('tor-start', async () => {
+ipcMain.handle('tor-start', async (event) => {
+    assertTrustedAppShell(event, 'tor-start');
     try {
         const result = await torEngine.startTor(
             (status) => {
@@ -7774,7 +9078,8 @@ ipcMain.handle('tor-start', async () => {
     }
 });
 
-ipcMain.handle('tor-stop', async () => {
+ipcMain.handle('tor-stop', async (event) => {
+    assertTrustedAppShell(event, 'tor-stop');
     torEngine.stopTor();
     try {
         const torSession = session.fromPartition('tor');
@@ -7834,7 +9139,8 @@ ipcMain.handle('tor-get-circuit', async () => {
     return torEngine.getCircuitStatus();
 });
 
-ipcMain.handle('tor-download-binary', async () => {
+ipcMain.handle('tor-download-binary', async (event) => {
+    assertTrustedAppShell(event, 'tor-download-binary');
     try {
         const res = await torEngine.downloadAndInstallTor((progress) => {
             if (mainWindow && !mainWindow.isDestroyed()) {
@@ -7990,6 +9296,23 @@ function registerWindowsBrowser() {
 [HKEY_CURRENT_USER\\Software\\Classes\\QBrowseHTML\\shell\\open\\command]
 @=${formatReg(openCmd)}
 
+[HKEY_CURRENT_USER\\Software\\Classes\\QBrowsePDF]
+@="QBrowse PDF Document"
+"AppUserModelId"="com.qbrowse.app"
+
+[HKEY_CURRENT_USER\\Software\\Classes\\QBrowsePDF\\DefaultIcon]
+@=${formatReg(iconCmd)}
+
+[HKEY_CURRENT_USER\\Software\\Classes\\QBrowsePDF\\shell]
+
+[HKEY_CURRENT_USER\\Software\\Classes\\QBrowsePDF\\shell\\open]
+
+[HKEY_CURRENT_USER\\Software\\Classes\\QBrowsePDF\\shell\\open\\command]
+@=${formatReg(openCmd)}
+
+[HKEY_CURRENT_USER\\Software\\Classes\\.pdf\\OpenWithProgids]
+"QBrowsePDF"=""
+
 [HKEY_CURRENT_USER\\Software\\Classes\\qbrowse]
 @="URL:QBrowse Protocol"
 "URL Protocol"=""
@@ -8035,6 +9358,7 @@ function registerWindowsBrowser() {
 ".xhtml"="QBrowseHTML"
 ".svg"="QBrowseHTML"
 ".webp"="QBrowseHTML"
+".pdf"="QBrowsePDF"
 
 [HKEY_CURRENT_USER\\Software\\Clients\\StartMenuInternet\\QBrowse\\Capabilities\\URLAssociations]
 "http"="QBrowseHTML"
@@ -8048,8 +9372,8 @@ function registerWindowsBrowser() {
         const tempFile = path.join(app.getPath('temp'), `qbrowse_reg_${Date.now()}.reg`);
         fsSync.writeFileSync(tempFile, regContent, 'utf8');
         try {
-            const { execSync } = require('child_process');
-            execSync(`reg.exe import "${tempFile}"`, { stdio: ['ignore', 'pipe', 'ignore'] });
+            const { execFileSync } = require('child_process');
+            execFileSync('reg.exe', ['import', tempFile], { stdio: ['ignore', 'pipe', 'ignore'] });
         } finally {
             try { fsSync.unlinkSync(tempFile); } catch (_) {}
         }
@@ -8103,7 +9427,7 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=QBrowse
 Categories=Network;WebBrowser;
-MimeType=text/html;text/xml;application/xhtml+xml;application/xml;application/rss+xml;application/rdf+xml;image/gif;image/jpeg;image/png;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/qbrowse;
+MimeType=text/html;text/xml;application/xhtml+xml;application/xml;application/rss+xml;application/rdf+xml;application/pdf;image/gif;image/jpeg;image/png;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/qbrowse;
 Actions=new-window;new-private-window;
 
 [Desktop Action new-window]
@@ -8119,8 +9443,8 @@ Exec=${execCmd} --incognito %U
         try { fsSync.chmodSync(desktopFile, 0o755); } catch (_) {}
 
         try {
-            const { execSync } = require('child_process');
-            execSync(`update-desktop-database "${appsDir}"`, { stdio: ['ignore', 'pipe', 'ignore'] });
+            const { execFileSync } = require('child_process');
+            execFileSync('update-desktop-database', [appsDir], { stdio: ['ignore', 'pipe', 'ignore'] });
         } catch (_) {}
 
         return entryState.desktopId;
@@ -8132,6 +9456,73 @@ Exec=${execCmd} --incognito %U
 
 let _cachedDefaultBrowserStatus = null;
 let _cachedDefaultBrowserTimestamp = 0;
+let _cachedDefaultPdfViewerStatus = null;
+let _cachedDefaultPdfViewerTimestamp = 0;
+
+function queryWindowsRegProgId(keyPath) {
+    return new Promise((resolve) => {
+        try {
+            const { exec } = require('child_process');
+            exec(`reg.exe query "${keyPath}" /v "ProgId"`, {
+                encoding: 'utf8',
+                timeout: 3000
+            }, (err, stdout) => {
+                if (!err && stdout && /ProgId/i.test(stdout)) {
+                    const match = stdout.match(/ProgId\s+REG_SZ\s+(\S+)/i);
+                    if (match && match[1]) {
+                        resolve(match[1].trim());
+                        return;
+                    }
+                }
+                resolve('');
+            });
+        } catch (_) {
+            resolve('');
+        }
+    });
+}
+
+function checkIsDefaultPdfViewerAsync(forceFresh = false) {
+    const now = Date.now();
+    if (!forceFresh && _cachedDefaultPdfViewerStatus !== null && (now - _cachedDefaultPdfViewerTimestamp < 3000)) {
+        return Promise.resolve(_cachedDefaultPdfViewerStatus);
+    }
+
+    return new Promise((resolve) => {
+        try {
+            if (process.platform === 'win32') {
+                (async () => {
+                    const latestProgId = await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pdf\\UserChoiceLatest\\ProgId'
+                    );
+                    const progId = latestProgId || await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.pdf\\UserChoice'
+                    );
+                    const isDefault = Boolean(progId && /qbrowse/i.test(progId));
+                    _cachedDefaultPdfViewerStatus = isDefault;
+                    _cachedDefaultPdfViewerTimestamp = Date.now();
+                    resolve(isDefault);
+                })();
+            } else if (process.platform === 'linux') {
+                const { exec } = require('child_process');
+                exec('xdg-mime query default application/pdf', { encoding: 'utf8', timeout: 2000 }, (err, stdout) => {
+                    const isDefault = Boolean(!err && stdout && /qbrowse/i.test(stdout.trim()));
+                    _cachedDefaultPdfViewerStatus = isDefault;
+                    _cachedDefaultPdfViewerTimestamp = Date.now();
+                    resolve(isDefault);
+                });
+            } else {
+                _cachedDefaultPdfViewerStatus = false;
+                _cachedDefaultPdfViewerTimestamp = Date.now();
+                resolve(false);
+            }
+        } catch (_) {
+            _cachedDefaultPdfViewerStatus = false;
+            _cachedDefaultPdfViewerTimestamp = Date.now();
+            resolve(false);
+        }
+    });
+}
 
 function checkIsDefaultBrowserAsync(forceFresh = false) {
     const now = Date.now();
@@ -8142,49 +9533,40 @@ function checkIsDefaultBrowserAsync(forceFresh = false) {
     return new Promise((resolve) => {
         try {
             if (process.platform === 'win32') {
-                const { exec } = require('child_process');
-                exec('reg.exe query "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice" /v "ProgId"', {
-                    encoding: 'utf8',
-                    timeout: 3000
-                }, (err, stdout) => {
-                    let isDefault = false;
-                    let regQuerySucceeded = false;
+                (async () => {
+                    const httpLatest = await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoiceLatest\\ProgId'
+                    );
+                    const httpProgId = httpLatest || await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice'
+                    );
+                    const httpsLatest = await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoiceLatest\\ProgId'
+                    );
+                    const httpsProgId = httpsLatest || await queryWindowsRegProgId(
+                        'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice'
+                    );
 
-                    if (!err && stdout && /ProgId/i.test(stdout)) {
-                        regQuerySucceeded = true;
-                        const match = stdout.match(/ProgId\s+REG_SZ\s+(\S+)/i);
-                        if (match && match[1] && /qbrowse/i.test(match[1].trim())) {
-                            isDefault = true;
-                        }
-                    }
+                    const regQuerySucceeded = Boolean(httpProgId || httpsProgId);
+                    let isDefault = Boolean(
+                        (httpProgId && /qbrowse/i.test(httpProgId)) ||
+                        (httpsProgId && /qbrowse/i.test(httpsProgId))
+                    );
 
-                    exec('reg.exe query "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice" /v "ProgId"', {
-                        encoding: 'utf8',
-                        timeout: 3000
-                    }, (err2, stdout2) => {
-                        if (!err2 && stdout2 && /ProgId/i.test(stdout2)) {
-                            regQuerySucceeded = true;
-                            const match2 = stdout2.match(/ProgId\s+REG_SZ\s+(\S+)/i);
-                            if (match2 && match2[1] && /qbrowse/i.test(match2[1].trim())) {
+                    // CRITICAL: Only fall back to app.isDefaultProtocolClient if regQuerySucceeded is false
+                    // (e.g. older Windows versions or where UserChoice does not exist)
+                    if (!regQuerySucceeded && typeof app.isDefaultProtocolClient === 'function') {
+                        try {
+                            if (app.isDefaultProtocolClient('http') || app.isDefaultProtocolClient('https')) {
                                 isDefault = true;
                             }
-                        }
+                        } catch (_) {}
+                    }
 
-                        // CRITICAL: Only fall back to app.isDefaultProtocolClient if regQuerySucceeded is false
-                        // (e.g. older Windows versions or where UserChoice does not exist)
-                        if (!regQuerySucceeded && typeof app.isDefaultProtocolClient === 'function') {
-                            try {
-                                if (app.isDefaultProtocolClient('http') || app.isDefaultProtocolClient('https')) {
-                                    isDefault = true;
-                                }
-                            } catch (_) {}
-                        }
-
-                        _cachedDefaultBrowserStatus = isDefault;
-                        _cachedDefaultBrowserTimestamp = Date.now();
-                        resolve(isDefault);
-                    });
-                });
+                    _cachedDefaultBrowserStatus = isDefault;
+                    _cachedDefaultBrowserTimestamp = Date.now();
+                    resolve(isDefault);
+                })();
             } else if (process.platform === 'linux') {
                 const { exec } = require('child_process');
                 const runQuery = (cmd) => new Promise((res) => {
@@ -8323,7 +9705,8 @@ ipcMain.handle('system-check-default-browser', async (event, options = {}) => {
     }
 });
 
-ipcMain.handle('system-set-default-browser', async () => {
+ipcMain.handle('system-set-default-browser', async (event) => {
+    assertTrustedAppShell(event, 'system-set-default-browser');
     try {
         _cachedDefaultBrowserStatus = null;
         _cachedDefaultBrowserTimestamp = 0;
@@ -8431,6 +9814,55 @@ ipcMain.handle('system-open-default-apps-settings', async () => {
     }
 });
 
+// Default PDF Viewer Handlers
+ipcMain.handle('system-check-default-pdf', async (event, options = {}) => {
+    try {
+        const forceFresh = Boolean(options && options.force);
+        const isDefault = await checkIsDefaultPdfViewerAsync(forceFresh);
+        return { isDefault, platform: process.platform };
+    } catch (e) {
+        return { isDefault: false, platform: process.platform, error: e.message };
+    }
+});
+
+ipcMain.handle('system-set-default-pdf', async (event) => {
+    assertTrustedAppShell(event, 'system-set-default-pdf');
+    try {
+        _cachedDefaultPdfViewerStatus = null;
+        _cachedDefaultPdfViewerTimestamp = 0;
+
+        if (process.platform === 'win32') {
+            registerWindowsBrowser();
+            const alreadyDefault = await checkIsDefaultPdfViewerAsync(true);
+            if (!alreadyDefault) {
+                try {
+                    await shell.openExternal('ms-settings:defaultapps?registeredAppUser=QBrowse');
+                } catch (_) {
+                    try {
+                        await shell.openExternal('ms-settings:defaultapps');
+                    } catch (_) {}
+                }
+                return { success: true, isDefault: false, openedSystemSettings: true, platform: process.platform };
+            }
+            return { success: true, isDefault: true, openedSystemSettings: false, platform: process.platform };
+        } else if (process.platform === 'linux') {
+            const desktopId = ensureLinuxDesktopEntry() || 'qbrowse.desktop';
+            const { execSync } = require('child_process');
+            try {
+                execSync(`xdg-mime default ${desktopId} application/pdf`, { stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 });
+            } catch (_) {}
+            const isDefault = await checkIsDefaultPdfViewerAsync(true);
+            return { success: true, isDefault, openedSystemSettings: false, platform: process.platform };
+        } else if (process.platform === 'darwin') {
+            const openedSystemSettings = await openMacDefaultBrowserSettings(true);
+            return { success: true, isDefault: false, openedSystemSettings, platform: process.platform };
+        }
+        return { success: false, isDefault: false, platform: process.platform };
+    } catch (e) {
+        return { success: false, isDefault: false, platform: process.platform, error: e.message };
+    }
+});
+
 ipcMain.handle('system-get-reduced-motion', () => {
     try {
         return checkWindowsReducedMotion();
@@ -8455,7 +9887,7 @@ function broadcastReducedMotionIfChanged() {
 }
 
 if (process.platform === 'win32') {
-    setInterval(broadcastReducedMotionIfChanged, 2500);
+    setInterval(broadcastReducedMotionIfChanged, 1500);
 }
 
 try {
@@ -8765,6 +10197,7 @@ ipcMain.handle('flags-get', () => {
 });
 
 ipcMain.handle('flags-set', (event, { id, val }) => {
+    assertTrustedAppShell(event, 'flags-set');
     try {
         userFlags[id] = val;
         const flagsPath = path.join(app.getPath('userData'), 'flags.json');
@@ -8775,7 +10208,8 @@ ipcMain.handle('flags-set', (event, { id, val }) => {
     }
 });
 
-ipcMain.handle('flags-reset', () => {
+ipcMain.handle('flags-reset', (event) => {
+    assertTrustedAppShell(event, 'flags-reset');
     try {
         userFlags = {};
         const flagsPath = path.join(app.getPath('userData'), 'flags.json');
@@ -8788,7 +10222,8 @@ ipcMain.handle('flags-reset', () => {
     }
 });
 
-ipcMain.handle('app-relaunch', () => {
+ipcMain.handle('app-relaunch', (event) => {
+    assertTrustedAppShell(event, 'app-relaunch');
     app.relaunch();
     app.exit(0);
 });
@@ -9106,6 +10541,615 @@ ipcMain.on('rust-parse-vault', (event, { text, filename } = {}) => {
     } catch {
         event.returnValue = null;
     }
+});
+
+// --- Extension Engine Shell IPCs ---
+ipcMain.handle('ext-list', async (event, { profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-list');
+    return await extensionEngine.listExtensions(profileId);
+});
+
+ipcMain.handle('ext-preview-cws', async (event, { extId, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-preview-cws');
+    return await extensionEngine.previewCwsExtension(extId, profileId);
+});
+
+ipcMain.handle('ext-confirm-install-cws', async (event, { extId, stagedPath, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-confirm-install-cws');
+    return await extensionEngine.confirmInstallCws(extId, stagedPath, profileId);
+});
+
+ipcMain.handle('ext-install-cws-direct', async (event, { extId, opts, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-install-cws-direct');
+    return await extensionEngine.installCwsDirect(extId, opts, profileId);
+});
+
+ipcMain.handle('ext-pick-unpacked-folder', async (event) => {
+    assertTrustedAppShell(event, 'ext-pick-unpacked-folder');
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+    const result = await dialog.showOpenDialog(win, {
+        title: 'Select Unpacked Extension Folder',
+        properties: ['openDirectory']
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { canceled: true, path: null };
+    }
+    return { canceled: false, path: result.filePaths[0] };
+});
+
+ipcMain.handle('ext-install-unpacked', async (event, { dirPath, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-install-unpacked');
+    return await extensionEngine.installUnpackedExtension(dirPath, profileId);
+});
+
+ipcMain.handle('ext-set-enabled', async (event, { extId, enabled, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-set-enabled');
+    return await extensionEngine.setExtensionEnabled(extId, enabled, profileId);
+});
+
+ipcMain.handle('ext-set-pinned', async (event, { extId, pinned, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-set-pinned');
+    return await extensionEngine.setExtensionPinned(extId, pinned, profileId);
+});
+
+ipcMain.handle('ext-reload', async (event, { extId, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-reload');
+    return await extensionEngine.reloadExtension(extId, profileId);
+});
+
+ipcMain.handle('ext-remove', async (event, { extId, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-remove');
+    return await extensionEngine.removeExtension(extId, profileId);
+});
+
+ipcMain.handle('ext-trigger-action-click', async (event, { extId, tabInfo, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-trigger-action-click');
+    return await extensionEngine.triggerActionClick(extId, tabInfo, profileId);
+});
+
+ipcMain.handle('ext-trigger-context-menu', async (event, { extId, menuItemId, info, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-trigger-context-menu');
+    return await extensionEngine.triggerContextMenuClick(extId, menuItemId, info, profileId);
+});
+
+ipcMain.handle('ext-open-options', async (event, { extId, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-open-options');
+    const url = extensionEngine.getOptionsUrl(extId, profileId);
+    return { url };
+});
+
+ipcMain.handle('ext-sync-tabs', async (event, { windowId, tabs } = {}) => {
+    assertTrustedAppShell(event, 'ext-sync-tabs');
+    return extensionEngine.syncTabs(windowId, tabs);
+});
+
+ipcMain.handle('ext-popout-ready', (event, { winId, webContentsId } = {}) => {
+    assertTrustedAppShell(event, 'ext-popout-ready');
+    extensionEngine.registerInAppPopoutWebContents(winId, webContentsId);
+    return { ok: true };
+});
+
+ipcMain.handle('ext-popout-closed', (event, { winId } = {}) => {
+    assertTrustedAppShell(event, 'ext-popout-closed');
+    extensionEngine.closeInAppPopout(winId, { notifyRenderer: false });
+    return { ok: true };
+});
+
+ipcMain.handle('ext-get-dev-mode', (event) => {
+    assertTrustedAppShell(event, 'ext-get-dev-mode');
+    return { developerMode: Boolean(extensionEngine.developerMode) };
+});
+
+ipcMain.handle('ext-set-dev-mode', (event, { enabled } = {}) => {
+    assertTrustedAppShell(event, 'ext-set-dev-mode');
+    return extensionEngine.setDeveloperMode(enabled);
+});
+
+ipcMain.handle('ext-set-allow-userscripts', async (event, { extId, allow, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-set-allow-userscripts');
+    return await extensionEngine.setAllowUserScripts(extId, allow, profileId);
+});
+
+ipcMain.handle('ext-inspect-sw', async (event, { extId, profileId } = {}) => {
+    assertTrustedAppShell(event, 'ext-inspect-sw');
+    return await extensionEngine.inspectExtensionServiceWorker(extId, profileId);
+});
+
+ipcMain.handle('userscripts-download-raw', (event, url) => {
+    assertTrustedAppShell(event, 'userscripts-download-raw');
+    if (!url || !/^https?:\/\//i.test(url)) return { ok: false };
+    rawUserscriptDownloadBypass.add(url);
+    setTimeout(() => rawUserscriptDownloadBypass.delete(url), 8000);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.downloadURL(url);
+    }
+    return { ok: true };
+});
+
+ipcMain.handle('userscripts-open-in-tab', (event, url) => {
+    assertTrustedAppShell(event, 'userscripts-open-in-tab');
+    if (!url || !/^https?:\/\//i.test(url)) return { ok: false };
+    rawUserscriptDownloadBypass.add(url);
+    setTimeout(() => rawUserscriptDownloadBypass.delete(url), 12000);
+    const targetWin = resolvePermissionTargetWindow(event.sender) || mainWindow;
+    if (targetWin && !targetWin.isDestroyed() && targetWin.webContents && !targetWin.webContents.isDestroyed()) {
+        targetWin.webContents.send('open-new-tab-url', { url, disposition: 'foreground-tab' });
+        return { ok: true };
+    }
+    return { ok: false };
+});
+
+// --- Built-in Rust BitTorrent Engine ---
+let torrentInitPromise = null;
+let torrentPollTimer = null;
+const torrentAutoPausedIds = new Set();
+const torrentQueuePausedIds = new Set();
+const torrentWasIncompleteIds = new Set();
+const torrentSeedingStartedAt = new Map();
+
+function getTorrentDownloadDir() {
+    if (typeof settingsStore.torrentDownloadPath === 'string' && settingsStore.torrentDownloadPath.trim()) {
+        const customDir = settingsStore.torrentDownloadPath.trim();
+        try {
+            if (!fsSync.existsSync(customDir)) fsSync.mkdirSync(customDir, { recursive: true });
+        } catch (_) {}
+        return customDir;
+    }
+    let defaultDownloads = '';
+    try {
+        defaultDownloads = app.getPath('downloads');
+    } catch (_) {
+        defaultDownloads = path.join(os.homedir(), 'Downloads');
+    }
+    const base = settingsStore.downloadsPath || defaultDownloads;
+    if (settingsStore.groupDownloads !== false) {
+        const torDir = path.join(base, 'Torrents');
+        try {
+            if (!fsSync.existsSync(torDir)) fsSync.mkdirSync(torDir, { recursive: true });
+        } catch (_) {}
+        return torDir;
+    }
+    return base;
+}
+
+function getTorrentPersistenceDir() {
+    return path.join(app.getPath('userData'), 'torrents');
+}
+
+function getTorrentEngineConfigFromSettings() {
+    const dlKbps = Number(settingsStore.torrentDownloadLimitKbps) || 0;
+    const ulKbps = Number(settingsStore.torrentUploadLimitKbps) || 0;
+    const rawTrackers = settingsStore.torrentDefaultTrackers;
+    const defaultTrackers = Array.isArray(rawTrackers)
+        ? rawTrackers
+        : (typeof rawTrackers === 'string'
+            ? rawTrackers.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean)
+            : []);
+    const portNum = Number(settingsStore.torrentListenPort) || 0;
+    const peerLimitNum = Number(settingsStore.torrentMaxPeers) || 0;
+    const concNum = Number(settingsStore.torrentConcurrentInitLimit) || 0;
+
+    return {
+        downloadLimitBps: dlKbps > 0 ? Math.min(0xFFFFFFFF, Math.round(dlKbps * 1024)) : null,
+        uploadLimitBps: ulKbps > 0 ? Math.min(0xFFFFFFFF, Math.round(ulKbps * 1024)) : null,
+        enableDht: settingsStore.torrentEnableDht !== false,
+        enableLsd: settingsStore.torrentEnableLsd !== false,
+        enableUpnp: Boolean(settingsStore.torrentEnableUpnp),
+        enableUtp: Boolean(settingsStore.torrentEnableUtp),
+        listenPort: portNum > 0 ? Math.min(65535, Math.floor(portNum)) : 0,
+        ipv4Only: Boolean(settingsStore.torrentIpv4Only),
+        peerLimit: peerLimitNum > 0 ? Math.min(2048, Math.floor(peerLimitNum)) : null,
+        concurrentInitLimit: concNum > 0 ? Math.min(16, Math.floor(concNum)) : 4,
+        disableTrackers: Boolean(settingsStore.torrentDisableTrackers),
+        defaultTrackers,
+        blocklistUrl: typeof settingsStore.torrentBlocklistUrl === 'string' ? settingsStore.torrentBlocklistUrl.trim() : '',
+        proxyUrl: typeof settingsStore.torrentProxyUrl === 'string' ? settingsStore.torrentProxyUrl.trim() : '',
+        fastresume: settingsStore.torrentFastresume !== false
+    };
+}
+
+function applyLiveTorrentRateLimits() {
+    try {
+        if (!rustBridge.isAvailable() || typeof rustBridge.torrentSetRateLimits !== 'function') return;
+        const cfg = getTorrentEngineConfigFromSettings();
+        rustBridge.torrentSetRateLimits(cfg.downloadLimitBps, cfg.uploadLimitBps).catch(() => {});
+    } catch (_) {}
+}
+
+async function ensureTorrentEngineInitialized() {
+    if (torrentInitPromise) return torrentInitPromise;
+    torrentInitPromise = (async () => {
+        const dlDir = getTorrentDownloadDir();
+        const persistDir = getTorrentPersistenceDir();
+        await fs.mkdir(dlDir, { recursive: true });
+        await fs.mkdir(persistDir, { recursive: true });
+        return await rustBridge.torrentInit(dlDir, persistDir, getTorrentEngineConfigFromSettings());
+    })().catch((err) => {
+        torrentInitPromise = null;
+        throw err;
+    });
+    return torrentInitPromise;
+}
+
+function stopTorrentPoller() {
+    if (torrentPollTimer) {
+        clearInterval(torrentPollTimer);
+        torrentPollTimer = null;
+    }
+}
+
+function ensureTorrentPoller() {
+    if (torrentPollTimer) return;
+    torrentPollTimer = setInterval(() => {
+        broadcastTorrentList().catch(() => {});
+    }, 250);
+}
+
+async function broadcastTorrentList() {
+    if (!rustBridge.isAvailable() || typeof rustBridge.torrentList !== 'function') return [];
+    const list = await rustBridge.torrentList();
+    const items = Array.isArray(list) ? list : [];
+
+    const stopOnComplete = settingsStore.torrentStopSeedingOnComplete !== false;
+    const ratioLimit = Number(settingsStore.torrentSeedRatioLimit) || 0;
+    const timeLimitMin = Number(settingsStore.torrentSeedTimeLimitMinutes) || 0;
+    const maxActiveDl = Number(settingsStore.torrentMaxActiveDownloads) || 0;
+    const nowMs = Date.now();
+
+    for (const item of items) {
+        if (!item) continue;
+        if (!item.finished) {
+            torrentWasIncompleteIds.add(item.id);
+            torrentSeedingStartedAt.delete(item.id);
+        } else {
+            if (torrentWasIncompleteIds.has(item.id)) {
+                torrentWasIncompleteIds.delete(item.id);
+                torrentQueuePausedIds.delete(item.id);
+                for (const win of browserWindows) {
+                    if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+                        win.webContents.send('torrent-completed', { id: item.id, name: item.name, output_folder: item.output_folder });
+                    }
+                }
+            }
+
+            if (!item.paused) {
+                if (!torrentSeedingStartedAt.has(item.id)) {
+                    torrentSeedingStartedAt.set(item.id, nowMs);
+                }
+                const ratioReached = !stopOnComplete && ratioLimit > 0 && item.total_bytes > 0 && (item.uploaded_bytes / item.total_bytes) >= ratioLimit;
+                const timeReached = !stopOnComplete && timeLimitMin > 0 && ((nowMs - (torrentSeedingStartedAt.get(item.id) || nowMs)) >= timeLimitMin * 60000);
+                if ((stopOnComplete || ratioReached || timeReached) && !torrentAutoPausedIds.has(item.id)) {
+                    torrentAutoPausedIds.add(item.id);
+                    rustBridge.torrentPause(item.id).catch(() => {});
+                }
+            } else {
+                torrentSeedingStartedAt.delete(item.id);
+            }
+        }
+    }
+
+    if (maxActiveDl > 0) {
+        const activeDownloads = items.filter((t) => t && !t.paused && !t.finished && (t.state === 'downloading' || t.state === 'initializing'));
+        if (activeDownloads.length > maxActiveDl) {
+            for (const extra of activeDownloads.slice(maxActiveDl)) {
+                torrentQueuePausedIds.add(extra.id);
+                rustBridge.torrentPause(extra.id).catch(() => {});
+            }
+        } else if (activeDownloads.length < maxActiveDl && torrentQueuePausedIds.size > 0) {
+            const slotsFree = maxActiveDl - activeDownloads.length;
+            let resumed = 0;
+            for (const qId of [...torrentQueuePausedIds]) {
+                if (resumed >= slotsFree) break;
+                const match = items.find((t) => t && t.id === qId && t.paused && !t.finished);
+                torrentQueuePausedIds.delete(qId);
+                if (match) {
+                    resumed += 1;
+                    rustBridge.torrentResume(qId).catch(() => {});
+                }
+            }
+        }
+    }
+
+    const hasActive = items.some((t) => t && !t.paused && (t.state === 'downloading' || t.state === 'initializing' || t.state === 'seeding'));
+    if (!hasActive) {
+        stopTorrentPoller();
+    } else {
+        ensureTorrentPoller();
+    }
+
+    let sessionStats = null;
+    try {
+        if (typeof rustBridge.torrentSessionStats === 'function') {
+            sessionStats = await rustBridge.torrentSessionStats();
+        }
+    } catch (_) {}
+
+    for (const win of browserWindows) {
+        if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+            win.webContents.send('torrent-list-updated', items);
+            if (sessionStats) {
+                win.webContents.send('torrent-session-stats-updated', sessionStats);
+            }
+        }
+    }
+    return items;
+}
+
+async function handleIncomingMagnet(uri, sourceWebContents) {
+    if (sourceWebContents && sourceWebContents.session === session.fromPartition('persist:tor')) {
+        const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed()) {
+            targetWin.webContents.send('torrent-tor-blocked', { url: uri });
+        }
+        return false;
+    }
+    if (settingsStore.builtInTorrentEnabled === false) {
+        try {
+            await shell.openExternal(uri);
+            notifyAppProtocolLaunched(uri);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+    if (settingsStore.torrentAskOptionsOnAdd === true) {
+        const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed()) {
+            targetWin.webContents.send('torrent-incoming-prompt', { type: 'magnet', uri });
+            return true;
+        }
+    }
+    try {
+        await ensureTorrentEngineInitialized();
+        const torrent = await rustBridge.torrentAddMagnet(
+            uri,
+            getTorrentDownloadDir(),
+            null,
+            Boolean(settingsStore.torrentStartPaused),
+            null
+        );
+        ensureTorrentPoller();
+        await broadcastTorrentList();
+        const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed()) {
+            targetWin.webContents.send('torrent-incoming', { type: 'magnet', torrent });
+        }
+        return true;
+    } catch (err) {
+        console.warn('[Torrent] Failed to add magnet:', err.message);
+        return false;
+    }
+}
+
+async function handleIncomingTorrentFile(filePath, fileName, sourceWebContents) {
+    if (settingsStore.torrentAskOptionsOnAdd === true) {
+        const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed()) {
+            targetWin.webContents.send('torrent-incoming-prompt', { type: 'file', filePath, fileName });
+            return true;
+        }
+    }
+    try {
+        await ensureTorrentEngineInitialized();
+        const torrent = await rustBridge.torrentAddFile(
+            filePath,
+            getTorrentDownloadDir(),
+            null,
+            Boolean(settingsStore.torrentStartPaused),
+            null
+        );
+        ensureTorrentPoller();
+        await broadcastTorrentList();
+        const targetWin = resolvePermissionTargetWindow(sourceWebContents) || mainWindow;
+        if (targetWin && !targetWin.isDestroyed()) {
+            targetWin.webContents.send('torrent-incoming', { type: 'file', fileName, torrent });
+        }
+        return true;
+    } catch (err) {
+        console.warn('[Torrent] Failed to add .torrent file:', err.message);
+        return false;
+    }
+}
+
+ipcMain.handle('torrent-list', async (event) => {
+    assertTrustedAppShell(event, 'torrent-list');
+    try {
+        if (!torrentInitPromise && fsSync.existsSync(getTorrentPersistenceDir())) {
+            await ensureTorrentEngineInitialized();
+        }
+        return await broadcastTorrentList();
+    } catch (err) {
+        console.warn('[Torrent] list error:', err.message);
+        return [];
+    }
+});
+
+ipcMain.handle('torrent-apply-config', async (event) => {
+    assertTrustedAppShell(event, 'torrent-apply-config');
+    try {
+        const dlDir = getTorrentDownloadDir();
+        const persistDir = getTorrentPersistenceDir();
+        await fs.mkdir(dlDir, { recursive: true });
+        await fs.mkdir(persistDir, { recursive: true });
+        const cfg = getTorrentEngineConfigFromSettings();
+        if (torrentInitPromise && typeof rustBridge.torrentReinit === 'function') {
+            stopTorrentPoller();
+            torrentInitPromise = rustBridge.torrentReinit(dlDir, persistDir, cfg);
+            await torrentInitPromise;
+            await broadcastTorrentList();
+        } else {
+            await ensureTorrentEngineInitialized();
+            applyLiveTorrentRateLimits();
+        }
+        return { ok: true };
+    } catch (err) {
+        return { ok: false, error: err?.message || 'Failed to apply torrent config' };
+    }
+});
+
+ipcMain.handle('torrent-session-stats', async (event) => {
+    assertTrustedAppShell(event, 'torrent-session-stats');
+    try {
+        if (!rustBridge.isAvailable() || typeof rustBridge.torrentSessionStats !== 'function') return null;
+        return await rustBridge.torrentSessionStats();
+    } catch (_) {
+        return null;
+    }
+});
+
+ipcMain.handle('torrent-peer-stats', async (event, { id, includeAll } = {}) => {
+    assertTrustedAppShell(event, 'torrent-peer-stats');
+    try {
+        await ensureTorrentEngineInitialized();
+        return await rustBridge.torrentPeerStats(Number(id), Boolean(includeAll));
+    } catch (err) {
+        return { peers: {}, error: err?.message };
+    }
+});
+
+ipcMain.handle('torrent-add-magnet', async (event, { uri, outputDir, onlyFiles, paused, extraOpts } = {}) => {
+    assertTrustedAppShell(event, 'torrent-add-magnet');
+    await ensureTorrentEngineInitialized();
+    const isListOnly = Boolean(extraOpts && extraOpts.listOnly);
+    const torrent = await rustBridge.torrentAddMagnet(
+        String(uri || ''),
+        outputDir || getTorrentDownloadDir(),
+        Array.isArray(onlyFiles) ? onlyFiles : null,
+        isListOnly ? false : (paused !== undefined ? Boolean(paused) : Boolean(settingsStore.torrentStartPaused)),
+        extraOpts || null
+    );
+    if (!isListOnly) {
+        ensureTorrentPoller();
+        await broadcastTorrentList();
+    }
+    return torrent;
+});
+
+ipcMain.handle('torrent-add-file', async (event, { filePath, outputDir, onlyFiles, paused, extraOpts } = {}) => {
+    assertTrustedAppShell(event, 'torrent-add-file');
+    await ensureTorrentEngineInitialized();
+    const isListOnly = Boolean(extraOpts && extraOpts.listOnly);
+    const torrent = await rustBridge.torrentAddFile(
+        String(filePath || ''),
+        outputDir || getTorrentDownloadDir(),
+        Array.isArray(onlyFiles) ? onlyFiles : null,
+        isListOnly ? false : (paused !== undefined ? Boolean(paused) : Boolean(settingsStore.torrentStartPaused)),
+        extraOpts || null
+    );
+    if (!isListOnly) {
+        ensureTorrentPoller();
+        await broadcastTorrentList();
+    }
+    return torrent;
+});
+
+ipcMain.handle('torrent-pick-file-path', async (event) => {
+    assertTrustedAppShell(event, 'torrent-pick-file-path');
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+    const res = await dialog.showOpenDialog(win, {
+        title: 'Open Torrent File - QBrowse',
+        properties: ['openFile'],
+        filters: [{ name: 'Torrent Files (*.torrent)', extensions: ['torrent'] }]
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+        return { canceled: true };
+    }
+    return { canceled: false, filePath: res.filePaths[0], defaultOutputDir: getTorrentDownloadDir() };
+});
+
+ipcMain.handle('torrent-pick-file', async (event) => {
+    assertTrustedAppShell(event, 'torrent-pick-file');
+    const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+    const res = await dialog.showOpenDialog(win, {
+        title: 'Open Torrent File - QBrowse',
+        properties: ['openFile'],
+        filters: [{ name: 'Torrent Files (*.torrent)', extensions: ['torrent'] }]
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+        return { canceled: true };
+    }
+    await ensureTorrentEngineInitialized();
+    const torrent = await rustBridge.torrentAddFile(
+        res.filePaths[0],
+        getTorrentDownloadDir(),
+        null,
+        Boolean(settingsStore.torrentStartPaused),
+        null
+    );
+    ensureTorrentPoller();
+    await broadcastTorrentList();
+    return { canceled: false, torrent };
+});
+
+ipcMain.handle('torrent-pause', async (event, { id } = {}) => {
+    assertTrustedAppShell(event, 'torrent-pause');
+    await ensureTorrentEngineInitialized();
+    torrentQueuePausedIds.delete(Number(id));
+    await rustBridge.torrentPause(Number(id));
+    await broadcastTorrentList();
+    return { ok: true };
+});
+
+ipcMain.handle('torrent-resume', async (event, { id } = {}) => {
+    assertTrustedAppShell(event, 'torrent-resume');
+    await ensureTorrentEngineInitialized();
+    torrentAutoPausedIds.add(Number(id)); // Allow manual seeding after user clicks Resume
+    torrentQueuePausedIds.delete(Number(id));
+    await rustBridge.torrentResume(Number(id));
+    ensureTorrentPoller();
+    await broadcastTorrentList();
+    return { ok: true };
+});
+
+ipcMain.handle('torrent-pause-all', async (event) => {
+    assertTrustedAppShell(event, 'torrent-pause-all');
+    await ensureTorrentEngineInitialized();
+    const items = await rustBridge.torrentList();
+    for (const item of (Array.isArray(items) ? items : [])) {
+        if (item && !item.paused) {
+            torrentQueuePausedIds.delete(item.id);
+            await rustBridge.torrentPause(item.id).catch(() => {});
+        }
+    }
+    await broadcastTorrentList();
+    return { ok: true };
+});
+
+ipcMain.handle('torrent-resume-all', async (event) => {
+    assertTrustedAppShell(event, 'torrent-resume-all');
+    await ensureTorrentEngineInitialized();
+    const items = await rustBridge.torrentList();
+    for (const item of (Array.isArray(items) ? items : [])) {
+        if (item && item.paused) {
+            torrentAutoPausedIds.add(item.id);
+            torrentQueuePausedIds.delete(item.id);
+            await rustBridge.torrentResume(item.id).catch(() => {});
+        }
+    }
+    ensureTorrentPoller();
+    await broadcastTorrentList();
+    return { ok: true };
+});
+
+ipcMain.handle('torrent-remove', async (event, { id, deleteFiles } = {}) => {
+    assertTrustedAppShell(event, 'torrent-remove');
+    await ensureTorrentEngineInitialized();
+    torrentAutoPausedIds.delete(Number(id));
+    torrentQueuePausedIds.delete(Number(id));
+    torrentWasIncompleteIds.delete(Number(id));
+    torrentSeedingStartedAt.delete(Number(id));
+    await rustBridge.torrentRemove(Number(id), Boolean(deleteFiles));
+    await broadcastTorrentList();
+    return { ok: true };
+});
+
+ipcMain.handle('torrent-set-files', async (event, { id, fileIndices } = {}) => {
+    assertTrustedAppShell(event, 'torrent-set-files');
+    await ensureTorrentEngineInitialized();
+    await rustBridge.torrentSetFiles(Number(id), Array.isArray(fileIndices) ? fileIndices.map(Number) : []);
+    ensureTorrentPoller();
+    await broadcastTorrentList();
+    return { ok: true };
 });
 
 if (process.env.QBROWSE_SMOKE_TEST === '1') {

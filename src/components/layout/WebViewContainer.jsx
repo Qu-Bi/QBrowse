@@ -9,9 +9,10 @@ import useTorStore from '../../store/useTorStore';
 import { useAnnotationStore, normalizeAnnotationUrl, HIGHLIGHT_COLORS } from '../../store/useAnnotationStore';
 import { handleEscapeDismissal } from '../../hooks/useGlobalShortcuts';
 import { checkIsArticle, CHECK_ARTICLE_DOM_SCRIPT } from '../../utils/readerExtractor';
-import { X, StickyNote, Trash2, Copy, Check } from 'lucide-react';
+import { X, StickyNote, Trash2, Copy, Check, ArrowLeft, ArrowRight } from 'lucide-react';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses } from '../common/ContextMenuProvider';
 import FlagsPage from '../pages/FlagsPage';
+import GhostGamePage from '../pages/GhostGamePage';
 import LocalFileViewer from '../pages/LocalFileViewer';
 import HelpLegalContent from '../common/HelpLegalContent';
 import { resolveHelpLegalTabFromUrl } from '../../utils/helpLegalContent';
@@ -57,7 +58,7 @@ const isSameOrEquivalentUrl = (a, b) => {
 
 // We extract WebViewItem so we can freeze its initial URL 
 // and use imperative loadURL() to avoid React src update bugs
-const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActive, isFocusedPane, isSpaceActive, setSpaceTabs, zoomLevel, isForceDark, darkExclusions, theme: themeProp, paneRect, slotIndex, disableRectTransition, isReducedMotion }) => {
+const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActive, isFocusedPane, isSpaceActive, setSpaceTabs, zoomLevel, isForceDark, darkExclusions, theme: themeProp, paneRect, slotIndex, disableRectTransition, isReducedMotion, isClosingSecondary }) => {
     const { t } = useTranslation();
     const storeTheme = useUIStore(state => state.theme);
     const theme = themeProp || storeTheme;
@@ -102,7 +103,10 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const failedUrlsRef = useRef(new Set());
     const [activeNoteCard, setActiveNoteCard] = useState(null);
     const [selectionPill, setSelectionPill] = useState(null);
+    const selectionToolsMode = useUIStore(state => state.settings?.selectionToolsMode || 'popup');
     const [pillCopied, setPillCopied] = useState(false);
+    const [swipeHud, setSwipeHud] = useState(null);
+    const swipeClearTimerRef = useRef(null);
     const isPillActionPendingRef = useRef(false);
     const activeNoteCardRef = useRef(null);
     activeNoteCardRef.current = activeNoteCard;
@@ -115,6 +119,9 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
 
     useEffect(() => {
         return () => {
+            if (swipeClearTimerRef.current) {
+                clearTimeout(swipeClearTimerRef.current);
+            }
             const ui = useUIStore.getState();
             if (ui.htmlFullscreenTabId === tab.id) {
                 ui.setHtmlFullscreen(tab.id, false);
@@ -319,6 +326,9 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const [initialUrl] = useState(() => {
         let u = tab.url;
         if (!u || u === 'about:blank') return 'about:blank';
+        if (u.startsWith('chrome-extension://')) {
+            return u;
+        }
         if (space === 'tor' && useTorStore.getState().status !== 'connected') {
             return 'about:blank';
         }
@@ -355,6 +365,50 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const isElementEraserActive = useUIStore(state => state.isElementEraserActive);
     const hiddenElementsByDomain = useUIStore(state => state.hiddenElementsByDomain);
     const eraserSessionRules = useUIStore(state => state.eraserSessionRules);
+
+    const isSiteRecolorActive = useUIStore(state => state.isSiteRecolorActive);
+    const isSiteRecolorPicking = useUIStore(state => state.isSiteRecolorPicking);
+    const siteRecolorByDomain = useUIStore(state => state.siteRecolorByDomain);
+    const recolorSessionByTab = useUIStore(state => state.recolorSessionByTab);
+    const invertTouchpadSwipe = useUIStore(state => Boolean(state.settings?.invertTouchpadSwipe));
+
+    useEffect(() => {
+        const wv = wvRef.current;
+        if (!wv || !isDomReadyRef.current) return;
+        try {
+            wv.send('qbrowse-touchpad-swipe-config', { invert: invertTouchpadSwipe });
+        } catch (_) {}
+    }, [invertTouchpadSwipe]);
+
+    const pushRecolorConfigToWebview = (targetWv = wvRef.current) => {
+        const wv = targetWv;
+        if (!wv || !isDomReadyRef.current || !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://')) return;
+        const isEphemeral = space === 'ghost' || space === 'tor';
+        const cleanDomain = extractDomain(tab.url);
+        const uiState = useUIStore.getState();
+        const config = isEphemeral
+            ? (uiState.recolorSessionByTab?.[tab.id] || null)
+            : (cleanDomain ? (uiState.siteRecolorByDomain?.[cleanDomain] || null) : null);
+        try {
+            wv.send('qbrowse-recolor-apply-config', { config });
+        } catch (_) {}
+    };
+
+    useEffect(() => {
+        pushRecolorConfigToWebview();
+    }, [siteRecolorByDomain, recolorSessionByTab, tab.url, tab.id, space]);
+
+    useEffect(() => {
+        const wv = wvRef.current;
+        if (!wv || !isDomReadyRef.current) return;
+        const shouldPick = Boolean(isSiteRecolorActive && isSiteRecolorPicking && isVisible);
+        try {
+            wv.send('qbrowse-recolor-toggle-picker', { active: shouldPick });
+            if (shouldPick && typeof wv.focus === 'function') {
+                wv.focus();
+            }
+        } catch (_) {}
+    }, [isSiteRecolorActive, isSiteRecolorPicking, isVisible]);
 
     const pushEraserRulesToWebview = (targetWv = wvRef.current) => {
         const wv = targetWv;
@@ -416,9 +470,15 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     }, [showSwitcher, isActive, isSpaceActive, tab.id, tab.isClosing, tab.url]);
 
     // Helper to push matching credentials (locked or unlocked) to webview
+    const vaultProvider = useUIStore(state => state.settings?.vaultProvider || 'qvault');
     const pushVaultMatchesToWebview = async (targetWv = wvRef.current) => {
         const wv = targetWv;
         if (!wv || !isDomReadyRef.current || !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://')) return;
+        const currentVaultProvider = useUIStore.getState().settings?.vaultProvider || 'qvault';
+        if (currentVaultProvider.startsWith('ext:')) {
+            try { wv.send('qvault-matching-credentials', []); } catch (_) {}
+            return;
+        }
         const vaultState = useVaultStore.getState();
         const isGhostOrTor = space === 'ghost' || space === 'tor';
         if (isGhostOrTor && !vaultState.allowVaultInGhostTor) {
@@ -451,7 +511,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     // Push matching credentials to webview when vault unlocks or URL/space changes
     useEffect(() => {
         pushVaultMatchesToWebview();
-    }, [isVaultUnlocked, vaultPasswords, allowVaultInGhostTor, tab.url, space]);
+    }, [isVaultUnlocked, vaultPasswords, allowVaultInGhostTor, vaultProvider, tab.url, space]);
 
     // CSS for custom scrollbars
     const customScrollbarCSS = `
@@ -714,6 +774,11 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 try { wv.setZoomFactor(appliedFactorRef.current); } catch (_) {}
             }
             try {
+                wv.send('qbrowse-touchpad-swipe-config', {
+                    invert: Boolean(useUIStore.getState().settings?.invertTouchpadSwipe)
+                });
+            } catch (_) {}
+            try {
                 useTabStore.getState().setTabNavigatedToDocument(tab.id);
             } catch (_) {}
             try { wv.insertCSS(customScrollbarCSS).catch(() => {}); } catch(e){}
@@ -737,13 +802,17 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             sendAnnotationsToWebview();
             sendVaultMatchesToWebview();
             pushEraserRulesToWebview(wv);
+            pushRecolorConfigToWebview(wv);
             if (useUIStore.getState().isElementEraserActive && isVisible) {
                 try { wv.send('qbrowse-eraser-toggle', { active: true }); } catch (_) {}
+            }
+            if (useUIStore.getState().isSiteRecolorActive && useUIStore.getState().isSiteRecolorPicking && isVisible) {
+                try { wv.send('qbrowse-recolor-toggle-picker', { active: true }); } catch (_) {}
             }
             try {
                 wv.send('apply-a11y-settings', {
                     ...useUIStore.getState().settings,
-                    a11yReducedMotion: !!(useUIStore.getState().settings?.a11yReducedMotion || useUIStore.getState().isSystemReducedMotion)
+                    a11yReducedMotion: Boolean(useUIStore.getState().settings?.a11yReducedMotion)
                 });
             } catch (_) {}
 
@@ -905,6 +974,41 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 } else if (action === 'forward' && wv.canGoForward && wv.canGoForward()) {
                     wv.goForward();
                 }
+            } else if (e.channel === 'touchpad-swipe-progress') {
+                if (useUIStore.getState().settings?.touchpadSwipeNavigation === false) {
+                    if (swipeClearTimerRef.current) clearTimeout(swipeClearTimerRef.current);
+                    setSwipeHud(null);
+                    return;
+                }
+                const payload = e.args && e.args[0];
+                const direction = payload?.direction === 'forward' ? 'forward' : (payload?.direction === 'back' ? 'back' : null);
+                const phase = payload?.phase;
+                if (!direction || !phase) return;
+                const canNavigate = direction === 'back'
+                    ? Boolean(wv.canGoBack && wv.canGoBack())
+                    : Boolean(wv.canGoForward && wv.canGoForward());
+                if (!canNavigate) {
+                    if (swipeClearTimerRef.current) clearTimeout(swipeClearTimerRef.current);
+                    setSwipeHud(null);
+                    return;
+                }
+                if (phase === 'move') {
+                    const progress = Math.min(1, Math.max(0, Number(payload.progress) || 0));
+                    setSwipeHud({ direction, progress, ready: progress >= 1 });
+                    if (swipeClearTimerRef.current) clearTimeout(swipeClearTimerRef.current);
+                    swipeClearTimerRef.current = setTimeout(() => {
+                        setSwipeHud(null);
+                    }, 500);
+                } else if (phase === 'commit') {
+                    if (swipeClearTimerRef.current) clearTimeout(swipeClearTimerRef.current);
+                    setSwipeHud(null);
+                    focusThisSplitPane();
+                    if (direction === 'back') wv.goBack();
+                    else wv.goForward();
+                } else if (phase === 'cancel') {
+                    if (swipeClearTimerRef.current) clearTimeout(swipeClearTimerRef.current);
+                    setSwipeHud(null);
+                }
             } else if (e.channel === 'qbrowse-drm-unsupported') {
                 const errorData = e.args && e.args[0];
                 setGenericDrmError(errorData || { keySystem: 'widevine' });
@@ -947,7 +1051,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 if (space === 'ghost' || space === 'tor') return;
                 const data = e.args && e.args[0];
                 if (data) {
-                    console.log("[QVault WebAuthn] Received webauthn-credential-created in UI:", data.rpId || data.hostname);
+                    if (window.__qbrowseDebugLogs) console.log("[QVault WebAuthn] Received webauthn-credential-created in UI:", data.rpId || data.hostname);
                     const effectiveRpId = data.rpId || data.hostname;
                     useVaultStore.getState().addNewItem({
                         type: 'passkey',
@@ -967,7 +1071,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                             created: Date.now()
                         }
                     }).then(() => {
-                        console.log("[QVault WebAuthn] Passkey saved successfully to vault for", effectiveRpId);
+                        if (window.__qbrowseDebugLogs) console.log("[QVault WebAuthn] Passkey saved successfully to vault for", effectiveRpId);
                         useUIStore.getState().showToast(tStatic('chrome.toastPasskeySaved', { host: effectiveRpId }, `Saved QVault passkey for ${effectiveRpId}!`));
                     }).catch(err => {
                         console.error("[QVault WebAuthn] Failed to save passkey:", err);
@@ -986,6 +1090,26 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 }
             } else if (e.channel === 'qbrowse-eraser-exit-request') {
                 useUIStore.getState().toggleElementEraser(false);
+            } else if (e.channel === 'qbrowse-recolor-exit-picker') {
+                useUIStore.getState().setSiteRecolorPicking(false);
+            } else if (e.channel === 'qbrowse-recolor-undo-request') {
+                const isEphemeral = space === 'ghost' || space === 'tor';
+                const cleanDomain = extractDomain(tab.url);
+                const ok = useUIStore.getState().undoLastSiteRecolorRule(cleanDomain, { ephemeral: isEphemeral, tabId: tab.id });
+                if (ok) {
+                    useUIStore.getState().showToast(tStatic('chrome.recolorUndoToast', null, 'Reverted last element color'));
+                }
+            } else if (e.channel === 'qbrowse-recolor-element-picked') {
+                const payload = e.args && e.args[0];
+                if (payload && payload.selector) {
+                    const cleanDomain = extractDomain(tab.url);
+                    useUIStore.getState().setRecolorPickedCandidate({
+                        tabId: tab.id,
+                        domain: cleanDomain,
+                        ...payload
+                    });
+                    useUIStore.getState().setSiteRecolorPicking(false);
+                }
             } else if (e.channel === 'qbrowse-eraser-undo-request') {
                 const isEphemeral = space === 'ghost' || space === 'tor';
                 const cleanDomain = extractDomain(tab.url);
@@ -1123,9 +1247,14 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     }
                 }
             } else if (e.channel === 'qbrowse-show-selection-pill') {
-                const pillData = e.args && e.args[0];
-                if (pillData && pillData.rect) {
-                    setSelectionPill(pillData);
+                const mode = useUIStore.getState().settings?.selectionToolsMode || 'popup';
+                if (mode === 'popup') {
+                    const pillData = e.args && e.args[0];
+                    if (pillData && pillData.rect) {
+                        setSelectionPill(pillData);
+                    }
+                } else {
+                    setSelectionPill(null);
                 }
             } else if (e.channel === 'qbrowse-hide-selection-pill') {
                 setSelectionPill(null);
@@ -1144,6 +1273,9 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 }
                 setActiveNoteCard(null);
             } else if (e.channel === 'qvault-credentials-submitted') {
+                if ((useUIStore.getState().settings?.vaultProvider || 'qvault').startsWith('ext:')) {
+                    return;
+                }
                 const data = e.args && e.args[0];
                 if (data && data.password) {
                     const vaultState = useVaultStore.getState();
@@ -1152,13 +1284,13 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     // 1. Never prompt to save in Ghost / Tor spaces for user privacy
                     const isGhostOrTor = space === 'ghost' || space === 'tor';
                     if (isGhostOrTor) {
-                        console.log('[QVault] Suppressing save password prompt in private space:', space);
+                        if (window.__qbrowseDebugLogs) console.log('[QVault] Suppressing save password prompt in private space:', space);
                         return;
                     }
 
                     // 2. Check never-save domains list
                     if ((vaultState.neverSaveDomains || []).some(d => d === domain)) {
-                        console.log('[QVault] Domain excluded from password saving:', domain);
+                        if (window.__qbrowseDebugLogs) console.log('[QVault] Domain excluded from password saving:', domain);
                         return;
                     }
 
@@ -1172,7 +1304,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                         });
                         if (existing) {
                             if (existing.password === data.password) {
-                                console.log('[QVault] Exact credential already saved in vault, ignoring prompt.');
+                                if (window.__qbrowseDebugLogs) console.log('[QVault] Exact credential already saved in vault, ignoring prompt.');
                                 return;
                             }
                             isUpdate = true;
@@ -1309,7 +1441,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             const isKnownAppProtocol = Boolean(e.validatedURL && window.electronAPI?.isAppProtocol?.(e.validatedURL));
             if (e.errorCode === -302 || isKnownAppProtocol) {
                 // net::ERR_UNKNOWN_URL_SCHEME (-302): Handled via desktop application protocol handoff
-                console.log(`[WebView ${tab.id}] Handled ERR_UNKNOWN_URL_SCHEME for app protocol:`, e.validatedURL);
+                if (window.__qbrowseDebugLogs) console.log(`[WebView ${tab.id}] Handled ERR_UNKNOWN_URL_SCHEME for app protocol:`, e.validatedURL);
                 if (e.validatedURL && window.electronAPI?.openAppProtocol) {
                     window.electronAPI.openAppProtocol(e.validatedURL);
                 }
@@ -1347,7 +1479,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     setTimeout(() => {
                         try {
                             if (wvRef.current && typeof wvRef.current.loadURL === 'function' && tab.url && tab.url !== 'about:blank') {
-                                console.log(`[WebView ${tab.id}] Auto-recovering crashed render process...`);
+                                if (window.__qbrowseDebugLogs) console.log(`[WebView ${tab.id}] Auto-recovering crashed render process...`);
                                 wvRef.current.loadURL(tab.url).catch(() => {});
                             }
                         } catch (_) {}
@@ -1364,21 +1496,20 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         };
 
         const handleNewWindow = (e) => {
-            try {
-                window.electronAPI?.logToTerminal?.(`[WebView ${tab.id}] new-window intercepted`, {
-                    url: e.url || '(empty)',
-                    disposition: e.disposition,
-                    frameName: e.frameName || '(none)',
-                    features: e.features || '(none)'
-                });
-            } catch (_) {}
-
             // Distinguish genuine OAuth/Auth popup requests from regular link clicks
             const featLower = (e.features || '').toLowerCase();
             const hasNoOpener = featLower.includes('noopener') || featLower.includes('noreferrer');
             const hasPopupDims = Boolean(featLower && (featLower.includes('width=') || featLower.includes('height=')));
             const isExplicitPopupFlag = Boolean(featLower && (featLower.includes('popup=true') || featLower.includes('popup=1')));
-            const isPopupRequest = !hasNoOpener && (isExplicitPopupFlag || (hasPopupDims && e.disposition === 'new-popup'));
+            let isGoogleOrIdpPopup = false;
+            try {
+                const rawUrl = String(e.url || '');
+                if (rawUrl && rawUrl !== 'about:blank') {
+                    const h = new URL(rawUrl).hostname.toLowerCase();
+                    isGoogleOrIdpPopup = h.startsWith('accounts.google.') || h === 'oauth2.googleapis.com' || h.startsWith('consent.google.') || h === 'appleid.apple.com' || h === 'login.microsoftonline.com' || h === 'login.live.com';
+                }
+            } catch (_) {}
+            const isPopupRequest = !hasNoOpener && (isExplicitPopupFlag || (hasPopupDims && e.disposition === 'new-popup') || (isGoogleOrIdpPopup && e.disposition !== 'background-tab'));
 
             // Let Electron's setWindowOpenHandler open the sleek native child popup window
             if (isPopupRequest) {
@@ -1876,9 +2007,9 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         };
     }, [isForceDark, tab.url, darkExclusions, darkExcludeMedia, theme, isBrightTab]);
 
-    // Sync Accessibility Settings to webview
+    // Sync Accessibility Settings to webview (OS reduced motion is already exposed natively by Chromium;
+    // never force-strip CSS transitions on websites unless the user explicitly enables a11yReducedMotion)
     const a11ySettings = useUIStore(state => state.settings);
-    const isSystemReducedMotion = useUIStore(state => state.isSystemReducedMotion);
     useEffect(() => {
         const wv = wvRef.current;
         if (!wv || !isDomReadyRef.current) return;
@@ -1887,7 +2018,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 a11yHighContrast: a11ySettings?.a11yHighContrast,
                 a11yDyslexiaFont: a11ySettings?.a11yDyslexiaFont,
                 a11yMinFontSize: a11ySettings?.a11yMinFontSize,
-                a11yReducedMotion: !!(a11ySettings?.a11yReducedMotion || isSystemReducedMotion),
+                a11yReducedMotion: Boolean(a11ySettings?.a11yReducedMotion),
                 a11ySuppressAutoplay: a11ySettings?.a11ySuppressAutoplay,
                 a11yCaretBrowsing: a11ySettings?.a11yCaretBrowsing,
                 a11yFocusRings: a11ySettings?.a11yFocusRings,
@@ -1900,7 +2031,6 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         a11ySettings?.a11yDyslexiaFont,
         a11ySettings?.a11yMinFontSize,
         a11ySettings?.a11yReducedMotion,
-        isSystemReducedMotion,
         a11ySettings?.a11ySuppressAutoplay,
         a11ySettings?.a11yCaretBrowsing,
         a11ySettings?.a11yFocusRings,
@@ -1922,6 +2052,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     }, [isActive, isSpaceActive]);
 
     const isFlagsPage = tab.url && (tab.url.startsWith('qbrowse://flags') || tab.url.startsWith('chrome://flags') || tab.url.startsWith('about:flags'));
+    const isGhostGamePage = Boolean(tab.url && /^qbrowse:\/\/ghost(?:[/?#].*)?$/i.test(tab.url.trim()));
     const helpLegalTab = resolveHelpLegalTabFromUrl(tab.url);
     const isLocalResource = isLocalViewerUrl(tab.url);
 
@@ -2025,6 +2156,13 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         }
     };
 
+    // Dismiss selection pill if selectionToolsMode is changed away from 'popup'
+    useEffect(() => {
+        if (selectionToolsMode !== 'popup' && selectionPill) {
+            setSelectionPill(null);
+        }
+    }, [selectionToolsMode, selectionPill]);
+
     // Dismiss selection pill when clicking outside on the host window
     useEffect(() => {
         if (!selectionPill) return;
@@ -2110,8 +2248,8 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 paddingTop: paneRect ? paneRect.paddingTop : '0px',
                 boxSizing: 'border-box',
                 zIndex: shouldShow ? (slotIndex === 0 ? 12 : 10) : -1,
-                opacity: shouldShow ? 1 : 0,
-                pointerEvents: shouldShow ? 'auto' : 'none',
+                opacity: (shouldShow && !isClosingSecondary) ? 1 : 0,
+                pointerEvents: (shouldShow && !isClosingSecondary) ? 'auto' : 'none',
                 transition: isReducedMotion
                     ? 'none'
                     : disableRectTransition
@@ -2119,7 +2257,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                         : 'left 340ms cubic-bezier(0.22,1,0.36,1), top 340ms cubic-bezier(0.22,1,0.36,1), width 340ms cubic-bezier(0.22,1,0.36,1), height 340ms cubic-bezier(0.22,1,0.36,1), padding-top 220ms ease-out, opacity 220ms ease-out'
             }}
         >
-            {shouldShow && !tab.isClosing && !isFlagsPage && !isLocalResource && (
+            {shouldShow && !tab.isClosing && !isFlagsPage && !isGhostGamePage && !isLocalResource && (
                 <DrmHandOffBanner
                     url={tab.url}
                     genericDrmError={genericDrmError}
@@ -2127,7 +2265,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     onDismiss={() => setIsDrmDismissed(true)}
                 />
             )}
-            {space === 'tor' && torStatus !== 'connected' && shouldShow && tab.url && tab.url !== 'about:blank' && !isFlagsPage && !isLocalResource && (
+            {space === 'tor' && torStatus !== 'connected' && shouldShow && tab.url && tab.url !== 'about:blank' && !isFlagsPage && !isGhostGamePage && !isLocalResource && (
                 <div className="absolute inset-0 z-30 bg-[#0a0a0c] flex flex-col items-center justify-center text-white select-none">
                     <div className={`w-16 h-16 rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center mb-4 shadow-[0_0_30px_rgba(168,85,247,0.2)] ${torStatus === 'starting' || torStatus === 'downloading' ? 'animate-pulse' : ''}`}>
                         <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="2" className="text-purple-400">
@@ -2176,6 +2314,11 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     <FlagsPage />
                 </div>
             )}
+            {isGhostGamePage && shouldShow && (
+                <div className="w-full h-full absolute inset-0 z-20 overflow-hidden">
+                    <GhostGamePage isBright={isBright} onNavigateHome={handleNavigateHome} />
+                </div>
+            )}
             {helpLegalTab && shouldShow && (
                 <div className={`w-full h-full absolute inset-0 z-20 overflow-hidden ${isBright ? 'bg-zinc-50' : 'bg-[#0a0a0f]'}`}>
                     <HelpLegalContent
@@ -2190,7 +2333,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                     <LocalFileViewer tab={tab} />
                 </div>
             )}
-            {activeError && shouldShow && !isFlagsPage && !isLocalResource && (
+            {activeError && shouldShow && !isFlagsPage && !isGhostGamePage && !isLocalResource && (
                 <WebviewErrorOverlay
                     error={activeError}
                     tab={tab}
@@ -2207,11 +2350,29 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 src={initialUrl}
                 partition={space === 'ghost' ? 'ghost' : (space === 'tor' ? 'tor' : `persist:profile_${activeProfileId || 'default'}`)}
                 className={`w-full h-full ${isBright ? 'bg-white' : 'bg-[#0c0d14]'}`}
-                style={{ display: 'flex', visibility: shouldShow && !isFlagsPage && !helpLegalTab && !isLocalResource && !activeError ? 'visible' : 'hidden' }}
+                style={{ display: 'flex', visibility: shouldShow && !isFlagsPage && !isGhostGamePage && !helpLegalTab && !isLocalResource && !activeError ? 'visible' : 'hidden' }}
                 allowpopups="true"
                 plugins="true"
                 webpreferences={space === 'tor' && torSecurityLevel === 'safest' ? "javascript=no,autoplayPolicy=no-user-gesture-required,plugins=no" : "autoplayPolicy=no-user-gesture-required,plugins=yes"}
             />
+            {swipeHud && shouldShow && (
+                <div
+                    className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-40 w-10 h-10 rounded-full flex items-center justify-center border backdrop-blur-md transition-[border-color,box-shadow,color] duration-150 ${
+                        swipeHud.direction === 'back' ? 'left-3' : 'right-3'
+                    } ${getLiquidGlassSurfaceClasses(isBright)} ${
+                        swipeHud.ready
+                            ? 'border-[color:var(--accent)] shadow-[0_0_18px_var(--accent)] text-accent'
+                            : (isBright ? 'border-black/15 text-zinc-800 shadow-lg' : 'border-white/20 text-white/85 shadow-xl')
+                    }`}
+                    style={{
+                        ...getLiquidGlassInlineStyle(isBright),
+                        opacity: 0.35 + 0.65 * swipeHud.progress,
+                        transform: `translateX(${(swipeHud.direction === 'back' ? 1 : -1) * swipeHud.progress * 12}px) scale(${swipeHud.ready ? 1.06 : 0.94 + 0.06 * swipeHud.progress})`
+                    }}
+                >
+                    {swipeHud.direction === 'back' ? <ArrowLeft size={18} strokeWidth={2.25} /> : <ArrowRight size={18} strokeWidth={2.25} />}
+                </div>
+            )}
             {activeNoteCard && shouldShow && typeof document !== 'undefined' && createPortal(
                 <>
                     <div
@@ -2321,7 +2482,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 document.body
             )}
             {/* Floating Selection Highlight Pill */}
-            {selectionPill && shouldShow && typeof document !== 'undefined' && createPortal(
+            {selectionToolsMode === 'popup' && selectionPill && shouldShow && typeof document !== 'undefined' && createPortal(
                 <div
                     id="qbrowse-highlight-pill"
                     className={`fixed z-[99998] flex items-center gap-1.5 px-3 py-1.5 !rounded-full animate-pop-in select-none font-sans ${getLiquidGlassSurfaceClasses(isBright)}`}
@@ -2399,7 +2560,7 @@ export default function WebViewContainer({ space }) {
   } = useTabStore();
   const { 
     isSplitView, splitRightTabId, splitPaneTabIds, splitOrientation, focusedPane,
-    isDraggingSplit, isSplitAxisAnimating, isSplitClosing, zoomLevel,
+    isDraggingSplit, isSplitAxisAnimating, isSplitClosing, closingSplitSnapshot, zoomLevel,
     isForceDark, darkExclusions,
     activePopover, isPopoverClosing, activeModal, isModalClosing, 
     isOmniboxOpen, activePinnedStack, isPinnedStackClosing, theme,
@@ -2430,12 +2591,17 @@ export default function WebViewContainer({ space }) {
     setSpaceTabs = (updater) => setTabsForSpace ? setTabsForSpace(space, updater) : null;
   }
 
+  const effectiveSplitActive = isSpaceActive && (isSplitView || isSplitClosing);
+  const effectiveSplitOrientation = isSplitView ? splitOrientation : (closingSplitSnapshot?.orientation || splitOrientation);
+  const effectivePaneTabIds = isSplitView ? splitPaneTabIds : (closingSplitSnapshot?.splitPaneTabIds || splitPaneTabIds);
+  const effectiveRightTabId = isSplitView ? splitRightTabId : (closingSplitSnapshot?.splitRightTabId ?? splitRightTabId);
+
   const { slots, tabSlotMap } = resolveSplitSlotTabs({
     spaceTabs,
-    isSplitView: isSpaceActive && isSplitView,
-    splitOrientation,
-    splitPaneTabIds,
-    splitRightTabId
+    isSplitView: effectiveSplitActive,
+    splitOrientation: effectiveSplitOrientation,
+    splitPaneTabIds: effectivePaneTabIds,
+    splitRightTabId: effectiveRightTabId
   });
   const activeTab = slots[0];
 
@@ -2460,7 +2626,7 @@ export default function WebViewContainer({ space }) {
           
           // Optimization: Do not spawn heavy Chromium webview renderers for blank / new tab pages.
           // Blank tabs use the lightweight React Zen Dashboard instead.
-          const isBlankTab = !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://newtab') || tab.url.startsWith('qbrowse://home') || tab.url.startsWith('qbrowse://blank') || (tab.url.startsWith('qbrowse://') && !tab.url.startsWith('qbrowse://flags') && !tab.url.startsWith('qbrowse://ai') && !resolveHelpLegalTabFromUrl(tab.url));
+          const isBlankTab = !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://newtab') || tab.url.startsWith('qbrowse://home') || tab.url.startsWith('qbrowse://blank') || (tab.url.startsWith('qbrowse://') && !tab.url.startsWith('qbrowse://flags') && !tab.url.toLowerCase().startsWith('qbrowse://ghost') && !tab.url.startsWith('qbrowse://ai') && !resolveHelpLegalTabFromUrl(tab.url));
           if (isBlankTab) return null;
 
           const slotIndex = tabSlotMap.get(tab.id);
@@ -2470,12 +2636,13 @@ export default function WebViewContainer({ space }) {
           const isFocusedPane = isSpaceActive && (isSplitView ? slotIndex === focusedSlotIdx : isActive);
           const paneRect = slotIndex !== undefined
             ? getSlotRectCss({
-                isSplitView: isSpaceActive && (isSplitView || (slotIndex === 0 && isSplitClosing)),
-                splitOrientation,
+                isSplitView: effectiveSplitActive,
+                splitOrientation: effectiveSplitOrientation,
                 isSplitLeft,
                 slotIndex
               })
             : null;
+          const isClosingSecondary = !isSplitView && isSplitClosing && slotIndex > 0;
 
           return (
               <WebViewItem 
@@ -2496,6 +2663,7 @@ export default function WebViewContainer({ space }) {
                   slotIndex={slotIndex}
                   disableRectTransition={isDraggingSplit || isSplitAxisAnimating}
                   isReducedMotion={isReducedMotion}
+                  isClosingSecondary={isClosingSecondary}
               />
           );
       })}

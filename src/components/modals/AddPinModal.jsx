@@ -64,8 +64,8 @@ export default function AddPinModal() {
                 id="add-pin-modal"
                 className={`w-full max-w-md rounded-3xl p-6 flex flex-col gap-6 relative ${
                     isBright 
-                        ? 'liquid-glass-bright bg-white/80 backdrop-blur-3xl border border-black/[0.08] shadow-[0_30px_90px_rgba(0,0,0,0.12),inset_0_1px_1px_rgba(255,255,255,0.9)] ring-1 ring-black/[0.04] text-zinc-900' 
-                        : 'liquid-glass-dark bg-[#0c0d14]/78 backdrop-blur-3xl border border-white/12 shadow-[0_35px_90px_rgba(0,0,0,0.85),inset_0_1px_1px_rgba(255,255,255,0.18)] ring-1 ring-white/[0.08] text-white'
+                        ? 'liquid-glass-bright bg-white/80 backdrop-blur-3xl border border-black/[0.08] shadow-[0_30px_90px_rgba(0,0,0,0.12)] ring-1 ring-black/[0.04] text-zinc-900' 
+                        : 'liquid-glass-dark bg-[#0c0d14]/78 backdrop-blur-3xl border border-white/12 shadow-[0_35px_90px_rgba(0,0,0,0.85)] ring-1 ring-white/[0.08] text-white'
                 } ${isModalClosing ? 'animate-modal-spring-out' : 'animate-modal-spring'}`}
                 style={{
                     backdropFilter: 'blur(var(--glass-blur, 32px)) saturate(190%)',

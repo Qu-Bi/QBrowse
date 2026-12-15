@@ -1,0 +1,76 @@
+package com.qbrowse.android.data
+
+import com.qbrowse.android.model.BookmarkEntry
+import com.qbrowse.android.model.BrowserUiState
+import com.qbrowse.android.model.HistoryEntry
+import com.qbrowse.android.model.PinnedSite
+import com.qbrowse.android.model.RecentSearchEntry
+import com.qbrowse.android.model.SpaceType
+import com.qbrowse.android.model.TorrentSearchEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WorkspaceAndPrivacyTest {
+
+    @Test
+    fun workspaceScoping_separatesPersonalWorkAndGhost() {
+        val state = BrowserUiState(
+            activeSpace = SpaceType.WORK,
+            bookmarks = listOf(
+                BookmarkEntry("b1", "https://personal.test", "Personal", 1L, SpaceType.PERSONAL),
+                BookmarkEntry("b2", "https://work.test", "Work", 2L, SpaceType.WORK),
+            ),
+            history = listOf(
+                HistoryEntry("h1", "https://personal.test", "Personal", 1L, SpaceType.PERSONAL),
+                HistoryEntry("h2", "https://work.test", "Work", 2L, SpaceType.WORK),
+            ),
+            recentSearches = listOf(
+                RecentSearchEntry("r1", "personal query", SpaceType.PERSONAL, 1L),
+                RecentSearchEntry("r2", "work query", SpaceType.WORK, 2L),
+            ),
+            pinnedSites = listOf(
+                PinnedSite("p1", "Personal Pin", "https://p.test", SpaceType.PERSONAL),
+                PinnedSite("w1", "Work Pin", "https://w.test", SpaceType.WORK),
+            ),
+        )
+
+        assertEquals(listOf("b2"), state.bookmarksInActiveSpace.map { it.id })
+        assertEquals(listOf("h2"), state.historyInActiveSpace.map { it.id })
+        assertEquals(listOf("r2"), state.recentSearchesInActiveSpace.map { it.id })
+        assertEquals(listOf("w1"), state.pinnedSitesInActiveSpace.map { it.id })
+
+        val ghostState = state.copy(activeSpace = SpaceType.GHOST)
+        assertTrue(ghostState.bookmarksInActiveSpace.isEmpty())
+        assertTrue(ghostState.historyInActiveSpace.isEmpty())
+        assertTrue(ghostState.recentSearchesInActiveSpace.isEmpty())
+    }
+
+    @Test
+    fun effectivePausedShieldDomains_handlesPermanentSessionAndExpiredTemp() {
+        val now = 1_000_000L
+        val state = BrowserUiState(
+            pausedShieldDomains = listOf("perm.example"),
+            tempPausedShieldDomains = mapOf(
+                "session.example" to 0L,
+                "active.example" to now + 60_000L,
+                "expired.example" to now - 1_000L,
+            ),
+        )
+
+        val effective = state.effectivePausedShieldDomains(now)
+        assertTrue(effective.contains("perm.example"))
+        assertTrue(effective.contains("session.example"))
+        assertTrue(effective.contains("active.example"))
+        assertFalse(effective.contains("expired.example"))
+    }
+
+    @Test
+    fun defaultTorrentSearchEngine_isDuckDuckGoOnion() {
+        val state = BrowserUiState()
+        assertEquals(TorrentSearchEngine.DUCKDUCKGO_ONION, state.torrentSearchEngine)
+        assertTrue(state.torrentSearchEngine.isOnion)
+        assertTrue(state.torrentSearchEngine.searchUrlTemplate.contains(".onion"))
+    }
+}

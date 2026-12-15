@@ -372,6 +372,8 @@ export default function GitHubLiveFolder({ spaceId = 'work' }) {
                                                             <span className="text-[9px] px-1 py-0.2 bg-zinc-700/60 text-zinc-300 rounded font-mono">
                                                                 {t('chrome.githubDraft', null, 'Draft')}
                                                             </span>
+                                                        ) : effectiveSubFilter === 'issues' ? (
+                                                            <AlertCircle size={11} className="text-emerald-400 flex-shrink-0" />
                                                         ) : (
                                                             <GitBranch size={11} className="text-emerald-400 flex-shrink-0" />
                                                         )}

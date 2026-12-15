@@ -3,8 +3,8 @@
 export const getLiquidGlassSurfaceClasses = (isBright) =>
     `liquid-glass-surface border transition-colors ${
         isBright
-            ? 'border-black/[0.08] text-zinc-900 shadow-[0_20px_60px_rgba(0,0,0,0.14),inset_0_1px_1px_rgba(255,255,255,0.85)]'
-            : 'border-white/[0.10] text-white/95 shadow-[0_25px_70px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.16)]'
+            ? 'border-black/[0.08] text-zinc-900 shadow-[0_20px_60px_rgba(0,0,0,0.14)]'
+            : 'border-white/[0.10] text-white/95 shadow-[0_25px_70px_rgba(0,0,0,0.65)]'
     }`;
 
 export const getLiquidGlassMenuClasses = (isBright) =>
@@ -31,6 +31,6 @@ export const getLiquidGlassStyle = (isBright, opacityDark = 0.40, opacityLight =
     WebkitBackdropFilter: 'blur(28px) saturate(160%)',
     border: isBright ? '1px solid rgba(0, 0, 0, 0.08)' : '1px solid rgba(255, 255, 255, 0.12)',
     boxShadow: isBright
-        ? '0 24px 64px -16px rgba(0, 0, 0, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.8)'
-        : '0 28px 72px -16px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.15)',
+        ? '0 24px 64px -16px rgba(0, 0, 0, 0.15)'
+        : '0 28px 72px -16px rgba(0, 0, 0, 0.65)',
 });

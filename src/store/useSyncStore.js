@@ -6,7 +6,13 @@ import useVaultStore from './useVaultStore';
 import useTabStore, { isValidSyncTab, getCleanTabTitle } from './useTabStore';
 import { stripEphemeralTabMediaFields } from '../utils/mediaStateHelpers.js';
 import useHistoryStore from './useHistoryStore';
+import useExtensionStore from './useExtensionStore';
+import useUserscriptStore from './useUserscriptStore';
+import useAnnotationStore from './useAnnotationStore';
+import useAIStore from './useAIStore';
+import useProfileStore from './useProfileStore';
 import { saveCustomPresetsToStorage, setSavedPresetId } from '../utils/experiencePresets';
+import { qsyncWipeAllLocalData } from '../services/electronIPC';
 import { auth, db } from '../services/firebase';
 import { 
     createUserWithEmailAndPassword, 
@@ -632,6 +638,8 @@ const MIN_AUTO_SYNC_COOLDOWN_MS = 30000; // Minimum 30s between automatic silent
 const SETTINGS_UPDATED_AT_KEY = 'qbrowse_settings_updated_at';
 const TABS_UPDATED_AT_KEY = 'qbrowse_tabs_updated_at';
 const PRESETS_UPDATED_AT_KEY = 'qbrowse_presets_updated_at';
+const PROFILE_UPDATED_AT_KEY = 'qbrowse_profile_updated_at';
+const SEEN_PUSHED_TABS_KEY = 'qbrowse_seen_pushed_tab_ids';
 const VAULT_DELETED_IDS_KEY = 'qbrowse_vault_deleted_ids';
 const PRESETS_DELETED_IDS_KEY = 'qbrowse_deleted_preset_ids';
 
@@ -642,17 +650,113 @@ let lastSyncedSignatures = {
     tabs: '',
     pinnedTabs: '',
     history: '',
-    presets: ''
+    presets: '',
+    extensions: '',
+    userscripts: '',
+    annotations: '',
+    profile: ''
 };
+
+function getLocalProfileSyncPayload() {
+    try {
+        const activeProf = useProfileStore.getState?.()?.getActiveProfile?.();
+        let username = (activeProf?.name || localStorage.getItem('qbrowse_profile_username') || '').trim();
+        const genericNames = new Set(['', 'personal', 'work', 'ghost', 'default', 'zen explorer', 'new profile']);
+        if (genericNames.has(username.toLowerCase()) && auth.currentUser?.email) {
+            username = auth.currentUser.email.split('@')[0] || username || 'Personal';
+        }
+        if (!username) username = 'Personal';
+        const statusQuote = localStorage.getItem('qbrowse_profile_status') || 'Exploring the Zen web';
+        const avatarPreset = activeProf?.avatar || localStorage.getItem('qbrowse_profile_avatar_preset') || 'rocket';
+        const rawAvatarUrl = String(activeProf?.avatarUrl ?? localStorage.getItem('qbrowse_profile_avatar_url') ?? '').trim();
+        const customAvatarUrl = /^https?:\/\//i.test(rawAvatarUrl) ? rawAvatarUrl : '';
+        const updatedAt = localStorage.getItem(PROFILE_UPDATED_AT_KEY) || new Date().toISOString();
+        return { username, statusQuote, avatarPreset, customAvatarUrl, updatedAt };
+    } catch (_) {
+        return { username: 'Personal', statusQuote: 'Exploring the Zen web', avatarPreset: 'rocket', customAvatarUrl: '', updatedAt: new Date().toISOString() };
+    }
+}
+
+function applyRemoteProfileToLocal(remoteProfile, remoteUpdatedAtMs) {
+    if (!remoteProfile || typeof remoteProfile !== 'object') return;
+    const remoteName = String(remoteProfile.username || remoteProfile.name || '').trim();
+    const remoteAvatarUrl = String(remoteProfile.customAvatarUrl || remoteProfile.avatarUrl || '').trim();
+    const remoteAvatarPreset = String(remoteProfile.avatarPreset || remoteProfile.avatar || 'rocket').trim();
+    const remoteQuote = String(remoteProfile.statusQuote || '').trim();
+    if (!remoteName && !remoteAvatarUrl) return;
+    try {
+        const localTs = parseTimestampMs(localStorage.getItem(PROFILE_UPDATED_AT_KEY));
+        const localName = (localStorage.getItem('qbrowse_profile_username') || 'Personal').trim();
+        const localIsGeneric = !localName || localName === 'Personal';
+        const remoteIsGeneric = !remoteName || remoteName === 'Personal';
+        if (remoteIsGeneric && !localIsGeneric) return;
+        if (localTs > 0 && remoteUpdatedAtMs > 0 && remoteUpdatedAtMs <= localTs && !localIsGeneric) return;
+        if (remoteName) localStorage.setItem('qbrowse_profile_username', remoteName);
+        if (remoteQuote) localStorage.setItem('qbrowse_profile_status', remoteQuote);
+        if (remoteAvatarPreset) localStorage.setItem('qbrowse_profile_avatar_preset', remoteAvatarPreset);
+        if (remoteAvatarUrl) localStorage.setItem('qbrowse_profile_avatar_url', remoteAvatarUrl);
+        if (remoteUpdatedAtMs > 0) localStorage.setItem(PROFILE_UPDATED_AT_KEY, new Date(remoteUpdatedAtMs).toISOString());
+        const profStore = useProfileStore.getState?.();
+        const activeProf = profStore?.getActiveProfile?.();
+        if (activeProf && profStore?.updateProfile) {
+            profStore.updateProfile(activeProf.id, {
+                name: remoteName || activeProf.name,
+                avatar: remoteAvatarPreset || activeProf.avatar,
+                avatarUrl: remoteAvatarUrl,
+                silent: true
+            });
+        }
+    } catch (_) {}
+}
+
+function handleIncomingPushedTabsPayload(payload, currentDeviceId) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.fromDeviceId && payload.fromDeviceId === currentDeviceId) return;
+    const tabs = Array.isArray(payload.tabs) ? payload.tabs : [];
+    if (tabs.length === 0) return;
+
+    let seenIds = [];
+    try {
+        seenIds = JSON.parse(localStorage.getItem(SEEN_PUSHED_TABS_KEY) || '[]');
+        if (!Array.isArray(seenIds)) seenIds = [];
+    } catch (_) { seenIds = []; }
+
+    const unseen = tabs.filter(t => t && t.url && !seenIds.includes(String(t.id || t.url)));
+    if (unseen.length === 0) return;
+
+    const updatedSeen = [...seenIds, ...unseen.map(t => String(t.id || t.url))].slice(-40);
+    try { localStorage.setItem(SEEN_PUSHED_TABS_KEY, JSON.stringify(updatedSeen)); } catch (_) {}
+
+    const sourceDevice = payload.deviceName || 'QBrowse Device';
+    unseen.forEach(t => {
+        const cleanUrl = String(t.url).trim();
+        if (!/^https?:\/\//i.test(cleanUrl)) return;
+        const targetSpace = (t.spaceId === 'work' || t.spaceId === 'personal') ? t.spaceId : 'personal';
+        try {
+            useTabStore.getState().addTab(targetSpace, cleanUrl, { title: t.title || cleanUrl });
+        } catch (_) {}
+        const label = t.title || cleanUrl;
+        useUIStore.getState().showToast(`Opened tab from ${sourceDevice}: ${label}`);
+        try {
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                const n = new Notification(`Tab from ${sourceDevice}`, { body: label });
+                n.onclick = () => { try { window.focus(); } catch (_) {} };
+            }
+        } catch (_) {}
+    });
+}
 
 let lastObservedTabSig = '';
 let lastObservedSharedTabsMetaSig = '';
 let lastObservedVaultSig = '';
 let lastObservedVaultMap = new Map();
 let lastObservedVaultUnlocked = false;
+let lastObservedVaultPrefsSig = '';
 let lastObservedSettingsSig = '';
 let lastObservedPresetsSig = '';
 let lastObservedPresetIds = new Set();
+let lastObservedAnnotationSig = '';
+let lastObservedHistorySig = '';
 
 function parseTimestampMs(value) {
     if (typeof value === 'number') {
@@ -700,7 +804,7 @@ function getEffectiveSpaceOrder(uiState, tabState) {
 
 function computeTabsWatcherSignature(tabState) {
     if (!tabState) return '';
-    const formatSigTab = (t) => `${t.id}|${t.url || ''}|${getCleanTabTitle(t)}`;
+    const formatSigTab = (t) => `${t.id}|${t.url || ''}|${getCleanTabTitle(t)}|${t.folderId || ''}`;
     const priv = (tabState.privateTabs || []).filter(isValidSyncTab).map(formatSigTab).join(';');
     const work = (tabState.workTabs || []).filter(isValidSyncTab).map(formatSigTab).join(';');
     const customEntries = Object.entries(tabState.customSpaceTabs || {})
@@ -708,16 +812,18 @@ function computeTabsWatcherSignature(tabState) {
         .join('|');
     const uiState = useUIStore.getState();
     const pins = (tabState.pinnedTabs || []).map(p => `${p.id}|${p.domain || ''}|${p.url || ''}|${p.title || ''}`).join(';');
+    const folders = JSON.stringify(Array.isArray(tabState.folders) ? tabState.folders : []);
     const spaces = JSON.stringify(getEffectiveCustomSpaces(uiState, tabState));
     const spaceOrder = JSON.stringify(getEffectiveSpaceOrder(uiState, tabState));
-    return `${priv}::${work}::${customEntries}::${pins}::${spaces}::${spaceOrder}`;
+    return `${priv}::${work}::${customEntries}::${pins}::${folders}::${spaces}::${spaceOrder}`;
 }
 
 function computeSharedTabsMetaSignature(uiState, tabState) {
     const pins = ((tabState && tabState.pinnedTabs) || []).map(p => `${p.id}|${p.domain || ''}|${p.url || ''}|${p.title || ''}`).join(';');
+    const folders = JSON.stringify(Array.isArray(tabState?.folders) ? tabState.folders : []);
     const spaces = JSON.stringify(getEffectiveCustomSpaces(uiState, tabState));
     const spaceOrder = JSON.stringify(getEffectiveSpaceOrder(uiState, tabState));
-    return `${pins}::${spaces}::${spaceOrder}`;
+    return `${pins}::${folders}::${spaces}::${spaceOrder}`;
 }
 
 function computeVaultWatcherSignature(vaultState) {
@@ -727,21 +833,124 @@ function computeVaultWatcherSignature(vaultState) {
         .join(';');
 }
 
+function computeVaultPrefsSignature(vaultState) {
+    if (!vaultState) return '';
+    return JSON.stringify({
+        neverSaveDomains: Array.isArray(vaultState.neverSaveDomains) ? vaultState.neverSaveDomains : [],
+        allowVaultInGhostTor: vaultState.allowVaultInGhostTor !== false
+    });
+}
+
+const MAX_SYNC_FONT_DATA_BYTES = 700 * 1024;
+
+function buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, deletedPresetIds = null) {
+    const uiSettings = { ...(uiState?.settings || {}) };
+    delete uiSettings.syncedCloudSettings;
+    if (uiSettings.appFontType === 'file' && typeof uiSettings.appFontFileData === 'string' && uiSettings.appFontFileData) {
+        if (uiSettings.appFontFileData.length > MAX_SYNC_FONT_DATA_BYTES) {
+            delete uiSettings.appFontFileData;
+            uiSettings._syncAppFontFileSkippedTooLarge = true;
+            uiSettings._syncAppFontFileName = uiSettings.appFontFileName || '';
+        }
+    }
+    if (uiSettings.customWallpaperSource !== 'url') {
+        delete uiSettings.customWallpaper;
+        delete uiSettings.customWallpaperOriginalUrl;
+    } else if (uiSettings.customWallpaperOriginalUrl) {
+        uiSettings.customWallpaper = uiSettings.customWallpaperOriginalUrl;
+    }
+    uiSettings._syncActivePresetId = uiState?.activePresetId || uiState?.activePreset || 'default';
+    uiSettings._syncActivePreset = uiSettings._syncActivePresetId;
+    uiSettings._syncCustomPresets = uiState?.customPresets || [];
+    uiSettings._syncPresetOverrides = uiState?.presetOverrides || {};
+    if (deletedPresetIds) {
+        uiSettings._syncDeletedPresetIds = deletedPresetIds;
+    }
+    uiSettings._syncTheme = uiState?.theme || 'dark';
+    uiSettings._syncAccentColor = uiState?.accentColor || '#d4bc94';
+    uiSettings._syncIsForceDark = Boolean(uiState?.isForceDark);
+    uiSettings._syncDarkExclusions = Array.isArray(uiState?.darkExclusions) ? uiState.darkExclusions : [];
+    uiSettings._syncDarkExcludeMedia = uiState?.darkExcludeMedia !== false;
+    uiSettings._syncCustomShortcuts = uiState?.customShortcuts || {};
+    uiSettings._syncIsGlassEnabled = uiState?.isGlassEnabled !== false;
+    uiSettings._syncIsSwipeEnabled = uiState?.isSwipeEnabled !== false;
+    uiSettings._syncIsAdblockEnabled = uiState?.isAdblockEnabled !== false;
+    uiSettings._syncTextHighlightStyle = uiState?.textHighlightStyle || 'tinted';
+    uiSettings._syncTextHighlightColor = uiState?.textHighlightColor || 'accent';
+    uiSettings._syncTextHighlightApplyToWeb = uiState?.textHighlightApplyToWeb !== false;
+    uiSettings._syncHiddenElementsByDomain = uiState?.hiddenElementsByDomain || {};
+    uiSettings._syncSiteRecolorByDomain = uiState?.siteRecolorByDomain || {};
+    uiSettings._syncSplitOrientation = uiState?.splitOrientation || 'horizontal';
+    uiSettings._syncReduceVisualsOnEco = uiState?.reduceVisualsOnEco !== false;
+    uiSettings._syncSpaceOrder = getEffectiveSpaceOrder(uiState, tabState);
+    uiSettings._syncNeverSaveDomains = Array.isArray(vaultState?.neverSaveDomains) ? vaultState.neverSaveDomains : [];
+    uiSettings._syncAllowVaultInGhostTor = vaultState?.allowVaultInGhostTor !== false;
+    uiSettings._syncAiPrefs = {
+        aiContextEnabled: aiState?.aiContextEnabled !== false,
+        webSearchEnabled: Boolean(aiState?.webSearchEnabled),
+        parsePdfAsImage: aiState?.parsePdfAsImage !== false,
+        temperature: typeof aiState?.temperature === 'number' ? aiState.temperature : 0.7
+    };
+    return uiSettings;
+}
+
+function buildSyncedExtensionsPayload() {
+    const rawExtensions = useExtensionStore.getState()?.extensions || [];
+    return rawExtensions
+        .filter((ext) => ext && (ext.source === 'cws' || /^[a-p]{32}$/i.test(String(ext.id || ''))))
+        .map((ext) => ({
+            id: String(ext.id).toLowerCase(),
+            enabled: ext.enabled !== false,
+            pinned: Boolean(ext.pinned),
+            name: ext.name || '',
+            version: ext.version || ''
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function buildSyncedUserscriptsPayload() {
+    const rawScripts = useUserscriptStore.getState()?.scripts || [];
+    const sorted = rawScripts
+        .filter((s) => s && typeof s.code === 'string' && s.code.trim())
+        .map((s) => ({
+            id: String(s.id || ''),
+            name: s.meta?.name || '',
+            namespace: s.meta?.namespace || '',
+            code: String(s.code),
+            enabled: s.enabled !== false,
+            sourceUrl: s.sourceUrl || '',
+            customMatches: Array.isArray(s.customMatches) ? s.customMatches : [],
+            customExcludes: Array.isArray(s.customExcludes) ? s.customExcludes : [],
+            runAtOverride: s.runAtOverride || 'auto',
+            updatedAt: Number(s.updatedAt) || 0
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+
+    const out = [];
+    let totalBytes = 2;
+    const MAX_BYTES = 450000;
+    for (const item of sorted) {
+        const size = JSON.stringify(item).length + 1;
+        if (totalBytes + size > MAX_BYTES) continue;
+        totalBytes += size;
+        out.push(item);
+    }
+    return out;
+}
+
+function buildSanitizedAnnotationsPayload() {
+    const list = useAnnotationStore.getState()?.annotations || [];
+    return list
+        .filter(a => a && typeof a === 'object' && a.space !== 'ghost' && a.space !== 'tor' && !String(a.url || '').toLowerCase().includes('.onion'))
+        .slice(0, 300);
+}
+
 function computeSettingsWatcherSignature(uiState) {
     if (!uiState) return '';
-    const s = { ...(uiState.settings || {}) };
-    delete s.syncedCloudSettings;
-    if (s.customWallpaperSource !== 'url') {
-        delete s.customWallpaper;
-        delete s.customWallpaperOriginalUrl;
-    }
-    return JSON.stringify({
-        s,
-        theme: uiState.theme || 'dark',
-        accentColor: uiState.accentColor || '#d4bc94',
-        isForceDark: Boolean(uiState.isForceDark),
-        darkExclusions: Array.isArray(uiState.darkExclusions) ? uiState.darkExclusions : []
-    });
+    const vaultState = useVaultStore.getState();
+    const aiState = useAIStore.getState();
+    const tabState = useTabStore.getState();
+    return JSON.stringify(buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState));
 }
 
 function computePresetsWatcherSignature(uiState) {
@@ -1079,9 +1288,12 @@ function refreshObservedWatcherSignatures() {
         const tabState = useTabStore.getState();
         const vaultState = useVaultStore.getState();
         const uiState = useUIStore.getState();
+        const annList = buildSanitizedAnnotationsPayload();
+        const histList = useHistoryStore.getState()?.history || [];
         lastObservedTabSig = computeTabsWatcherSignature(tabState);
         lastObservedSharedTabsMetaSig = computeSharedTabsMetaSignature(uiState, tabState);
         lastObservedVaultSig = computeVaultWatcherSignature(vaultState);
+        lastObservedVaultPrefsSig = computeVaultPrefsSignature(vaultState);
         lastObservedVaultUnlocked = Boolean(vaultState?.isUnlocked);
         if (lastObservedVaultUnlocked) {
             lastObservedVaultMap = buildLocalVaultSnapshotMap(vaultState?.passwords);
@@ -1089,6 +1301,8 @@ function refreshObservedWatcherSignatures() {
         lastObservedSettingsSig = computeSettingsWatcherSignature(uiState);
         lastObservedPresetsSig = computePresetsWatcherSignature(uiState);
         lastObservedPresetIds = new Set((uiState?.customPresets || []).map(p => p && String(p.id)).filter(Boolean));
+        lastObservedAnnotationSig = JSON.stringify(annList.map(a => `${a.id}|${a.updatedAt || ''}|${a.color || ''}|${a.note || ''}`));
+        lastObservedHistorySig = JSON.stringify(histList.slice(0, 40).map(h => `${h.url}|${h.lastVisit || ''}`));
     } catch (_) {}
 }
 
@@ -1154,7 +1368,21 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
             if (key === 'customSpaces' && (!Array.isArray(decryptedSettings[key]) || decryptedSettings[key].length === 0)) {
                 return;
             }
-            if (key !== 'syncedCloudSettings' && decryptedSettings[key] !== undefined && currentSettings[key] !== decryptedSettings[key]) {
+            if (
+                decryptedSettings._syncAppFontFileSkippedTooLarge &&
+                (key === 'appFontFileData' || key === 'appFontType' || key === 'appFontFileName') &&
+                currentSettings.appFontType === 'file' &&
+                currentSettings.appFontFileData &&
+                currentSettings.appFontFileName === decryptedSettings._syncAppFontFileName
+            ) {
+                return;
+            }
+            const curVal = currentSettings[key];
+            const nextVal = decryptedSettings[key];
+            const isDifferent = (typeof nextVal === 'object' && nextVal !== null)
+                ? JSON.stringify(curVal) !== JSON.stringify(nextVal)
+                : curVal !== nextVal;
+            if (key !== 'syncedCloudSettings' && nextVal !== undefined && isDifferent) {
                 if (key === 'customWallpaper' && decryptedSettings.customWallpaper && decryptedSettings.customWallpaperSource === 'url') {
                     if (window.electronAPI && window.electronAPI.importWallpaperUrl) {
                         window.electronAPI.importWallpaperUrl(decryptedSettings.customWallpaper).then(res => {
@@ -1171,7 +1399,7 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
                         }).catch(() => {});
                     }
                 } else if (typeof uiStore.setSettingValue === 'function') {
-                    uiStore.setSettingValue(key, decryptedSettings[key]);
+                    uiStore.setSettingValue(key, nextVal);
                 }
             }
         });
@@ -1181,6 +1409,16 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
                 settings: {
                     ...(state.settings || {}),
                     customSpaces: decryptedSettings.customSpaces
+                }
+            }));
+            useTabStore.getState().setCustomSpaces?.(decryptedSettings.customSpaces);
+        }
+        if (Array.isArray(decryptedSettings._syncSpaceOrder)) {
+            useUIStore.setState(state => ({
+                spaceOrder: decryptedSettings._syncSpaceOrder,
+                settings: {
+                    ...(state.settings || {}),
+                    spaceOrder: decryptedSettings._syncSpaceOrder
                 }
             }));
         }
@@ -1213,6 +1451,82 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
         if (typeof decryptedSettings._syncDarkExcludeMedia === 'boolean' && decryptedSettings._syncDarkExcludeMedia !== uiStore.darkExcludeMedia && typeof uiStore.setDarkExcludeMedia === 'function') {
             try {
                 uiStore.setDarkExcludeMedia(decryptedSettings._syncDarkExcludeMedia);
+            } catch (_) {}
+        }
+        if (decryptedSettings._syncCustomShortcuts && typeof decryptedSettings._syncCustomShortcuts === 'object' && !Array.isArray(decryptedSettings._syncCustomShortcuts)) {
+            try {
+                if (JSON.stringify(uiStore.customShortcuts || {}) !== JSON.stringify(decryptedSettings._syncCustomShortcuts)) {
+                    localStorage.setItem('qbrowse_custom_shortcuts', JSON.stringify(decryptedSettings._syncCustomShortcuts));
+                    useUIStore.setState({ customShortcuts: decryptedSettings._syncCustomShortcuts });
+                }
+            } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncIsGlassEnabled === 'boolean' && decryptedSettings._syncIsGlassEnabled !== uiStore.isGlassEnabled && typeof uiStore.setIsGlassEnabled === 'function') {
+            try { uiStore.setIsGlassEnabled(decryptedSettings._syncIsGlassEnabled); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncIsSwipeEnabled === 'boolean' && decryptedSettings._syncIsSwipeEnabled !== uiStore.isSwipeEnabled && typeof uiStore.setIsSwipeEnabled === 'function') {
+            try { uiStore.setIsSwipeEnabled(decryptedSettings._syncIsSwipeEnabled); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncIsAdblockEnabled === 'boolean' && decryptedSettings._syncIsAdblockEnabled !== uiStore.isAdblockEnabled && typeof uiStore.setIsAdblockActive === 'function') {
+            try { uiStore.setIsAdblockActive(decryptedSettings._syncIsAdblockEnabled); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncTextHighlightStyle === 'string' && decryptedSettings._syncTextHighlightStyle !== uiStore.textHighlightStyle && typeof uiStore.setTextHighlightStyle === 'function') {
+            try { uiStore.setTextHighlightStyle(decryptedSettings._syncTextHighlightStyle); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncTextHighlightColor === 'string' && decryptedSettings._syncTextHighlightColor !== uiStore.textHighlightColor && typeof uiStore.setTextHighlightColor === 'function') {
+            try { uiStore.setTextHighlightColor(decryptedSettings._syncTextHighlightColor); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncTextHighlightApplyToWeb === 'boolean' && decryptedSettings._syncTextHighlightApplyToWeb !== uiStore.textHighlightApplyToWeb && typeof uiStore.setTextHighlightApplyToWeb === 'function') {
+            try { uiStore.setTextHighlightApplyToWeb(decryptedSettings._syncTextHighlightApplyToWeb); } catch (_) {}
+        }
+        if (decryptedSettings._syncHiddenElementsByDomain && typeof decryptedSettings._syncHiddenElementsByDomain === 'object' && !Array.isArray(decryptedSettings._syncHiddenElementsByDomain)) {
+            try {
+                if (JSON.stringify(uiStore.hiddenElementsByDomain || {}) !== JSON.stringify(decryptedSettings._syncHiddenElementsByDomain)) {
+                    localStorage.setItem('qbrowse_hidden_elements', JSON.stringify(decryptedSettings._syncHiddenElementsByDomain));
+                    useUIStore.setState({ hiddenElementsByDomain: decryptedSettings._syncHiddenElementsByDomain });
+                }
+            } catch (_) {}
+        }
+        if (decryptedSettings._syncSiteRecolorByDomain && typeof decryptedSettings._syncSiteRecolorByDomain === 'object' && !Array.isArray(decryptedSettings._syncSiteRecolorByDomain)) {
+            try {
+                if (JSON.stringify(uiStore.siteRecolorByDomain || {}) !== JSON.stringify(decryptedSettings._syncSiteRecolorByDomain)) {
+                    localStorage.setItem('qbrowse_site_recolor', JSON.stringify(decryptedSettings._syncSiteRecolorByDomain));
+                    useUIStore.setState({ siteRecolorByDomain: decryptedSettings._syncSiteRecolorByDomain });
+                }
+            } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncSplitOrientation === 'string' && decryptedSettings._syncSplitOrientation !== uiStore.splitOrientation && typeof uiStore.setSplitOrientation === 'function') {
+            try { uiStore.setSplitOrientation(decryptedSettings._syncSplitOrientation); } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncReduceVisualsOnEco === 'boolean' && decryptedSettings._syncReduceVisualsOnEco !== uiStore.reduceVisualsOnEco && typeof uiStore.setReduceVisualsOnEco === 'function') {
+            try { uiStore.setReduceVisualsOnEco(decryptedSettings._syncReduceVisualsOnEco); } catch (_) {}
+        }
+        if (Array.isArray(decryptedSettings._syncNeverSaveDomains)) {
+            try {
+                const curVault = useVaultStore.getState();
+                if (JSON.stringify(curVault.neverSaveDomains || []) !== JSON.stringify(decryptedSettings._syncNeverSaveDomains)) {
+                    localStorage.setItem('qbrowse_vault_never_save', JSON.stringify(decryptedSettings._syncNeverSaveDomains));
+                    useVaultStore.setState({ neverSaveDomains: decryptedSettings._syncNeverSaveDomains });
+                }
+            } catch (_) {}
+        }
+        if (typeof decryptedSettings._syncAllowVaultInGhostTor === 'boolean') {
+            try {
+                const curVault = useVaultStore.getState();
+                if (curVault.allowVaultInGhostTor !== decryptedSettings._syncAllowVaultInGhostTor) {
+                    localStorage.setItem('qbrowse_vault_ghost_tor', String(decryptedSettings._syncAllowVaultInGhostTor));
+                    useVaultStore.setState({ allowVaultInGhostTor: decryptedSettings._syncAllowVaultInGhostTor });
+                }
+            } catch (_) {}
+        }
+        if (decryptedSettings._syncAiPrefs && typeof decryptedSettings._syncAiPrefs === 'object') {
+            try {
+                const ai = useAIStore.getState();
+                const ap = decryptedSettings._syncAiPrefs;
+                if (typeof ap.aiContextEnabled === 'boolean' && ap.aiContextEnabled !== ai.aiContextEnabled) ai.setAiContextEnabled?.(ap.aiContextEnabled);
+                if (typeof ap.webSearchEnabled === 'boolean' && ap.webSearchEnabled !== ai.webSearchEnabled) ai.setWebSearchEnabled?.(ap.webSearchEnabled);
+                if (typeof ap.parsePdfAsImage === 'boolean' && ap.parsePdfAsImage !== ai.parsePdfAsImage) ai.setParsePdfAsImage?.(ap.parsePdfAsImage);
+                if (typeof ap.temperature === 'number' && Number.isFinite(ap.temperature) && ap.temperature !== ai.temperature) ai.setTemperature?.(ap.temperature);
             } catch (_) {}
         }
     } finally {
@@ -1268,11 +1582,15 @@ function applyRemoteTabsMetaToStores(tabsData, { pinnedTabsOverride = undefined,
     beginRemoteApply();
     try {
         if (tabsData && typeof tabsData === 'object') {
+            if (Array.isArray(tabsData.folders)) {
+                useTabStore.getState().setFolders?.(tabsData.folders);
+            }
             const uiUpdate = {};
             const settingsPatch = {};
             if (Array.isArray(tabsData.customSpaces) && tabsData.customSpaces.length > 0) {
                 uiUpdate.customSpaces = tabsData.customSpaces;
                 settingsPatch.customSpaces = tabsData.customSpaces;
+                useTabStore.getState().setCustomSpaces?.(tabsData.customSpaces);
             }
             if (Array.isArray(tabsData.spaceOrder)) {
                 uiUpdate.spaceOrder = tabsData.spaceOrder;
@@ -1727,6 +2045,9 @@ async function applySnapshotPayload(get, payloadRoot, passToUse) {
 
         // 4. Restore Tabs (handles both structured object and legacy flat array)
         if (targetTabs) {
+            if (Array.isArray(targetTabs.folders)) {
+                useTabStore.getState().setFolders?.(targetTabs.folders);
+            }
             applyRemoteOpenTabsToTabStore(targetTabs);
             localTabsDirty = true;
             try {
@@ -1746,6 +2067,21 @@ async function applySnapshotPayload(get, payloadRoot, passToUse) {
             try {
                 localStorage.setItem(TABS_UPDATED_AT_KEY, String(Date.now()));
             } catch (_) {}
+        }
+
+        // 7. Restore Annotations / Highlights & Notes
+        if (Array.isArray(payloadRoot.annotations) && payloadRoot.annotations.length > 0) {
+            useAnnotationStore.getState().mergeRemoteAnnotations?.(payloadRoot.annotations);
+        }
+
+        // 8. Restore Extensions
+        if (Array.isArray(payloadRoot.extensions) && payloadRoot.extensions.length > 0) {
+            useExtensionStore.getState().reconcileSyncedExtensions?.(payloadRoot.extensions).catch(() => {});
+        }
+
+        // 9. Restore Userscripts
+        if (Array.isArray(payloadRoot.userscripts) && payloadRoot.userscripts.length > 0) {
+            useUserscriptStore.getState().reconcileSyncedUserscripts?.(payloadRoot.userscripts).catch(() => {});
         }
     } finally {
         endRemoteApply(0);
@@ -1795,6 +2131,7 @@ function setupLocalStoreWatchers() {
         const unsubVault = useVaultStore.subscribe((state) => {
             if (!watchersArmed || isApplyingRemoteSync || isApplyingCloudUpdate) {
                 lastObservedVaultSig = computeVaultWatcherSignature(state);
+                lastObservedVaultPrefsSig = computeVaultPrefsSignature(state);
                 lastObservedVaultUnlocked = Boolean(state?.isUnlocked);
                 if (lastObservedVaultUnlocked) {
                     lastObservedVaultMap = buildLocalVaultSnapshotMap(state?.passwords);
@@ -1819,12 +2156,69 @@ function setupLocalStoreWatchers() {
                 lastObservedVaultMap = nextMap;
             }
 
+            const nextPrefsSig = computeVaultPrefsSignature(state);
+            if (nextPrefsSig !== lastObservedVaultPrefsSig) {
+                lastObservedVaultPrefsSig = nextPrefsSig;
+                localSettingsDirty = true;
+                try { localStorage.setItem(SETTINGS_UPDATED_AT_KEY, String(Date.now())); } catch (_) {}
+                const current = useSyncStore.getState();
+                if (current.autoSyncEnabled && current.user && current.masterPassword) {
+                    current.triggerDebouncedSync(15000);
+                }
+            }
+
             const nextSig = computeVaultWatcherSignature(state);
             if (nextSig !== lastObservedVaultSig) {
                 lastObservedVaultSig = nextSig;
                 const current = useSyncStore.getState();
                 if (current.autoSyncEnabled && current.user && current.masterPassword) {
                     current.triggerDebouncedSync(12000);
+                }
+            }
+        });
+
+        const unsubAnnotations = useAnnotationStore.subscribe(() => {
+            const nextSig = JSON.stringify(
+                buildSanitizedAnnotationsPayload().map(a => `${a.id}|${a.updatedAt || ''}|${a.color || ''}|${a.note || ''}`)
+            );
+            if (!watchersArmed || isApplyingRemoteSync || isApplyingCloudUpdate) {
+                lastObservedAnnotationSig = nextSig;
+                return;
+            }
+            if (nextSig !== lastObservedAnnotationSig) {
+                lastObservedAnnotationSig = nextSig;
+                const current = useSyncStore.getState();
+                if (current.autoSyncEnabled && current.user && current.masterPassword) {
+                    current.triggerDebouncedSync(15000);
+                }
+            }
+        });
+
+        const unsubHistory = useHistoryStore.subscribe((state) => {
+            const nextSig = JSON.stringify((state?.history || []).slice(0, 40).map(h => `${h.url}|${h.lastVisit || ''}`));
+            if (!watchersArmed || isApplyingRemoteSync || isApplyingCloudUpdate) {
+                lastObservedHistorySig = nextSig;
+                return;
+            }
+            if (nextSig !== lastObservedHistorySig) {
+                lastObservedHistorySig = nextSig;
+                const current = useSyncStore.getState();
+                if (current.autoSyncEnabled && current.user && current.masterPassword) {
+                    current.triggerDebouncedSync(60000);
+                }
+            }
+        });
+
+        const unsubAI = useAIStore.subscribe(() => {
+            if (!watchersArmed || isApplyingRemoteSync || isApplyingCloudUpdate) return;
+            const nextSettingsSig = computeSettingsWatcherSignature(useUIStore.getState());
+            if (nextSettingsSig !== lastObservedSettingsSig) {
+                lastObservedSettingsSig = nextSettingsSig;
+                localSettingsDirty = true;
+                try { localStorage.setItem(SETTINGS_UPDATED_AT_KEY, String(Date.now())); } catch (_) {}
+                const current = useSyncStore.getState();
+                if (current.autoSyncEnabled && current.user && current.masterPassword) {
+                    current.triggerDebouncedSync(15000);
                 }
             }
         });
@@ -1885,12 +2279,12 @@ function setupLocalStoreWatchers() {
             if (shouldSync) {
                 const current = useSyncStore.getState();
                 if (current.autoSyncEnabled && current.user && current.masterPassword) {
-                    current.triggerDebouncedSync(15000);
+                    current.triggerDebouncedSync(localSettingsDirty ? 2500 : 15000);
                 }
             }
         });
 
-        storeUnsubscribers.push(unsubTabs, unsubVault, unsubUI);
+        storeUnsubscribers.push(unsubTabs, unsubVault, unsubUI, unsubAnnotations, unsubHistory, unsubAI);
     } catch (e) {
         console.warn('[AutoSync] Notice on store subscribers:', e);
     }
@@ -1902,6 +2296,8 @@ const useSyncStore = create((set, get) => ({
     syncKeyError: false,
     isAuthInitialized: false,
     authError: null,
+    pendingSignOutConfirm: false,
+    isWipingOnSignOut: false,
     isSyncing: false,
     syncStatus: 'idle', // 'idle' | 'synced' | 'syncing' | 'permission-error' | 'error' | 'offline'
     lastSyncTime: localStorage.getItem('qbrowse_last_sync') || null,
@@ -1923,11 +2319,12 @@ const useSyncStore = create((set, get) => ({
     autoSyncIntervalMinutes: 15,
 
     syncCategories: (() => {
+        const defaults = { vault: true, settings: true, tabs: true, history: true, extensions: true, userscripts: true };
         try {
             const stored = localStorage.getItem('qbrowse_sync_categories');
-            if (stored) return JSON.parse(stored);
+            if (stored) return { ...defaults, ...JSON.parse(stored) };
         } catch(e) {}
-        return { vault: true, settings: true, tabs: true, history: true };
+        return defaults;
     })(),
 
     toggleSyncCategory: (categoryKey) => {
@@ -2628,10 +3025,21 @@ const useSyncStore = create((set, get) => ({
         }
     },
 
-    logout: async () => {
+    requestLogoutWithWipeConfirm: () => set({ pendingSignOutConfirm: true }),
+    cancelLogoutConfirm: () => set({ pendingSignOutConfirm: false }),
+
+    logout: async (opts = {}) => {
+        if (!opts || opts.confirmed !== true) {
+            set({ pendingSignOutConfirm: true });
+            return;
+        }
+        set({ isWipingOnSignOut: true });
+        if (typeof window !== 'undefined') {
+            window.__qbrowseWipingLocalData = true;
+        }
         get().stopListening();
         get().stopAutoSync();
-        lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '' };
+        lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '', userscripts: '', annotations: '' };
         lastLocalWriteIso = '';
         hasSyncedThisSession = false;
         sessionSyncedUid = '';
@@ -2639,19 +3047,72 @@ const useSyncStore = create((set, get) => ({
         localSettingsDirty = false;
         localTabsDirty = false;
         localPresetsDirty = false;
-        await signOut(auth);
-        await saveWrappedPassphrase('');
-        set({ 
-            user: null, 
+        try { await signOut(auth); } catch (_) {}
+        try { await saveWrappedPassphrase(''); } catch (_) {}
+
+        // Delete IndexedDB backup database
+        try {
+            if (typeof indexedDB !== 'undefined') {
+                await new Promise((resolve) => {
+                    const req = indexedDB.deleteDatabase('qbrowse_backups_db');
+                    req.onsuccess = () => resolve();
+                    req.onerror = () => resolve();
+                    req.onblocked = () => resolve();
+                    setTimeout(resolve, 1000);
+                });
+            }
+        } catch (_) {}
+
+        // Wipe localStorage & sessionStorage while preserving Firebase config & onboarding/tour completion flags
+        try {
+            if (typeof localStorage !== 'undefined') {
+                const preservedKeys = new Set([
+                    'qbrowse_firebase_config',
+                    'firebase_config',
+                    'qbrowse_tour_completed',
+                    'qbrowse_setup_completed',
+                    'qbrowse_onboarding_completed'
+                ]);
+                const preserved = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (k && (preservedKeys.has(k) || k.startsWith('firebase:'))) {
+                        preserved.push([k, localStorage.getItem(k)]);
+                    }
+                }
+                localStorage.clear();
+                for (const [k, v] of preserved) {
+                    if (v != null) localStorage.setItem(k, v);
+                }
+            }
+            if (typeof sessionStorage !== 'undefined') {
+                sessionStorage.clear();
+            }
+        } catch (_) {}
+
+        // Wipe SQLite DB, userData personal files, extensions, vault, and session cookies/storage via Electron IPC
+        try {
+            await qsyncWipeAllLocalData();
+        } catch (err) {
+            console.warn('[QSync Wipe] Electron wipe warning:', err?.message || err);
+        }
+
+        set({
+            user: null,
             masterPassword: '',
-            lastSyncTime: null, 
-            syncedItemsCount: 0, 
+            lastSyncTime: null,
+            syncedItemsCount: 0,
             cloudBackups: [],
             remoteDeviceTabs: [],
             syncStatus: 'offline',
-            authError: null 
+            authError: null,
+            pendingSignOutConfirm: false,
+            isWipingOnSignOut: false
         });
-        useUIStore.getState().showToast(t('stores.sync.signedOutCloud', "Signed out of QBrowse Cloud"));
+
+        if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+            window.location.reload();
+        }
     },
 
     changePassword: async (currentPassword, newPassword) => {
@@ -2808,6 +3269,8 @@ const useSyncStore = create((set, get) => ({
                 const remoteEffectiveTabsUpdatedAt = Math.max(remoteTabsUpdatedAt, remotePinnedUpdatedAt);
                 const remotePresetsUpdatedAt = parseTimestampMs(existingData.presets?.updatedAt) || remoteSettingsUpdatedAt;
                 const remoteHistoryUpdatedAt = parseTimestampMs(existingData.history?.updatedAt);
+                const remoteExtensionsUpdatedAt = parseTimestampMs(existingData.extensions?.updatedAt);
+                const remoteUserscriptsUpdatedAt = parseTimestampMs(existingData.userscripts?.updatedAt);
                 const remoteVaultUpdatedAt = Math.max(
                     parseTimestampMs(existingData.vault?.updatedAt),
                     parseTimestampMs(existingData.vaultDeletedIds?.updatedAt)
@@ -2820,6 +3283,8 @@ const useSyncStore = create((set, get) => ({
                     || remoteEffectiveTabsUpdatedAt > localTabsUpdatedAt
                     || remotePresetsUpdatedAt > localPresetsUpdatedAt
                     || remoteHistoryUpdatedAt > 0
+                    || remoteExtensionsUpdatedAt > 0
+                    || remoteUserscriptsUpdatedAt > 0
                     || remoteVaultUpdatedAt > 0;
 
                 if (shouldInspectRemote) {
@@ -2841,6 +3306,9 @@ const useSyncStore = create((set, get) => ({
                         }
 
                         // 0a. Settings LWW pull (unconditional on initial login, otherwise when remote is newer and local isn't dirty)
+                        if (!isInitialLogin && localSettingsUpdatedAt > remoteSettingsUpdatedAt) {
+                            localSettingsDirty = true;
+                        }
                         if (
                             syncCategories?.settings !== false &&
                             remoteSettings &&
@@ -3008,6 +3476,36 @@ const useSyncStore = create((set, get) => ({
                                 }
                             } catch (_) {}
                         }
+
+                        // 0f. Extensions sync pull
+                        if (syncCategories?.extensions !== false && existingData.extensions?.encrypted) {
+                            try {
+                                const remoteExtensions = await decryptData(existingData.extensions.encrypted, masterPassword);
+                                if (Array.isArray(remoteExtensions)) {
+                                    await useExtensionStore.getState().reconcileSyncedExtensions?.(remoteExtensions);
+                                }
+                            } catch (_) {}
+                        }
+
+                        // 0f-2. Userscripts sync pull
+                        if (syncCategories?.userscripts !== false && existingData.userscripts?.encrypted) {
+                            try {
+                                const remoteScripts = await decryptData(existingData.userscripts.encrypted, masterPassword);
+                                if (Array.isArray(remoteScripts)) {
+                                    await useUserscriptStore.getState().reconcileSyncedUserscripts?.(remoteScripts);
+                                }
+                            } catch (_) {}
+                        }
+
+                        // 0g. Annotations / Highlights & Notes pull
+                        if ((syncCategories?.settings !== false || syncCategories?.history !== false) && existingData.annotations?.encrypted) {
+                            try {
+                                const remoteAnnotations = await decryptData(existingData.annotations.encrypted, masterPassword);
+                                if (Array.isArray(remoteAnnotations)) {
+                                    useAnnotationStore.getState().mergeRemoteAnnotations?.(remoteAnnotations);
+                                }
+                            } catch (_) {}
+                        }
                     } finally {
                         endRemoteApply(0);
                     }
@@ -3017,26 +3515,11 @@ const useSyncStore = create((set, get) => ({
             // 1. Sync Settings & Presets
             if (syncCategories?.settings !== false) {
                 const uiState = useUIStore.getState();
-                const uiSettings = { ...uiState.settings };
-                delete uiSettings.syncedCloudSettings;
-                if (uiSettings.customWallpaperSource !== 'url') {
-                    delete uiSettings.customWallpaper;
-                    delete uiSettings.customWallpaperOriginalUrl;
-                } else if (uiSettings.customWallpaperOriginalUrl) {
-                    uiSettings.customWallpaper = uiSettings.customWallpaperOriginalUrl;
-                }
+                const tabState = useTabStore.getState();
+                const vaultState = useVaultStore.getState();
+                const aiState = useAIStore.getState();
                 const deletedPresetIds = getLocalDeletedPresetIds();
-                // Include custom presets, overrides, active preset, theme, and accent color in settings payload
-                uiSettings._syncActivePresetId = uiState.activePresetId || uiState.activePreset || 'default';
-                uiSettings._syncActivePreset = uiSettings._syncActivePresetId;
-                uiSettings._syncCustomPresets = uiState.customPresets || [];
-                uiSettings._syncPresetOverrides = uiState.presetOverrides || {};
-                uiSettings._syncDeletedPresetIds = deletedPresetIds;
-                uiSettings._syncTheme = uiState.theme || 'dark';
-                uiSettings._syncAccentColor = uiState.accentColor || '#d4bc94';
-                uiSettings._syncIsForceDark = Boolean(uiState.isForceDark);
-                uiSettings._syncDarkExclusions = Array.isArray(uiState.darkExclusions) ? uiState.darkExclusions : [];
-                uiSettings._syncDarkExcludeMedia = uiState.darkExcludeMedia !== false;
+                const uiSettings = buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, deletedPresetIds);
 
                 const settingsSig = JSON.stringify(uiSettings);
                 totalItems += Object.keys(uiSettings).length;
@@ -3102,12 +3585,14 @@ const useSyncStore = create((set, get) => ({
                     id: t.id,
                     title: getCleanTabTitle(t),
                     url: t.url,
+                    folderId: t.folderId || null,
                     lastActiveAt: t.lastActiveAt || Date.now()
                 });
                 const formatSigTab = (t) => ({
                     id: t.id,
                     title: getCleanTabTitle(t),
-                    url: t.url
+                    url: t.url,
+                    folderId: t.folderId || null
                 });
 
                 const validPrivateTabs = (tabState.privateTabs || [])
@@ -3149,12 +3634,14 @@ const useSyncStore = create((set, get) => ({
 
                 const currentDeviceName = getDeviceName();
 
+                const foldersList = Array.isArray(tabState.folders) ? tabState.folders : [];
                 const tabsPayload = {
                     privateTabs: validPrivateTabs,
                     workTabs: validWorkTabs,
                     customSpaceTabs: validCustomSpaceTabs,
                     tabs: flatTabsList,
                     pinnedTabs: pinnedTabsList,
+                    folders: foldersList,
                     customSpaces: customSpacesList,
                     spaceOrder: spaceOrderList,
                     deviceId: currentDeviceId,
@@ -3166,6 +3653,7 @@ const useSyncStore = create((set, get) => ({
                     work: (tabState.workTabs || []).filter(isValidSyncTab).map(formatSigTab),
                     custom: sigCustomSpaceTabs,
                     pins: pinnedTabsList,
+                    folders: foldersList,
                     customSpaces: customSpacesList,
                     spaceOrder: spaceOrderList
                 });
@@ -3241,6 +3729,62 @@ const useSyncStore = create((set, get) => ({
                     updatedSigs.history = historySig;
                 }
             }
+
+            // 5. Sync CWS Extensions
+            if (syncCategories?.extensions !== false) {
+                const extensionsPayload = buildSyncedExtensionsPayload();
+                const extensionsSig = JSON.stringify(extensionsPayload.map(e => `${e.id}|${e.enabled ? 1 : 0}|${e.pinned ? 1 : 0}|${e.version || ''}`));
+                totalItems += extensionsPayload.length;
+                if (!silent || extensionsSig !== lastSyncedSignatures.extensions) {
+                    const encryptedExtensions = await encryptData(extensionsPayload, masterPassword);
+                    rootBatchUpdate.extensions = { encrypted: encryptedExtensions, updatedAt: nowIso };
+                    updatedSigs.extensions = extensionsSig;
+                }
+            }
+
+            // 5b. Sync Built-in Userscripts
+            if (syncCategories?.userscripts !== false) {
+                const userscriptsPayload = buildSyncedUserscriptsPayload();
+                const userscriptsSig = JSON.stringify(userscriptsPayload.map(s => `${s.id}|${s.enabled ? 1 : 0}|${s.updatedAt || 0}|${s.code.length}`));
+                totalItems += userscriptsPayload.length;
+                if (!silent || userscriptsSig !== lastSyncedSignatures.userscripts) {
+                    const encryptedUserscripts = await encryptData(userscriptsPayload, masterPassword);
+                    rootBatchUpdate.userscripts = { encrypted: encryptedUserscripts, updatedAt: nowIso };
+                    updatedSigs.userscripts = userscriptsSig;
+                }
+            }
+
+            // 6. Sync Annotations (Highlights & Web Notes)
+            if (syncCategories?.settings !== false || syncCategories?.history !== false) {
+                const annotationsPayload = buildSanitizedAnnotationsPayload();
+                const annotationsSig = JSON.stringify(annotationsPayload.map(a => `${a.id}|${a.updatedAt || ''}|${a.color || ''}|${a.note || ''}`));
+                totalItems += annotationsPayload.length;
+                if (!silent || annotationsSig !== lastSyncedSignatures.annotations) {
+                    const encryptedAnnotations = await encryptData(annotationsPayload, masterPassword);
+                    rootBatchUpdate.annotations = { encrypted: encryptedAnnotations, updatedAt: nowIso };
+                    updatedSigs.annotations = annotationsSig;
+                }
+            }
+
+            // 7. Sync Profile (username, statusQuote, avatarPreset, customAvatarUrl)
+            try {
+                if (existingData?.profile?.encrypted) {
+                    const remoteProfile = await decryptData(existingData.profile.encrypted, masterPassword);
+                    applyRemoteProfileToLocal(remoteProfile, parseTimestampMs(existingData.profile?.updatedAt));
+                }
+                const localProf = getLocalProfileSyncPayload();
+                const profSig = JSON.stringify({
+                    u: localProf.username,
+                    q: localProf.statusQuote,
+                    a: localProf.avatarPreset,
+                    url: localProf.customAvatarUrl
+                });
+                if (!silent || profSig !== lastSyncedSignatures.profile) {
+                    const encryptedProf = await encryptData(localProf, masterPassword);
+                    rootBatchUpdate.profile = { encrypted: encryptedProf, updatedAt: nowIso };
+                    updatedSigs.profile = profSig;
+                }
+            } catch (_) {}
 
             const changedCategoryKeys = Object.keys(rootBatchUpdate);
             if (changedCategoryKeys.length > 0) {
@@ -3325,6 +3869,56 @@ const useSyncStore = create((set, get) => ({
         }
     },
 
+    sendTabToDevices: async (tabOverride = null) => {
+        const { user, masterPassword } = get();
+        if (!user || !masterPassword) {
+            useUIStore.getState().showToast('Sign in to QSync with your passphrase to send tabs');
+            return false;
+        }
+        const tabState = useTabStore.getState();
+        const activeId = tabState.activeTabId;
+        const allTabs = [
+            ...(tabState.privateTabs || []),
+            ...(tabState.workTabs || []),
+            ...Object.values(tabState.customSpaceTabs || {}).flat()
+        ];
+        const targetTab = tabOverride || allTabs.find(t => t && t.id === activeId);
+        const targetUrl = String(targetTab?.url || '').trim();
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+            useUIStore.getState().showToast('Open a web page to send it to your other devices');
+            return false;
+        }
+        try {
+            const nowMs = Date.now();
+            const nowIso = new Date(nowMs).toISOString();
+            const currentDeviceId = getOrCreateDeviceId();
+            const spaceId = tabState.activeSpace === 'work' ? 'work' : 'personal';
+            const payload = {
+                tabs: [{
+                    id: `push_${nowMs}`,
+                    title: getCleanTabTitle(targetTab) || targetUrl,
+                    url: targetUrl,
+                    spaceId
+                }],
+                deviceName: 'QBrowse Desktop',
+                fromDeviceId: currentDeviceId,
+                lastSynced: nowMs
+            };
+            const encrypted = await encryptData(payload, masterPassword);
+            await setDoc(doc(db, 'users', user.uid), {
+                pushedTabs: { updatedAt: nowIso, encrypted },
+                lastSync: nowIso,
+                lastSyncDeviceId: currentDeviceId
+            }, { merge: true });
+            useUIStore.getState().showToast('Tab sent to your QBrowse devices');
+            return true;
+        } catch (e) {
+            console.warn('[Sync] sendTabToDevices error:', e);
+            useUIStore.getState().showToast('Failed to send tab');
+            return false;
+        }
+    },
+
     // MANUAL BACKUP PUSH
     pushManualBackup: async (customLabel = '') => {
         const { user, masterPassword } = get();
@@ -3352,25 +3946,10 @@ const useSyncStore = create((set, get) => ({
 
             // 1. Clean settings to avoid huge base64 wallpaper bloating payload
             const uiState = useUIStore.getState();
-            const cleanSettings = { ...uiState.settings };
-            delete cleanSettings.syncedCloudSettings;
-            if (cleanSettings.customWallpaperSource !== 'url') {
-                delete cleanSettings.customWallpaper;
-                delete cleanSettings.customWallpaperOriginalUrl;
-            } else if (cleanSettings.customWallpaperOriginalUrl) {
-                cleanSettings.customWallpaper = cleanSettings.customWallpaperOriginalUrl;
-            }
-            cleanSettings._syncActivePresetId = uiState.activePresetId || 'default';
-            cleanSettings._syncActivePreset = cleanSettings._syncActivePresetId;
-            cleanSettings._syncCustomPresets = uiState.customPresets || [];
-            cleanSettings._syncPresetOverrides = uiState.presetOverrides || {};
-            cleanSettings._syncTheme = uiState.theme || 'dark';
-            cleanSettings._syncAccentColor = uiState.accentColor || '#d4bc94';
-            cleanSettings._syncIsForceDark = Boolean(uiState.isForceDark);
-            cleanSettings._syncDarkExclusions = Array.isArray(uiState.darkExclusions) ? uiState.darkExclusions : [];
-            cleanSettings._syncDarkExcludeMedia = uiState.darkExcludeMedia !== false;
-
             const tabState = useTabStore.getState();
+            const vaultState = useVaultStore.getState();
+            const aiState = useAIStore.getState();
+            const cleanSettings = buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState);
             const cleanCustomSpaceTabs = {};
             Object.entries(tabState.customSpaceTabs || {}).forEach(([sId, list]) => {
                 const filtered = (list || []).filter(isValidSyncTab).map(t => ({ ...t, title: getCleanTabTitle(t) }));
@@ -3408,11 +3987,15 @@ const useSyncStore = create((set, get) => ({
                         .filter(isValidSyncTab)
                         .map(t => ({ ...t, title: getCleanTabTitle(t) })),
                     customSpaceTabs: cleanCustomSpaceTabs,
+                    folders: Array.isArray(tabState.folders) ? tabState.folders : [],
                     customSpaces: getEffectiveCustomSpaces(uiState, tabState),
                     spaceOrder: getEffectiveSpaceOrder(uiState, tabState)
                 },
                 history: (useHistoryStore.getState().history || []).slice(0, 200),
-                pinnedTabs: tabState.pinnedTabs || []
+                pinnedTabs: tabState.pinnedTabs || [],
+                annotations: buildSanitizedAnnotationsPayload(),
+                extensions: buildSyncedExtensionsPayload(),
+                userscripts: buildSyncedUserscriptsPayload()
             };
 
             const customTabsCount = Object.values(cleanCustomSpaceTabs).reduce(
@@ -4087,25 +4670,10 @@ const useSyncStore = create((set, get) => ({
         const vaultPass = masterPassword || useVaultStore.getState().masterPassword || (passToUse !== 'qbrowse_local' ? passToUse : '');
         try {
             const uiState = useUIStore.getState();
-            const cleanSettings = { ...uiState.settings };
-            delete cleanSettings.syncedCloudSettings;
-            if (cleanSettings.customWallpaperSource !== 'url') {
-                delete cleanSettings.customWallpaper;
-                delete cleanSettings.customWallpaperOriginalUrl;
-            } else if (cleanSettings.customWallpaperOriginalUrl) {
-                cleanSettings.customWallpaper = cleanSettings.customWallpaperOriginalUrl;
-            }
-            cleanSettings._syncActivePresetId = uiState.activePresetId || 'default';
-            cleanSettings._syncActivePreset = cleanSettings._syncActivePresetId;
-            cleanSettings._syncCustomPresets = uiState.customPresets || [];
-            cleanSettings._syncPresetOverrides = uiState.presetOverrides || {};
-            cleanSettings._syncTheme = uiState.theme || 'dark';
-            cleanSettings._syncAccentColor = uiState.accentColor || '#d4bc94';
-            cleanSettings._syncIsForceDark = Boolean(uiState.isForceDark);
-            cleanSettings._syncDarkExclusions = Array.isArray(uiState.darkExclusions) ? uiState.darkExclusions : [];
-            cleanSettings._syncDarkExcludeMedia = uiState.darkExcludeMedia !== false;
-
             const tabState = useTabStore.getState();
+            const vaultState = useVaultStore.getState();
+            const aiState = useAIStore.getState();
+            const cleanSettings = buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState);
             const cleanCustomSpaceTabs = {};
             Object.entries(tabState.customSpaceTabs || {}).forEach(([sId, list]) => {
                 const filtered = (list || []).filter(isValidSyncTab).map(t => ({ ...t, title: getCleanTabTitle(t) }));
@@ -4126,11 +4694,15 @@ const useSyncStore = create((set, get) => ({
                         .filter(isValidSyncTab)
                         .map(t => ({ ...t, title: getCleanTabTitle(t) })),
                     customSpaceTabs: cleanCustomSpaceTabs,
+                    folders: Array.isArray(tabState.folders) ? tabState.folders : [],
                     customSpaces: getEffectiveCustomSpaces(uiState, tabState),
                     spaceOrder: getEffectiveSpaceOrder(uiState, tabState)
                 },
                 history: (useHistoryStore.getState().history || []).slice(0, 300),
-                pinnedTabs: tabState.pinnedTabs || []
+                pinnedTabs: tabState.pinnedTabs || [],
+                annotations: buildSanitizedAnnotationsPayload(),
+                extensions: buildSyncedExtensionsPayload(),
+                userscripts: buildSyncedUserscriptsPayload()
             };
             const encrypted = await encryptData(payload, passToUse);
             const blob = new Blob([JSON.stringify(encrypted, null, 2)], { type: 'application/json' });
@@ -4263,7 +4835,7 @@ const useSyncStore = create((set, get) => ({
                         remoteSettingsUpdatedAtMs = parseTimestampMs(data.settings?.updatedAt);
                         remoteDecryptedSettings = await decryptData(data.settings.encrypted, masterPassword);
                         if (remoteDecryptedSettings && typeof remoteDecryptedSettings === 'object') {
-                            if (!localSettingsDirty && (remoteSettingsUpdatedAtMs >= localSettingsUpdatedAt || localSettingsUpdatedAt === 0)) {
+                            if (!localSettingsDirty && (remoteSettingsUpdatedAtMs > localSettingsUpdatedAt || localSettingsUpdatedAt === 0)) {
                                 applyRemoteSettingsToUIStore(remoteDecryptedSettings, remoteSettingsUpdatedAtMs);
                                 lastSyncedSignatures.settings = JSON.stringify(remoteDecryptedSettings);
                             }
@@ -4414,6 +4986,52 @@ const useSyncStore = create((set, get) => ({
                     } catch(e) {}
                 }
 
+                // Sync Extensions
+                if (syncCategories?.extensions !== false && data.extensions?.encrypted) {
+                    try {
+                        const remoteExtensions = await decryptData(data.extensions.encrypted, masterPassword);
+                        if (Array.isArray(remoteExtensions)) {
+                            await useExtensionStore.getState().reconcileSyncedExtensions?.(remoteExtensions);
+                        }
+                    } catch(e) {}
+                }
+
+                // Sync Userscripts
+                if (syncCategories?.userscripts !== false && data.userscripts?.encrypted) {
+                    try {
+                        const remoteScripts = await decryptData(data.userscripts.encrypted, masterPassword);
+                        if (Array.isArray(remoteScripts)) {
+                            await useUserscriptStore.getState().reconcileSyncedUserscripts?.(remoteScripts);
+                        }
+                    } catch(e) {}
+                }
+
+                // Sync Annotations (Highlights & Web Notes)
+                if ((syncCategories?.settings !== false || syncCategories?.history !== false) && data.annotations?.encrypted) {
+                    try {
+                        const remoteAnnotations = await decryptData(data.annotations.encrypted, masterPassword);
+                        if (Array.isArray(remoteAnnotations)) {
+                            useAnnotationStore.getState().mergeRemoteAnnotations?.(remoteAnnotations);
+                        }
+                    } catch(e) {}
+                }
+
+                // Sync Profile
+                if (data.profile?.encrypted) {
+                    try {
+                        const remoteProfile = await decryptData(data.profile.encrypted, masterPassword);
+                        applyRemoteProfileToLocal(remoteProfile, parseTimestampMs(data.profile?.updatedAt));
+                    } catch(e) {}
+                }
+
+                // Handle incoming pushedTabs from Mobile / other Desktops
+                if (data.pushedTabs?.encrypted) {
+                    try {
+                        const pushedPayload = await decryptData(data.pushedTabs.encrypted, masterPassword);
+                        handleIncomingPushedTabsPayload(pushedPayload, currentDeviceId);
+                    } catch(e) {}
+                }
+
                 hasAppliedInitialCloudSnapshot = true;
 
                 // Update local watcher signatures so incoming cloud changes never echo back a sync
@@ -4461,10 +5079,10 @@ const useSyncStore = create((set, get) => ({
 
             const masterPass = await loadWrappedPassphrase();
             const lastSync = localStorage.getItem(syncKey) || null;
-            let cats = { vault: true, settings: true, tabs: true, history: true };
+            let cats = { vault: true, settings: true, tabs: true, history: true, extensions: true, userscripts: true };
             try {
                 const storedCats = localStorage.getItem(catKey);
-                if (storedCats) cats = JSON.parse(storedCats);
+                if (storedCats) cats = { ...cats, ...JSON.parse(storedCats) };
             } catch(e) {}
 
             set({

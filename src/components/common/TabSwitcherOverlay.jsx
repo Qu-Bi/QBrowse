@@ -1,9 +1,29 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Globe, Volume2, Ghost, Layers, ArrowRight, SplitSquareHorizontal, SplitSquareVertical, LayoutGrid } from 'lucide-react';
+import {
+    Globe, Volume2, Ghost, Layers, ArrowRight, SplitSquareHorizontal, SplitSquareVertical, LayoutGrid,
+    User, Briefcase, Code, Rocket, Compass, Bookmark, Sparkles, Coffee, Folder, Terminal, Shield, Heart
+} from 'lucide-react';
 import useUIStore, { getAnimationTimeout } from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import { useTranslation } from '../../i18n/index';
 import { getSafeFaviconUrl } from '../../utils/networkPrivacy';
+
+const SPACE_ICONS = {
+    User,
+    Layers,
+    Briefcase,
+    Code,
+    Rocket,
+    Compass,
+    Bookmark,
+    Sparkles,
+    Globe,
+    Coffee,
+    Folder,
+    Terminal,
+    Shield,
+    Heart
+};
 
 export default function TabSwitcherOverlay() {
     const { t } = useTranslation();
@@ -89,12 +109,27 @@ export default function TabSwitcherOverlay() {
     const CARD_GAP = 32;
     const TOTAL_STEP = CARD_WIDTH + CARD_GAP;
 
+    const customSpaces = settings?.customSpaces || [
+        { id: 'personal', name: 'Personal', icon: 'User' },
+        { id: 'work', name: 'Work', icon: 'Layers' }
+    ];
+    const currentSpaceObj = customSpaces.find(s => s.id === activeSpace);
+    const SpaceIcon = activeSpace === 'ghost'
+        ? Ghost
+        : activeSpace === 'tor'
+            ? Shield
+            : (currentSpaceObj?.icon && SPACE_ICONS[currentSpaceObj.icon]) || Layers;
+
     const spaceLabel = activeSpace === 'ghost'
         ? t('chrome.switcherGhostSpace', null, 'Incognito / Ghost Space')
         : activeSpace === 'tor'
             ? t('chrome.torNetwork', null, 'Tor Network')
-            : activeSpace === 'work'
-                ? t('chrome.workSpace', null, 'Work Space')
+            : currentSpaceObj
+                ? (currentSpaceObj.id === 'personal' && currentSpaceObj.name === 'Personal'
+                    ? t('chrome.personalSpace', null, 'Personal Space')
+                    : currentSpaceObj.id === 'work' && currentSpaceObj.name === 'Work'
+                        ? t('chrome.workSpace', null, 'Work Space')
+                        : currentSpaceObj.name)
                 : t('chrome.personalSpace', null, 'Personal Space');
 
     return (
@@ -113,11 +148,10 @@ export default function TabSwitcherOverlay() {
             {/* Top Indicator Header */}
             <div className="absolute top-12 flex flex-col items-center gap-2 pointer-events-none animate-fade-in">
                 <div className={`flex items-center gap-2 px-4 py-1.5 rounded-full ${isBright ? 'bg-white/85 border-white/70 shadow-lg text-zinc-900' : 'bg-white/[0.08] border-white/10 text-white'} backdrop-blur-xl`}>
-                    {activeSpace === 'ghost' ? (
-                        <Ghost size={15} className="text-purple-400" />
-                    ) : (
-                        <Layers size={15} className="text-accent" />
-                    )}
+                    <SpaceIcon
+                        size={15}
+                        className={activeSpace === 'ghost' ? 'text-purple-400' : activeSpace === 'tor' ? 'text-purple-300' : 'text-accent'}
+                    />
                     <span className={`${isBright ? 'text-zinc-900' : 'text-white/90'} text-xs font-semibold tracking-wide`}>{spaceLabel}</span>
                     <span className={`w-1 h-1 rounded-full ${isBright ? 'bg-zinc-400' : 'bg-white/30'} mx-1`}></span>
                     <span className={`${isBright ? 'text-zinc-600' : 'text-white/50'} text-xs font-mono`}>

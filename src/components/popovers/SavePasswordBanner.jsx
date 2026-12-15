@@ -7,7 +7,8 @@ import useVaultStore from '../../store/useVaultStore';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import { isLinuxPlatform } from '../../utils/platform';
-import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses } from '../common/ContextMenuProvider';
+import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses, getLiquidGlassCardClasses } from '../common/ContextMenuProvider';
+import { SlidingPillSwitcher } from '../common/SlidingPillSwitcher';
 import { useTranslation } from '../../i18n/index';
 
 const getBiometricLabel = (t) => {
@@ -39,6 +40,7 @@ export default function SavePasswordBanner() {
 
     const showToast = useUIStore(state => state.showToast);
     const theme = useUIStore(state => state.theme);
+    const vaultProvider = useUIStore(state => state.settings?.vaultProvider || 'qvault');
     const activeSpace = useTabStore(state => state.activeSpace);
     const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
     const biometricLabel = getBiometricLabel(t);
@@ -84,7 +86,7 @@ export default function SavePasswordBanner() {
         };
     }, [pendingSavePrompt, pinEnabled]);
 
-    if (!displayedPrompt) return null;
+    if (!displayedPrompt || vaultProvider.startsWith('ext:')) return null;
 
     const { domain, url, isUpdate, existingId } = displayedPrompt;
 
@@ -204,40 +206,49 @@ export default function SavePasswordBanner() {
         showToast(t('pop.savePwd.neverForSiteToast', { domain }, 'QVault will never ask to save passwords for {domain}'));
     };
 
+    const inputClass = isBright
+        ? 'bg-black/[0.04] border-black/10 text-zinc-900 placeholder-zinc-400 focus:border-accent focus:bg-white'
+        : 'bg-black/30 border-white/10 text-white placeholder-white/45 focus:border-accent focus:bg-black/40';
+    const cardClass = getLiquidGlassCardClasses(isBright);
+
     return (
         <div 
             id="save-password-banner"
             style={getLiquidGlassInlineStyle(isBright)}
-            className={`absolute top-16 right-6 z-[70000] w-[350px] rounded-3xl p-4 ${
+            className={`absolute top-16 right-6 z-[70000] w-[360px] rounded-3xl p-4 ${
                 isClosing ? 'animate-slide-up-fade-out' : 'animate-slide-down-fade'
             } origin-top-right overflow-hidden select-none transition-all duration-300 ${getLiquidGlassSurfaceClasses(isBright)}`}
             onClick={e => e.stopPropagation()}
         >
-            {/* Top Accent Line */}
-            <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-accent/80 via-amber-300/70 to-accent/80" />
-
-            {/* Header */}
-            <div className={`flex items-center justify-between pb-3 border-b ${isBright ? 'border-black/[0.08]' : 'border-white/[0.08]'}`}>
+            {/* Header matching QVaultPopover */}
+            <div className={`flex items-center justify-between pb-3 border-b mb-3.5 ${isBright ? 'border-black/[0.06]' : 'border-white/[0.08]'}`}>
                 <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-accent/15 text-accent border border-accent/30 flex items-center justify-center shrink-0 shadow-sm">
-                        <KeyRound size={15} />
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center border shrink-0 transition-colors ${
+                        isUnlocking
+                            ? (isBright ? 'bg-black/[0.04] text-zinc-700 border-black/10 shadow-xs' : 'bg-white/[0.06] text-white/75 border-white/[0.08]')
+                            : (isBright ? 'bg-accent/15 text-zinc-900 border-accent/35 shadow-xs' : 'bg-accent/15 text-accent border-accent/30')
+                    }`}>
+                        {isUnlocking ? <Lock size={14} /> : <KeyRound size={14} />}
                     </div>
                     <div className="min-w-0">
-                        <h4 className={`text-xs font-bold leading-tight truncate ${isBright ? 'text-zinc-900' : 'text-white/95'}`}>
+                        <h4 className={`text-xs font-bold tracking-tight leading-tight truncate ${isBright ? 'text-zinc-950' : 'text-white'}`}>
                             {isUnlocking 
                                 ? t('pop.savePwd.unlockTitle', null, 'Unlock QVault to Save')
                                 : (isUpdate ? t('pop.savePwd.updateTitle', null, 'Update Password?') : t('pop.savePwd.saveTitle', null, 'Save Password?'))
                             }
                         </h4>
-                        <p className={`text-[11px] truncate mt-0.5 ${isBright ? 'text-zinc-600' : 'text-white/70'}`} title={domain}>
-                            {domain}
+                        <p className={`text-[10px] font-mono truncate mt-0.5 ${isBright ? 'text-zinc-600' : 'text-white/70'}`} title={domain}>
+                            {isUnlocking ? t('pop.vault.aesVaultSubtitle', null, 'AES-256 Encrypted Vault') : domain}
                         </p>
                     </div>
                 </div>
                 <button 
+                    type="button"
                     onClick={dismissSavePrompt}
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
-                        isBright ? 'hover:bg-black/5 text-zinc-500 hover:text-zinc-900' : 'hover:bg-white/10 text-white/65 hover:text-white'
+                    className={`w-7 h-7 rounded-full border flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0 ${
+                        isBright
+                            ? 'bg-black/[0.03] border-black/10 text-zinc-600 hover:text-zinc-900 hover:bg-black/[0.06]'
+                            : 'bg-white/[0.06] border-white/[0.08] text-white/75 hover:text-white hover:bg-white/10'
                     }`}
                     title={t('pop.savePwd.dismiss', null, 'Dismiss')}
                 >
@@ -247,72 +258,83 @@ export default function SavePasswordBanner() {
 
             {/* Content Body */}
             {!isUnlocking ? (
-                <div className="pt-3.5 space-y-2.5">
+                <div className="flex flex-col gap-3">
                     {/* Username Input */}
-                    <div className={`relative flex items-center border rounded-xl px-2.5 py-1.5 transition-colors focus-within:border-accent ${
-                        isBright ? 'bg-black/[0.04] border-black/[0.10] text-zinc-900 focus-within:bg-white' : 'bg-black/30 border-white/[0.10] text-white focus-within:bg-black/40'
-                    }`}>
-                        <User size={13} className={`shrink-0 mr-2 ${isBright ? 'text-zinc-500' : 'text-white/65'}`} />
-                        <input 
-                            type="text"
-                            value={usernameInput}
-                            onChange={e => setUsernameInput(e.target.value)}
-                            placeholder={t('pop.savePwd.usernamePlaceholder', null, 'Username or Email')}
-                            className={`w-full bg-transparent text-xs outline-none font-medium ${
-                                isBright ? 'text-zinc-900 placeholder-zinc-400' : 'text-white placeholder-white/45'
-                            }`}
-                        />
+                    <div className="flex flex-col gap-1">
+                        <label className={`text-[10px] font-mono uppercase tracking-wider px-1 font-bold ${isBright ? 'text-zinc-700' : 'text-white/75'}`}>
+                            {t('pop.savePwd.usernamePlaceholder', null, 'Username or Email')}
+                        </label>
+                        <div className={`relative flex items-center h-10 rounded-full border px-3.5 transition-all ${inputClass}`}>
+                            <User size={13} className={`shrink-0 mr-2 ${isBright ? 'text-zinc-500' : 'text-white/60'}`} />
+                            <input 
+                                type="text"
+                                value={usernameInput}
+                                onChange={e => setUsernameInput(e.target.value)}
+                                placeholder={t('pop.savePwd.usernamePlaceholder', null, 'Username or Email')}
+                                className={`w-full bg-transparent text-xs outline-none font-medium ${
+                                    isBright ? 'text-zinc-900 placeholder-zinc-400' : 'text-white placeholder-white/45'
+                                }`}
+                            />
+                        </div>
                     </div>
 
                     {/* Password Input */}
-                    <div className={`relative flex items-center border rounded-xl px-2.5 py-1.5 transition-colors focus-within:border-accent ${
-                        isBright ? 'bg-black/[0.04] border-black/[0.10] text-zinc-900 focus-within:bg-white' : 'bg-black/30 border-white/[0.10] text-white focus-within:bg-black/40'
-                    }`}>
-                        <Lock size={13} className={`shrink-0 mr-2 ${isBright ? 'text-zinc-500' : 'text-white/65'}`} />
-                        <input 
-                            type={showPassword ? 'text' : 'password'}
-                            value={passwordInput}
-                            onChange={e => setPasswordInput(e.target.value)}
-                            placeholder={t('pop.savePwd.passwordPlaceholder', null, 'Password')}
-                            className={`w-full bg-transparent text-xs outline-none font-mono ${
-                                isBright ? 'text-zinc-900 placeholder-zinc-400' : 'text-white placeholder-white/45'
-                            }`}
-                        />
-                        <button 
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className={`p-0.5 ml-1 transition-colors cursor-pointer ${
-                                isBright ? 'text-zinc-500 hover:text-zinc-800' : 'text-white/65 hover:text-white'
-                            }`}
-                            tabIndex={-1}
-                        >
-                            {showPassword ? <EyeOff size={13} /> : <Eye size={13} />}
-                        </button>
+                    <div className="flex flex-col gap-1">
+                        <label className={`text-[10px] font-mono uppercase tracking-wider px-1 font-bold ${isBright ? 'text-zinc-700' : 'text-white/75'}`}>
+                            {t('pop.savePwd.passwordPlaceholder', null, 'Password')}
+                        </label>
+                        <div className={`relative flex items-center h-10 rounded-full border px-3.5 transition-all ${inputClass}`}>
+                            <Lock size={13} className={`shrink-0 mr-2 ${isBright ? 'text-zinc-500' : 'text-white/60'}`} />
+                            <input 
+                                type={showPassword ? 'text' : 'password'}
+                                value={passwordInput}
+                                onChange={e => setPasswordInput(e.target.value)}
+                                placeholder={t('pop.savePwd.passwordPlaceholder', null, 'Password')}
+                                className={`w-full bg-transparent text-xs outline-none font-mono ${
+                                    isBright ? 'text-zinc-900 placeholder-zinc-400' : 'text-white placeholder-white/45'
+                                }`}
+                            />
+                            <button 
+                                type="button"
+                                onClick={() => setShowPassword(!showPassword)}
+                                className={`p-1 ml-1 rounded-full transition-colors cursor-pointer ${
+                                    isBright ? 'text-zinc-500 hover:text-zinc-900 hover:bg-black/5' : 'text-white/65 hover:text-white hover:bg-white/10'
+                                }`}
+                                tabIndex={-1}
+                            >
+                                {showPassword ? <EyeOff size={13} /> : <Eye size={13} />}
+                            </button>
+                        </div>
                     </div>
 
                     {/* Actions */}
-                    <div className="pt-2 flex items-center justify-between gap-2">
+                    <div className="pt-1.5 flex items-center justify-between gap-2">
                         <button 
+                            type="button"
                             onClick={handleNeverForSite}
-                            className={`text-[11px] transition-colors cursor-pointer px-1 py-1 ${
-                                isBright ? 'text-zinc-500 hover:text-red-600' : 'text-white/65 hover:text-red-400'
+                            className={`text-[11px] font-medium transition-colors cursor-pointer px-2 py-1.5 rounded-full ${
+                                isBright ? 'text-zinc-500 hover:text-red-600 hover:bg-red-500/10' : 'text-white/65 hover:text-red-400 hover:bg-red-500/10'
                             }`}
                         >
                             {t('pop.savePwd.neverForSite', null, 'Never for this site')}
                         </button>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                             <button 
+                                type="button"
                                 onClick={dismissSavePrompt}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer ${
-                                    isBright ? 'text-zinc-600 hover:text-zinc-900 hover:bg-black/5' : 'text-white/75 hover:text-white hover:bg-white/10'
+                                className={`px-3.5 py-1.5 rounded-full border text-xs font-semibold transition active:scale-95 cursor-pointer ${
+                                    isBright
+                                        ? 'bg-black/[0.03] border-black/10 text-zinc-700 hover:text-zinc-950 hover:bg-black/[0.06]'
+                                        : 'bg-white/[0.06] border-white/[0.08] text-white/75 hover:text-white hover:bg-white/10'
                                 }`}
                             >
                                 {t('pop.savePwd.notNow', null, 'Not now')}
                             </button>
                             <button 
+                                type="button"
                                 onClick={handleSaveDirect}
                                 disabled={isSaving || !passwordInput.trim()}
-                                className="px-4 py-1.5 rounded-xl text-xs font-bold bg-accent text-black hover:bg-accent/90 shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+                                className="px-4 py-1.5 rounded-full border border-accent/40 text-xs font-bold bg-accent text-zinc-950 hover:brightness-110 shadow-xs transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
                             >
                                 {isSaving ? <RefreshCw size={12} className="animate-spin" /> : null}
                                 <span>{isUpdate ? t('pop.savePwd.update', null, 'Update') : t('common.save', null, 'Save')}</span>
@@ -321,55 +343,37 @@ export default function SavePasswordBanner() {
                     </div>
                 </div>
             ) : (
-                /* Inline Unlock Body */
-                <form onSubmit={handleInlineUnlockAndSave} className="pt-3.5 space-y-3">
-                    <p className={`text-[11px] leading-snug ${isBright ? 'text-zinc-600' : 'text-white/75'}`}>
-                        {t('pop.savePwd.lockedDesc', null, 'Your vault is locked. Enter authentication to encrypt and store this login:')}
-                    </p>
+                /* Inline Unlock Body matching QVaultPopover */
+                <form onSubmit={handleInlineUnlockAndSave} className="flex flex-col gap-3.5">
+                    {pinEnabled && (
+                        <SlidingPillSwitcher
+                            size="sm"
+                            isBright={isBright}
+                            value={unlockMode}
+                            onChange={(nextMode) => {
+                                setUnlockMode(nextMode);
+                                setUnlockError('');
+                                setTimeout(() => pinInputRef.current?.focus(), 50);
+                            }}
+                            options={[
+                                { id: 'pin', label: t('pop.vault.quickPin', null, 'Quick PIN'), icon: KeyRound },
+                                { id: 'password', label: t('pop.vault.masterPassword', null, 'Master Password'), icon: Lock }
+                            ]}
+                        />
+                    )}
 
-                    {/* Unlock Mode Selector (Quick PIN vs Master Password) */}
-                    <div className={`flex p-0.5 rounded-xl border text-[11px] font-semibold select-none ${
-                        isBright ? 'bg-black/[0.03] border-black/[0.06]' : 'bg-black/25 border-white/[0.08]'
-                    }`}>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setUnlockMode('pin');
-                                setUnlockError('');
-                                setTimeout(() => pinInputRef.current?.focus(), 50);
-                            }}
-                            className={`flex-1 py-1 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                                unlockMode === 'pin'
-                                    ? (isBright ? 'bg-white text-zinc-950 font-bold shadow-xs border border-black/10' : 'bg-white/15 text-white font-bold shadow-xs border border-white/20')
-                                    : (isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/60 hover:text-white')
-                            }`}
-                        >
-                            <KeyRound size={11} className={unlockMode === 'pin' ? (isBright ? 'text-amber-700' : 'text-accent') : 'opacity-60'} />
-                            <span>{t('pop.vault.quickPin', null, 'Quick PIN')}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => {
-                                setUnlockMode('password');
-                                setUnlockError('');
-                                setTimeout(() => pinInputRef.current?.focus(), 50);
-                            }}
-                            className={`flex-1 py-1 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                                unlockMode === 'password'
-                                    ? (isBright ? 'bg-white text-zinc-950 font-bold shadow-xs border border-black/10' : 'bg-white/15 text-white font-bold shadow-xs border border-white/20')
-                                    : (isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/60 hover:text-white')
-                            }`}
-                        >
-                            <Lock size={11} className={unlockMode === 'password' ? (isBright ? 'text-amber-700' : 'text-accent') : 'opacity-60'} />
-                            <span>{t('pop.vault.masterPassword', null, 'Master Password')}</span>
-                        </button>
+                    <div className={`p-3 rounded-2xl flex items-center gap-3 border ${cardClass}`}>
+                        <Shield size={16} className="text-accent shrink-0" />
+                        <p className={`text-[11px] leading-relaxed font-medium ${isBright ? 'text-zinc-700' : 'text-white/85'}`}>
+                            {t('pop.savePwd.lockedDesc', null, 'Your vault is locked. Enter authentication to encrypt and store this login:')}
+                        </p>
                     </div>
 
                     {unlockMode === 'pin' ? (
-                        <div className={`relative flex items-center border rounded-xl px-2.5 py-2 transition-colors focus-within:border-accent ${
-                            isBright ? 'bg-black/[0.04] border-black/[0.10] focus-within:bg-white' : 'bg-black/30 border-white/[0.10] focus-within:bg-black/40'
-                        }`}>
-                            <KeyRound size={13} className={`shrink-0 mr-2 ${isBright ? 'text-zinc-500' : 'text-white/65'}`} />
+                        <div className="flex flex-col gap-1.5">
+                            <label className={`text-[10px] font-mono uppercase tracking-wider px-1 font-bold ${isBright ? 'text-zinc-700' : 'text-white/75'}`}>
+                                {t('pop.vault.pinCode', null, 'PIN Code')}
+                            </label>
                             <input 
                                 ref={pinInputRef}
                                 type="password"
@@ -377,70 +381,70 @@ export default function SavePasswordBanner() {
                                 maxLength={6}
                                 value={pinInput}
                                 onChange={e => { setPinInput(e.target.value.replace(/\D/g, '')); setUnlockError(''); }}
-                                placeholder={t('pop.savePwd.pinPlaceholder', null, 'Enter Quick PIN (4-6 digits)...')}
-                                className={`w-full bg-transparent text-xs outline-none font-mono tracking-widest ${
-                                    isBright ? 'text-zinc-900 placeholder-zinc-400' : 'text-white placeholder-white/45'
-                                }`}
+                                placeholder="••••"
+                                className={`w-full h-10 rounded-full px-4 text-center text-lg font-mono tracking-[0.5em] outline-none transition-all border ${inputClass}`}
                                 autoFocus
                             />
                         </div>
                     ) : (
-                        <div className={`relative flex items-center border rounded-xl px-2.5 py-2 transition-colors focus-within:border-accent ${
-                            isBright ? 'bg-black/[0.04] border-black/[0.10] focus-within:bg-white' : 'bg-black/30 border-white/[0.10] focus-within:bg-black/40'
-                        }`}>
-                            <Lock size={13} className={`shrink-0 mr-2 ${isBright ? 'text-zinc-500' : 'text-white/65'}`} />
+                        <div className="flex flex-col gap-1.5">
+                            <label className={`text-[10px] font-mono uppercase tracking-wider px-1 font-bold ${isBright ? 'text-zinc-700' : 'text-white/75'}`}>
+                                {t('pop.vault.masterPassword', null, 'Master Password')}
+                            </label>
                             <input 
                                 ref={pinInputRef}
                                 type="password"
                                 value={masterPassInput}
                                 onChange={e => { setMasterPassInput(e.target.value); setUnlockError(''); }}
                                 placeholder={t('pop.savePwd.masterPlaceholder', null, 'Master Password...')}
-                                className={`w-full bg-transparent text-xs outline-none font-mono ${
-                                    isBright ? 'text-zinc-900 placeholder-zinc-400' : 'text-white placeholder-white/45'
-                                }`}
+                                className={`w-full h-10 rounded-full px-4 text-xs font-mono outline-none transition-all border ${inputClass}`}
                                 autoFocus
                             />
                         </div>
                     )}
 
                     {unlockError && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-red-500 font-medium">
+                        <div className="flex items-center gap-1.5 text-xs text-red-500 bg-red-500/10 border border-red-500/20 px-3.5 py-2 rounded-2xl font-mono font-medium">
                             <AlertCircle size={12} className="shrink-0" />
                             <span>{unlockError}</span>
                         </div>
                     )}
 
-                    <div className="flex items-center justify-between pt-1">
+                    <div className="flex items-center justify-between pt-0.5">
                         <button 
                             type="button"
                             onClick={() => { setIsUnlocking(false); setUnlockError(''); }}
-                            className={`flex items-center gap-1 text-[11px] transition cursor-pointer ${
-                                isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/70 hover:text-white'
+                            className={`flex items-center gap-1 px-3 py-1.5 rounded-full border text-xs font-medium transition active:scale-95 cursor-pointer ${
+                                isBright
+                                    ? 'bg-black/[0.03] border-black/10 text-zinc-700 hover:text-zinc-950 hover:bg-black/[0.06]'
+                                    : 'bg-white/[0.06] border-white/[0.08] text-white/75 hover:text-white hover:bg-white/10'
                             }`}
                         >
                             <ArrowLeft size={12} />
                             <span>{t('common.back', null, 'Back')}</span>
                         </button>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5">
                             {!isLinuxPlatform() && window.electronAPI?.unlockVaultWindowsHello && (
                                 <button 
                                     type="button"
                                     onClick={handleWindowsHelloUnlock}
                                     disabled={isSaving}
-                                    className={`p-1.5 rounded-lg border transition cursor-pointer ${
-                                        isBright ? 'bg-black/5 hover:bg-black/10 border-black/10 text-zinc-700 hover:text-zinc-900' : 'bg-white/[0.08] hover:bg-white/[0.12] border-white/10 text-white/80 hover:text-white'
+                                    className={`w-9 h-9 rounded-full border flex items-center justify-center transition active:scale-95 cursor-pointer ${
+                                        isBright
+                                            ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/10 text-zinc-700 hover:text-zinc-950'
+                                            : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/10 text-white/80 hover:text-white'
                                     }`}
                                     title={t('pop.profile.unlockWith', { method: biometricLabel }, 'Unlock with {method}')}
                                 >
-                                    <Fingerprint size={14} />
+                                    <Fingerprint size={15} />
                                 </button>
                             )}
 
                             <button 
                                 type="submit"
                                 disabled={isSaving || (unlockMode === 'pin' ? !pinInput.trim() : !masterPassInput.trim())}
-                                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-accent text-black hover:bg-accent/90 transition shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+                                className="px-4 py-2 rounded-full border border-accent/40 text-xs font-bold bg-accent text-zinc-950 hover:brightness-110 transition active:scale-95 shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
                             >
                                 {isSaving ? <RefreshCw size={12} className="animate-spin" /> : null}
                                 <span>{t('pop.savePwd.unlockAndSave', null, 'Unlock & Save')}</span>

@@ -171,6 +171,8 @@ pub struct SearchQueries {
     pub my_prs_query: String,
     pub repo_prs_query: String,
     pub issues_query: String,
+    pub repo_issues_query: String,
+    pub involved_issues_query: String,
     pub repo_qualifiers: Vec<String>,
 }
 
@@ -290,6 +292,20 @@ pub fn build_search_queries(
         String::new()
     };
 
+    let repo_issues_query = if !repo_qualifiers.is_empty() {
+        format!("is:issue is:open{}", repo_part)
+    } else if !clean_user.is_empty() && clean_user != "@me" {
+        format!("is:issue is:open user:{}", clean_user)
+    } else {
+        String::new()
+    };
+
+    let involved_issues_query = if repo_qualifiers.is_empty() && !clean_user.is_empty() {
+        format!("is:issue is:open involves:{}", clean_user)
+    } else {
+        String::new()
+    };
+
     SearchQueries {
         reviews_query: format!(
             "is:pr is:open review-requested:{}{}{}",
@@ -301,6 +317,8 @@ pub fn build_search_queries(
         ),
         repo_prs_query,
         issues_query: format!("is:issue is:open assignee:{}{}", clean_user, repo_part),
+        repo_issues_query,
+        involved_issues_query,
         repo_qualifiers,
     }
 }
@@ -522,7 +540,9 @@ pub fn extract_embedded_react_issues(
     fallback_author: &str,
 ) -> Vec<GitHubItem> {
     let doc = Html::parse_document(html);
-    let sel = match Selector::parse("script[type='application/json'][data-target='react-app.embeddedData']") {
+    let sel = match Selector::parse(
+        "script[type='application/json'][data-target='react-app.embeddedData'], script[type='application/json'][data-target='react-partial.embeddedData']",
+    ) {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
@@ -555,21 +575,52 @@ pub fn extract_embedded_react_issues(
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
 
-                let maybe_repo = map.get("repository").and_then(|r| {
-                    r.get("nameWithOwner")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string())
-                        .or_else(|| {
-                            let owner = r.get("owner")?.get("login")?.as_str()?;
-                            let name = r.get("name")?.as_str()?;
-                            Some(format!("{}/{}", owner, name))
+                let maybe_repo = map
+                    .get("repoNameWithOwner")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        map.get("repository").and_then(|r| {
+                            r.get("nameWithOwner")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                                .or_else(|| {
+                                    let owner = r.get("owner")?.get("login")?.as_str()?;
+                                    let name = r.get("name")?.as_str()?;
+                                    Some(format!("{}/{}", owner, name))
+                                })
                         })
-                });
+                    });
+
+                let normalize_github_url = |raw: &str| -> Option<String> {
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty() {
+                        return None;
+                    }
+                    if trimmed.starts_with('/') {
+                        Some(format!("{}{}", GITHUB_WEB_BASE, trimmed))
+                    } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                        Some(trimmed.to_string())
+                    } else {
+                        None
+                    }
+                };
 
                 let maybe_url = map
-                    .get("url")
+                    .get("permalink")
                     .and_then(|v| v.as_str())
-                    .map(|s| s.to_string())
+                    .and_then(normalize_github_url)
+                    .or_else(|| {
+                        map.get("url")
+                            .and_then(|v| v.as_str())
+                            .and_then(normalize_github_url)
+                    })
+                    .or_else(|| {
+                        map.get("path")
+                            .and_then(|v| v.as_str())
+                            .and_then(normalize_github_url)
+                    })
                     .or_else(|| {
                         let repo = maybe_repo.as_ref()?;
                         let num = maybe_num.as_ref()?;
@@ -615,8 +666,9 @@ pub fn extract_embedded_react_issues(
                                 .or_else(|| map.get("draft").and_then(|v| v.as_bool()))
                                 .unwrap_or(false);
                             let comments = map
-                                .get("commentsCount")
+                                .get("commentCount")
                                 .and_then(|v| v.as_u64())
+                                .or_else(|| map.get("commentsCount").and_then(|v| v.as_u64()))
                                 .or_else(|| {
                                     map.get("comments")
                                         .and_then(|c| c.get("totalCount"))
@@ -881,6 +933,7 @@ pub async fn fetch_github_dashboard(
     token_or_cookie: Option<&str>,
     username_opt: Option<&str>,
     filter_repo_opt: Option<&str>,
+    include_drafts: bool,
 ) -> GitHubDashboard {
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
@@ -911,7 +964,7 @@ pub async fn fetch_github_dashboard(
                     ..Default::default()
                 };
             }
-            fetch_via_api(&client, Some(&token), None, repo_filter).await
+            fetch_via_api(&client, Some(&token), None, repo_filter, include_drafts).await
         }
         GitHubAuthMode::Public => {
             let username = sanitize_username(username_opt.unwrap_or(""));
@@ -923,12 +976,12 @@ pub async fn fetch_github_dashboard(
                     ..Default::default()
                 };
             }
-            fetch_via_api(&client, None, Some(&username), repo_filter).await
+            fetch_via_api(&client, None, Some(&username), repo_filter, include_drafts).await
         }
         GitHubAuthMode::Session => {
             let cookie_header = token_or_cookie.unwrap_or("").trim();
             let username_hint = username_opt.map(sanitize_username).unwrap_or_default();
-            fetch_via_session(&client, cookie_header, &username_hint, repo_filter).await
+            fetch_via_session(&client, cookie_header, &username_hint, repo_filter, include_drafts).await
         }
     }
 }
@@ -938,6 +991,7 @@ async fn fetch_via_api(
     token: Option<&str>,
     username_override: Option<&str>,
     repo_filter: &str,
+    include_drafts: bool,
 ) -> GitHubDashboard {
     let auth_mode = if token.is_some() { "token" } else { "public" };
     let mut username = username_override.unwrap_or("").to_string();
@@ -1041,32 +1095,32 @@ async fn fetch_via_api(
             .map(|s| s.to_string());
     }
 
-    let queries = build_search_queries(&username, false, repo_filter);
+    let queries = build_search_queries(&username, include_drafts, repo_filter);
     let reviews_url = build_search_url(&queries.reviews_query);
     let my_prs_url = build_search_url(&queries.my_prs_query);
+    let repo_prs_url = (!queries.repo_prs_query.is_empty()).then(|| build_search_url(&queries.repo_prs_query));
     let issues_url = build_search_url(&queries.issues_query);
-
-    let repos_url = if token.is_some() {
-        format!("{}/user/repos?sort=updated&per_page=20", GITHUB_API_BASE)
+    let extra_issues_q = if !queries.repo_issues_query.is_empty() {
+        queries.repo_issues_query.as_str()
     } else {
-        format!("{}/users/{}/repos?sort=updated&per_page=20", GITHUB_API_BASE, username)
+        queries.involved_issues_query.as_str()
     };
-    let activity_url = format!("{}/users/{}/events/public?per_page=20", GITHUB_API_BASE, username);
-    let notif_url = format!("{}/notifications?per_page=20", GITHUB_API_BASE);
+    let extra_issues_url = (!extra_issues_q.is_empty()).then(|| build_search_url(extra_issues_q));
 
-    let (rev_r, my_r, iss_r, repos_r, act_r) = tokio::join!(
+    let opt_search = |url_opt: Option<String>| async move {
+        match url_opt {
+            Some(u) => Some(api_request_json(client, &u, token).await),
+            None => None,
+        }
+    };
+
+    let (rev_r, my_r, repo_prs_r, iss_r, extra_iss_r) = tokio::join!(
         api_request_json(client, &reviews_url, token),
         api_request_json(client, &my_prs_url, token),
+        opt_search(repo_prs_url),
         api_request_json(client, &issues_url, token),
-        api_request_json(client, &repos_url, token),
-        api_request_json(client, &activity_url, token),
+        opt_search(extra_issues_url),
     );
-
-    let notif_r = if token.is_some() {
-        api_request_json(client, &notif_url, token).await.ok()
-    } else {
-        None
-    };
 
     let extract_items = |res: anyhow::Result<ApiJsonResponse>| -> (Vec<GitHubItem>, Option<GitHubErrorInfo>, Option<u64>) {
         match res {
@@ -1094,98 +1148,30 @@ async fn fetch_via_api(
     };
 
     let (review_requests, err_rev, rem_rev) = extract_items(rev_r);
-    let (my_prs, err_my, rem_my) = extract_items(my_r);
-    let (assigned_issues, err_iss, rem_iss) = extract_items(iss_r);
+    let (authored_prs, err_my, rem_my) = extract_items(my_r);
+    let (repo_prs, err_repo_pr, rem_repo_pr) = match repo_prs_r {
+        Some(r) => extract_items(r),
+        None => (Vec::new(), None, None),
+    };
+    let my_prs = merge_unique_github_items(&[authored_prs, repo_prs]);
+    let (assigned_direct, err_iss, rem_iss) = extract_items(iss_r);
+    let (extra_issues, err_extra_iss, rem_extra_iss) = match extra_iss_r {
+        Some(r) => extract_items(r),
+        None => (Vec::new(), None, None),
+    };
+    let assigned_issues = merge_unique_github_items(&[assigned_direct, extra_issues]);
 
-    let first_err = err_rev.or(err_my).or(err_iss);
-    let latest_rem = rem_iss.or(rem_my).or(rem_rev).or(rate_limit_remaining);
+    let first_err = err_rev.or(err_my).or(err_iss).or(err_repo_pr).or(err_extra_iss);
+    let latest_rem = rem_extra_iss
+        .or(rem_iss)
+        .or(rem_repo_pr)
+        .or(rem_my)
+        .or(rem_rev)
+        .or(rate_limit_remaining);
 
-    let repos: Vec<GitHubRepo> = repos_r
-        .ok()
-        .filter(|r| r.ok)
-        .and_then(|r| r.data)
-        .and_then(|d| d.as_array().cloned())
-        .map(|arr| {
-            arr.into_iter()
-                .map(|r| GitHubRepo {
-                    name: r.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    full_name: r.get("full_name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    url: r.get("html_url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    private: r.get("private").and_then(|v| v.as_bool()).unwrap_or(false),
-                    open_issues_count: r.get("open_issues_count").and_then(|v| v.as_u64()).unwrap_or(0),
-                    updated_at: r.get("updated_at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let activity: Vec<GitHubActivity> = act_r
-        .ok()
-        .filter(|r| r.ok)
-        .and_then(|r| r.data)
-        .and_then(|d| d.as_array().cloned())
-        .map(|arr| {
-            arr.into_iter()
-                .map(|e| GitHubActivity {
-                    id: e.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    event_type: e.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    repo: e
-                        .get("repo")
-                        .and_then(|r| r.get("name"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    actor: e
-                        .get("actor")
-                        .and_then(|a| a.get("login"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    created_at: e.get("created_at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let notifications: Vec<GitHubNotification> = notif_r
-        .filter(|r| r.ok)
-        .and_then(|r| r.data)
-        .and_then(|d| d.as_array().cloned())
-        .map(|arr| {
-            arr.into_iter()
-                .map(|n| GitHubNotification {
-                    id: n.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    title: n
-                        .get("subject")
-                        .and_then(|s| s.get("title"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    reason: n.get("reason").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    unread: n.get("unread").and_then(|v| v.as_bool()).unwrap_or(false),
-                    repo: n
-                        .get("repository")
-                        .and_then(|r| r.get("full_name"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    subject_type: n
-                        .get("subject")
-                        .and_then(|s| s.get("type"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    url: n
-                        .get("subject")
-                        .and_then(|s| s.get("url"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    updated_at: n.get("updated_at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let repos: Vec<GitHubRepo> = Vec::new();
+    let activity: Vec<GitHubActivity> = Vec::new();
+    let notifications: Vec<GitHubNotification> = Vec::new();
 
     let (warning, rate_limited, reset_at, sso_required, unauthorized, validation_failed) =
         if let Some(ref e) = first_err {
@@ -1224,6 +1210,23 @@ async fn fetch_via_api(
     }
 }
 
+const SESSION_BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
+
+fn extract_meta_user_login(html: &str) -> Option<String> {
+    if html.is_empty() {
+        return None;
+    }
+    let doc = Html::parse_document(html);
+    let sel = Selector::parse("meta[name='user-login']").ok()?;
+    let val = doc.select(&sel).next()?.value().attr("content")?;
+    let clean = sanitize_username(val);
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
 async fn fetch_session_page(
     client: &reqwest::Client,
     path: &str,
@@ -1235,7 +1238,7 @@ async fn fetch_session_page(
         .finish();
     let url = format!("{}{}?{}", GITHUB_WEB_BASE, path, encoded);
     let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static(QBROWSE_USER_AGENT));
+    headers.insert(USER_AGENT, HeaderValue::from_static(SESSION_BROWSER_USER_AGENT));
     headers.insert(
         ACCEPT,
         HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
@@ -1267,6 +1270,7 @@ async fn fetch_via_session(
     cookie_header: &str,
     username_hint: &str,
     repo_filter: &str,
+    include_drafts: bool,
 ) -> GitHubDashboard {
     if cookie_header.is_empty() {
         return GitHubDashboard {
@@ -1279,14 +1283,29 @@ async fn fetch_via_session(
         };
     }
 
-    let queries = build_search_queries("@me", false, repo_filter);
-    let (rev_page, my_page, iss_page) = tokio::join!(
+    let queries = build_search_queries("@me", include_drafts, repo_filter);
+    let initial_repo_prs_q = if !username_hint.is_empty() {
+        build_search_queries(username_hint, include_drafts, repo_filter).repo_prs_query
+    } else {
+        String::new()
+    };
+
+    let opt_page = |path: &'static str, q: String| async move {
+        if q.is_empty() {
+            (false, false, String::new())
+        } else {
+            fetch_session_page(client, path, &q, cookie_header).await
+        }
+    };
+
+    let (rev_page, my_page, repo_prs_page_init, iss_page) = tokio::join!(
         fetch_session_page(client, "/pulls", &queries.reviews_query, cookie_header),
         fetch_session_page(client, "/pulls", &queries.my_prs_query, cookie_header),
+        opt_page("/pulls", initial_repo_prs_q.clone()),
         fetch_session_page(client, "/issues", &queries.issues_query, cookie_header),
     );
 
-    if rev_page.1 || my_page.1 || iss_page.1 {
+    if rev_page.1 || my_page.1 || repo_prs_page_init.1 || iss_page.1 {
         return GitHubDashboard {
             authenticated: false,
             auth_mode: "session".to_string(),
@@ -1297,32 +1316,113 @@ async fn fetch_via_session(
         };
     }
 
-    let resolved_user = if !username_hint.is_empty() {
-        username_hint.to_string()
+    if !rev_page.0 && !my_page.0 && !iss_page.0 {
+        return GitHubDashboard {
+            authenticated: false,
+            auth_mode: "session".to_string(),
+            username: if !username_hint.is_empty() { Some(username_hint.to_string()) } else { None },
+            error: Some("Could not reach github.com with your browser session.".to_string()),
+            error_code: Some("NETWORK_ERROR".to_string()),
+            ..Default::default()
+        };
+    }
+
+    let resolved_user = extract_meta_user_login(&my_page.2)
+        .or_else(|| extract_meta_user_login(&rev_page.2))
+        .or_else(|| extract_meta_user_login(&iss_page.2))
+        .or_else(|| {
+            if !username_hint.is_empty() {
+                Some(username_hint.to_string())
+            } else {
+                None
+            }
+        });
+
+    let user_for_author = resolved_user.clone().unwrap_or_else(|| "GitHub User".to_string());
+
+    let repo_prs_page = if initial_repo_prs_q.is_empty() {
+        if let Some(ref u) = resolved_user {
+            let late_q = build_search_queries(u, include_drafts, repo_filter).repo_prs_query;
+            if !late_q.is_empty() {
+                fetch_session_page(client, "/pulls", &late_q, cookie_header).await
+            } else {
+                repo_prs_page_init
+            }
+        } else {
+            repo_prs_page_init
+        }
     } else {
-        "GitHub User".to_string()
+        repo_prs_page_init
     };
 
     let review_requests = if rev_page.0 {
-        parse_github_html_list(&rev_page.2, "pr", &resolved_user)
+        parse_github_html_list(&rev_page.2, "pr", &user_for_author)
     } else {
         Vec::new()
     };
-    let my_prs = if my_page.0 {
-        parse_github_html_list(&my_page.2, "pr", &resolved_user)
+    let authored_prs = if my_page.0 {
+        parse_github_html_list(&my_page.2, "pr", &user_for_author)
     } else {
         Vec::new()
     };
-    let assigned_issues = if iss_page.0 {
-        parse_github_html_list(&iss_page.2, "issue", &resolved_user)
+    let repo_prs = if repo_prs_page.0 {
+        parse_github_html_list(&repo_prs_page.2, "pr", &user_for_author)
+    } else {
+        Vec::new()
+    };
+    let my_prs = merge_unique_github_items(&[authored_prs, repo_prs]);
+
+    let mut assigned_issues = if iss_page.0 {
+        parse_github_html_list(&iss_page.2, "issue", &user_for_author)
     } else {
         Vec::new()
     };
 
+    // Restore public REST API fallback for issues when GitHub /issues is client-rendered or unassigned
+    if let Some(ref u) = resolved_user {
+        let user_queries = build_search_queries(u, include_drafts, repo_filter);
+        let need_fallback = assigned_issues.is_empty() || !user_queries.repo_issues_query.is_empty();
+        if need_fallback {
+            let mut api_lists = Vec::new();
+            if assigned_issues.is_empty() && iss_page.0 && !iss_page.2.contains("No results matched") {
+                if let Ok(r) = api_request_json(client, &build_search_url(&user_queries.issues_query), None).await {
+                    if r.ok {
+                        if let Some(arr) = r.data.as_ref().and_then(|d| d.get("items")).and_then(|v| v.as_array()) {
+                            api_lists.push(arr.iter().map(map_search_issue_item).collect::<Vec<_>>());
+                        }
+                    }
+                }
+            }
+            let extra_q = if !user_queries.repo_issues_query.is_empty() {
+                user_queries.repo_issues_query.as_str()
+            } else {
+                user_queries.involved_issues_query.as_str()
+            };
+            if !extra_q.is_empty() {
+                if let Ok(r) = api_request_json(client, &build_search_url(extra_q), None).await {
+                    if r.ok {
+                        if let Some(arr) = r.data.as_ref().and_then(|d| d.get("items")).and_then(|v| v.as_array()) {
+                            api_lists.push(arr.iter().map(map_search_issue_item).collect::<Vec<_>>());
+                        }
+                    }
+                }
+            }
+            if !api_lists.is_empty() {
+                api_lists.insert(0, assigned_issues);
+                assigned_issues = merge_unique_github_items(&api_lists);
+            }
+        }
+    }
+
+    let avatar_url = resolved_user
+        .as_ref()
+        .map(|u| format!("https://github.com/{}.png?size=64", u));
+
     GitHubDashboard {
-        authenticated: rev_page.0 || my_page.0 || iss_page.0,
+        authenticated: true,
         auth_mode: "session".to_string(),
-        username: Some(resolved_user),
+        username: Some(user_for_author),
+        avatar_url,
         review_requests,
         my_prs,
         assigned_issues,
@@ -1365,6 +1465,20 @@ mod tests {
         assert_eq!(issues[0].title, "Fix memory leak");
         assert_eq!(issues[0].repo, "acme/app");
         assert_eq!(issues[0].author, "alice");
+
+        let modern_react_html = r#"
+        <html><body>
+        <script type="application/json" data-target="react-app.embeddedData">
+        {"payload":{"issues":[{"number":11830,"title":"Bug: Incorrect welcome message","commentCount":2,"permalink":"https://github.com/octocat/Hello-World/issues/11830","repoNameWithOwner":"octocat/Hello-World","author":{"login":"bob"},"updatedAt":"2026-12-01T09:49:24Z"}]}}
+        </script>
+        </body></html>
+        "#;
+        let modern_issues = parse_github_html_list(modern_react_html, "issue", "fallback");
+        assert_eq!(modern_issues.len(), 1);
+        assert_eq!(modern_issues[0].number, "11830");
+        assert_eq!(modern_issues[0].repo, "octocat/Hello-World");
+        assert_eq!(modern_issues[0].comments, 2);
+        assert_eq!(modern_issues[0].author, "bob");
 
         let classic_html = r#"
         <html><body>

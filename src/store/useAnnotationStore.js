@@ -479,6 +479,31 @@ export const useAnnotationStore = create((set, get) => ({
     });
 
     return md;
+  },
+
+  /**
+   * Merge remote annotations into local state without duplicating or persisting ghost/tor/onion entries.
+   */
+  mergeRemoteAnnotations: (remoteList) => {
+    if (!Array.isArray(remoteList) || remoteList.length === 0) return;
+    const sanitize = (item) => {
+      if (!item || typeof item !== 'object') return false;
+      if (item.space === 'ghost' || item.space === 'tor') return false;
+      const u = String(item.url || '').toLowerCase();
+      if (u.includes('.onion')) return false;
+      return Boolean((item.text || '').trim() || (item.note || '').trim());
+    };
+    const validRemote = remoteList.filter(sanitize);
+    if (validRemote.length === 0) return;
+    set(state => {
+      const prev = Array.isArray(state.annotations) ? state.annotations : [];
+      const merged = deduplicateAnnotationList([...prev, ...validRemote]).filter(sanitize);
+      if (JSON.stringify(merged) === JSON.stringify(prev)) {
+        return state;
+      }
+      saveStoredAnnotations(merged);
+      return { annotations: merged };
+    });
   }
 }));
 

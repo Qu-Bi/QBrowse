@@ -23,9 +23,13 @@ mod platform {
     use windows_registry::CURRENT_USER;
 
     const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
+    #[allow(dead_code)]
     pub const DWMWCP_DEFAULT: u32 = 0;
+    #[allow(dead_code)]
     pub const DWMWCP_DONOTROUND: u32 = 1;
+    #[allow(dead_code)]
     pub const DWMWCP_ROUND: u32 = 2;
+    #[allow(dead_code)]
     pub const DWMWCP_ROUNDSMALL: u32 = 3;
 
     pub fn set_window_rounded_corners(hwnd_isize: isize, preference: u32) -> Result<()> {

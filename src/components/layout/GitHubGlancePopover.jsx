@@ -200,13 +200,23 @@ export default function GitHubGlancePopover() {
                         </div>
                     </div>
 
-                    {/* Top Pull Requests */}
+                    {/* Top Pull Requests or Open Issues */}
                     {(() => {
                         const hasReviews = (reviewRequests || []).length > 0;
-                        const displayItems = hasReviews ? reviewRequests : (myPrs || []);
+                        const hasPrs = (myPrs || []).length > 0;
+                        const hasIssues = (assignedIssues || []).length > 0;
+                        const displayItems = hasReviews
+                            ? reviewRequests
+                            : hasPrs
+                                ? myPrs
+                                : (assignedIssues || []);
                         const titleLabel = hasReviews
                             ? t('chrome.githubNeedsReview', null, 'Needs Your Review')
-                            : t('chrome.githubYourPrs', null, 'Your Pull Requests');
+                            : hasPrs
+                                ? t('chrome.githubYourPrs', null, 'Your Pull Requests')
+                                : hasIssues
+                                    ? t('chrome.githubOpenIssues', null, 'Open Issues')
+                                    : t('chrome.githubYourPrs', null, 'Your Pull Requests');
 
                         return (
                             <div className="space-y-1">
@@ -215,7 +225,7 @@ export default function GitHubGlancePopover() {
                                 </p>
                                 <div className="space-y-1 max-h-36 overflow-y-auto hide-scroll">
                                     {displayItems.length === 0 ? (
-                                        <p className="text-[11px] text-zinc-500 italic py-1">{t('chrome.githubNoActivePrs', null, 'No pull requests active')}</p>
+                                        <p className="text-[11px] text-zinc-500 italic py-1">{t('chrome.githubNoActiveItems', null, 'No active PRs or issues')}</p>
                                     ) : (
                                         displayItems.slice(0, 3).map((pr) => (
                                             <div 

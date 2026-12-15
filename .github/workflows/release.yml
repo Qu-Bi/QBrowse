@@ -2,11 +2,11 @@ name: Build & Release QBrowse
 
 on:
   push:
-    branches: [ "main", "rust-edition" ]
+    branches: [ "main" ]
     tags:
       - "v*"
   pull_request:
-    branches: [ "main", "rust-edition" ]
+    branches: [ "main" ]
   release:
     types: [published]
   workflow_dispatch:
@@ -17,7 +17,7 @@ permissions:
 jobs:
   build-windows:
     name: Build Windows (x64)
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rust-edition' || github.base_ref == 'main' || github.base_ref == 'rust-edition' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,7 +96,7 @@ jobs:
 
   build-linux:
     name: Build Linux (x64)
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rust-edition' || github.base_ref == 'main' || github.base_ref == 'rust-edition' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

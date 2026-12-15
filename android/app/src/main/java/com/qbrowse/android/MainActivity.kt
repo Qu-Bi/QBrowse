@@ -1,0 +1,205 @@
+package com.qbrowse.android
+
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import androidx.compose.runtime.mutableStateOf
+import com.qbrowse.android.media.MediaPlaybackController
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.fragment.app.FragmentActivity
+import com.qbrowse.android.data.AppIconManager
+import com.qbrowse.android.engine.GeckoEngine
+import com.qbrowse.android.ui.QBrowseApp
+import com.qbrowse.android.viewmodel.BrowserViewModel
+import com.qbrowse.android.widget.QBrowseSearchWidgetProvider
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+
+class MainActivity : FragmentActivity() {
+    private val viewModel: BrowserViewModel by viewModels()
+    private var pendingGeckoResult: GeckoResult<Intent>? = null
+    private val isInPipModeState = mutableStateOf(false)
+
+    private val geckoIntentSenderLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { res ->
+        val pending = pendingGeckoResult
+        pendingGeckoResult = null
+        if (res.resultCode == RESULT_OK) {
+            pending?.complete(res.data ?: Intent())
+        } else {
+            pending?.completeExceptionally(Exception("Cancelled"))
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setFormat(PixelFormat.RGBA_8888)
+        window.decorView.post {
+            if (isDestroyed) return@post
+            runCatching {
+                val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+                val curMode = disp?.mode
+                val bestMode = disp?.supportedModes
+                    ?.filter { curMode == null || (it.physicalWidth == curMode.physicalWidth && it.physicalHeight == curMode.physicalHeight) }
+                    ?.maxByOrNull { it.refreshRate }
+                if (bestMode != null) {
+                    window.attributes = window.attributes.apply {
+                        preferredDisplayModeId = bestMode.modeId
+                        preferredRefreshRate = bestMode.refreshRate
+                    }
+                }
+            }
+        }
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
+        GeckoEngine.setPendingActivityDelegate(
+            object : GeckoRuntime.ActivityDelegate {
+                override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent> {
+                    val result = GeckoResult<Intent>()
+                    pendingGeckoResult = result
+                    runCatching {
+                        geckoIntentSenderLauncher.launch(
+                            IntentSenderRequest.Builder(intent.intentSender).build(),
+                        )
+                    }.onFailure { err ->
+                        pendingGeckoResult = null
+                        result.completeExceptionally(err)
+                    }
+                    return result
+                }
+            },
+        )
+        handleIncomingIntent(intent)
+        publishDynamicShortcuts()
+        setContent {
+            QBrowseApp(
+                viewModel = viewModel,
+                isInPipMode = isInPipModeState.value,
+                onEnterPip = { enterBrowserPip() },
+            )
+        }
+        window.decorView.postDelayed({
+            if (!isDestroyed) {
+                GeckoEngine.getRuntime(applicationContext)
+            }
+        }, 250L)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppIconManager.applyPendingIconIfNeeded(applicationContext)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val media = MediaPlaybackController.state.value
+        if (media.isPlaying && media.isFullscreenVideo) {
+            enterBrowserPip()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState.value = isInPictureInPictureMode
+    }
+
+    fun enterBrowserPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        GeckoEngine.detachActivityDelegate(this)
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val qAction = intent.getStringExtra(QBrowseSearchWidgetProvider.EXTRA_QBROWSE_ACTION)
+        if (!qAction.isNullOrBlank()) {
+            when (qAction) {
+                QBrowseSearchWidgetProvider.ACTION_OPEN_OMNIBOX -> viewModel.openOmnibox()
+                QBrowseSearchWidgetProvider.ACTION_NEW_TAB -> viewModel.newTab()
+                QBrowseSearchWidgetProvider.ACTION_NEW_GHOST_TAB -> viewModel.openNewGhostTab()
+                QBrowseSearchWidgetProvider.ACTION_NEW_TOR_TAB -> viewModel.openNewTorTab()
+                QBrowseSearchWidgetProvider.ACTION_SCAN_QR -> viewModel.openQrScanner()
+            }
+            return
+        }
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val data = intent.dataString ?: return
+                if (data.startsWith("magnet:?", ignoreCase = true) ||
+                    data.startsWith("http://", ignoreCase = true) ||
+                    data.startsWith("https://", ignoreCase = true)
+                ) {
+                    viewModel.navigateActiveTab(data)
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                if (!shared.isNullOrBlank()) {
+                    viewModel.openExternalUrlOrSearch(shared)
+                }
+            }
+            Intent.ACTION_PROCESS_TEXT -> {
+                val selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
+                if (!selected.isNullOrBlank()) {
+                    viewModel.openExternalUrlOrSearch(selected)
+                }
+            }
+        }
+    }
+
+    private fun publishDynamicShortcuts() {
+        runCatching {
+            val specs = listOf(
+                Triple("new_tab", "New Tab", QBrowseSearchWidgetProvider.ACTION_NEW_TAB),
+                Triple("ghost_tab", "Ghost Tab", QBrowseSearchWidgetProvider.ACTION_NEW_GHOST_TAB),
+                Triple("tor_onion", "Tor Onion", QBrowseSearchWidgetProvider.ACTION_NEW_TOR_TAB),
+                Triple("scan_qr", "Scan QR", QBrowseSearchWidgetProvider.ACTION_SCAN_QR),
+            )
+            val shortcuts = specs.map { (id, label, action) ->
+                val launchIntent = Intent(this, MainActivity::class.java).apply {
+                    this.action = Intent.ACTION_MAIN
+                    putExtra(QBrowseSearchWidgetProvider.EXTRA_QBROWSE_ACTION, action)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                ShortcutInfoCompat.Builder(this, id)
+                    .setShortLabel(label)
+                    .setLongLabel(label)
+                    .setIcon(IconCompat.createWithResource(this, R.drawable.qbrowse_logo))
+                    .setIntent(launchIntent)
+                    .build()
+            }
+            ShortcutManagerCompat.setDynamicShortcuts(this, shortcuts)
+        }
+    }
+}

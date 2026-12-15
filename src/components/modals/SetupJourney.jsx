@@ -503,11 +503,17 @@ export default function SetupJourney({ onFinish, onStartTour }) {
         localStorage.setItem('qbrowse_setup_complete', 'true');
         useUIStore.getState().setSetupComplete(true);
         if (startTour) {
-            useUIStore.getState().openModal('tutorial');
-            if (onStartTour) onStartTour();
+            if (onStartTour) {
+                onStartTour();
+            } else {
+                useUIStore.getState().openModal('tutorial');
+            }
         } else {
-            useUIStore.getState().closeModal();
-            if (onFinish) onFinish();
+            if (onFinish) {
+                onFinish();
+            } else {
+                useUIStore.getState().closeModal();
+            }
         }
     };
 
@@ -713,8 +719,8 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                             <div 
                                 className={`p-3 px-4.5 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4 select-none ${
                                     isBright 
-                                        ? 'border-black/[0.08] shadow-[0_20px_60px_rgba(0,0,0,0.08),inset_0_1px_1px_rgba(255,255,255,0.85)]' 
-                                        : 'border-white/[0.10] shadow-[0_25px_70px_rgba(0,0,0,0.55),inset_0_1px_1px_rgba(255,255,255,0.16)]'
+                                        ? 'border-black/[0.08] shadow-[0_20px_60px_rgba(0,0,0,0.08)]' 
+                                        : 'border-white/[0.10] shadow-[0_25px_70px_rgba(0,0,0,0.55)]'
                                 }`}
                                 style={getLiquidGlassStyle(isBright, 0.58, 0.72)}
                             >
@@ -830,9 +836,9 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                     {currentStep === 2 && (
                         <div className={`${stepAnimClass} space-y-6`}>
                             <div>
-                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step2Badge', null, 'Step 2 of 5')}</span>
+                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step2Badge', null, 'Step 2 of 6')}</span>
                                 <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-1">{t('tools.setup.step2Title', null, 'Bring Your Data & Vault')}</h2>
-                                <p className="text-white/60 text-sm mt-2 leading-relaxed">
+                                <p className={`text-sm mt-2 leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
                                     {t('tools.setup.step2Desc', null, 'Import your bookmarks and transition your passwords from Bitwarden, Proton Pass, Chrome, or Firefox.')}
                                 </p>
                             </div>
@@ -1049,9 +1055,9 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                         <div className={`${stepAnimClass} space-y-8`}>
                             <div className="flex items-start justify-between gap-4 flex-wrap">
                                 <div>
-                                    <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step3Badge', null, 'Step 3 of 5')}</span>
+                                    <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step3Badge', null, 'Step 3 of 6')}</span>
                                     <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-1">{t('tools.setup.step3Title', null, 'Armor Your Privacy')}</h2>
-                                    <p className="text-white/60 text-sm mt-2 leading-relaxed">
+                                    <p className={`text-sm mt-2 leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
                                         {t('tools.setup.step3Desc', null, 'QBrowse blocks tracking scripts, eliminates intrusive ads, and routes traffic through the Tor network.')}
                                     </p>
                                 </div>
@@ -1139,9 +1145,9 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                     {currentStep === 4 && (
                         <div className={`${stepAnimClass} space-y-8`}>
                             <div>
-                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step4Badge', null, 'Step 4 of 5')}</span>
+                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step4Badge', null, 'Step 4 of 6')}</span>
                                 <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-1">{t('tools.setup.step4Title', null, 'Set as Default Browser')}</h2>
-                                <p className="text-white/60 text-sm mt-2 leading-relaxed">
+                                <p className={`text-sm mt-2 leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
                                     {t('tools.setup.step4Desc', null, 'Open desktop links in isolated spaces, keeping work and personal research separated automatically.')}
                                 </p>
                             </div>
@@ -1216,9 +1222,9 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                     {currentStep === 5 && (
                         <div className={`${stepAnimClass} space-y-6`}>
                             <div>
-                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step5Badge', null, 'Step 5 of 5 • Profile & Cloud Sync')}</span>
+                                <span className="text-[11px] font-bold uppercase tracking-widest text-accent">{t('tools.setup.step5Badge', null, 'Step 5 of 6 • Profile & Cloud Sync')}</span>
                                 <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-1">{t('tools.setup.step5Title', null, 'Choose How You Browse')}</h2>
-                                <p className="text-white/60 text-sm mt-2 leading-relaxed">
+                                <p className={`text-sm mt-2 leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>
                                     {t('tools.setup.step5Desc', null, 'QBrowse gives you total sovereignty. Browse completely offline with local hardware encryption, or create a free Cloud Sync account to sync your vault, spaces, and bookmarks across multiple devices.')}
                                 </p>
                             </div>
@@ -1356,7 +1362,7 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                                             </div>
                                             <button
                                                 type="button"
-                                                onClick={syncLogout}
+                                                onClick={() => syncLogout()}
                                                 className="text-xs text-red-400/80 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 px-3 py-1.5 rounded-xl transition cursor-pointer"
                                             >
                                                 {t('tools.setup.signOut', null, 'Sign Out')}
@@ -1616,12 +1622,18 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                                                             </p>
                                                         </div>
                                                     </div>
-                                                    <div className={`w-9 h-5 rounded-full transition-colors relative flex items-center p-0.5 shrink-0 ${
-                                                        syncUseAccountPassAsMaster ? 'bg-accent' : 'bg-white/20'
-                                                    }`}>
-                                                        <div className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                                                            syncUseAccountPassAsMaster ? 'translate-x-4' : 'translate-x-0'
-                                                        }`} />
+                                                    <div
+                                                        className={`w-9 h-5 rounded-full border transition-colors relative flex items-center p-0.5 shrink-0 ${
+                                                            syncUseAccountPassAsMaster ? '' : 'bg-white/20 border-transparent'
+                                                        }`}
+                                                        style={syncUseAccountPassAsMaster ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
+                                                    >
+                                                        <div
+                                                            className={`w-4 h-4 rounded-full ring-1 ring-black/10 transition-transform ${
+                                                                syncUseAccountPassAsMaster ? 'translate-x-4' : 'translate-x-0'
+                                                            }`}
+                                                            style={{ backgroundColor: syncUseAccountPassAsMaster ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
+                                                        />
                                                     </div>
                                                 </div>
 
@@ -1750,41 +1762,71 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                     {t('common.back', null, 'Back')}
                 </button>
 
-                <div className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border transition-all duration-300 ${
-                    legalHighlight
-                        ? 'border-rose-500/70 bg-rose-500/15 ring-2 ring-rose-500/30 animate-pulse'
-                        : (isBright ? 'border-black/10 bg-black/[0.03]' : 'border-white/10 bg-white/[0.03]')
-                }`}>
-                    <label className="flex items-center gap-2 cursor-pointer text-[11px] leading-tight">
-                        <input
-                            type="checkbox"
-                            checked={legalAccepted}
-                            onChange={(e) => {
-                                setLegalAccepted(e.target.checked);
-                                if (e.target.checked) setLegalHighlight(false);
-                            }}
-                            className="w-3.5 h-3.5 accent-[var(--accent)] rounded cursor-pointer shrink-0"
+                <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={legalAccepted}
+                    onClick={() => {
+                        const next = !legalAccepted;
+                        setLegalAccepted(next);
+                        if (next) setLegalHighlight(false);
+                    }}
+                    className={`group flex items-center gap-2.5 px-3.5 py-2 rounded-full border backdrop-blur-md transition-all duration-300 cursor-pointer select-none ${
+                        legalHighlight
+                            ? 'border-rose-500/75 bg-rose-500/15 ring-2 ring-rose-500/30 animate-pulse shadow-[0_0_20px_rgba(244,63,94,0.22)]'
+                            : legalAccepted
+                                ? 'border-accent/60 bg-accent/12 shadow-[0_0_18px_rgba(var(--accent-rgb,212,188,148),0.2)]'
+                                : (isBright
+                                    ? 'border-black/12 bg-white/65 hover:bg-white/85 hover:border-black/25 shadow-sm'
+                                    : 'border-white/12 bg-white/[0.05] hover:bg-white/[0.09] hover:border-white/25')
+                    }`}
+                >
+                    <span className={`w-5 h-5 rounded-full flex items-center justify-center border transition-all duration-300 shrink-0 ${
+                        legalAccepted
+                            ? 'bg-accent border-accent text-zinc-950 scale-100 shadow-sm shadow-accent/30'
+                            : (isBright
+                                ? 'border-black/25 bg-black/[0.04] group-hover:border-accent/60'
+                                : 'border-white/25 bg-white/[0.04] group-hover:border-accent/60')
+                    }`}>
+                        <Check
+                            size={12}
+                            strokeWidth={3}
+                            className={`transition-all duration-200 ${
+                                legalAccepted ? 'opacity-100 scale-100' : 'opacity-0 scale-50'
+                            }`}
                         />
-                        <span className={isBright ? 'text-zinc-700' : 'text-white/75'}>
-                            I accept the{' '}
-                            <button
-                                type="button"
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('terms'); }}
-                                className="text-accent font-semibold hover:underline cursor-pointer"
-                            >
-                                Terms of Service
-                            </button>{' '}
-                            &amp;{' '}
-                            <button
-                                type="button"
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('privacy'); }}
-                                className="text-accent font-semibold hover:underline cursor-pointer"
-                            >
-                                Privacy Policy
-                            </button>
+                    </span>
+                    <span className={`flex items-center flex-wrap gap-1.5 text-xs font-medium ${isBright ? 'text-zinc-800' : 'text-white/85'}`}>
+                        <span>I accept the</span>
+                        <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('terms'); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('terms'); } }}
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                                isBright
+                                    ? 'bg-black/[0.05] border-black/10 text-zinc-900 hover:bg-accent/20 hover:border-accent/50'
+                                    : 'bg-white/[0.08] border-white/12 text-accent hover:bg-accent/20 hover:border-accent/50'
+                            }`}
+                        >
+                            Terms of Service
                         </span>
-                    </label>
-                </div>
+                        <span className={isBright ? 'text-zinc-500' : 'text-white/50'}>&amp;</span>
+                        <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('privacy'); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setLegalPreviewTab('privacy'); } }}
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                                isBright
+                                    ? 'bg-black/[0.05] border-black/10 text-zinc-900 hover:bg-accent/20 hover:border-accent/50'
+                                    : 'bg-white/[0.08] border-white/12 text-accent hover:bg-accent/20 hover:border-accent/50'
+                            }`}
+                        >
+                            Privacy Policy
+                        </span>
+                    </span>
+                </button>
 
                 <div className="flex items-center gap-3">
                     {currentStep < steps.length - 1 ? (

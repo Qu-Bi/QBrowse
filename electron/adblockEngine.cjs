@@ -13,8 +13,12 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const http = require('http');
+const extensionDnrEngine = require('./extensionDnrEngine.cjs');
 const dns = require('dns');
 const rustBridge = require('./rustBridge.cjs');
+
+const DEBUG_LOGS = process.env.QBROWSE_DEBUG_LOGS === '1';
+const debugLog = (...args) => { if (DEBUG_LOGS) console.log(...args); };
 let ipcMain = null;
 let webContents = null;
 try {
@@ -420,6 +424,28 @@ wp.pl##div[data-st-area="reklama"]
 wp.pl##[class*="ad-overlay"]
 `;
 
+const OUTSTREAM_VIDEO_AD_HOSTS = [
+    'veedmo.com',
+    'connatix.com',
+    'primis.tech',
+    'primis-d.openx.net',
+    'teads.tv',
+    'ex.co',
+    'cdn.taboola.com',
+    'trc.taboola.com',
+    'widgets.outbrain.com',
+    'outbrainimg.com',
+    'vidazoo.com',
+    'vdo.ai',
+    'anyclip.com',
+    'truvidplayer.com',
+    'showheroes.com',
+    'aniview.com',
+    'services.brid.tv',
+    'target-video.com',
+    'cedato.com'
+];
+
 // Filter list remote sources
 const FILTER_SOURCES = [
     { id: 'easylist', name: 'EasyList', url: 'https://easylist.to/easylist/easylist.txt' },
@@ -450,7 +476,7 @@ class AdblockEngine {
         isAdblockActive = settingsStore.adblockEnabled !== false;
 
         this.cacheDir = path.join(app.getPath('userData'), 'adblock_cache');
-        this.cacheFile = path.join(this.cacheDir, 'engine-rust-v6.bin');
+        this.cacheFile = path.join(this.cacheDir, 'engine-rust-v7.bin');
 
         try {
             if (!fs.existsSync(this.cacheDir)) {
@@ -469,7 +495,7 @@ class AdblockEngine {
                 lastCacheUpdate = stats.mtimeMs || Date.now();
                 engineMode = 'native-rust';
                 activeRuleCount = 180000;
-                console.log(`[AdblockEngine] Restored native Rust Shield cache in ${(t1 - t0).toFixed(2)}ms.`);
+                debugLog(`[AdblockEngine] Restored native Rust Shield cache in ${(t1 - t0).toFixed(2)}ms.`);
 
                 if (Date.now() - lastCacheUpdate > 7 * 24 * 60 * 60 * 1000) {
                     setTimeout(() => { this.updateFilters(false); }, 30000);
@@ -480,13 +506,13 @@ class AdblockEngine {
         } catch (err) {
             try { fs.unlinkSync(this.cacheFile); } catch (_) {}
             needsFilterRefresh = true;
-            console.log('[AdblockEngine] Rebuilding Rust Shield filter cache from baseline...');
+            debugLog('[AdblockEngine] Rebuilding Rust Shield filter cache from baseline...');
         }
 
         if (needsFilterRefresh) {
             engineMode = 'native-rust';
             activeRuleCount = 2500;
-            console.log('[AdblockEngine] Native Rust Shield baseline active. Scheduling background list update...');
+            debugLog('[AdblockEngine] Native Rust Shield baseline active. Scheduling background list update...');
             setTimeout(() => {
                 this.updateFilters(false).catch(err => {
                     console.warn('[AdblockEngine] Initial background list download deferred:', err.message);
@@ -513,7 +539,7 @@ class AdblockEngine {
         const next = Boolean(active);
         if (isAdblockActive !== next) {
             isAdblockActive = next;
-            console.log(`[AdblockEngine] Adblocker ${isAdblockActive ? 'enabled' : 'disabled'}`);
+            debugLog(`[AdblockEngine] Adblocker ${isAdblockActive ? 'enabled' : 'disabled'}`);
         }
         try { rustBridge.shieldSetActive(isAdblockActive); } catch (_) {}
         if (settingsStoreRef) {
@@ -558,7 +584,7 @@ class AdblockEngine {
         }
 
         try {
-            console.log(`[AdblockEngine] Fetching remote blocklist from: ${targetUrl}`);
+            debugLog(`[AdblockEngine] Fetching remote blocklist from: ${targetUrl}`);
             const text = await downloadFilterText(targetUrl);
             if (!text || text.length === 0) {
                 return { success: false, error: 'Remote blocklist returned empty response' };
@@ -621,13 +647,13 @@ class AdblockEngine {
 
     async updateFilters(force = false) {
         if (settingsStoreRef?.strictOfflineMode === true || settingsStoreRef?.bgAllowFilterUpdates === false) {
-            console.log('[AdblockEngine] Skipping remote filter update (Strict Offline / Filter Updates disabled); using local rules.');
+            debugLog('[AdblockEngine] Skipping remote filter update (Strict Offline / Filter Updates disabled); using local rules.');
             return { success: false, skipped: true, count: activeRuleCount, message: 'Filter updates disabled by Network & Background Services settings' };
         }
         if (this.isUpdating) return { success: true, count: activeRuleCount, message: 'Update already in progress' };
 
         this.isUpdating = true;
-        console.log('[AdblockEngine] Downloading & compiling filter lists via Rust Shield...');
+        debugLog('[AdblockEngine] Downloading & compiling filter lists via Rust Shield...');
 
         try {
             const urls = FILTER_SOURCES.map(s => s.url);
@@ -645,7 +671,7 @@ class AdblockEngine {
                 const listsFetched = res.listsFetched ?? res.lists_fetched ?? urls.length;
                 const bytesTotal = res.bytesTotal ?? res.bytes_total ?? 0;
                 const mbTotal = (bytesTotal / (1024 * 1024)).toFixed(2);
-                console.log(`[AdblockEngine] Filter refresh complete: ${listsFetched}/${urls.length} lists fetched (${mbTotal} MB), cache saved in ${saveMs.toFixed(1)}ms.`);
+                debugLog(`[AdblockEngine] Filter refresh complete: ${listsFetched}/${urls.length} lists fetched (${mbTotal} MB), cache saved in ${saveMs.toFixed(1)}ms.`);
                 this.isUpdating = false;
                 return { success: true, count: activeRuleCount, updatedAt: lastCacheUpdate };
             }
@@ -753,6 +779,15 @@ class AdblockEngine {
             return true;
         }
 
+        // Outstream & sticky video ad networks (Veedmo, Connatix, Primis, Teads, Ex.co, Taboola/Outbrain, etc.)
+        for (let i = 0; i < OUTSTREAM_VIDEO_AD_HOSTS.length; i++) {
+            const adHost = OUTSTREAM_VIDEO_AD_HOSTS[i];
+            if (reqHost === adHost || reqHost.endsWith('.' + adHost)) {
+                notifyBlocked(url);
+                return true;
+            }
+        }
+
         // 5. Native Rust Shield Engine (network + custom + CNAME uncloaking in one pass)
         try {
             const wcId = typeof details.webContentsId === 'number' ? details.webContentsId : 0;
@@ -843,10 +878,14 @@ class AdblockEngine {
             .ad-banner, .advertisement, [id*="google_ads"], [class*="google_ads"],
             .taboola, .outbrain, [data-ad-unit], [data-ad-slot], .ad-container, .ad-placeholder,
             [class*="reklama"], [id*="reklama"], [id*="Reklama"], [class*="Reklama"],
-            [class*="Billboard"], [id*="Billboard"], [class*="Wallpaper"], [id*="Wallpaper"],
-            [class*="Tapeta"], [id*="Tapeta"],
             [id^="wp-ad-"], [class^="wp-ad-"], [class*=" wp-ad-"], [id^="gpt-ad"], [class*="gpt-ad"], [id^="ad-desktop"],
-            [class*="ad-desktop"], [class*="AdSlot"], [class*="ad-slot"], [class*="ad_slot"] {
+            [class*="ad-desktop"], [class*="AdSlot"], [class*="ad-slot"], [class*="ad_slot"],
+            [id*="veedmo"], [class*="veedmo"], iframe[src*="veedmo"], div[data-veedmo], [data-player*="veedmo"],
+            .cnx-main-container, .cnx-ui-ps, cnx-player, #connatix-player, .connatix-player,
+            #primis_playerSekindoSPlayer, .primis-player, .primis-player-container,
+            .teads-inread, .teads-player, .exco-player, [data-exco-player],
+            .OUTBRAIN, [data-widget-id*="taboola"], [id^="taboola-"], .trc_related_container,
+            .vdo_ai_div, #vdo_ai_div, .anyclip-player, #aniview-player, .truvid-player, .showheroes-player {
                 display: none !important;
                 visibility: hidden !important;
                 height: 0 !important;
@@ -860,10 +899,21 @@ class AdblockEngine {
             }
         `;
 
-        // 2b. Wallpaper / branding takeover cleanup (e.g. wp.pl)
+        // 2b. Polish portal wallpaper / billboard takeover cleanup
         let wpWallpaperCSS = '';
-        if (host === 'wp.pl' || host.endsWith('.wp.pl')) {
+        const isPolishPortal = ['wp.pl', 'onet.pl', 'interia.pl', 'o2.pl', 'gazeta.pl', 'pudelek.pl', 'money.pl']
+            .some(d => host === d || host.endsWith('.' + d));
+        if (isPolishPortal) {
             wpWallpaperCSS = `
+                [class*="Billboard"], [id*="Billboard"], [class*="Wallpaper"], [id*="Wallpaper"],
+                [class*="Tapeta"], [id*="Tapeta"] {
+                    display: none !important;
+                    height: 0 !important;
+                }
+            `;
+        }
+        if (host === 'wp.pl' || host.endsWith('.wp.pl')) {
+            wpWallpaperCSS += `
                 body, html, #root, #app {
                     background-image: none !important;
                 }
@@ -958,7 +1008,15 @@ class AdblockEngine {
                     } catch (_) {}
                 }
 
-                // 2. High-speed Adblock matching
+                // 2. Extension Declarative Net Request (MV3 rulesets / uBlock Origin Lite)
+                const dnrRes = extensionDnrEngine.evaluateBeforeRequestForSession(sess, details);
+                if (dnrRes) {
+                    if (dnrRes.cancel) return callback({ cancel: true });
+                    if (dnrRes.redirectURL) return callback({ redirectURL: dnrRes.redirectURL });
+                    if (dnrRes.allow) return callback({ cancel: false });
+                }
+
+                // 3. High-speed Adblock matching
                 const shouldBlock = this.shouldBlockRequest(details, settingsStore);
                 if (shouldBlock) {
                     return callback({ cancel: true });

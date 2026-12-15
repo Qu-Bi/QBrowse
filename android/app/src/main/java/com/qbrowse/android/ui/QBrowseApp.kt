@@ -1,0 +1,2845 @@
+package com.qbrowse.android.ui
+
+import android.Manifest
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.widget.FrameLayout
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.qbrowse.android.i18n.LocalQStrings
+import com.qbrowse.android.i18n.qStringsFor
+import com.qbrowse.android.model.ActiveSheet
+import com.qbrowse.android.model.AddressBarPosition
+import com.qbrowse.android.model.BackdropSnapshot
+import com.qbrowse.android.model.DockAction
+import com.qbrowse.android.model.DownloadsTab
+import com.qbrowse.android.model.PasskeyPromptDecision
+import com.qbrowse.android.model.PasskeyPromptRequest
+import com.qbrowse.android.model.PillState
+import com.qbrowse.android.model.SpaceType
+import com.qbrowse.android.model.extractHost
+import com.qbrowse.android.ui.sheets.GlassModalDialog
+import org.json.JSONObject
+import com.qbrowse.android.theme.LocalBackdropBlurAvailable
+import com.qbrowse.android.theme.LocalHazeState
+import com.qbrowse.android.theme.LocalHideStatusBar
+import com.qbrowse.android.theme.LocalQBrowseColors
+import com.qbrowse.android.theme.LocalWebScrollYState
+import com.qbrowse.android.theme.LocalWebViewBlurred
+import com.qbrowse.android.theme.QBrowseMotion
+import com.qbrowse.android.theme.QBrowseTheme
+import com.qbrowse.android.theme.bounceClick
+import com.qbrowse.android.theme.glassCard
+import com.qbrowse.android.theme.liquidGlassSurface
+import com.qbrowse.android.theme.qStatusBarsPadding
+import com.qbrowse.android.ui.components.GhostHopArcadePage
+import com.qbrowse.android.ui.components.MorphingBottomPill
+import com.qbrowse.android.ui.components.NewTabPage
+import com.qbrowse.android.ui.components.OmniboxOverlay
+import com.qbrowse.android.ui.components.QBrowseIcons
+import com.qbrowse.android.ui.components.QrScannerOverlay
+import com.qbrowse.android.ui.components.ReaderOverlay
+import com.qbrowse.android.ui.components.TabSwitcherScreen
+import com.qbrowse.android.ui.components.TopModeBottomNavBar
+import com.qbrowse.android.ui.components.WallpaperBackdrop
+import com.qbrowse.android.ui.components.WebBackdropBlurLayer
+import com.qbrowse.android.ui.components.WebBackdropGlassContainer
+import com.qbrowse.android.ui.components.WebErrorOverlay
+import com.qbrowse.android.ui.components.WebViewPane
+import com.qbrowse.android.ui.sheets.BookmarksSheet
+import com.qbrowse.android.ui.sheets.CookiesSheet
+import com.qbrowse.android.ui.sheets.DownloadsSheet
+import com.qbrowse.android.ui.sheets.ExtensionsSheet
+import com.qbrowse.android.ui.sheets.GlassSheetContainer
+import com.qbrowse.android.ui.sheets.HistorySheet
+import com.qbrowse.android.ui.sheets.LocalAiSheet
+import com.qbrowse.android.ui.sheets.NotesSheet
+import com.qbrowse.android.ui.sheets.PresetStudioSheet
+import com.qbrowse.android.ui.sheets.QSyncAuthSheet
+import com.qbrowse.android.ui.sheets.QVaultSheet
+import com.qbrowse.android.ui.sheets.QuickMenuSheet
+import com.qbrowse.android.ui.sheets.ReadingListSheet
+import com.qbrowse.android.ui.sheets.SettingsSheet
+import com.qbrowse.android.ui.sheets.SettingsTab
+import com.qbrowse.android.ui.sheets.SiteInfoSheet
+import com.qbrowse.android.ui.sheets.TorControlSheet
+import com.qbrowse.android.viewmodel.BrowserViewModel
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+@Composable
+fun QBrowseApp(
+    viewModel: BrowserViewModel,
+    isInPipMode: Boolean = false,
+    onEnterPip: () -> Unit = {},
+) {
+    val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+    val hazeState = rememberHazeState()
+
+    var pendingFileCallback by remember { mutableStateOf<((Array<Uri>) -> Unit)?>(null) }
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        pendingFileCallback?.invoke(uris.toTypedArray())
+        pendingFileCallback = null
+    }
+
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+            val isVid = mime.startsWith("video/") ||
+                com.qbrowse.android.model.WallpaperConfig.isVideoUri(uri.toString()) ||
+                uri.toString().contains("video", ignoreCase = true)
+            viewModel.setLocalWallpaperUri(uri.toString(), isVideo = isVid)
+        }
+    }
+
+    var isWebFullScreen by remember { mutableStateOf(false) }
+    var initialSettingsTab by remember { mutableStateOf(SettingsTab.GENERAL) }
+    var openTabSwitcherDesktopTabs by remember { mutableStateOf(false) }
+    val rootView = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var lastResumeSyncMs by remember { mutableLongStateOf(0L) }
+
+    val gemmaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importGemmaModelUri(uri)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            viewModel.showToast("Enable notifications in Android Settings to receive QSync pushes")
+        }
+    }
+
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importQSyncAvatarUri(uri)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val now = System.currentTimeMillis()
+                if (state.qSyncAccount.isSignedIn && state.qSyncPrefs.autoSyncOnLaunch && (now - lastResumeSyncMs) >= 30_000L) {
+                    lastResumeSyncMs = now
+                    viewModel.syncQSyncNow(silent = true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(state.isTabSwitcherOpen) {
+        if (!state.isTabSwitcherOpen) openTabSwitcherDesktopTabs = false
+    }
+
+    LaunchedEffect(state.hideStatusBar) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, rootView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (state.hideStatusBar) {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+    }
+
+    fun shareUrl(url: String, title: String = "QBrowse") {
+        if (url.isBlank()) {
+            viewModel.showToast("Open a page to share")
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TITLE, title)
+            putExtra(Intent.EXTRA_TEXT, url)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share via"))
+    }
+
+    fun shareCurrentPage() {
+        val url = state.activeTab?.url.orEmpty()
+        shareUrl(url, state.activeTab?.title ?: "QBrowse")
+    }
+
+    fun openDownloadedFile(downloadId: Long) {
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return
+        val uri = runCatching { dm.getUriForDownloadedFile(downloadId) }.getOrNull() ?: return
+        val mime = runCatching { dm.getMimeTypeForDownloadedFile(downloadId) }.getOrNull() ?: "*/*"
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure { viewModel.showToast("No app found to open this file") }
+    }
+
+    QBrowseTheme(
+        space = state.activeSpace,
+        torEnabledInGhost = state.torEnabledInGhost,
+        surfaceMode = state.surfaceMode,
+        userAccentHex = state.userAccentHex,
+        glassBlurDp = state.glassBlurDp,
+        glassTintOpacity = state.glassTintOpacity,
+        spaceCustomizations = state.spaceCustomizations,
+        activeCustomSpace = state.activeCustomSpace,
+    ) {
+        val activeTab = state.activeTab
+        val isNewTab = activeTab == null || activeTab.isNewTab
+        val isGhostGamePage = activeTab?.isGhostGamePage == true
+        val isInternalComposePage = isNewTab || isGhostGamePage
+        val hasAnyWebTab = remember(state.tabs) { state.tabs.any { !it.isNewTab && !it.isGhostGamePage } }
+        val allOpenTabIds = remember(state.tabs) { state.tabs.map { it.id }.toSet() }
+        val hibernatedTabIds = remember(state.tabs) { state.tabs.filter { it.isHibernated }.map { it.id }.toSet() }
+        var webBackdrop by remember { mutableStateOf<BackdropSnapshot?>(null) }
+        var backdropPulse by remember { mutableIntStateOf(0) }
+        val activeWebScrollYState = remember(activeTab?.id, activeTab?.url) { mutableIntStateOf(0) }
+        val pullRefreshProgress = remember { mutableFloatStateOf(0f) }
+        var pullRefreshTriggered by remember { mutableStateOf(false) }
+        LaunchedEffect(activeTab?.isLoading, pullRefreshTriggered) {
+            if (pullRefreshTriggered) {
+                if (activeTab?.isLoading == true) {
+                    delay(4_500L)
+                } else {
+                    delay(650L)
+                }
+                pullRefreshTriggered = false
+            }
+        }
+        val forwardEdgeProgress = remember { Animatable(0f) }
+        val coroutineScope = rememberCoroutineScope()
+        val haptics = rememberQBrowseHaptics()
+        var pendingPasskeyPrompt by remember { mutableStateOf<PasskeyPromptRequest?>(null) }
+        var isPillHiddenByGesture by remember { mutableStateOf(false) }
+        LaunchedEffect(isInternalComposePage, activeTab?.id) {
+            if (isInternalComposePage) {
+                webBackdrop = null
+                isPillHiddenByGesture = false
+            }
+        }
+        LaunchedEffect(state.isTabSwitcherOpen, state.isOmniboxOpen, state.activeSheet) {
+            if (state.isTabSwitcherOpen || state.isOmniboxOpen || state.activeSheet != ActiveSheet.NONE) {
+                isPillHiddenByGesture = false
+            }
+        }
+        val isOverlayOverWeb = !isInternalComposePage && (
+            state.activeSheet != ActiveSheet.NONE ||
+                state.isOmniboxOpen ||
+                state.webContextMenu != null ||
+                pendingPasskeyPrompt != null
+            )
+        val activePageError = activeTab?.id?.let { state.pageErrorsByTabId[it] }
+        val qColorsPre = LocalQBrowseColors.current
+        val useLiveWebHaze = qColorsPre.isLiquidGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val resolvedHighlightHex = if (state.textHighlightHex.equals("accent", ignoreCase = true)) {
+            state.userAccentHex
+        } else {
+            state.textHighlightHex
+        }
+        CompositionLocalProvider(
+            LocalHazeState provides hazeState,
+            LocalBackdropBlurAvailable provides (isInternalComposePage || useLiveWebHaze || (isOverlayOverWeb && webBackdrop != null)),
+            LocalWebViewBlurred provides isOverlayOverWeb,
+            LocalHapticsEnabled provides state.hapticsEnabled,
+            LocalHideStatusBar provides state.hideStatusBar,
+            LocalWebScrollYState provides activeWebScrollYState,
+            LocalQStrings provides remember(state.appLanguage) { qStringsFor(state.appLanguage) },
+        ) {
+            val qColors = LocalQBrowseColors.current
+            val activeHost = remember(activeTab?.url) { activeTab?.url?.let { extractHost(it) }.orEmpty() }
+            val effectivePausedDomains = remember(state.pausedShieldDomains, state.tempPausedShieldDomains) {
+                state.effectivePausedShieldDomains()
+            }
+            val isSiteShieldActive = state.shieldEnabled && !effectivePausedDomains.any { it.equals(activeHost, ignoreCase = true) }
+            val bookmarksInSpace = state.bookmarksInActiveSpace
+            val historyInSpace = state.historyInActiveSpace
+            val recentSearchesInSpace = state.recentSearchesInActiveSpace
+            val pinnedSitesInSpace = state.pinnedSitesInActiveSpace
+            val activeRemoteTabs = state.activeRemoteTabs
+            val hasStaleDevices = state.syncedDesktopTabs.size > activeRemoteTabs.size
+            val isTopAddressBar = state.addressBarPosition == AddressBarPosition.TOP
+            val isCurrentBookmarked = remember(activeTab?.url, bookmarksInSpace) {
+                activeTab != null && !activeTab.isNewTab && bookmarksInSpace.any { it.url == activeTab.url }
+            }
+
+            val canHandleBack = isWebFullScreen ||
+                state.webContextMenu != null ||
+                state.activeSheet != ActiveSheet.NONE ||
+                state.isOmniboxOpen ||
+                state.isFindInPageOpen ||
+                state.isReaderOpen ||
+                state.isTabSwitcherOpen ||
+                (activeTab?.canGoBack == true) ||
+                (activeTab?.isNewTab == false)
+
+            val predictiveProgress = remember { Animatable(0f) }
+            var predictiveEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
+            PredictiveBackHandler(enabled = canHandleBack) { progressFlow ->
+                try {
+                    progressFlow.collect { event ->
+                        predictiveEdge = event.swipeEdge
+                        predictiveProgress.snapTo(event.progress)
+                    }
+                    predictiveProgress.snapTo(0f)
+                    when {
+                        isWebFullScreen -> isWebFullScreen = false
+                        state.webContextMenu != null -> viewModel.dismissWebContextMenu()
+                        state.activeSheet != ActiveSheet.NONE -> viewModel.closeSheet()
+                        state.isOmniboxOpen -> viewModel.closeOmnibox()
+                        state.isFindInPageOpen -> viewModel.closeFindInPage()
+                        state.isReaderOpen -> viewModel.closeReader()
+                        state.isTabSwitcherOpen -> viewModel.closeTabSwitcher()
+                        else -> viewModel.navigateBackOrCloseActiveTab()
+                    }
+                } catch (_: CancellationException) {
+                    predictiveProgress.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 460f))
+                }
+            }
+
+            LaunchedEffect(state.statusBanner) {
+                if (!state.statusBanner.isNullOrBlank()) {
+                    delay(3_200L)
+                    viewModel.clearStatusBanner()
+                    viewModel.clearLastScreenshotUri()
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (qColors.isAmoled) Color.Black else Color(0xFF080B10)),
+            ) {
+                val density = LocalDensity.current
+                val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                val statusTopPx = with(density) { statusTopDp.toPx() }
+                // Layer 1: New Tab Wallpaper (hazeSource for GPU Liquid Glass blur) + Persistent WebViewPane (BFCache preserved)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(isNewTab, state.isTabSwitcherOpen, state.isOmniboxOpen, state.activeSheet) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val first = awaitPointerEvent(PointerEventPass.Initial)
+                                    val downChanges = first.changes.filter { it.pressed }
+                                    if (downChanges.isEmpty()) continue
+                                    val startTime = System.currentTimeMillis()
+                                    val startPos = downChanges.associate { it.id.value to it.position }.toMutableMap()
+                                    var maxPointers = downChanges.size
+                                    var maxMoveSq = 0f
+                                    while (true) {
+                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                        val active = ev.changes.filter { it.pressed }
+                                        if (active.size > maxPointers) maxPointers = active.size
+                                        active.forEach { ch ->
+                                            val origin = startPos.getOrPut(ch.id.value) { ch.position }
+                                            val dx = ch.position.x - origin.x
+                                            val dy = ch.position.y - origin.y
+                                            val dSq = dx * dx + dy * dy
+                                            if (dSq > maxMoveSq) maxMoveSq = dSq
+                                        }
+                                        if (active.isEmpty()) break
+                                    }
+                                    val elapsed = System.currentTimeMillis() - startTime
+                                    if (
+                                        maxPointers >= 3 &&
+                                        elapsed < 420L &&
+                                        maxMoveSq < 2500f &&
+                                        !isNewTab &&
+                                        !state.isTabSwitcherOpen &&
+                                        !state.isOmniboxOpen &&
+                                        state.activeSheet == ActiveSheet.NONE
+                                    ) {
+                                        isPillHiddenByGesture = !isPillHiddenByGesture
+                                        viewModel.showToast(
+                                            if (isPillHiddenByGesture) "URL bar hidden • 3-finger tap to restore"
+                                            else "URL bar restored",
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    if (isInternalComposePage) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = hazeState),
+                        ) {
+                            WallpaperBackdrop(wallpaper = state.wallpaper)
+                        }
+                    }
+                    if (hasAnyWebTab || !isInternalComposePage) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (useLiveWebHaze) Modifier.hazeSource(state = hazeState) else Modifier),
+                        ) {
+                        WebViewPane(
+                            activeTab = if (!isInternalComposePage) activeTab else null,
+                            allOpenTabIds = allOpenTabIds,
+                            hibernatedTabIds = hibernatedTabIds,
+                            isVisible = !isInternalComposePage && !state.isTabSwitcherOpen && activePageError == null,
+                            shieldSettings = state.shieldSettings,
+                            pausedShieldDomains = effectivePausedDomains,
+                            smartDarkSettings = state.smartDarkSettings,
+                            pageZoomPercent = state.pageZoomPercent,
+                            blurBackdrop = isOverlayOverWeb,
+                            blurRadiusDp = state.glassBlurDp,
+                            captureBackdropEnabled = qColors.isLiquidGlass && !useLiveWebHaze,
+                            useTextureViewBackend = useLiveWebHaze,
+                            textHighlightHex = resolvedHighlightHex,
+                            javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
+                            backdropRefreshKey = listOf(
+                                state.pillState,
+                                state.addressBarPosition,
+                                state.activeSheet,
+                                state.isOmniboxOpen,
+                                state.webContextMenu != null,
+                                state.isFindInPageOpen,
+                                state.statusBanner,
+                                state.isElementEraserActive,
+                                state.isScreenshotBarOpen,
+                                state.isTranslateBarOpen,
+                                activeTab?.id,
+                                activeTab?.url,
+                                activeTab?.isLoading,
+                                backdropPulse,
+                            ),
+                            erasedSelectors = state.erasedSelectorsByHost[activeHost.lowercase()].orEmpty(),
+                            isElementEraserActive = state.isElementEraserActive && !isNewTab,
+                            onElementErased = { h, sel -> viewModel.addErasedSelector(h, sel) },
+                            onScreenshotCaptured = { uri -> viewModel.onScreenshotCaptured(uri) },
+                            onWebBackdropCaptured = { webBackdrop = it },
+                            commands = viewModel.webCommands,
+                            onScrollDelta = { dy, scrollY ->
+                                activeWebScrollYState.intValue = scrollY
+                                viewModel.onWebScrollDelta(dy, scrollY)
+                            },
+                            onNavigationChanged = { id, url, title, loading, prog, back, fwd ->
+                                viewModel.updateTabNavigationState(id, url, title, loading, prog, back, fwd)
+                            },
+                            onAdBlocked = { viewModel.incrementBlockedCount(it) },
+                            onTlsInfoReady = { viewModel.updateActiveTlsInfo(it) },
+                            onLongPressContext = { viewModel.showWebContextMenu(it) },
+                            onMagnetLink = { magnet ->
+                                viewModel.addMagnetTorrent(magnet)
+                                viewModel.openSheet(ActiveSheet.DOWNLOADS, DownloadsTab.TORRENTS)
+                            },
+                            onDownloadRequested = { name, url, ua, mime ->
+                                viewModel.enqueueStandardDownload(name, url, ua, mime)
+                            },
+                            onReaderHtmlReady = { html, baseUrl ->
+                                viewModel.onHtmlExtractedForReader(html, baseUrl)
+                            },
+                            onAiHtmlReady = { html, baseUrl ->
+                                viewModel.onHtmlExtractedForAi(html, baseUrl)
+                            },
+                            onFindResult = { ord, count ->
+                                viewModel.updateFindResult(ord, count)
+                            },
+                            onShowFileChooser = { callback ->
+                                pendingFileCallback?.invoke(emptyArray())
+                                pendingFileCallback = callback
+                                fileChooserLauncher.launch(arrayOf("*/*"))
+                            },
+                            onFullScreenChanged = { fs -> isWebFullScreen = fs },
+                            onRenderProcessCrash = {
+                                viewModel.showToast("Page renderer recovered cleanly")
+                            },
+                            onPageLoadError = { id, err ->
+                                viewModel.setTabPageError(id, err)
+                            },
+                            onLoginFormFocus = { host, focused ->
+                                viewModel.onLoginFormFocusChanged(host, focused)
+                            },
+                            onLoginFormSubmitted = { host, url, title, username, password ->
+                                viewModel.onLoginFormSubmitted(host, url, title, username, password)
+                            },
+                            onPullToRefreshProgress = { prog, triggered ->
+                                pullRefreshProgress.floatValue = prog
+                                if (triggered) {
+                                    haptics.pillSnap()
+                                    pullRefreshTriggered = true
+                                    viewModel.refreshOrStopActiveTab()
+                                }
+                            },
+                            onSiteDataInspected = { host, cookies, lsCount, ssCount ->
+                                viewModel.onSiteDataInspected(host, cookies, lsCount, ssCount)
+                            },
+                            onPasskeyGetRequest = { reqId, rpId, allowCredIds, reply ->
+                                val matches = viewModel.findMatchingQVaultPasskeys(rpId, allowCredIds)
+                                if (matches.isEmpty()) {
+                                    reply(JSONObject().put("fallbackToSystem", true))
+                                } else {
+                                    pendingPasskeyPrompt = PasskeyPromptRequest(
+                                        requestId = reqId,
+                                        mode = "get",
+                                        rpId = rpId,
+                                        matchingPasskeys = matches,
+                                        selectedPasskeyId = matches.first().id,
+                                        onResolve = { decision ->
+                                            pendingPasskeyPrompt = null
+                                            when (decision) {
+                                                is PasskeyPromptDecision.UseQVaultPasskey -> {
+                                                    val item = decision.item
+                                                    val privObj = runCatching {
+                                                        JSONObject(item.passkeyPrivateKeyJson.orEmpty())
+                                                    }.getOrNull()
+                                                    if (privObj == null || item.passkeyCredentialId.isNullOrBlank()) {
+                                                        reply(JSONObject().put("fallbackToSystem", true))
+                                                    } else {
+                                                        reply(
+                                                            JSONObject()
+                                                                .put("useQVault", true)
+                                                                .put("credIdHex", item.passkeyCredentialId)
+                                                                .put("privateKeyJwk", privObj)
+                                                                .put("userHandleHex", item.passkeyUserHandle.orEmpty())
+                                                                .put("backupEligible", item.passkeyBackupEligible),
+                                                        )
+                                                    }
+                                                }
+                                                PasskeyPromptDecision.FallbackToSystem -> {
+                                                    reply(JSONObject().put("fallbackToSystem", true))
+                                                }
+                                                else -> {
+                                                    reply(JSONObject().put("denied", true))
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            },
+                            onPasskeyCreateRequest = { reqId, rpId, rpName, username, displayName, reply ->
+                                if (state.activeSpace == SpaceType.GHOST || state.isTorActive) {
+                                    reply(JSONObject().put("fallbackToSystem", true))
+                                } else {
+                                    pendingPasskeyPrompt = PasskeyPromptRequest(
+                                        requestId = reqId,
+                                        mode = "create",
+                                        rpId = rpId,
+                                        rpName = rpName,
+                                        username = username,
+                                        displayName = displayName,
+                                        onResolve = { decision ->
+                                            pendingPasskeyPrompt = null
+                                            when (decision) {
+                                                PasskeyPromptDecision.CreateInQVault -> {
+                                                    reply(JSONObject().put("useQVault", true))
+                                                }
+                                                PasskeyPromptDecision.FallbackToSystem -> {
+                                                    reply(JSONObject().put("fallbackToSystem", true))
+                                                }
+                                                else -> {
+                                                    reply(JSONObject().put("denied", true))
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            },
+                            onPasskeySaved = { rpId, rpName, username, displayName, credIdHex, userHandleHex, pubJwkJson, privJwkJson, backupEligible ->
+                                viewModel.saveCreatedQVaultPasskey(
+                                    rpId = rpId,
+                                    rpName = rpName,
+                                    username = username,
+                                    displayName = displayName,
+                                    credentialIdHex = credIdHex,
+                                    userHandleHex = userHandleHex,
+                                    publicKeyJson = pubJwkJson,
+                                    privateKeyJson = privJwkJson,
+                                    backupEligible = backupEligible,
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .offset {
+                                    val yOff = if (!state.hideStatusBar && !isInternalComposePage) {
+                                        (statusTopPx - activeWebScrollYState.intValue.toFloat()).coerceIn(0f, statusTopPx)
+                                    } else {
+                                        0f
+                                    }
+                                    IntOffset(0, yOff.roundToInt())
+                                },
+                        )
+                        }
+                    }
+                }
+
+                // Layer 2 (above hazeSource): New Tab Page OR Native WebErrorOverlay + Ghost Hop
+                if (activeTab == null || activeTab.isNewTab) {
+                    NewTabPage(
+                        space = state.activeSpace,
+                        torActive = state.isTorActive,
+                        wallpaper = state.wallpaper,
+                        pinnedSites = pinnedSitesInSpace,
+                        shieldEnabled = state.shieldEnabled,
+                        totalBlockedCount = state.totalBlockedCount,
+                        httpsOnly = state.shieldSettings.httpsOnly,
+                        use24HourClock = state.use24HourClock,
+                        addressBarPosition = state.addressBarPosition,
+                        qSyncAccount = state.qSyncAccount,
+                        qSyncProfile = state.qSyncProfile,
+                        spaceCustomizations = state.spaceCustomizations,
+                        customSpaces = state.customSpaces,
+                        activeSpaceId = state.activeSpaceId,
+                        onOpenUrl = { viewModel.navigateActiveTab(it) },
+                        onOpenTabSwitcher = { viewModel.openTabSwitcher() },
+                        onSwitchSpace = { viewModel.switchSpace(it) },
+                        onSwitchSpaceId = { viewModel.switchSpaceById(it) },
+                        onOpenQSyncAuth = { viewModel.openSheet(ActiveSheet.QSYNC_AUTH) },
+                        onToggleClockFormat = { viewModel.setUse24HourClock(!state.use24HourClock) },
+                        onToggleShield = { viewModel.setShieldEnabled(!state.shieldEnabled) },
+                        onOpenShieldSettings = {
+                            initialSettingsTab = SettingsTab.SHIELD
+                            viewModel.openSheet(ActiveSheet.SETTINGS)
+                        },
+                        onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
+                        onAddPinnedSite = { t, u -> viewModel.addPinnedSite(t, u) },
+                        onUpdatePinnedSite = { id, t, u -> viewModel.updatePinnedSite(id, t, u) },
+                        onRemovePinnedSite = { viewModel.removePinnedSite(it) },
+                        onMovePinnedSite = { id, d -> viewModel.movePinnedSite(id, d) },
+                    )
+                } else if (isGhostGamePage && !state.isTabSwitcherOpen) {
+                    GhostHopArcadePage(
+                        onNavigateHome = { viewModel.navigateHome() },
+                    )
+                } else if (activePageError != null && !state.isTabSwitcherOpen) {
+                    WebErrorOverlay(
+                        error = activePageError,
+                        wallpaper = state.wallpaper,
+                        onRetry = { viewModel.retryActiveTabError() },
+                        onSearchWeb = { query -> viewModel.navigateActiveTab(query) },
+                        onNavigateHome = { viewModel.navigateHome() },
+                    )
+                }
+
+                // Blurred Backdrop Veil over GeckoView SurfaceView (fallback only when TextureView Haze is unavailable)
+                AnimatedVisibility(
+                    visible = !useLiveWebHaze && isOverlayOverWeb && !isInternalComposePage && activePageError == null,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(140)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .hazeSource(state = hazeState)
+                            .background(if (qColors.isAmoled) Color.Black else Color(0xFF090B12)),
+                    ) {
+                        val snap = webBackdrop
+                        if (snap != null && qColors.isLiquidGlass) {
+                            Image(
+                                bitmap = snap.bitmap,
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF07090F).copy(alpha = if (qColors.isLiquidGlass) 0.36f else 0.78f)),
+                        )
+                    }
+                }
+
+                // iOS-style Progressive Status Bar Blur when "Hide Status Bar" is OFF (isolated from root recomposition)
+                ProgressiveStatusBarBlur(
+                    visible = !isInPipMode && !state.hideStatusBar && !isInternalComposePage && !state.isTabSwitcherOpen && !state.isReaderOpen && !isWebFullScreen && statusTopDp > 0.dp,
+                    statusTopDp = statusTopDp,
+                    statusTopPx = statusTopPx,
+                    scrollYState = activeWebScrollYState,
+                    webBackdrop = webBackdrop,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+
+                // Flagship Desktop-Parity Find in Page Floating Bar
+                AnimatedVisibility(
+                    visible = state.isFindInPageOpen,
+                    enter = slideInVertically(initialOffsetY = { -it }, animationSpec = QBrowseMotion.SheetEnterSpring) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .qStatusBarsPadding()
+                        .padding(top = if (isTopAddressBar) 62.dp else 10.dp, start = 14.dp, end = 14.dp),
+                ) {
+                    val findFocus = remember { FocusRequester() }
+                    LaunchedEffect(state.isFindInPageOpen) {
+                        if (state.isFindInPageOpen) {
+                            runCatching { findFocus.requestFocus() }
+                        }
+                    }
+                    val findStyle = TextStyle(
+                        color = qColors.textPrimary,
+                        fontSize = 13.5.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    )
+                    val hasQuery = state.findQuery.isNotBlank()
+                    val hasMatches = state.findMatchCount > 0
+                    WebBackdropGlassContainer(
+                        shape = RoundedCornerShape(999.dp),
+                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .glassCard(shape = CircleShape, backgroundColor = Color.White.copy(alpha = 0.05f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(QBrowseIcons.Search, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(13.dp))
+                        }
+                        BasicTextField(
+                            value = state.findQuery,
+                            onValueChange = { viewModel.updateFindQuery(it) },
+                            singleLine = true,
+                            textStyle = findStyle,
+                            cursorBrush = SolidColor(qColors.spaceAccent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { viewModel.findNext(true) }),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(findFocus),
+                            decorationBox = { inner ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (state.findQuery.isEmpty()) {
+                                        Text(
+                                            text = "Find in page…",
+                                            style = findStyle.copy(color = qColors.textSecondary),
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                        if (hasQuery) {
+                            Box(
+                                modifier = Modifier
+                                    .glassCard(
+                                        shape = RoundedCornerShape(999.dp),
+                                        backgroundColor = if (hasMatches) Color.White.copy(alpha = 0.08f) else qColors.dangerRed.copy(alpha = 0.14f),
+                                        borderColor = if (hasMatches) qColors.uniformBorder else qColors.dangerRed.copy(alpha = 0.35f),
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = if (hasMatches) "${state.findActiveOrdinal + 1} of ${state.findMatchCount}" else "0 of 0",
+                                    color = if (hasMatches) qColors.textPrimary else qColors.dangerRed,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(width = 1.dp, height = 16.dp)
+                                .background(Color.White.copy(alpha = 0.10f)),
+                        )
+                        IconButton(onClick = { viewModel.findNext(false) }, enabled = hasQuery && hasMatches, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous", tint = if (hasQuery && hasMatches) qColors.textPrimary else qColors.textSecondary.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { viewModel.findNext(true) }, enabled = hasQuery && hasMatches, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next", tint = if (hasQuery && hasMatches) qColors.textPrimary else qColors.textSecondary.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { viewModel.closeFindInPage() }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = qColors.textSecondary, modifier = Modifier.size(16.dp))
+                        }
+                        }
+                    }
+                }
+
+                // 3-State Morphing Floating Pill (Bottom or Top)
+                AnimatedVisibility(
+                    visible = !isInPipMode && !isPillHiddenByGesture && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
+                    enter = slideInVertically(
+                        initialOffsetY = { if (isTopAddressBar) -it / 2 else it / 2 },
+                        animationSpec = QBrowseMotion.SheetEnterSpring,
+                    ) + fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo)),
+                    exit = slideOutVertically(
+                        targetOffsetY = { if (isTopAddressBar) -it / 2 else it / 2 },
+                        animationSpec = tween(160, easing = QBrowseMotion.EaseOutExpo),
+                    ) + fadeOut(tween(140)),
+                    modifier = Modifier.align(if (isTopAddressBar) Alignment.TopCenter else Alignment.BottomCenter),
+                ) {
+                    val spaceTabs = state.activeTabsInSpace
+                    val activeIdx = spaceTabs.indexOfFirst { it.id == activeTab?.id }
+                    val prevTab = if (spaceTabs.size > 1 && activeIdx >= 0) {
+                        spaceTabs[(activeIdx - 1 + spaceTabs.size) % spaceTabs.size]
+                    } else null
+                    val nextTab = if (spaceTabs.size > 1 && activeIdx >= 0) {
+                        spaceTabs[(activeIdx + 1) % spaceTabs.size]
+                    } else null
+                    MorphingBottomPill(
+                        tab = activeTab,
+                        activeSpace = state.activeSpace,
+                        torActive = state.isTorActive,
+                        shieldEnabled = isSiteShieldActive,
+                        pillState = state.pillState,
+                        dockActions = state.dockActions,
+                        tabCountInSpace = spaceTabs.size,
+                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        swipeTabsEnabled = state.swipePillTabs,
+                        addressBarPosition = state.addressBarPosition,
+                        prevTabPreview = prevTab,
+                        nextTabPreview = nextTab,
+                        onPillStateChange = { viewModel.setPillState(it) },
+                        onOpenOmnibox = { viewModel.openOmnibox() },
+                        onOpenSiteInfo = { viewModel.openSheet(ActiveSheet.SITE_INFO) },
+                        onGoHome = { viewModel.navigateHome() },
+                        onRefreshOrStop = { viewModel.refreshOrStopActiveTab() },
+                        onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
+                        onOpenTorPanel = { viewModel.openSheet(ActiveSheet.TOR_PANEL) },
+                        onOpenTabSwitcher = { viewModel.openTabSwitcher() },
+                        onNewTab = { viewModel.newTab() },
+                        onSwipeTab = { delta -> viewModel.swipeTabRelative(delta) },
+                        onDockAction = { action ->
+                            if (action == DockAction.SHARE) shareCurrentPage() else viewModel.onDockAction(action)
+                        },
+                        onGesturePulse = { backdropPulse++ },
+                    )
+                }
+
+                // Dedicated Slim Bottom Nav Bar when Address Bar is at Top
+                AnimatedVisibility(
+                    visible = !isPillHiddenByGesture && isTopAddressBar && state.pillState != PillState.COLLAPSED && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
+                    enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = QBrowseMotion.SheetEnterSpring) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
+                    TopModeBottomNavBar(
+                        tab = activeTab,
+                        tabCountInSpace = state.activeTabsInSpace.size,
+                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        onBack = { viewModel.onDockAction(DockAction.BACK) },
+                        onForward = { viewModel.onDockAction(DockAction.FORWARD) },
+                        onOpenTabs = { viewModel.openTabSwitcher() },
+                        onNewTab = { viewModel.newTab() },
+                        onOpenAi = { viewModel.onDockAction(DockAction.AI) },
+                        onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
+                    )
+                }
+
+                // Element Eraser HUD Pill (Desktop ElementEraserHUD parity + Liquid Glass Done)
+                AnimatedVisibility(
+                    visible = state.isElementEraserActive && !isNewTab && !state.isTabSwitcherOpen && !state.isOmniboxOpen,
+                    enter = slideInVertically(initialOffsetY = { -it }, animationSpec = QBrowseMotion.SheetEnterSpring) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .qStatusBarsPadding()
+                        .padding(top = if (isTopAddressBar) 62.dp else 12.dp, start = 14.dp, end = 14.dp),
+                ) {
+                    val erasedCount = state.erasedSelectorsByHost[activeHost.lowercase()].orEmpty().size
+                    WebBackdropGlassContainer(
+                        shape = RoundedCornerShape(999.dp),
+                        webBackdrop = if (isNewTab) null else webBackdrop,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .glassCard(shape = CircleShape, backgroundColor = Color.White.copy(alpha = 0.06f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(13.dp))
+                        }
+                        Text(
+                            text = if (erasedCount > 0) "Hide Items ($erasedCount)" else "Tap to hide",
+                            color = qColors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (erasedCount > 0) {
+                            Text(
+                                text = "Undo",
+                                color = qColors.spaceAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.bounceClick { viewModel.undoLastErasedSelector(activeHost) },
+                            )
+                            Text(
+                                text = "Show All",
+                                color = qColors.dangerRed,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.bounceClick { viewModel.clearErasedSelectors(activeHost) },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .glassCard(
+                                    shape = RoundedCornerShape(999.dp),
+                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.20f),
+                                    borderColor = qColors.spaceAccent.copy(alpha = 0.52f),
+                                )
+                                .bounceClick { viewModel.setElementEraserActive(false) }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Done", color = qColors.spaceAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        }
+                    }
+                }
+
+                // Desktop-Parity Expanded Screenshot Bar (Snip Area | Visible | Full Page | Close)
+                AnimatedVisibility(
+                    visible = state.isScreenshotBarOpen && !isNewTab && !state.isTabSwitcherOpen && !state.isOmniboxOpen,
+                    enter = slideInVertically(initialOffsetY = { -it }, animationSpec = QBrowseMotion.SheetEnterSpring) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .qStatusBarsPadding()
+                        .padding(top = if (isTopAddressBar) 62.dp else 12.dp, start = 12.dp, end = 12.dp),
+                ) {
+                    WebBackdropGlassContainer(
+                        shape = RoundedCornerShape(999.dp),
+                        webBackdrop = if (isNewTab) null else webBackdrop,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .glassCard(shape = CircleShape, backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(QBrowseIcons.Camera, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(13.dp))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = qColors.surfaceCard)
+                                .bounceClick { viewModel.setSnippingMode(true) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Crop, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Snip Area", color = qColors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = qColors.surfaceCard)
+                                .bounceClick { viewModel.captureActivePageScreenshot() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Monitor, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Visible", color = qColors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = qColors.surfaceCard)
+                                .bounceClick { viewModel.captureFullPageScreenshot() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Article, contentDescription = null, tint = qColors.shieldGreen, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Full Page", color = qColors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        IconButton(onClick = { viewModel.closeScreenshotBar() }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = qColors.textSecondary, modifier = Modifier.size(16.dp))
+                        }
+                        }
+                    }
+                }
+
+                // Interactive Region Snipping Overlay
+                if (state.isSnippingMode && !isNewTab) {
+                    SnippingOverlay(
+                        accentColor = qColors.spaceAccent,
+                        onCaptureRegion = { l, t, r, b -> viewModel.captureRegionScreenshot(l, t, r, b) },
+                        onCancel = { viewModel.setSnippingMode(false) },
+                    )
+                }
+
+                // Floating Liquid Glass Translate Bar
+                AnimatedVisibility(
+                    visible = state.isTranslateBarOpen && !isNewTab && !state.isTabSwitcherOpen && !state.isOmniboxOpen,
+                    enter = slideInVertically(initialOffsetY = { -it }, animationSpec = QBrowseMotion.SheetEnterSpring) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .qStatusBarsPadding()
+                        .padding(top = if (isTopAddressBar) 62.dp else 12.dp, start = 12.dp, end = 12.dp),
+                ) {
+                    val langs = listOf(
+                        "en" to "EN",
+                        "pl" to "PL",
+                        "de" to "DE",
+                        "es" to "ES",
+                        "fr" to "FR",
+                        "it" to "IT",
+                        "ja" to "JA",
+                        "ko" to "KO",
+                        "uk" to "UK",
+                    )
+                    val isTranslatedTab = activeTab != null && state.translatedOriginalUrls.containsKey(activeTab.id)
+                    WebBackdropGlassContainer(
+                        shape = RoundedCornerShape(22.dp),
+                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(QBrowseIcons.Languages, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(16.dp))
+                                Text("Translate Page", color = qColors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (isTranslatedTab) {
+                                    Box(
+                                        modifier = Modifier
+                                            .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = qColors.surfaceCard)
+                                            .bounceClick { viewModel.restoreOriginalFromTranslate() }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
+                                        Text("Original", color = qColors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = qColors.spaceAccent.copy(alpha = 0.20f),
+                                            borderColor = qColors.spaceAccent.copy(alpha = 0.52f),
+                                        )
+                                        .bounceClick { viewModel.translateActivePage(state.translateTargetLang) }
+                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                ) {
+                                    Text("Translate", color = qColors.spaceAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                IconButton(onClick = { viewModel.closeTranslateBar() }, modifier = Modifier.size(24.dp)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = qColors.textSecondary, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            langs.forEach { (code, label) ->
+                                val selected = state.translateTargetLang.equals(code, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = if (selected) qColors.spaceAccent.copy(alpha = 0.20f) else qColors.surfaceCard,
+                                            borderColor = if (selected) qColors.spaceAccent.copy(alpha = 0.52f) else qColors.uniformBorder,
+                                        )
+                                        .bounceClick { viewModel.setTranslateTargetLang(code) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) qColors.spaceAccent else qColors.textSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                        }
+                    }
+                }
+
+                // Transient Status Toast Pill (real live webpage/wallpaper backdrop blur + spring slide-down)
+                AnimatedVisibility(
+                    visible = !state.statusBanner.isNullOrBlank() && !state.isFindInPageOpen,
+                    enter = slideInVertically(initialOffsetY = { -it }, animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium)) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .qStatusBarsPadding()
+                        .padding(top = if (isTopAddressBar) 68.dp else 12.dp, start = 20.dp, end = 20.dp),
+                ) {
+                    val shotUri = state.lastScreenshotUri
+                    WebBackdropGlassContainer(
+                        shape = RoundedCornerShape(999.dp),
+                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        borderColor = qColors.spaceAccent.copy(alpha = 0.55f),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clickable {
+                                    if (!shotUri.isNullOrBlank()) {
+                                        runCatching {
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "image/png"
+                                                putExtra(Intent.EXTRA_STREAM, Uri.parse(shotUri))
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(Intent.createChooser(shareIntent, "Share screenshot"))
+                                        }
+                                        viewModel.clearLastScreenshotUri()
+                                    }
+                                    viewModel.clearStatusBanner()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(text = state.statusBanner.orEmpty(), color = qColors.textPrimary, fontSize = 12.sp)
+                            if (!shotUri.isNullOrBlank()) {
+                                Text("Share", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // Tab Switcher Screen (Silky Spring Scale + Zoom-Out Close)
+                AnimatedVisibility(
+                    visible = state.isTabSwitcherOpen,
+                    enter = scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                    ) + fadeIn(tween(220, easing = QBrowseMotion.EaseOutExpo)),
+                    exit = scaleOut(
+                        targetScale = 1.06f,
+                        animationSpec = tween(230, easing = QBrowseMotion.EaseOutExpo),
+                    ) + fadeOut(tween(200)),
+                    modifier = Modifier.graphicsLayer {
+                        val p = predictiveProgress.value
+                        if (p > 0f && state.isTabSwitcherOpen) {
+                            val s = 1f - p * 0.08f
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - p * 0.15f
+                        }
+                    },
+                ) {
+                    TabSwitcherScreen(
+                        activeSpace = state.activeSpace,
+                        activeSpaceId = state.activeSpaceId,
+                        customSpaces = state.customSpaces,
+                        torEnabledInGhost = state.torEnabledInGhost,
+                        torState = state.torState,
+                        initialShowDesktopTabs = openTabSwitcherDesktopTabs,
+                        wallpaper = state.wallpaper,
+                        layout = state.tabSwitcherLayout,
+                        tabs = state.activeTabsInSpace,
+                        activeTabId = activeTab?.id,
+                        desktopTabs = activeRemoteTabs,
+                        hasStaleDevices = hasStaleDevices,
+                        qSyncAccount = state.qSyncAccount,
+                        hasRecentlyClosed = state.recentlyClosedTabs.isNotEmpty(),
+                        spaceCustomizations = state.spaceCustomizations,
+                        tabFolders = state.foldersInActiveSpace,
+                        onSwitchSpace = { viewModel.switchSpace(it) },
+                        onSwitchSpaceId = { viewModel.switchSpaceById(it) },
+                        onMoveTabToSpace = { id, space -> viewModel.moveTabToSpace(id, space) },
+                        onMoveTabToSpaceId = { id, spaceId -> viewModel.moveTabToSpaceId(id, spaceId) },
+                        onAddCustomSpace = { name, icon, hex -> viewModel.addCustomSpace(name, icon, hex) },
+                        onCreateFolder = { name, hex -> viewModel.createTabFolder(name, hex) },
+                        onToggleFolder = { viewModel.toggleTabFolder(it) },
+                        onDeleteFolder = { viewModel.deleteTabFolder(it) },
+                        onAssignTabToFolder = { id, fid -> viewModel.assignTabToFolder(id, fid) },
+                        onTogglePinTab = { viewModel.togglePinTab(it) },
+                        onHibernateTab = { viewModel.hibernateTab(it) },
+                        onHibernateIdleTabs = { viewModel.hibernateIdleTabs() },
+                        onToggleGhost = { viewModel.toggleGhostSpace() },
+                        onToggleTorInGhost = { viewModel.toggleTorInGhost() },
+                        onRequestNewTorIdentity = { viewModel.requestNewTorIdentity() },
+                        onSetTorExitCountry = { viewModel.setTorExitCountry(it) },
+                        onOpenTorPanel = {
+                            viewModel.closeTabSwitcher()
+                            viewModel.openSheet(ActiveSheet.TOR_PANEL)
+                        },
+                        onSetLayout = { viewModel.setTabSwitcherLayout(it) },
+                        onSelectTab = { viewModel.selectTab(it) },
+                        onCloseTab = { viewModel.closeTab(it) },
+                        onReopenClosedTab = { viewModel.reopenLastClosedTab() },
+                        onCloseAllTabs = { viewModel.closeAllTabsInActiveSpace() },
+                        onNewTab = { viewModel.newTab() },
+                        onOpenDesktopTab = { viewModel.openDesktopSyncedTab(it) },
+                        onDismissDevice = { viewModel.dismissRemoteDevice(it) },
+                        onClearInactiveDevices = { viewModel.clearInactiveRemoteDevices() },
+                        onOpenQSyncAuth = {
+                            viewModel.closeTabSwitcher()
+                            viewModel.openSheet(ActiveSheet.QSYNC_AUTH)
+                        },
+                        onCloseSwitcher = { viewModel.closeTabSwitcher() },
+                    )
+                }
+
+                // Reader Overlay
+                AnimatedVisibility(
+                    visible = state.isReaderOpen && state.readerContent != null,
+                    enter = slideInVertically(initialOffsetY = { it / 6 }, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it / 6 }) + fadeOut(),
+                ) {
+                    state.readerContent?.let { content ->
+                        ReaderOverlay(
+                            content = content,
+                            isSavingOffline = state.isSavingOfflineArticle,
+                            onSaveOffline = { viewModel.saveCurrentReaderOffline() },
+                            onSummarizeWithAi = {
+                                viewModel.closeReader()
+                                viewModel.onDockAction(DockAction.AI)
+                            },
+                            onClose = { viewModel.closeReader() },
+                        )
+                    }
+                }
+
+                // Omnibox Overlay
+                AnimatedVisibility(
+                    visible = state.isOmniboxOpen,
+                    enter = slideInVertically(
+                        initialOffsetY = { it / 8 },
+                        animationSpec = QBrowseMotion.SheetEnterSpring,
+                    ) + fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo)),
+                    exit = slideOutVertically(
+                        targetOffsetY = { it / 8 },
+                        animationSpec = tween(170, easing = QBrowseMotion.EaseOutExpo),
+                    ) + fadeOut(tween(150)),
+                ) {
+                    OmniboxOverlay(
+                        initialQuery = activeTab?.url.orEmpty(),
+                        searchEngine = state.searchEngine,
+                        liveSuggestions = state.liveSuggestions,
+                        openTabs = state.activeTabsInSpace,
+                        bookmarks = bookmarksInSpace,
+                        history = historyInSpace,
+                        recentSearches = recentSearchesInSpace,
+                        recentSearchesEnabled = state.recentSearchesEnabled,
+                        clipboardLinkSuggestionsEnabled = state.clipboardLinkSuggestions,
+                        addressBarPosition = state.addressBarPosition,
+                        onQueryChanged = { viewModel.onOmniboxQueryChanged(it) },
+                        onSelectTab = { viewModel.selectTab(it) },
+                        onDeleteRecentSearch = { viewModel.deleteRecentSearch(it) },
+                        onClearRecentSearches = { viewModel.clearRecentSearches(state.activeSpace) },
+                        onOpenQrScanner = { viewModel.openQrScanner() },
+                        onSubmit = { viewModel.navigateActiveTab(it) },
+                        onDismiss = { viewModel.closeOmnibox() },
+                    )
+                }
+
+                // Built-in Omnibox QR & Barcode Scanner Overlay
+                AnimatedVisibility(
+                    visible = state.isQrScannerOpen,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(150)),
+                ) {
+                    QrScannerOverlay(
+                        onNavigateOrSearch = { viewModel.openExternalUrlOrSearch(it) },
+                        onCopiedNotice = { viewModel.showToast(it) },
+                        onDismiss = { viewModel.closeQrScanner() },
+                    )
+                }
+
+                // Fixed full-screen dimmed backdrop scrim (fades independently of sheet slide)
+                AnimatedVisibility(
+                    visible = state.activeSheet != ActiveSheet.NONE,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(120)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.26f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { viewModel.closeSheet() },
+                            ),
+                    )
+                }
+
+                // Spring-Animated Modal Sheets
+                AnimatedContent(
+                    targetState = state.activeSheet,
+                    transitionSpec = {
+                        when {
+                            targetState == ActiveSheet.NONE -> {
+                                fadeIn(tween(100)) togetherWith (
+                                    slideOutVertically(
+                                        targetOffsetY = { it },
+                                        animationSpec = tween(210, easing = QBrowseMotion.EaseOutExpo),
+                                    ) + fadeOut(tween(160))
+                                )
+                            }
+                            initialState == ActiveSheet.NONE -> {
+                                (
+                                    slideInVertically(
+                                        initialOffsetY = { it },
+                                        animationSpec = QBrowseMotion.SheetEnterSpring,
+                                    ) + fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo))
+                                ) togetherWith fadeOut(tween(110))
+                            }
+                            else -> {
+                                (
+                                    slideInVertically(
+                                        initialOffsetY = { it / 10 },
+                                        animationSpec = QBrowseMotion.SheetEnterSpring,
+                                    ) + fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo))
+                                ) togetherWith fadeOut(tween(110))
+                            }
+                        }
+                    },
+                    label = "sheetTransition",
+                ) { sheet ->
+                    when (sheet) {
+                        ActiveSheet.QUICK_MENU -> QuickMenuSheet(
+                            shieldEnabled = state.shieldEnabled,
+                            smartDarkEnabled = state.smartDarkEnabled,
+                            isDesktopMode = activeTab?.isDesktopMode == true,
+                            isGhostActive = state.activeSpace == com.qbrowse.android.model.SpaceType.GHOST,
+                            isQSyncSignedIn = state.qSyncAccount.isSignedIn,
+                            activeTabTitle = activeTab?.title ?: "New Tab",
+                            activeTabUrl = activeTab?.url.orEmpty(),
+                            blockedCount = activeTab?.blockedCount ?: 0,
+                            pageZoomPercent = state.pageZoomPercent,
+                            isBookmarked = isCurrentBookmarked,
+                            onNewTab = { viewModel.newTab() },
+                            onToggleShield = { viewModel.setShieldEnabled(!state.shieldEnabled) },
+                            onToggleSmartDark = { viewModel.setSmartDarkEnabled(!state.smartDarkEnabled) },
+                            onOpenReader = { viewModel.onDockAction(DockAction.READER) },
+                            onOpenFindInPage = { viewModel.openFindInPage() },
+                            onToggleDesktopUa = { viewModel.toggleDesktopUserAgent() },
+                            onToggleGhost = {
+                                viewModel.toggleGhostSpace()
+                                viewModel.closeSheet()
+                            },
+                            onToggleBookmark = { viewModel.toggleBookmarkForCurrentTab() },
+                            onSaveOffline = { viewModel.saveActivePageOffline() },
+                            onChangeZoom = { viewModel.setPageZoomPercent(it) },
+                            onCopiedNotice = { viewModel.showToast(it) },
+                            onToggleElementEraser = { viewModel.toggleElementEraser() },
+                            onCaptureScreenshot = { viewModel.openScreenshotBar() },
+                            onTranslatePage = { viewModel.openTranslateBar() },
+                            onSendToDevice = { viewModel.sendCurrentTabToDevices() },
+                            onOpenShieldHub = {
+                                if (activeTab != null && !activeTab.isNewTab) {
+                                    viewModel.openSheet(ActiveSheet.SITE_INFO)
+                                } else {
+                                    initialSettingsTab = SettingsTab.SHIELD
+                                    viewModel.openSheet(ActiveSheet.SETTINGS)
+                                }
+                            },
+                            onOpenSmartDarkHub = {
+                                initialSettingsTab = SettingsTab.SMART_DARK
+                                viewModel.openSheet(ActiveSheet.SETTINGS)
+                            },
+                            onOpenSheet = {
+                                if (it == ActiveSheet.SETTINGS) initialSettingsTab = SettingsTab.GENERAL
+                                viewModel.openSheet(it)
+                            },
+                            onShare = { shareCurrentPage() },
+                            onEnterPip = onEnterPip,
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.DOWNLOADS -> DownloadsSheet(
+                            selectedTab = state.downloadsTab,
+                            downloads = state.downloads,
+                            torrents = state.torrents,
+                            torrentError = state.torrentError,
+                            isTorActive = state.isTorActive,
+                            wifiOnlyTorrents = state.wifiOnlyTorrents,
+                            stopSeedingOnComplete = state.stopSeedingOnComplete,
+                            torrentSearchEngine = state.torrentSearchEngine,
+                            onSelectTab = { viewModel.selectDownloadsTab(it) },
+                            onSearchTorrent = { q ->
+                                viewModel.closeSheet()
+                                viewModel.navigateActiveTab("!t $q")
+                            },
+                            onAddMagnet = { viewModel.addMagnetTorrent(it) },
+                            onPauseTorrent = { viewModel.pauseTorrent(it) },
+                            onResumeTorrent = { viewModel.resumeTorrent(it) },
+                            onDeleteTorrent = { viewModel.deleteTorrent(it) },
+                            onOpenDownloadedFile = { item -> openDownloadedFile(item.id) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.SETTINGS -> SettingsSheet(
+                            qSyncAccount = state.qSyncAccount,
+                            searchEngine = state.searchEngine,
+                            torrentSearchEngine = state.torrentSearchEngine,
+                            tabSwitcherLayout = state.tabSwitcherLayout,
+                            preset = state.preset,
+                            surfaceMode = state.surfaceMode,
+                            wallpaper = state.wallpaper,
+                            userAccentHex = state.userAccentHex,
+                            textHighlightHex = state.textHighlightHex,
+                            glassBlurDp = state.glassBlurDp,
+                            glassTintOpacity = state.glassTintOpacity,
+                            collapsePillOnScroll = state.collapsePillOnScroll,
+                            defaultDesktopMode = state.defaultDesktopMode,
+                            use24HourClock = state.use24HourClock,
+                            restoreTabsOnStartup = state.restoreTabsOnStartup,
+                            swipePillTabs = state.swipePillTabs,
+                            clipboardLinkSuggestions = state.clipboardLinkSuggestions,
+                            hideStatusBar = state.hideStatusBar,
+                            addressBarPosition = state.addressBarPosition,
+                            appIconStyle = state.appIconStyle,
+                            recentSearchesEnabled = state.recentSearchesEnabled,
+                            initialTab = initialSettingsTab,
+                            dockActions = state.dockActions,
+                            shieldSettings = state.shieldSettings,
+                            pausedShieldDomains = state.pausedShieldDomains,
+                            smartDarkSettings = state.smartDarkSettings,
+                            wifiOnlyTorrents = state.wifiOnlyTorrents,
+                            stopSeedingOnComplete = state.stopSeedingOnComplete,
+                            hapticsEnabled = state.hapticsEnabled,
+                            localAiTier = state.localAiTier,
+                            onOpenQSyncAuth = { viewModel.openSheet(ActiveSheet.QSYNC_AUTH) },
+                            onSetSearchEngine = { viewModel.setSearchEngine(it) },
+                            onSetTorrentSearchEngine = { viewModel.setTorrentSearchEngine(it) },
+                            onSetTabLayout = { viewModel.setTabSwitcherLayout(it) },
+                            onApplyPreset = { viewModel.applyPreset(it) },
+                            onSetSurfaceMode = { viewModel.setSurfaceMode(it) },
+                            onSetUserAccentHex = { viewModel.setUserAccentHex(it) },
+                            onSetTextHighlightHex = { viewModel.setTextHighlightHex(it) },
+                            onSetGlassBlurDp = { viewModel.setGlassBlurDp(it) },
+                            onSetGlassTintOpacity = { viewModel.setGlassTintOpacity(it) },
+                            onSetCollapsePillOnScroll = { viewModel.setCollapsePillOnScroll(it) },
+                            onSetDefaultDesktopMode = { viewModel.setDefaultDesktopMode(it) },
+                            onSetUse24HourClock = { viewModel.setUse24HourClock(it) },
+                            onSetRestoreTabsOnStartup = { viewModel.setRestoreTabsOnStartup(it) },
+                            onSetSwipePillTabs = { viewModel.setSwipePillTabs(it) },
+                            onSetClipboardLinkSuggestions = { viewModel.setClipboardLinkSuggestions(it) },
+                            onSetHideStatusBar = { viewModel.setHideStatusBar(it) },
+                            onSetAddressBarPosition = { viewModel.setAddressBarPosition(it) },
+                            onSetAppIconStyle = { viewModel.setAppIconStyle(it) },
+                            onSetRecentSearchesEnabled = { viewModel.setRecentSearchesEnabled(it) },
+                            onClearRecentSearches = { viewModel.clearRecentSearches() },
+                            onSetWallpaperPreset = { viewModel.setWallpaperPreset(it) },
+                            onSetCustomWallpaperUrl = { viewModel.setCustomWallpaperUrl(it) },
+                            onPickLocalWallpaper = { wallpaperPickerLauncher.launch(arrayOf("image/*", "video/*")) },
+                            onSetWallpaperDimming = { viewModel.setWallpaperDimming(it) },
+                            onSetWallpaperBlur = { en, rad -> viewModel.setWallpaperBlur(en, rad) },
+                            onUpdateShieldSettings = { viewModel.updateShieldSettings(it) },
+                            onSetShieldLevel = { viewModel.setShieldLevel(it) },
+                            onAddPausedShieldDomain = { viewModel.addPausedShieldDomain(it) },
+                            onRemovePausedShieldDomain = { viewModel.removePausedShieldDomain(it) },
+                            onAddCustomBlockedDomain = { viewModel.addCustomBlockedDomain(it) },
+                            onRemoveCustomBlockedDomain = { viewModel.removeCustomBlockedDomain(it) },
+                            onUpdateSmartDarkSettings = { viewModel.updateSmartDarkSettings(it) },
+                            onAddSmartDarkExclusion = { viewModel.addSmartDarkExclusion(it) },
+                            onRemoveSmartDarkExclusion = { viewModel.removeSmartDarkExclusion(it) },
+                            onToggleDockAction = { viewModel.toggleDockAction(it) },
+                            onMoveDockAction = { a, d -> viewModel.moveDockAction(a, d) },
+                            onReorderDockAction = { from, to -> viewModel.reorderDockAction(from, to) },
+                            onSetWifiOnlyTorrents = { viewModel.setWifiOnlyTorrents(it) },
+                            onSetStopSeeding = { viewModel.setStopSeedingOnComplete(it) },
+                            onSetHapticsEnabled = { viewModel.setHapticsEnabled(it) },
+                            onClearCache = { viewModel.clearWebCache() },
+                            onClearCookies = { viewModel.clearCookies() },
+                            onClearAllData = { viewModel.clearAllBrowsingData() },
+                            onSetLocalAiTier = { viewModel.setLocalAiTier(it) },
+                            spaceCustomizations = state.spaceCustomizations,
+                            onUpdateSpaceCustomization = { sp, custom -> viewModel.updateSpaceCustomization(sp, custom) },
+                            onResetSpaceCustomization = { viewModel.resetSpaceCustomization(it) },
+                            customSpaces = state.customSpaces,
+                            onAddCustomSpace = { name, icon, hex -> viewModel.addCustomSpace(name, icon, hex) },
+                            onUpdateCustomSpace = { id, name, icon, hex -> viewModel.updateCustomSpace(id, name, icon, hex) },
+                            onRemoveCustomSpace = { viewModel.removeCustomSpace(it) },
+                            onReorderCustomSpace = { id, delta -> viewModel.reorderCustomSpace(id, delta) },
+                            appLanguage = state.appLanguage,
+                            onSetAppLanguage = { viewModel.setAppLanguage(it) },
+                            onOpenPresetStudio = { viewModel.openSheet(ActiveSheet.PRESET_STUDIO) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.LOCAL_AI -> LocalAiSheet(
+                            tier = state.localAiTier,
+                            pageTitle = activeTab?.title ?: "New Tab",
+                            isGenerating = state.isAiGenerating,
+                            responseText = state.aiResponseText,
+                            engineStatusLabel = state.aiEngineStatusLabel,
+                            gemmaModelLoaded = state.gemmaModelLoaded,
+                            isDownloadingModel = state.isAiDownloading,
+                            downloadProgress = state.aiDownloadProgress,
+                            downloadDetail = state.aiDownloadDetail,
+                            onSelectTier = { viewModel.setLocalAiTier(it) },
+                            onDownloadModel = { viewModel.downloadLocalAiModel() },
+                            onCancelDownload = { viewModel.cancelLocalAiDownload() },
+                            onDeleteModel = { viewModel.deleteLocalAiModel() },
+                            onClearResponse = { viewModel.clearAiResponse() },
+                            onAskAi = { viewModel.askLocalAi(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.QVAULT -> QVaultSheet(
+                            unlocked = state.vaultUnlocked,
+                            items = state.vaultItems,
+                            canAutofillPage = activeTab != null && !activeTab.isNewTab,
+                            currentTabUrl = activeTab?.url,
+                            bioUnlockEnabled = state.vaultBiometricEnabled,
+                            hasPinSet = state.vaultHasPin,
+                            hasMasterPassphrase = state.qSyncAccount.hasPassphrase,
+                            autoLockMinutes = state.vaultAutoLockMinutes,
+                            onSetBioUnlockEnabled = { viewModel.setVaultBiometricEnabled(it) },
+                            onSetAutoLockMinutes = { viewModel.setVaultAutoLockMinutes(it) },
+                            onSetVaultPin = { viewModel.setVaultPin(it) },
+                            onVerifyPasscode = { viewModel.verifyVaultPasscode(it) },
+                            onUnlock = { viewModel.unlockVault() },
+                            onLock = { viewModel.lockVault() },
+                            onAddCredential = { t, d, u, p, totp, type, cNum, cExp, cCvv, cBrand ->
+                                viewModel.addLocalVaultCredential(t, d, u, p, totp, type, cNum, cExp, cCvv, cBrand)
+                            },
+                            onDeleteCredential = { viewModel.deleteVaultCredential(it) },
+                            onAutofillCredential = { u, p -> viewModel.autofillInActiveTab(u, p) },
+                            onCopiedNotice = { viewModel.showToast(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.QSYNC_AUTH -> QSyncAuthSheet(
+                            account = state.qSyncAccount,
+                            syncPrefs = state.qSyncPrefs,
+                            profile = state.qSyncProfile,
+                            onUpdateSyncPrefs = { viewModel.updateQSyncPrefs(it) },
+                            onSaveProfile = { viewModel.saveAndPushQSyncProfile(it) },
+                            onPickAvatarImage = { avatarPickerLauncher.launch(arrayOf("image/*")) },
+                            onPushPinnedSites = { viewModel.pushPinnedSitesToQSync() },
+                            onSignIn = { e, p, pass, signUp -> viewModel.signInQSync(e, p, pass, signUp) },
+                            onSyncNow = { viewModel.syncQSyncNow(silent = false) },
+                            onSignOut = { viewModel.signOutQSync() },
+                            onOpenDesktopTabs = {
+                                openTabSwitcherDesktopTabs = true
+                                viewModel.closeSheet()
+                                viewModel.openTabSwitcher()
+                            },
+                            onOpenPinnedApps = {
+                                viewModel.closeSheet()
+                                viewModel.navigateHome()
+                            },
+                            onOpenQVault = { viewModel.openSheet(ActiveSheet.QVAULT) },
+                            onOpenHistory = { viewModel.openSheet(ActiveSheet.HISTORY) },
+                            onTogglePushNotifications = { enabled ->
+                                viewModel.updateQSyncPrefs { it.copy(pushNotificationsEnabled = enabled) }
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.HISTORY -> HistorySheet(
+                            history = historyInSpace,
+                            onOpenUrl = { viewModel.navigateActiveTab(it) },
+                            onDeleteEntry = { viewModel.deleteHistoryEntry(it) },
+                            onClearAll = { viewModel.clearHistory() },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.BOOKMARKS -> BookmarksSheet(
+                            bookmarks = bookmarksInSpace,
+                            canBookmarkCurrent = activeTab != null && !activeTab.isNewTab,
+                            isCurrentBookmarked = isCurrentBookmarked,
+                            onToggleCurrentBookmark = { viewModel.toggleBookmarkForCurrentTab() },
+                            onOpenUrl = { viewModel.navigateActiveTab(it) },
+                            onDeleteBookmark = { viewModel.deleteBookmark(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.SITE_INFO -> SiteInfoSheet(
+                            tab = activeTab,
+                            shieldEnabled = state.shieldEnabled,
+                            pausedDomains = state.pausedShieldDomains,
+                            tempPausedShieldDomains = state.tempPausedShieldDomains,
+                            smartDarkSettings = state.smartDarkSettings,
+                            tlsInfo = state.activeTlsInfo,
+                            pageZoomPercent = state.pageZoomPercent,
+                            isBookmarked = isCurrentBookmarked,
+                            isTorActive = state.isTorActive,
+                            torState = state.torState,
+                            onTogglePauseSite = { host -> viewModel.togglePauseShieldForHost(host) },
+                            onPauseSiteTemporarily = { host, mins -> viewModel.pauseShieldTemporarily(host, mins) },
+                            onResumeShieldForSite = { host -> viewModel.resumeShieldForHost(host) },
+                            onRequestNewTorIdentity = { viewModel.requestNewTorIdentity() },
+                            onToggleSmartDarkExclusion = { host -> viewModel.toggleSmartDarkExclusion(host) },
+                            onSetSmartDarkSiteMode = { host, mode -> viewModel.setSmartDarkSiteMode(host, mode) },
+                            onSetPageZoom = { viewModel.setPageZoomPercent(it) },
+                            onCopyUrl = { url ->
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("URL", url))
+                                viewModel.showToast("URL copied")
+                            },
+                            onShareUrl = { url -> shareUrl(url, activeTab?.title ?: "QBrowse") },
+                            onSendToDevice = { viewModel.sendCurrentTabToDevices() },
+                            onToggleBookmark = { viewModel.toggleBookmarkForCurrentTab() },
+                            onOpenFindInPage = { viewModel.openFindInPage() },
+                            onClearSiteCookies = { viewModel.clearCookies() },
+                            onOpenCookiesManager = { viewModel.openSheet(ActiveSheet.SITE_DATA) },
+                            onBurnSite = { host -> viewModel.burnSite(host) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.NOTES -> NotesSheet(
+                            activeHost = activeHost,
+                            activeUrl = activeTab?.url.orEmpty(),
+                            siteNote = state.siteNotes[activeHost.lowercase()].orEmpty(),
+                            globalScratchpad = state.globalScratchpad,
+                            onUpdateSiteNote = { viewModel.updateSiteNote(activeHost, it) },
+                            onUpdateGlobalScratchpad = { viewModel.updateGlobalScratchpad(it) },
+                            onCopiedNotice = { viewModel.showToast(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.TOR_PANEL -> TorControlSheet(
+                            torEnabled = state.torEnabledInGhost,
+                            torState = state.torState,
+                            onToggleTor = { viewModel.toggleTorInGhost() },
+                            onRequestNewIdentity = { viewModel.requestNewTorIdentity() },
+                            onSetExitCountry = { viewModel.setTorExitCountry(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.EXTENSIONS -> ExtensionsSheet(
+                            onToast = { viewModel.showToast(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.PRESET_STUDIO -> PresetStudioSheet(
+                            surfaceMode = state.surfaceMode,
+                            userAccentHex = state.userAccentHex,
+                            glassBlurDp = state.glassBlurDp,
+                            glassTintOpacity = state.glassTintOpacity,
+                            addressBarPosition = state.addressBarPosition,
+                            tabSwitcherLayout = state.tabSwitcherLayout,
+                            onSetSurfaceMode = { viewModel.setSurfaceMode(it) },
+                            onSetUserAccentHex = { viewModel.setUserAccentHex(it) },
+                            onSetGlassBlurDp = { viewModel.setGlassBlurDp(it) },
+                            onSetGlassTintOpacity = { viewModel.setGlassTintOpacity(it) },
+                            onSetAddressBarPosition = { viewModel.setAddressBarPosition(it) },
+                            onSetTabLayout = { viewModel.setTabSwitcherLayout(it) },
+                            onSelectWallpaperPreset = { viewModel.setWallpaperPreset(it) },
+                            onToast = { viewModel.showToast(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.SITE_DATA -> CookiesSheet(
+                            host = activeHost,
+                            siteData = state.activeSiteData,
+                            onRefreshInspect = { viewModel.inspectActiveSiteData() },
+                            onClearCookiesAndStorage = { viewModel.clearCookiesForHost(it) },
+                            onBurnSite = { viewModel.burnSite(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.READING_LIST -> ReadingListSheet(
+                            articles = state.offlineArticles,
+                            canSaveActivePage = activeTab != null && !activeTab.isNewTab,
+                            isSaving = state.isSavingOfflineArticle,
+                            onSaveActivePage = { viewModel.saveActivePageOffline() },
+                            onOpenOfflineArticle = { viewModel.openOfflineArticle(it) },
+                            onOpenLiveUrl = { url -> viewModel.navigateActiveTab(url) },
+                            onDeleteArticle = { viewModel.deleteOfflineArticle(it) },
+                            onDismiss = { viewModel.closeSheet() },
+                        )
+                        ActiveSheet.NONE -> Unit
+                    }
+                }
+
+                // WebView Long-Press Link / Image Context Menu
+                state.webContextMenu?.let { req ->
+                    GlassSheetContainer(
+                        title = if (req.isImage) "Image Options" else "Link Options",
+                        onDismiss = { viewModel.dismissWebContextMenu() },
+                    ) {
+                        Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = req.url,
+                                color = qColors.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 2,
+                            )
+                            ContextActionRow("Open in New Tab", Icons.Rounded.Add) {
+                                viewModel.newTab(space = state.activeSpace, url = req.url)
+                                viewModel.dismissWebContextMenu()
+                            }
+                            ContextActionRow("Open in Ghost Space", QBrowseIcons.Ghost) {
+                                viewModel.newTab(space = SpaceType.GHOST, url = req.url)
+                                viewModel.dismissWebContextMenu()
+                            }
+                            ContextActionRow("Copy Link Address", Icons.Rounded.ContentCopy) {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Link", req.url))
+                                viewModel.showToast("Link copied")
+                                viewModel.dismissWebContextMenu()
+                            }
+                            ContextActionRow("Share Link", Icons.Rounded.Share) {
+                                shareUrl(req.url, "Link")
+                                viewModel.dismissWebContextMenu()
+                            }
+                            if (req.isImage && !req.imageUrl.isNullOrBlank()) {
+                                ContextActionRow("Download Image", Icons.Rounded.Download) {
+                                    val fname = Uri.parse(req.imageUrl).lastPathSegment?.takeIf { it.isNotBlank() } ?: "image.jpg"
+                                    viewModel.enqueueStandardDownload(fname, req.imageUrl, "", "image/*")
+                                    viewModel.dismissWebContextMenu()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Burn Site Animated Ember Wipe Overlay
+                state.burningSiteHost?.let {
+                    BurnSiteOverlay()
+                }
+
+                // Floating Liquid Glass Predictive Back Edge Indicator (isolated from root recomposition)
+                PredictiveBackEdgePill(
+                    predictiveProgress = predictiveProgress,
+                    predictiveEdge = predictiveEdge,
+                    enabled = state.activeSheet == ActiveSheet.NONE &&
+                        !state.isOmniboxOpen &&
+                        !state.isTabSwitcherOpen &&
+                        !state.isReaderOpen &&
+                        pendingPasskeyPrompt == null,
+                    canGoBack = activeTab?.canGoBack == true,
+                )
+
+                // Pull-to-Refresh Pill (isolated draw/progress state)
+                PullToRefreshPill(
+                    progressState = pullRefreshProgress,
+                    isRefreshing = pullRefreshTriggered && !isInternalComposePage && !isInPipMode,
+                    webBackdrop = if (isNewTab) null else webBackdrop,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .qStatusBarsPadding()
+                        .padding(top = if (isTopAddressBar) 66.dp else 14.dp),
+                )
+
+                // Right-Edge Forward Swipe Strip & Pill
+                val canSwipeForward = !isInPipMode &&
+                    !isInternalComposePage &&
+                    activeTab?.canGoForward == true &&
+                    state.activeSheet == ActiveSheet.NONE &&
+                    !state.isOmniboxOpen &&
+                    !state.isTabSwitcherOpen &&
+                    !state.isReaderOpen &&
+                    pendingPasskeyPrompt == null
+                if (canSwipeForward) {
+                    var edgeDragPx by remember { mutableFloatStateOf(0f) }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(18.dp)
+                            .fillMaxHeight(0.55f)
+                            .pointerInput(activeTab?.id) {
+                                detectDragGestures(
+                                    onDragStart = { edgeDragPx = 0f },
+                                    onDragCancel = {
+                                        edgeDragPx = 0f
+                                        coroutineScope.launch {
+                                            forwardEdgeProgress.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 480f))
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val triggered = forwardEdgeProgress.value >= 0.38f
+                                        edgeDragPx = 0f
+                                        coroutineScope.launch {
+                                            forwardEdgeProgress.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 480f))
+                                        }
+                                        if (triggered) {
+                                            haptics.pillSnap()
+                                            viewModel.onDockAction(DockAction.FORWARD)
+                                        }
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        if (dragAmount.x < 0f || edgeDragPx < 0f) {
+                                            change.consume()
+                                            edgeDragPx = (edgeDragPx + dragAmount.x).coerceAtMost(0f)
+                                            val prog = (-edgeDragPx / 180f).coerceIn(0f, 1f)
+                                            coroutineScope.launch { forwardEdgeProgress.snapTo(prog) }
+                                        }
+                                    },
+                                )
+                            },
+                    )
+                    ForwardEdgePill(forwardProgress = forwardEdgeProgress)
+                }
+
+                // QVault Inline Autofill Bar (above keyboard when login form focused)
+                val matchingLogins = remember(state.isLoginFormFocused, state.loginFormHost, state.vaultItems, state.activeSpace) {
+                    if (state.isLoginFormFocused && state.loginFormHost.isNotBlank()) {
+                        viewModel.matchingLoginCredentialsForHost(state.loginFormHost)
+                    } else {
+                        emptyList()
+                    }
+                }
+                AnimatedVisibility(
+                    visible = !isInPipMode && state.isLoginFormFocused && matchingLogins.isNotEmpty() && state.activeSheet == ActiveSheet.NONE && !state.isOmniboxOpen,
+                    enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .qStatusBarsPadding()
+                        .padding(top = if (isTopAddressBar) 66.dp else 12.dp, start = 16.dp, end = 16.dp),
+                ) {
+                    WebBackdropGlassContainer(
+                        shape = RoundedCornerShape(999.dp),
+                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        borderColor = qColors.spaceAccent.copy(alpha = 0.55f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .glassCard(
+                                        shape = CircleShape,
+                                        backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                        borderColor = qColors.spaceAccent.copy(alpha = 0.35f),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Key,
+                                    contentDescription = null,
+                                    tint = qColors.spaceAccent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                matchingLogins.take(4).forEach { cred ->
+                                    Box(
+                                        modifier = Modifier
+                                            .glassCard(
+                                                shape = RoundedCornerShape(999.dp),
+                                                backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                                borderColor = qColors.spaceAccent.copy(alpha = 0.42f),
+                                            )
+                                            .bounceClick {
+                                                if (state.vaultUnlocked) {
+                                                    haptics.confirm()
+                                                    viewModel.autofillInActiveTab(cred.username, cred.password)
+                                                } else if (state.vaultBiometricEnabled && context is FragmentActivity) {
+                                                    val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                                    } else {
+                                                        BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                                    }
+                                                    val prompt = BiometricPrompt(
+                                                        context,
+                                                        ContextCompat.getMainExecutor(context),
+                                                        object : BiometricPrompt.AuthenticationCallback() {
+                                                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                                                haptics.confirm()
+                                                                viewModel.unlockVault()
+                                                                viewModel.autofillInActiveTab(cred.username, cred.password)
+                                                            }
+                                                        },
+                                                    )
+                                                    val info = BiometricPrompt.PromptInfo.Builder()
+                                                        .setTitle("Autofill from QVault")
+                                                        .setSubtitle("Fill ${cred.username.ifBlank { cred.domain }}")
+                                                        .setAllowedAuthenticators(authenticators)
+                                                        .build()
+                                                    runCatching { prompt.authenticate(info) }
+                                                        .onFailure { viewModel.openSheet(ActiveSheet.QVAULT) }
+                                                } else {
+                                                    viewModel.openSheet(ActiveSheet.QVAULT)
+                                                }
+                                            }
+                                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                                    ) {
+                                        Text(
+                                            text = "Fill ${cred.username.ifBlank { cred.domain }}",
+                                            color = qColors.textPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .glassCard(shape = CircleShape, backgroundColor = qColors.surfaceCard)
+                                    .bounceClick { viewModel.onLoginFormFocusChanged("", false) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss autofill",
+                                    tint = qColors.textSecondary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // QVault Save Login Modal
+                state.pendingSaveCredential?.let { pending ->
+                    GlassModalDialog(
+                        title = "Save to QVault?",
+                        onDismiss = { viewModel.dismissPendingSaveCredential() },
+                        confirmLabel = "Save",
+                        onConfirm = {
+                            haptics.confirm()
+                            viewModel.confirmSavePendingCredential()
+                        },
+                        dismissLabel = "Not Now",
+                        hazeState = hazeState,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Store this login securely in QVault (${pending.host})?",
+                                color = qColors.textSecondary,
+                                fontSize = 12.sp,
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassCard(shape = RoundedCornerShape(14.dp), backgroundColor = qColors.surfaceCard)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = pending.username.ifBlank { "(no username)" },
+                                    color = qColors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "••••••••",
+                                    color = qColors.textSecondary,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // QVault Passkey Verification / Creation Modal with Automatic System Fallback
+                pendingPasskeyPrompt?.let { req ->
+                    PasskeyVerificationDialog(
+                        request = req,
+                        vaultUnlocked = state.vaultUnlocked,
+                        biometricEnabled = state.vaultBiometricEnabled,
+                        onVerifyPasscode = { viewModel.verifyVaultPasscode(it) },
+                        onBiometricUnlock = { viewModel.unlockVault() },
+                        onDismiss = { req.onResolve(PasskeyPromptDecision.Cancel) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContextActionRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassCard(shape = RoundedCornerShape(14.dp), backgroundColor = qColors.surfaceCard)
+            .bounceClick { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(label, color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun SnippingOverlay(
+    accentColor: Color,
+    onCaptureRegion: (leftFrac: Float, topFrac: Float, rightFrac: Float, bottomFrac: Float) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var startPt by remember { mutableStateOf(Offset.Zero) }
+    var endPt by remember { mutableStateOf(Offset.Zero) }
+    var hasSelection by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { boxSize = it }
+            .background(Color.Black.copy(alpha = 0.45f))
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        startPt = offset
+                        endPt = offset
+                        hasSelection = true
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        endPt = change.position
+                    },
+                )
+            },
+    ) {
+        if (hasSelection) {
+            val left = minOf(startPt.x, endPt.x)
+            val top = minOf(startPt.y, endPt.y)
+            val right = maxOf(startPt.x, endPt.x)
+            val bottom = maxOf(startPt.y, endPt.y)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    color = accentColor.copy(alpha = 0.14f),
+                    topLeft = Offset(left, top),
+                    size = Size((right - left).coerceAtLeast(1f), (bottom - top).coerceAtLeast(1f)),
+                )
+                drawRect(
+                    color = accentColor,
+                    topLeft = Offset(left, top),
+                    size = Size((right - left).coerceAtLeast(1f), (bottom - top).coerceAtLeast(1f)),
+                    style = Stroke(width = 4f),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 26.dp, start = 20.dp, end = 20.dp)
+                .liquidGlassSurface(
+                    shape = RoundedCornerShape(999.dp),
+                    backgroundColor = qColors.surfaceElevated,
+                    borderColor = qColors.uniformBorder,
+                    blurRadius = 24.dp,
+                )
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = if (hasSelection) "Region selected" else "Drag to select crop area",
+                color = qColors.textSecondary,
+                fontSize = 12.sp,
+            )
+            Text(
+                text = "Cancel",
+                color = qColors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.bounceClick { onCancel() },
+            )
+            if (hasSelection && boxSize.width > 0 && boxSize.height > 0) {
+                Box(
+                    modifier = Modifier
+                        .glassCard(
+                            shape = RoundedCornerShape(999.dp),
+                            backgroundColor = accentColor.copy(alpha = 0.20f),
+                            borderColor = accentColor.copy(alpha = 0.52f),
+                        )
+                        .bounceClick {
+                            val l = (minOf(startPt.x, endPt.x) / boxSize.width.toFloat()).coerceIn(0f, 1f)
+                            val t = (minOf(startPt.y, endPt.y) / boxSize.height.toFloat()).coerceIn(0f, 1f)
+                            val r = (maxOf(startPt.x, endPt.x) / boxSize.width.toFloat()).coerceIn(0f, 1f)
+                            val b = (maxOf(startPt.y, endPt.y) / boxSize.height.toFloat()).coerceIn(0f, 1f)
+                            if ((r - l) > 0.03f && (b - t) > 0.03f) {
+                                onCaptureRegion(l, t, r, b)
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("Capture", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasskeyVerificationDialog(
+    request: PasskeyPromptRequest,
+    vaultUnlocked: Boolean,
+    biometricEnabled: Boolean,
+    onVerifyPasscode: (String) -> Boolean,
+    onBiometricUnlock: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    val isCreate = request.mode == "create"
+    var selectedId by remember(request.requestId) {
+        mutableStateOf(request.selectedPasskeyId ?: request.matchingPasskeys.firstOrNull()?.id)
+    }
+    var passcode by remember(request.requestId) { mutableStateOf("") }
+    var unlockError by remember(request.requestId) { mutableStateOf<String?>(null) }
+
+    val selectedItem = remember(selectedId, request.matchingPasskeys) {
+        request.matchingPasskeys.firstOrNull { it.id == selectedId } ?: request.matchingPasskeys.firstOrNull()
+    }
+
+    val ctx = LocalContext.current
+    fun triggerFingerprint() {
+        var c: Context? = ctx
+        var activity: androidx.fragment.app.FragmentActivity? = null
+        while (c != null) {
+            if (c is androidx.fragment.app.FragmentActivity) { activity = c; break }
+            c = (c as? android.content.ContextWrapper)?.baseContext
+        }
+        if (activity == null) {
+            unlockError = "Biometric prompt unavailable"
+            return
+        }
+        val auth = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+        if (androidx.biometric.BiometricManager.from(activity).canAuthenticate(auth) !=
+            androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
+        ) {
+            unlockError = "No fingerprint enrolled — use PIN or passphrase"
+            return
+        }
+        val prompt = androidx.biometric.BiometricPrompt(
+            activity,
+            ContextCompat.getMainExecutor(activity),
+            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                    unlockError = null
+                    onBiometricUnlock()
+                    if (!isCreate && selectedItem != null) {
+                        request.onResolve(PasskeyPromptDecision.UseQVaultPasskey(selectedItem))
+                    }
+                }
+
+                override fun onAuthenticationFailed() {
+                    unlockError = "Fingerprint not recognized — try again"
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != androidx.biometric.BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != androidx.biometric.BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                    ) {
+                        unlockError = errString.toString()
+                    }
+                }
+            },
+        )
+        runCatching {
+            prompt.authenticate(
+                androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(if (isCreate) "Save QVault Passkey" else "Use QVault Passkey")
+                    .setSubtitle(request.rpName.ifBlank { request.rpId })
+                    .setAllowedAuthenticators(auth)
+                    .setConfirmationRequired(false)
+                    .setNegativeButtonText("Use PIN")
+                    .build(),
+            )
+        }.onFailure { unlockError = it.localizedMessage ?: "Biometric prompt failed" }
+    }
+
+    LaunchedEffect(request.requestId) {
+        if (biometricEnabled) {
+            delay(220L)
+            triggerFingerprint()
+        }
+    }
+
+    GlassModalDialog(
+        title = if (isCreate) "Create QVault Passkey" else "Sign in with QVault Passkey",
+        onDismiss = onDismiss,
+        confirmLabel = if (isCreate) "Save to QVault" else "Use Passkey",
+        confirmEnabled = vaultUnlocked && (isCreate || selectedItem != null),
+        onConfirm = {
+            if (isCreate) {
+                request.onResolve(PasskeyPromptDecision.CreateInQVault)
+            } else if (selectedItem != null) {
+                request.onResolve(PasskeyPromptDecision.UseQVaultPasskey(selectedItem))
+            }
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassCard(
+                        shape = RoundedCornerShape(14.dp),
+                        backgroundColor = qColors.surfaceCard,
+                        borderColor = qColors.uniformBorder,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = QBrowseIcons.Key,
+                    contentDescription = null,
+                    tint = qColors.spaceAccent,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = request.rpName.ifBlank { request.rpId },
+                        color = qColors.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (isCreate) {
+                            "${request.username.ifBlank { request.displayName }} • ${request.rpId}"
+                        } else {
+                            request.rpId
+                        },
+                        color = qColors.textSecondary,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+
+            if (!isCreate && request.matchingPasskeys.isNotEmpty()) {
+                request.matchingPasskeys.forEach { item ->
+                    val isSelected = item.id == selectedItem?.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glassCard(
+                                shape = RoundedCornerShape(14.dp),
+                                backgroundColor = if (isSelected) qColors.spaceAccent.copy(alpha = 0.14f) else qColors.surfaceCard,
+                                borderColor = if (isSelected) qColors.spaceAccent.copy(alpha = 0.50f) else qColors.uniformBorder,
+                            )
+                            .bounceClick { selectedId = item.id }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.username.ifBlank { item.title },
+                                color = qColors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Synced QVault Passkey",
+                                color = qColors.textSecondary,
+                                fontSize = 10.5.sp,
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = qColors.spaceAccent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!vaultUnlocked) {
+                Text(
+                    text = "Unlock QVault with your PIN or Master Passphrase",
+                    color = qColors.textSecondary,
+                    fontSize = 11.5.sp,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicTextField(
+                        value = passcode,
+                        onValueChange = {
+                            passcode = it
+                            unlockError = null
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (!onVerifyPasscode(passcode)) {
+                                    unlockError = "Incorrect PIN or passphrase"
+                                }
+                            },
+                        ),
+                        textStyle = TextStyle(
+                            color = qColors.textPrimary,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        cursorBrush = SolidColor(qColors.spaceAccent),
+                        modifier = Modifier
+                            .weight(1f)
+                            .glassCard(
+                                shape = RoundedCornerShape(12.dp),
+                                backgroundColor = qColors.surfaceCard,
+                                borderColor = qColors.uniformBorder,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (passcode.isEmpty()) {
+                                    Text(
+                                        text = "PIN / Passphrase",
+                                        color = qColors.textSecondary.copy(alpha = 0.65f),
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .glassCard(
+                                shape = RoundedCornerShape(12.dp),
+                                backgroundColor = qColors.surfaceCard,
+                                borderColor = qColors.uniformBorder,
+                            )
+                            .bounceClick { triggerFingerprint() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fingerprint,
+                            contentDescription = "Unlock with fingerprint",
+                            tint = qColors.spaceAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .glassCard(
+                                shape = RoundedCornerShape(12.dp),
+                                backgroundColor = qColors.spaceAccent.copy(alpha = 0.18f),
+                                borderColor = qColors.spaceAccent.copy(alpha = 0.45f),
+                            )
+                            .bounceClick {
+                                if (!onVerifyPasscode(passcode)) {
+                                    unlockError = "Incorrect PIN or passphrase"
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Text("Unlock", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (!unlockError.isNullOrBlank()) {
+                    Text(unlockError.orEmpty(), color = qColors.dangerRed, fontSize = 11.sp)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassCard(
+                        shape = RoundedCornerShape(14.dp),
+                        backgroundColor = qColors.surfaceCard,
+                        borderColor = qColors.uniformBorder,
+                    )
+                    .bounceClick {
+                        request.onResolve(PasskeyPromptDecision.FallbackToSystem)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = "Use System Passkey / Hardware Security Key",
+                    color = qColors.textSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressiveStatusBarBlur(
+    visible: Boolean,
+    statusTopDp: androidx.compose.ui.unit.Dp,
+    statusTopPx: Float,
+    scrollYState: androidx.compose.runtime.IntState,
+    webBackdrop: BackdropSnapshot?,
+    modifier: Modifier = Modifier,
+) {
+    if (!visible) return
+    val qColors = LocalQBrowseColors.current
+    val hazeState = LocalHazeState.current
+    val canHazeBlur = LocalBackdropBlurAvailable.current
+    val targetAlpha by remember(statusTopPx) {
+        androidx.compose.runtime.derivedStateOf {
+            if (statusTopPx > 0f) ((scrollYState.intValue.toFloat() - 4f) / (statusTopPx * 1.15f)).coerceIn(0f, 1f) else 0f
+        }
+    }
+    val statusScrimAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = tween(110),
+        label = "statusBarScrollScrimAlpha",
+    )
+    if (statusScrimAlpha <= 0.01f) return
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(statusTopDp + 4.dp)
+            .graphicsLayer {
+                alpha = statusScrimAlpha
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to Color.Black,
+                        0.35f to Color.Black.copy(alpha = 0.94f),
+                        0.58f to Color.Black.copy(alpha = 0.70f),
+                        0.78f to Color.Black.copy(alpha = 0.34f),
+                        0.92f to Color.Black.copy(alpha = 0.10f),
+                        1.00f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
+    ) {
+        if (canHazeBlur && hazeState != null && qColors.isLiquidGlass) {
+            val statusHazeStyle = remember {
+                HazeStyle(
+                    backgroundColor = Color(0xFF0A0C12),
+                    tints = listOf(HazeTint(Color(0xFF080B10).copy(alpha = 0.28f))),
+                    blurRadius = 14.dp,
+                    noiseFactor = 0f,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeEffect(state = hazeState, style = statusHazeStyle),
+            )
+        } else if (webBackdrop != null && qColors.isLiquidGlass) {
+            WebBackdropBlurLayer(
+                webBackdrop = webBackdrop,
+                blurRadiusDp = 12f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0x52080B10),
+                        0.60f to Color(0x24080B10),
+                        1.0f to Color.Transparent,
+                    ),
+                ),
+        )
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.PredictiveBackEdgePill(
+    predictiveProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    predictiveEdge: Int,
+    enabled: Boolean,
+    canGoBack: Boolean,
+) {
+    if (!enabled) return
+    val show by remember {
+        androidx.compose.runtime.derivedStateOf { predictiveProgress.value > 0.02f }
+    }
+    if (!show) return
+    val qColors = LocalQBrowseColors.current
+    val isRightEdge = predictiveEdge == BackEventCompat.EDGE_RIGHT
+    val backDir = if (isRightEdge) -1f else 1f
+    Box(
+        modifier = Modifier
+            .align(if (isRightEdge) Alignment.CenterEnd else Alignment.CenterStart)
+            .padding(horizontal = 12.dp)
+            .graphicsLayer {
+                val p = predictiveProgress.value
+                translationX = backDir * (-28f + p * 44f)
+                val s = 0.76f + p * 0.24f
+                scaleX = s
+                scaleY = s
+                alpha = (p * 2.4f).coerceIn(0f, 1f)
+            }
+            .size(46.dp)
+            .glassCard(
+                shape = CircleShape,
+                backgroundColor = qColors.surfaceElevated,
+                borderColor = qColors.spaceAccent.copy(alpha = 0.48f),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (canGoBack) QBrowseIcons.ArrowLeft else QBrowseIcons.Home,
+            contentDescription = null,
+            tint = qColors.spaceAccent,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.ForwardEdgePill(
+    forwardProgress: androidx.compose.animation.core.Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+) {
+    val show by remember {
+        androidx.compose.runtime.derivedStateOf { forwardProgress.value > 0.02f }
+    }
+    if (!show) return
+    val qColors = LocalQBrowseColors.current
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .padding(horizontal = 12.dp)
+            .graphicsLayer {
+                val p = forwardProgress.value
+                translationX = 28f - p * 44f
+                val s = 0.76f + p * 0.24f
+                scaleX = s
+                scaleY = s
+                alpha = (p * 2.4f).coerceIn(0f, 1f)
+            }
+            .size(46.dp)
+            .glassCard(
+                shape = CircleShape,
+                backgroundColor = qColors.surfaceElevated,
+                borderColor = qColors.spaceAccent.copy(alpha = 0.48f),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = QBrowseIcons.ArrowRight,
+            contentDescription = null,
+            tint = qColors.spaceAccent,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
+
+@Composable
+private fun PullToRefreshPill(
+    progressState: androidx.compose.runtime.FloatState,
+    isRefreshing: Boolean,
+    webBackdrop: BackdropSnapshot?,
+    modifier: Modifier = Modifier,
+) {
+    val rawProgress by remember { androidx.compose.runtime.derivedStateOf { progressState.floatValue } }
+    if (rawProgress <= 0.04f && !isRefreshing) return
+    val qColors = LocalQBrowseColors.current
+    val armed = rawProgress >= 1.0f
+    val animProgress by animateFloatAsState(
+        targetValue = if (isRefreshing) 1f else rawProgress.coerceIn(0f, 1.15f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "ptrSpringProgress",
+    )
+    val armedScale by animateFloatAsState(
+        targetValue = if (armed || isRefreshing) 1.04f else 0.94f + animProgress * 0.06f,
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 480f),
+        label = "ptrArmedScale",
+    )
+    val spinTransition = rememberInfiniteTransition(label = "ptrSpin")
+    val spinAngle by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 820, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "ptrSpinAngle",
+    )
+    val pulseAlpha by spinTransition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.72f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "ptrPulseAlpha",
+    )
+
+    val accent = qColors.spaceAccent
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                translationY = if (isRefreshing) 4f else (animProgress - 0.25f) * 34f
+                scaleX = armedScale
+                scaleY = armedScale
+                alpha = if (isRefreshing) 1f else (animProgress * 1.5f).coerceIn(0f, 1f)
+            },
+    ) {
+        WebBackdropGlassContainer(
+            shape = CircleShape,
+            webBackdrop = webBackdrop,
+            borderColor = if (armed || isRefreshing) accent.copy(alpha = if (isRefreshing) pulseAlpha else 0.78f) else null,
+        ) {
+            Box(
+                modifier = Modifier.size(44.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(22.dp)) {
+                    val strokeW = 2.4.dp.toPx()
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.14f),
+                        style = Stroke(width = strokeW),
+                    )
+                    if (isRefreshing) {
+                        drawCircle(
+                            color = accent.copy(alpha = pulseAlpha * 0.24f),
+                            radius = size.minDimension * 0.66f,
+                        )
+                        drawArc(
+                            color = accent,
+                            startAngle = spinAngle,
+                            sweepAngle = 260f,
+                            useCenter = false,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        )
+                    } else {
+                        val sweep = (animProgress.coerceIn(0f, 1f) * 300f).coerceAtLeast(20f)
+                        drawArc(
+                            color = if (armed) accent else Color.White.copy(alpha = 0.90f),
+                            startAngle = -90f + animProgress * 180f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh",
+                    tint = if (armed || isRefreshing) accent else Color.White.copy(alpha = 0.86f),
+                    modifier = Modifier
+                        .size(11.dp)
+                        .graphicsLayer {
+                            rotationZ = if (isRefreshing) spinAngle else animProgress * 180f
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BurnSiteOverlay() {
+    val burnProgress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        burnProgress.animateTo(1f, tween(durationMillis = 880, easing = QBrowseMotion.EaseOutExpo))
+    }
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val p = burnProgress.value
+        val sweepY = size.height * (1f - p)
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.55f to Color(0x55F97316).copy(alpha = (1f - p) * 0.48f),
+                1f to Color(0x99EF4444).copy(alpha = (1f - p) * 0.72f),
+            ),
+            topLeft = androidx.compose.ui.geometry.Offset(0f, sweepY * 0.35f),
+            size = androidx.compose.ui.geometry.Size(size.width, size.height),
+        )
+        for (i in 0 until 26) {
+            val fx = ((i * 137 + 29) % 100) / 100f * size.width
+            val rise = (p * size.height * (0.45f + (i % 5) * 0.14f))
+            val fy = size.height - rise - (i % 7) * 40f
+            val r = (3.5f + (i % 4) * 2.2f) * (1f - p * 0.65f)
+            if (r > 0.5f) {
+                drawCircle(
+                    color = if (i % 2 == 0) Color(0xFFF97316) else Color(0xFFFBBF24),
+                    radius = r,
+                    center = androidx.compose.ui.geometry.Offset(fx, fy),
+                    alpha = (1f - p).coerceIn(0f, 1f),
+                )
+            }
+        }
+    }
+}

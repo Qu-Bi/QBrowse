@@ -21,12 +21,12 @@ export function getLocalizedPresetTagline(preset, t) {
 
 export default function PresetLayoutWireframe({ preset, isSelected, isBright, compact = false }) {
     const isTopBar = preset.topBarPosition !== 'bottom';
+    const isTopTabLayout = preset.tabLayout === 'top';
     const isLeftSidebar = preset.sidebarPosition !== 'right';
     const sidebarStyle = preset.sidebarStyle || 'classic';
-    const isSidebarHidden = sidebarStyle === 'hidden';
-    const isSidebarCompact = sidebarStyle === 'compact';
-    const isSidebarFloating = sidebarStyle === 'floating';
-    const isSidebarAutoHide = sidebarStyle === 'auto-hide';
+    const isSidebarHidden = isTopTabLayout || sidebarStyle === 'hidden';
+    const isSidebarFloating = !isTopTabLayout && sidebarStyle === 'floating';
+    const isSidebarAutoHide = !isTopTabLayout && sidebarStyle === 'auto-hide';
     const showDock = !!(preset.dockEnabled || preset.showDock || preset.dockVisible || preset.dockPosition === 'bottom');
     const isSquare = preset.frameCurvature === 'square' || preset.frameCurvature === 'sharp';
     const isCohesive = preset.frameCurvature === 'cohesive';
@@ -71,19 +71,33 @@ export default function PresetLayoutWireframe({ preset, isSelected, isBright, co
                 {isLeftSidebar ? renderNavDots() : renderActionDots()}
             </div>
 
-            {/* Centered Mini Address Capsule */}
-            <div
-                className={`flex-1 max-w-[96px] mx-auto h-2 ${isSquare ? 'rounded-none' : 'rounded-full'} transition-colors flex items-center justify-center px-1`}
-                style={{
-                    backgroundColor: isSelected ? `${accent}25` : (isBright ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)'),
-                    border: `1px solid ${isSelected ? `${accent}50` : 'transparent'}`
-                }}
-            >
-                <span
-                    className={`w-8 h-0.5 ${isSquare ? 'rounded-none' : 'rounded-full'}`}
-                    style={{ backgroundColor: isSelected ? accent : (isBright ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.25)') }}
-                />
-            </div>
+            {/* Centered Mini Address Capsule (plus horizontal tab pills in Top Tabs mode) */}
+            {isTopTabLayout ? (
+                <div className="flex-1 flex items-center gap-1 px-1 min-w-0">
+                    <div
+                        className={`w-10 h-2 ${isSquare ? 'rounded-none' : 'rounded-full'} shrink-0`}
+                        style={{
+                            backgroundColor: isSelected ? `${accent}25` : (isBright ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)'),
+                            border: `1px solid ${isSelected ? `${accent}50` : 'transparent'}`
+                        }}
+                    />
+                    <div className={`w-6 h-2 ${isSquare ? 'rounded-none' : 'rounded-md'}`} style={{ backgroundColor: isSelected ? `${accent}40` : (isBright ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.16)') }} />
+                    <div className={`w-5 h-2 ${isSquare ? 'rounded-none' : 'rounded-md'} ${isBright ? 'bg-black/[0.06]' : 'bg-white/[0.08]'}`} />
+                </div>
+            ) : (
+                <div
+                    className={`flex-1 max-w-[96px] mx-auto h-2 ${isSquare ? 'rounded-none' : 'rounded-full'} transition-colors flex items-center justify-center px-1`}
+                    style={{
+                        backgroundColor: isSelected ? `${accent}25` : (isBright ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)'),
+                        border: `1px solid ${isSelected ? `${accent}50` : 'transparent'}`
+                    }}
+                >
+                    <span
+                        className={`w-8 h-0.5 ${isSquare ? 'rounded-none' : 'rounded-full'}`}
+                        style={{ backgroundColor: isSelected ? accent : (isBright ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.25)') }}
+                    />
+                </div>
+            )}
 
             {/* Right cluster: Action dots when left sidebar, Nav dots when right sidebar (+ window controls if hidden) */}
             <div className="flex items-center justify-end gap-1 min-w-[18px]">
@@ -113,51 +127,33 @@ export default function PresetLayoutWireframe({ preset, isSelected, isBright, co
             {/* FULL-HEIGHT SIDEBAR (Left or Right, omitted when hidden) */}
             {!isSidebarHidden && (
                 <div
-                    className={`${isSidebarCompact ? 'w-4 px-0.5 py-1 items-center' : 'w-9 p-1'} h-full shrink-0 ${sidebarRadius} flex flex-col justify-between border ${sidebarSurface}`}
+                    className={`w-9 p-1 h-full shrink-0 ${sidebarRadius} flex flex-col justify-between border ${sidebarSurface}`}
                 >
                     {/* Window controls at top of sidebar */}
-                    <div className={`flex flex-col ${isSidebarCompact ? 'items-center gap-1' : 'gap-1'}`}>
-                        <div className={`flex ${isSidebarCompact ? 'justify-center' : isLeftSidebar ? 'justify-start' : 'justify-end'} pb-0.5`}>
-                            {isSidebarCompact ? (
-                                <span className="w-1.5 h-1 rounded-full bg-current opacity-40" />
-                            ) : (
-                                renderWindowDots(true)
-                            )}
+                    <div className="flex flex-col gap-1">
+                        <div className={`flex ${isLeftSidebar ? 'justify-start' : 'justify-end'} pb-0.5`}>
+                            {renderWindowDots(true)}
                         </div>
 
                         {/* Sidebar tab items */}
-                        {isSidebarCompact ? (
-                            <div className="flex flex-col items-center gap-1">
-                                <div
-                                    className={`w-2 h-2 ${isSquare ? 'rounded-none' : 'rounded-xs'}`}
-                                    style={{
-                                        backgroundColor: isSelected ? accent : (isBright ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.25)'),
-                                        boxShadow: isSelected ? `0 0 4px ${accent}60` : undefined
-                                    }}
-                                />
-                                <div className={`w-2 h-2 ${isSquare ? 'rounded-none' : 'rounded-xs'} ${isBright ? 'bg-black/[0.1]' : 'bg-white/[0.1]'}`} />
-                                {!compact && <div className={`w-2 h-2 ${isSquare ? 'rounded-none' : 'rounded-xs'} ${isBright ? 'bg-black/[0.06]' : 'bg-white/[0.06]'}`} />}
-                            </div>
-                        ) : (
-                            <div className="flex flex-col gap-1">
-                                <div
-                                    className={`h-1.5 ${isSquare ? 'rounded-none' : 'rounded-sm'} transition-all`}
-                                    style={{
-                                        backgroundColor: isSelected ? accent : (isBright ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.2)'),
-                                        boxShadow: isSelected ? `0 0 6px ${accent}60` : undefined
-                                    }}
-                                />
-                                <div className={`h-1.5 ${isSquare ? 'rounded-none' : 'rounded-sm'} ${isBright ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`} />
-                                {!compact && <div className={`h-1.5 ${isSquare ? 'rounded-none' : 'rounded-sm'} ${isBright ? 'bg-black/[0.05]' : 'bg-white/[0.05]'}`} />}
-                            </div>
-                        )}
+                        <div className="flex flex-col gap-1">
+                            <div
+                                className={`h-1.5 ${isSquare ? 'rounded-none' : 'rounded-sm'} transition-all`}
+                                style={{
+                                    backgroundColor: isSelected ? accent : (isBright ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.2)'),
+                                    boxShadow: isSelected ? `0 0 6px ${accent}60` : undefined
+                                }}
+                            />
+                            <div className={`h-1.5 ${isSquare ? 'rounded-none' : 'rounded-sm'} ${isBright ? 'bg-black/[0.08]' : 'bg-white/[0.08]'}`} />
+                            {!compact && <div className={`h-1.5 ${isSquare ? 'rounded-none' : 'rounded-sm'} ${isBright ? 'bg-black/[0.05]' : 'bg-white/[0.05]'}`} />}
+                        </div>
                     </div>
 
                     {/* Mini Workspace Dots */}
-                    <div className={`flex gap-0.5 pt-0.5 ${isSidebarCompact ? 'justify-center' : isLeftSidebar ? 'justify-start' : 'justify-end'}`}>
+                    <div className={`flex gap-0.5 pt-0.5 ${isLeftSidebar ? 'justify-start' : 'justify-end'}`}>
                         <span className="w-1 h-1 rounded-full bg-current opacity-40" />
-                        {!isSidebarCompact && <span className="w-1 h-1 rounded-full bg-current opacity-25" />}
-                        {!isSidebarCompact && isDev && <span className="w-1 h-1 rounded-full bg-current opacity-25" />}
+                        <span className="w-1 h-1 rounded-full bg-current opacity-25" />
+                        {isDev && <span className="w-1 h-1 rounded-full bg-current opacity-25" />}
                     </div>
                 </div>
             )}

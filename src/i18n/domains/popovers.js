@@ -10,6 +10,7 @@ const en = {
         colorPink: "Pink",
         highlight: "Highlight",
         highlightWith: "Highlight with {color}",
+        extExtensions: "Extensions",
         extSplitView: "Split View",
         extTheme: "Theme & Smart Dark",
         extShield: "QShield Tracker Blocker",
@@ -276,6 +277,8 @@ const en = {
         preferences: "Preferences",
         browsingHistory: "Browsing History",
         entriesCount: "{count} entries",
+        syncExtensions: "Extensions",
+        syncExtensionsDesc: "{count} extensions",
         e2eSyncTitle: "End-to-End Encrypted Cloud Sync",
         e2eSyncDesc: "Sign in to synchronize passwords, open tabs, and settings across your devices with zero-knowledge AES-256 encryption.",
         signInRegister: "Sign In / Register",
@@ -781,6 +784,15 @@ const en = {
         instruction: "Click and drag to select an area to snip • Press {key} to cancel",
         snipBtn: "Snip",
         cancelEsc: "Cancel (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "Site Security Check",
+        deepTlsCheck: "Deep TLS & Reputation Check",
+        checkingTls: "Checking TLS & reputation...",
+        levelSafe: "Safe",
+        levelCaution: "Caution",
+        levelSuspicious: "Suspicious",
+        levelDanger: "Dangerous"
     }
 };
 
@@ -794,6 +806,7 @@ const pl = {
         colorPink: "Różowy",
         highlight: "Wyróżnij",
         highlightWith: "Wyróżnij kolorem: {color}",
+        extExtensions: "Rozszerzenia",
         extSplitView: "Podział ekranu",
         extTheme: "Motyw i inteligentny tryb ciemny",
         extShield: "Bloker śledzenia QShield",
@@ -1060,6 +1073,8 @@ const pl = {
         preferences: "Preferencje",
         browsingHistory: "Historia przeglądania",
         entriesCount: "{count} wpisów",
+        syncExtensions: "Rozszerzenia",
+        syncExtensionsDesc: "{count} rozszerzeń",
         e2eSyncTitle: "Szyfrowana synchronizacja E2EE w chmurze",
         e2eSyncDesc: "Zaloguj się, aby synchronizować hasła, otwarte karty i ustawienia między urządzeniami z szyfrowaniem AES-256 zero-knowledge.",
         signInRegister: "Zaloguj się / Zarejestruj",
@@ -1529,6 +1544,15 @@ const pl = {
         snipBtn: "Wytnij",
         cancelEsc: "Anuluj (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Kontrola bezpieczeństwa witryny",
+        deepTlsCheck: "Głęboka kontrola TLS i reputacji",
+        checkingTls: "Sprawdzanie TLS i reputacji...",
+        levelSafe: "Bezpieczna",
+        levelCaution: "Ostrożność",
+        levelSuspicious: "Podejrzana",
+        levelDanger: "Niebezpieczna"
+    },
     permission: {
         thisSite: "Ta witryna",
         sessionOnly: "Tylko w tej sesji",
@@ -1578,6 +1602,7 @@ const fr = {
         colorPink: "Rose",
         highlight: "Surligner",
         highlightWith: "Surligner en {color}",
+        extExtensions: "Extensions",
         extSplitView: "Vue fractionnée",
         extTheme: "Thème et mode sombre intelligent",
         extShield: "Bloqueur de traqueurs QShield",
@@ -1844,6 +1869,8 @@ const fr = {
         preferences: "Préférences",
         browsingHistory: "Historique de navigation",
         entriesCount: "{count} entrées",
+        syncExtensions: "Extensions",
+        syncExtensionsDesc: "{count} extensions",
         e2eSyncTitle: "Synchro cloud chiffrée de bout en bout",
         e2eSyncDesc: "Connectez-vous pour synchroniser mots de passe, onglets et réglages entre vos appareils avec chiffrement AES-256 zéro connaissance.",
         signInRegister: "Connexion / Inscription",
@@ -2313,6 +2340,15 @@ const fr = {
         snipBtn: "Capturer",
         cancelEsc: "Annuler (Échap)"
     },
+    siteInfo: {
+        securityCheckTitle: "Vérification de sécurité du site",
+        deepTlsCheck: "Vérification TLS et réputation approfondie",
+        checkingTls: "Vérification TLS et réputation...",
+        levelSafe: "Sûr",
+        levelCaution: "Prudence",
+        levelSuspicious: "Suspect",
+        levelDanger: "Dangereux"
+    },
     permission: {
         thisSite: "Ce site",
         sessionOnly: "Session uniquement",
@@ -2362,6 +2398,7 @@ const de = {
         colorPink: "Pink",
         highlight: "Hervorheben",
         highlightWith: "Hervorheben in {color}",
+        extExtensions: "Erweiterungen",
         extSplitView: "Geteilte Ansicht",
         extTheme: "Design & Smart Dark",
         extShield: "QShield Tracker-Blocker",
@@ -2628,6 +2665,8 @@ const de = {
         preferences: "Einstellungen",
         browsingHistory: "Browserverlauf",
         entriesCount: "{count} Einträge",
+        syncExtensions: "Erweiterungen",
+        syncExtensionsDesc: "{count} Erweiterungen",
         e2eSyncTitle: "Ende-zu-Ende-verschlüsselter Cloud Sync",
         e2eSyncDesc: "Melden Sie sich an, um Passwörter, Tabs und Einstellungen geräteübergreifend mit Zero-Knowledge AES-256 zu synchronisieren.",
         signInRegister: "Anmelden / Registrieren",
@@ -3097,6 +3136,15 @@ const de = {
         snipBtn: "Aufnehmen",
         cancelEsc: "Abbrechen (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Website-Sicherheitsprüfung",
+        deepTlsCheck: "Tiefe TLS- & Reputationsprüfung",
+        checkingTls: "TLS & Reputation werden geprüft...",
+        levelSafe: "Sicher",
+        levelCaution: "Vorsicht",
+        levelSuspicious: "Verdächtig",
+        levelDanger: "Gefährlich"
+    },
     permission: {
         thisSite: "Diese Website",
         sessionOnly: "Nur für diese Sitzung",
@@ -3146,6 +3194,7 @@ const es = {
         colorPink: "Rosa",
         highlight: "Resaltar",
         highlightWith: "Resaltar en {color}",
+        extExtensions: "Extensiones",
         extSplitView: "Vista dividida",
         extTheme: "Tema y modo oscuro inteligente",
         extShield: "Bloqueador de rastreadores QShield",
@@ -3412,6 +3461,8 @@ const es = {
         preferences: "Preferencias",
         browsingHistory: "Historial de navegación",
         entriesCount: "{count} entradas",
+        syncExtensions: "Extensiones",
+        syncExtensionsDesc: "{count} extensiones",
         e2eSyncTitle: "Sincronización en la nube cifrada E2EE",
         e2eSyncDesc: "Inicia sesión para sincronizar contraseñas, pestañas y ajustes entre tus dispositivos con cifrado AES-256.",
         signInRegister: "Iniciar sesión / Registrarse",
@@ -3881,6 +3932,15 @@ const es = {
         snipBtn: "Capturar",
         cancelEsc: "Cancelar (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Comprobación de seguridad del sitio",
+        deepTlsCheck: "Comprobación profunda de TLS y reputación",
+        checkingTls: "Comprobando TLS y reputación...",
+        levelSafe: "Seguro",
+        levelCaution: "Precaución",
+        levelSuspicious: "Sospechoso",
+        levelDanger: "Peligroso"
+    },
     permission: {
         thisSite: "Este sitio",
         sessionOnly: "Solo sesión",
@@ -3930,6 +3990,7 @@ const pt = {
         colorPink: "Rosa",
         highlight: "Realçar",
         highlightWith: "Realçar em {color}",
+        extExtensions: "Extensões",
         extSplitView: "Visualização dividida",
         extTheme: "Tema e modo escuro inteligente",
         extShield: "Bloqueador de rastreadores QShield",
@@ -4196,6 +4257,8 @@ const pt = {
         preferences: "Preferências",
         browsingHistory: "Histórico de navegação",
         entriesCount: "{count} registros",
+        syncExtensions: "Extensões",
+        syncExtensionsDesc: "{count} extensões",
         e2eSyncTitle: "Sincronização na nuvem criptografada E2EE",
         e2eSyncDesc: "Entre para sincronizar senhas, guias abertas e ajustes entre seus dispositivos com criptografia AES-256.",
         signInRegister: "Entrar / Registrar",
@@ -4665,6 +4728,15 @@ const pt = {
         snipBtn: "Capturar",
         cancelEsc: "Cancelar (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Verificação de segurança do site",
+        deepTlsCheck: "Verificação profunda de TLS e reputação",
+        checkingTls: "Verificando TLS e reputação...",
+        levelSafe: "Seguro",
+        levelCaution: "Atenção",
+        levelSuspicious: "Suspeito",
+        levelDanger: "Perigoso"
+    },
     permission: {
         thisSite: "Este site",
         sessionOnly: "Apenas nesta sessão",
@@ -4714,6 +4786,7 @@ const zh = {
         colorPink: "粉色",
         highlight: "高亮",
         highlightWith: "使用{color}高亮",
+        extExtensions: "扩展程序",
         extSplitView: "分屏浏览",
         extTheme: "主题与智能深色",
         extShield: "QShield 追踪拦截器",
@@ -4980,6 +5053,8 @@ const zh = {
         preferences: "偏好设置",
         browsingHistory: "浏览历史",
         entriesCount: "{count} 条记录",
+        syncExtensions: "扩展程序",
+        syncExtensionsDesc: "{count} 个扩展",
         e2eSyncTitle: "端到端加密云同步",
         e2eSyncDesc: "登录即可通过 AES-256 零知识加密跨设备同步密码、打开的标签页和设置。",
         signInRegister: "登录 / 注册",
@@ -5449,6 +5524,15 @@ const zh = {
         snipBtn: "截图",
         cancelEsc: "取消 (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "网站安全检查",
+        deepTlsCheck: "深度 TLS 与信誉检查",
+        checkingTls: "正在检查 TLS 与信誉...",
+        levelSafe: "安全",
+        levelCaution: "注意",
+        levelSuspicious: "可疑",
+        levelDanger: "危险"
+    },
     permission: {
         thisSite: "此网站",
         sessionOnly: "仅限本次会话",
@@ -5498,6 +5582,7 @@ const ja = {
         colorPink: "ピンク",
         highlight: "ハイライト",
         highlightWith: "{color}でハイライト",
+        extExtensions: "拡張機能",
         extSplitView: "分割表示",
         extTheme: "テーマ＆スマートダーク",
         extShield: "QShield トラッカー遮断",
@@ -5764,6 +5849,8 @@ const ja = {
         preferences: "環境設定",
         browsingHistory: "閲覧履歴",
         entriesCount: "{count} 件",
+        syncExtensions: "拡張機能",
+        syncExtensionsDesc: "{count} 件の拡張機能",
         e2eSyncTitle: "エンドツーエンド暗号化クラウド同期",
         e2eSyncDesc: "サインインすると、AES-256 ゼロ知識暗号化でパスワード、タブ、設定をデバイス間で同期できます。",
         signInRegister: "サインイン / 登録",
@@ -6233,6 +6320,15 @@ const ja = {
         snipBtn: "切り取り",
         cancelEsc: "キャンセル (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "サイトセキュリティチェック",
+        deepTlsCheck: "詳細 TLS・レピュテーションチェック",
+        checkingTls: "TLS とレピュテーションを確認中...",
+        levelSafe: "安全",
+        levelCaution: "注意",
+        levelSuspicious: "不審",
+        levelDanger: "危険"
+    },
     permission: {
         thisSite: "このサイト",
         sessionOnly: "このセッションのみ",
@@ -6282,6 +6378,7 @@ const ru = {
         colorPink: "Розовый",
         highlight: "Выделить",
         highlightWith: "Выделить цветом: {color}",
+        extExtensions: "Расширения",
         extSplitView: "Раздельный экран",
         extTheme: "Тема и умный тёмный режим",
         extShield: "Блокировщик трекеров QShield",
@@ -6548,6 +6645,8 @@ const ru = {
         preferences: "Параметры",
         browsingHistory: "История просмотров",
         entriesCount: "{count} зап.",
+        syncExtensions: "Расширения",
+        syncExtensionsDesc: "{count} расширений",
         e2eSyncTitle: "Сквозная шифрованная синхронизация",
         e2eSyncDesc: "Войдите для синхронизации паролей, вкладок и настроек между устройствами с шифрованием AES-256.",
         signInRegister: "Войти / Регистрация",
@@ -7017,6 +7116,15 @@ const ru = {
         snipBtn: "Снять",
         cancelEsc: "Отмена (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Проверка безопасности сайта",
+        deepTlsCheck: "Глубокая проверка TLS и репутации",
+        checkingTls: "Проверка TLS и репутации...",
+        levelSafe: "Безопасно",
+        levelCaution: "Осторожно",
+        levelSuspicious: "Подозрительно",
+        levelDanger: "Опасно"
+    },
     permission: {
         thisSite: "Этот сайт",
         sessionOnly: "Только на сеанс",
@@ -7066,6 +7174,7 @@ const it = {
         colorPink: "Rosa",
         highlight: "Evidenzia",
         highlightWith: "Evidenzia in {color}",
+        extExtensions: "Estensioni",
         extSplitView: "Vista divisa",
         extTheme: "Tema e modalità scura smart",
         extShield: "Blocco tracker QShield",
@@ -7332,6 +7441,8 @@ const it = {
         preferences: "Preferenze",
         browsingHistory: "Cronologia",
         entriesCount: "{count} voci",
+        syncExtensions: "Estensioni",
+        syncExtensionsDesc: "{count} estensioni",
         e2eSyncTitle: "Sync cloud crittografata end-to-end",
         e2eSyncDesc: "Accedi per sincronizzare password, schede aperte e impostazioni tra i tuoi dispositivi con crittografia AES-256.",
         signInRegister: "Accedi / Registrati",
@@ -7801,6 +7912,15 @@ const it = {
         snipBtn: "Acquisisci",
         cancelEsc: "Annulla (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Controllo sicurezza del sito",
+        deepTlsCheck: "Controllo approfondito TLS e reputazione",
+        checkingTls: "Verifica TLS e reputazione...",
+        levelSafe: "Sicuro",
+        levelCaution: "Attenzione",
+        levelSuspicious: "Sospetto",
+        levelDanger: "Pericoloso"
+    },
     permission: {
         thisSite: "Questo sito",
         sessionOnly: "Solo sessione",
@@ -7850,6 +7970,7 @@ const uk = {
         colorPink: "Рожевий",
         highlight: "Виділити",
         highlightWith: "Виділити кольором: {color}",
+        extExtensions: "Розширення",
         extSplitView: "Розділений екран",
         extTheme: "Тема та розумний темний режим",
         extShield: "Блокувальник трекерів QShield",
@@ -8116,6 +8237,8 @@ const uk = {
         preferences: "Параметри",
         browsingHistory: "Історія переглядів",
         entriesCount: "{count} зап.",
+        syncExtensions: "Розширення",
+        syncExtensionsDesc: "{count} розширень",
         e2eSyncTitle: "Наскрізна шифрована синхронізація",
         e2eSyncDesc: "Увійдіть, щоб синхронізувати паролі, вкладки та налаштування між пристроями із шифруванням AES-256.",
         signInRegister: "Увійти / Реєстрація",
@@ -8585,6 +8708,15 @@ const uk = {
         snipBtn: "Зняти",
         cancelEsc: "Скасувати (Esc)"
     },
+    siteInfo: {
+        securityCheckTitle: "Перевірка безпеки сайту",
+        deepTlsCheck: "Глибока перевірка TLS і репутації",
+        checkingTls: "Перевірка TLS і репутації...",
+        levelSafe: "Безпечно",
+        levelCaution: "Обережно",
+        levelSuspicious: "Підозріло",
+        levelDanger: "Небезпечно"
+    },
     permission: {
         thisSite: "Цей сайт",
         sessionOnly: "Лише на сеанс",
@@ -8634,6 +8766,7 @@ const ko = {
         colorPink: "분홍",
         highlight: "형광펜",
         highlightWith: "{color} 형광펜으로 강조",
+        extExtensions: "확장 프로그램",
         extSplitView: "화면 분할",
         extTheme: "테마 및 스마트 다크",
         extShield: "QShield 추적기 차단",
@@ -8900,6 +9033,8 @@ const ko = {
         preferences: "환경설정",
         browsingHistory: "방문 기록",
         entriesCount: "{count}개 항목",
+        syncExtensions: "확장 프로그램",
+        syncExtensionsDesc: "확장 프로그램 {count}개",
         e2eSyncTitle: "종단간 암호화 클라우드 동기화",
         e2eSyncDesc: "로그인하여 영지식 AES-256 암호화로 기기 간 비밀번호, 열린 탭 및 설정을 동기화하세요.",
         signInRegister: "로그인 / 회원가입",
@@ -9368,6 +9503,15 @@ const ko = {
         instruction: "클릭하고 드래그하여 영역을 선택하세요 • {key} 키를 눌러 취소",
         snipBtn: "캡처",
         cancelEsc: "취소 (Esc)"
+    },
+    siteInfo: {
+        securityCheckTitle: "사이트 보안 검사",
+        deepTlsCheck: "심층 TLS 및 평판 검사",
+        checkingTls: "TLS 및 평판 확인 중...",
+        levelSafe: "안전",
+        levelCaution: "주의",
+        levelSuspicious: "의심스러움",
+        levelDanger: "위험"
     },
     permission: {
         thisSite: "이 사이트",

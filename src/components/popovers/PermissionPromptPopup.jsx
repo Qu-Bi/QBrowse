@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
     Mic, Video, MapPin, Bell, Clipboard, Music, Compass, Clock,
-    Monitor, LayoutGrid, Volume2, ExternalLink, ShieldAlert, X, Shield
+    Monitor, LayoutGrid, Volume2, ExternalLink, ShieldAlert, X, Shield,
+    Gamepad2, Usb, Bluetooth, Cable
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
@@ -116,6 +117,46 @@ function getPermissionMeta(permissionKey, host, t) {
                 accentClass: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
                 accentBrightClass: 'text-amber-700 bg-amber-500/10 border-amber-500/25'
             };
+        case 'hid':
+            return {
+                icon: Gamepad2,
+                title: t('pop.permission.titleHid', null, 'Controllers & HID Devices'),
+                description: t('pop.permission.descHid', { host: safeHost }, `${safeHost} wants to access HID devices and controllers`),
+                accentClass: 'text-indigo-400 bg-indigo-500/15 border-indigo-500/30',
+                accentBrightClass: 'text-indigo-600 bg-indigo-500/10 border-indigo-500/25'
+            };
+        case 'usb':
+            return {
+                icon: Usb,
+                title: t('pop.permission.titleUsb', null, 'USB Devices'),
+                description: t('pop.permission.descUsb', { host: safeHost }, `${safeHost} wants to access USB devices`),
+                accentClass: 'text-sky-400 bg-sky-500/15 border-sky-500/30',
+                accentBrightClass: 'text-sky-600 bg-sky-500/10 border-sky-500/25'
+            };
+        case 'serial':
+            return {
+                icon: Cable,
+                title: t('pop.permission.titleSerial', null, 'Serial Ports'),
+                description: t('pop.permission.descSerial', { host: safeHost }, `${safeHost} wants to access serial ports`),
+                accentClass: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/30',
+                accentBrightClass: 'text-emerald-600 bg-emerald-500/10 border-emerald-500/25'
+            };
+        case 'bluetooth':
+            return {
+                icon: Bluetooth,
+                title: t('pop.permission.titleBluetooth', null, 'Bluetooth Devices'),
+                description: t('pop.permission.descBluetooth', { host: safeHost }, `${safeHost} wants to connect to Bluetooth devices`),
+                accentClass: 'text-blue-400 bg-blue-500/15 border-blue-500/30',
+                accentBrightClass: 'text-blue-600 bg-blue-500/10 border-blue-500/25'
+            };
+        case 'gamepad':
+            return {
+                icon: Gamepad2,
+                title: t('pop.permission.titleGamepad', null, 'Gamepad Access'),
+                description: t('pop.permission.descGamepad', { host: safeHost }, `${safeHost} wants to read connected gamepads`),
+                accentClass: 'text-indigo-400 bg-indigo-500/15 border-indigo-500/30',
+                accentBrightClass: 'text-indigo-600 bg-indigo-500/10 border-indigo-500/25'
+            };
         default:
             return {
                 icon: ShieldAlert,
@@ -204,7 +245,7 @@ export default function PermissionPromptPopup() {
         ? {
             backgroundColor: '#fcfcfd',
             backgroundImage: 'linear-gradient(180deg, rgba(255,255,255,0.98) 0%, rgba(246,247,251,0.98) 100%)',
-            boxShadow: '0 20px 48px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95)',
+            boxShadow: '0 20px 48px rgba(0, 0, 0, 0.16), 0 4px 12px rgba(0, 0, 0, 0.08)',
             isolation: 'isolate'
         }
         : {
@@ -212,7 +253,7 @@ export default function PermissionPromptPopup() {
             backgroundImage: isEphemeral
                 ? 'linear-gradient(180deg, rgba(32, 24, 52, 0.98) 0%, rgba(17, 14, 27, 0.99) 100%)'
                 : 'linear-gradient(180deg, rgba(28, 31, 44, 0.98) 0%, rgba(17, 19, 29, 0.99) 100%)',
-            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.68), 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12)',
+            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.68), 0 6px 18px rgba(0, 0, 0, 0.42)',
             isolation: 'isolate'
         };
 
@@ -236,15 +277,6 @@ export default function PermissionPromptPopup() {
                     : (isClosing ? 'animate-slide-up-fade-out pointer-events-none' : 'animate-slide-down-fade')
             }`}
         >
-            {/* Top Accent Shimmer Line */}
-            <div
-                className={`h-[2px] w-full ${
-                    isEphemeral
-                        ? 'bg-gradient-to-r from-purple-500/80 via-fuchsia-400/90 to-purple-500/80'
-                        : 'bg-gradient-to-r from-accent/80 via-amber-300/75 to-accent/80'
-                }`}
-            />
-
             <div className="p-3.5 flex flex-col gap-3">
                 {/* Header */}
                 <div className="flex items-start justify-between gap-2.5">

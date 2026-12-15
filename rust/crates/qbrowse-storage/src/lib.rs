@@ -141,6 +141,18 @@ impl StorageEngine {
         history::clear_history(&conn, space_id_opt)
     }
 
+    /// Wipes all user data tables in qbrowse.db while keeping the open SQLite handle valid.
+    pub fn wipe_all_data(&self) -> Result<()> {
+        {
+            let conn = self.conn.lock();
+            conn.execute_batch(
+                "DELETE FROM history; DELETE FROM site_permissions; DELETE FROM settings_kv; DELETE FROM annotations;",
+            )?;
+        }
+        self.ephemeral_permissions.clear();
+        Ok(())
+    }
+
     pub fn import_legacy_history(&self, json_items: &str) -> Result<usize> {
         let mut conn = self.conn.lock();
         history::import_legacy_history(&mut conn, json_items)

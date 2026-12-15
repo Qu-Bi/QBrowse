@@ -57,11 +57,76 @@ function isAvailable() {
   }
 }
 
+function extDownloadAndUnpackCws(extId, chromeVersion, destRoot) {
+  return getAddon().extDownloadAndUnpackCws(extId, chromeVersion, destRoot);
+}
+
+function extInspectUnpacked(dirPath) {
+  return getAddon().extInspectUnpacked(dirPath);
+}
+
+function sysWebAuthnIsSupported() {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnIsSupported === 'function') {
+      return Boolean(addon.sysWebauthnIsSupported());
+    }
+  } catch {}
+  return false;
+}
+
+function sysWebAuthnIsUvpaa() {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnIsUvpaa === 'function') {
+      return Boolean(addon.sysWebauthnIsUvpaa());
+    }
+  } catch {}
+  return false;
+}
+
+function sysWebAuthnApiVersion() {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnApiVersion === 'function') {
+      return Number(addon.sysWebauthnApiVersion()) || 0;
+    }
+  } catch {}
+  return 0;
+}
+
+function sysWebAuthnGetAssertion(hwnd, req) {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnGetAssertion === 'function') {
+      return addon.sysWebauthnGetAssertion(hwnd, req);
+    }
+  } catch {}
+  return { unsupported: true };
+}
+
+function sysWebAuthnMakeCredential(hwnd, req) {
+  try {
+    const addon = getAddon();
+    if (typeof addon?.sysWebauthnMakeCredential === 'function') {
+      return addon.sysWebauthnMakeCredential(hwnd, req);
+    }
+  } catch {}
+  return { unsupported: true };
+}
+
 module.exports = new Proxy(
   {
     getAddon,
     isAvailable,
     resolveNativeBinaryPath,
+    extDownloadAndUnpackCws,
+    extInspectUnpacked,
+    sysWebAuthnIsSupported,
+    sysWebAuthnIsUvpaa,
+    sysWebAuthnApiVersion,
+    sysWebAuthnGetAssertion,
+    sysWebAuthnMakeCredential,
   },
   {
     get(target, prop) {

@@ -8,11 +8,12 @@ import {
     HelpCircle, RotateCcw, RotateCw, Scissors, Clipboard, CheckSquare,
     Code, Terminal, Briefcase, User, EyeOff, Shield, FolderOpen, Plus,
     CornerDownLeft, ChevronRight, ArrowRightLeft, Bookmark, Check, ShieldCheck,
-    SlidersHorizontal, Settings, Rocket, Compass, Coffee, Folder, Heart, GitBranch
+    SlidersHorizontal, Settings, Rocket, Compass, Coffee, Folder, Heart, GitBranch, Puzzle, Palette
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import useAIStore from '../../store/useAIStore';
+import useExtensionStore from '../../store/useExtensionStore';
 import { useAnnotationStore, HIGHLIGHT_COLORS } from '../../store/useAnnotationStore';
 import { isTabForPin, getPinHomeUrl, isSamePinHomeUrl } from '../../utils/pinnedAppHelpers';
 import { buildSearchEngineUrl, getSearchEngineById, isLikelyWebUrl } from '../../utils/searchEngines';
@@ -198,7 +199,7 @@ function MenuContainer({ x, y, isClosing, onClose, children, className = '' }) {
                 ref={containerRef}
                 data-context-menu
                 tabIndex={-1}
-                className={`fixed z-[30000] flex flex-col max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${getLiquidGlassMenuClasses(isBright)} ${isClosing ? 'animate-pop-out' : 'animate-pop-in'} ${className}`}
+                className={`fixed z-[30000] flex flex-col max-h-[calc(100vh-24px)] max-w-[calc(100vw-24px)] overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${getLiquidGlassMenuClasses(isBright)} ${isClosing ? 'animate-pop-out pointer-events-none' : 'animate-pop-in'} ${className}`}
                 style={{
                     top: `${pos.y}px`,
                     left: `${pos.x}px`,
@@ -559,6 +560,7 @@ function HighlightSwatches({ onSelectColor }) {
 }
 
 export const TOPBAR_EXTENSION_ICONS = [
+    { id: 'extensions', label: 'Extensions', labelKey: 'pop.ctx.extExtensions' },
     { id: 'splitview', label: 'Split View', labelKey: 'pop.ctx.extSplitView' },
     { id: 'theme', label: 'Theme & Smart Dark', labelKey: 'pop.ctx.extTheme' },
     { id: 'shield', label: 'QShield Tracker Blocker', labelKey: 'pop.ctx.extShield' },
@@ -611,6 +613,8 @@ export default function ContextMenuProvider({ children }) {
     
     const showToast = useUIStore(state => state.showToast);
     const theme = useUIStore(state => state.theme);
+    const selectionToolsMode = useUIStore(state => state.settings?.selectionToolsMode || 'popup');
+    const extContextMenus = useExtensionStore(state => state.contextMenus) || [];
 
     // Tab store methods
     const activeSpace = useTabStore(state => state.activeSpace);
@@ -1072,21 +1076,25 @@ export default function ContextMenuProvider({ children }) {
                                     }}
                                 />
 
-                                <HighlightSwatches
-                                    onSelectColor={(colorId) => {
-                                        handleContextHighlight(colorId);
-                                        closeContextMenu();
-                                    }}
-                                />
+                                {selectionToolsMode !== 'disabled' && (
+                                    <>
+                                        <HighlightSwatches
+                                            onSelectColor={(colorId) => {
+                                                handleContextHighlight(colorId);
+                                                closeContextMenu();
+                                            }}
+                                        />
 
-                                <MenuItem
-                                    icon={StickyNote}
-                                    label={t('pop.ctx.addNote', null, 'Add Note...')}
-                                    onClick={() => {
-                                        handleContextAddNote();
-                                        closeContextMenu();
-                                    }}
-                                />
+                                        <MenuItem
+                                            icon={StickyNote}
+                                            label={t('pop.ctx.addNote', null, 'Add Note...')}
+                                            onClick={() => {
+                                                handleContextAddNote();
+                                                closeContextMenu();
+                                            }}
+                                        />
+                                    </>
+                                )}
 
                                 {/* AI Actions Submenu */}
                                 <MenuItemWithSubmenu
@@ -1303,6 +1311,39 @@ export default function ContextMenuProvider({ children }) {
                                     );
                                 })()}
                                 <MenuItem
+                                    icon={Palette}
+                                    label={t('pop.ctx.recolorWebsite', null, 'Recolor Website...')}
+                                    shortcut="Ctrl+Shift+P"
+                                    onClick={() => {
+                                        useUIStore.getState().toggleSiteRecolor(true);
+                                        closeContextMenu();
+                                    }}
+                                />
+                                {(() => {
+                                    const uiState = useUIStore.getState();
+                                    const isEphemeral = activeSpace === 'ghost' || activeSpace === 'tor';
+                                    let cleanHost = '';
+                                    try {
+                                        if (pageURL) cleanHost = new URL(pageURL).hostname.replace(/^www\./i, '').toLowerCase();
+                                    } catch (_) {}
+                                    const cfg = isEphemeral
+                                        ? uiState.recolorSessionByTab?.[activeTab?.id]
+                                        : (cleanHost ? uiState.siteRecolorByDomain?.[cleanHost] : null);
+                                    const hasRecolor = Boolean(cfg && (cfg.autoTheme?.enabled || (cfg.elementRules && cfg.elementRules.length > 0)));
+                                    if (!hasRecolor) return null;
+                                    return (
+                                        <MenuItem
+                                            icon={RotateCcw}
+                                            label={t('pop.ctx.resetSiteColors', null, 'Reset Site Colors')}
+                                            onClick={() => {
+                                                uiState.clearSiteRecolorForDomain(cleanHost, { ephemeral: isEphemeral, tabId: activeTab?.id });
+                                                showToast(t('chrome.recolorResetToast', { domain: cleanHost }, `Reset custom colors for ${cleanHost}`));
+                                                closeContextMenu();
+                                            }}
+                                        />
+                                    );
+                                })()}
+                                <MenuItem
                                     icon={Search}
                                     label={t('pop.ctx.findInPage', null, 'Find in Page...')}
                                     shortcut="Ctrl+F"
@@ -1383,6 +1424,47 @@ export default function ContextMenuProvider({ children }) {
                                 <MenuDivider />
                             </>
                         )}
+
+                        {/* Registered Extension Context Menus */}
+                        {(() => {
+                            const matchingExtItems = extContextMenus.filter((item) => {
+                                if (!item || !item.title || item.visible === false) return false;
+                                const ctxs = Array.isArray(item.contexts) && item.contexts.length > 0 ? item.contexts : ['page'];
+                                if (ctxs.includes('all')) return true;
+                                if (hasSelection && ctxs.includes('selection')) return true;
+                                if (linkURL && ctxs.includes('link')) return true;
+                                if (hasImage && ctxs.includes('image')) return true;
+                                if (isEditable && ctxs.includes('editable')) return true;
+                                if (ctxs.includes('page')) return true;
+                                return false;
+                            });
+                            if (matchingExtItems.length === 0) return null;
+                            return (
+                                <>
+                                    {matchingExtItems.map((item) => (
+                                        <MenuItem
+                                            key={`ext-ctx-${item.extId || 'ext'}-${item.id}`}
+                                            icon={Puzzle}
+                                            label={selectionText ? item.title.replace(/%s/g, selectionText.slice(0, 24)) : item.title}
+                                            disabled={item.enabled === false}
+                                            onClick={() => {
+                                                window.electronAPI?.extContextMenuClick?.(item.id, {
+                                                    extId: item.extId,
+                                                    pageUrl: pageURL,
+                                                    linkUrl: linkURL,
+                                                    srcUrl: srcURL,
+                                                    selectionText,
+                                                    mediaType: cm.mediaType,
+                                                    editable: Boolean(isEditable)
+                                                });
+                                                closeContextMenu();
+                                            }}
+                                        />
+                                    ))}
+                                    <MenuDivider />
+                                </>
+                            );
+                        })()}
 
                         <MenuItem
                             icon={Terminal}
@@ -1715,7 +1797,7 @@ export default function ContextMenuProvider({ children }) {
                                                 key={tab.id}
                                                 data-menu-item
                                                 onClick={() => handleSelectTab(tab)}
-                                                className={`group flex items-center justify-between px-2 py-1.5 rounded-xl text-xs transition cursor-pointer ${
+                                                className={`group flex items-center justify-between px-2 py-1.5 rounded-xl text-xs transition cursor-pointer ${tab.isClosing ? 'animate-row-collapse pointer-events-none' : ''} ${
                                                     tab.active
                                                         ? (isBright ? 'bg-accent/20 border border-accent/40 text-zinc-900 font-semibold shadow-xs' : 'bg-accent/20 border border-accent/40 text-white shadow-[0_0_12px_rgba(99,102,241,0.2)]')
                                                         : (isBright ? 'bg-black/[0.03] hover:bg-black/[0.07] text-zinc-700 hover:text-zinc-950 border border-transparent' : 'bg-white/[0.03] hover:bg-white/[0.08] text-white/80 hover:text-white border border-transparent')
@@ -1980,7 +2062,7 @@ export default function ContextMenuProvider({ children }) {
                                 icon={Settings}
                                 label={t('pop.ctx.toolbarSettings', null, 'Toolbar Settings...')}
                                 onClick={() => {
-                                    useUIStore.getState().openModal('settings');
+                                    useUIStore.getState().openSettings('layout');
                                     closeTopBarContextMenu();
                                 }}
                             />
@@ -2023,7 +2105,7 @@ export default function ContextMenuProvider({ children }) {
                                 icon={Settings}
                                 label={t('pop.ctx.toolbarSettings', null, 'Toolbar Settings...')}
                                 onClick={() => {
-                                    useUIStore.getState().openModal('settings');
+                                    useUIStore.getState().openSettings('layout');
                                     closeTopBarContextMenu();
                                 }}
                             />

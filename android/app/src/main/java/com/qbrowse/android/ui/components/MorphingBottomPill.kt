@@ -1,0 +1,844 @@
+package com.qbrowse.android.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.qbrowse.android.model.AddressBarPosition
+import com.qbrowse.android.model.BackdropSnapshot
+import com.qbrowse.android.model.BrowserTab
+import com.qbrowse.android.model.DockAction
+import com.qbrowse.android.model.PillState
+import com.qbrowse.android.model.SpaceType
+import com.qbrowse.android.theme.LocalBackdropBlurAvailable
+import com.qbrowse.android.theme.LocalQBrowseColors
+import com.qbrowse.android.theme.LocalWebScrollYState
+import com.qbrowse.android.theme.QBrowseMotion
+import com.qbrowse.android.theme.bounceClick
+import com.qbrowse.android.theme.liquidGlassSurface
+import com.qbrowse.android.theme.qStatusBarsPadding
+import com.qbrowse.android.ui.rememberQBrowseHaptics
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * 3-State Morphing Floating Pill (QBrowse Mobile):
+ * - COLLAPSED: slim centered micro-capsule showing domain only when scrolling down
+ * - MINIMAL (default): clean single pill with lock/shield + URL + home + refresh (zero inner outline)
+ * - DOCK_EXPANDED: stays floating, reveals 1 non-scrolling row of 3-7 custom action icons
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MorphingBottomPill(
+    tab: BrowserTab?,
+    activeSpace: SpaceType,
+    torActive: Boolean,
+    shieldEnabled: Boolean,
+    pillState: PillState,
+    dockActions: List<DockAction>,
+    tabCountInSpace: Int,
+    webBackdrop: BackdropSnapshot? = null,
+    swipeTabsEnabled: Boolean = true,
+    addressBarPosition: AddressBarPosition = AddressBarPosition.BOTTOM,
+    prevTabPreview: BrowserTab? = null,
+    nextTabPreview: BrowserTab? = null,
+    onPillStateChange: (PillState) -> Unit,
+    onOpenOmnibox: () -> Unit,
+    onOpenSiteInfo: () -> Unit,
+    onGoHome: () -> Unit,
+    onRefreshOrStop: () -> Unit,
+    onOpenQuickMenu: () -> Unit,
+    onOpenTorPanel: () -> Unit = {},
+    onOpenTabSwitcher: () -> Unit = {},
+    onNewTab: () -> Unit = {},
+    onSwipeTab: (Int) -> Unit,
+    onDockAction: (DockAction) -> Unit,
+    onGesturePulse: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val qColors = LocalQBrowseColors.current
+    val haptics = rememberQBrowseHaptics()
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = (dragX * 0.35f).coerceIn(-64f, 64f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 700f),
+        label = "pillDragX",
+    )
+    val animatedOffsetY by animateFloatAsState(
+        targetValue = (dragY * 0.25f).coerceIn(-26f, 22f),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 700f),
+        label = "pillDragY",
+    )
+
+    val cornerRadius by animateDpAsState(
+        targetValue = when (pillState) {
+            PillState.COLLAPSED -> 999.dp
+            PillState.MINIMAL -> 26.dp
+            PillState.DOCK_EXPANDED -> 24.dp
+        },
+        animationSpec = QBrowseMotion.PillMorphSpring,
+        label = "pillCorner",
+    )
+
+    val isTop = addressBarPosition == AddressBarPosition.TOP
+    val swipePreviewTab = when {
+        !swipeTabsEnabled || pillState == PillState.COLLAPSED -> null
+        abs(dragX) <= 18f || abs(dragX) <= abs(dragY) -> null
+        dragX < 0f -> nextTabPreview
+        else -> prevTabPreview
+    }
+    val swipeWillSwitch = swipePreviewTab != null && abs(dragX) > 52f
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isTop) Modifier.qStatusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)
+                else Modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (!isTop && swipePreviewTab != null) {
+            SwipeTabPreviewPill(
+                tab = swipePreviewTab,
+                goingNext = dragX < 0f,
+                armed = swipeWillSwitch,
+                webBackdrop = webBackdrop,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(animatedOffsetX.roundToInt(), animatedOffsetY.roundToInt()) },
+        contentAlignment = if (isTop) Alignment.TopCenter else Alignment.BottomCenter,
+    ) {
+        val shape = RoundedCornerShape(cornerRadius)
+        val widthModifier = if (pillState == PillState.COLLAPSED) {
+            Modifier.wrapContentWidth().widthIn(min = 112.dp, max = 196.dp)
+        } else {
+            Modifier.fillMaxWidth()
+        }
+        val canHazeBlur = LocalBackdropBlurAvailable.current
+        val useWebBackdrop = webBackdrop != null && qColors.isLiquidGlass && !canHazeBlur
+        var lastPulseMs by remember { mutableLongStateOf(0L) }
+        val baseContainerModifier = widthModifier.animateContentSize(
+            animationSpec = QBrowseMotion.PillSizeSpring,
+        )
+        val outerSurfaceModifier = if (useWebBackdrop) {
+            baseContainerModifier.clip(shape)
+        } else {
+            baseContainerModifier.liquidGlassSurface(
+                shape = shape,
+                backgroundColor = qColors.pillBackground,
+                borderColor = null,
+                borderWidth = 1.dp,
+                blurRadius = qColors.glassBlurDp.dp,
+                elevation = 0.dp,
+            )
+        }
+        Box(
+            modifier = outerSurfaceModifier,
+            contentAlignment = Alignment.Center,
+        ) {
+            if (useWebBackdrop && webBackdrop != null) {
+                WebBackdropBlurLayer(
+                    webBackdrop = webBackdrop,
+                    blurRadiusDp = (qColors.glassBlurDp * 0.65f).coerceIn(10f, 22f),
+                    modifier = Modifier.matchParentSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Color(0xFF0E1016).copy(alpha = (qColors.glassTintOpacity * 0.44f).coerceIn(0.14f, 0.42f)),
+                            shape,
+                        )
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.08f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                            shape,
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.24f),
+                                    Color.White.copy(alpha = 0.09f),
+                                    Color.White.copy(alpha = 0.06f),
+                                ),
+                            ),
+                            shape = shape,
+                        ),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .then(if (pillState == PillState.COLLAPSED) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
+                .pointerInput(pillState, isTop) {
+                    detectDragGestures(
+                        onDragStart = {
+                            dragX = 0f
+                            dragY = 0f
+                            onGesturePulse()
+                        },
+                        onDragCancel = {
+                            dragX = 0f
+                            dragY = 0f
+                        },
+                        onDragEnd = {
+                            val absX = abs(dragX)
+                            val absY = abs(dragY)
+                            val expandSwipe = if (isTop) dragY > 0f else dragY < 0f
+                            if (absY > absX && absY > 34f) {
+                                haptics.pillSnap()
+                                onGesturePulse()
+                                if (expandSwipe) {
+                                    when (pillState) {
+                                        PillState.COLLAPSED -> onPillStateChange(PillState.MINIMAL)
+                                        PillState.MINIMAL -> onPillStateChange(PillState.DOCK_EXPANDED)
+                                        PillState.DOCK_EXPANDED -> onOpenTabSwitcher()
+                                    }
+                                } else {
+                                    when (pillState) {
+                                        PillState.DOCK_EXPANDED -> onPillStateChange(PillState.MINIMAL)
+                                        PillState.MINIMAL -> onPillStateChange(PillState.COLLAPSED)
+                                        PillState.COLLAPSED -> Unit
+                                    }
+                                }
+                            } else if (swipeTabsEnabled && absX > absY && absX > 52f && pillState != PillState.COLLAPSED) {
+                                haptics.pillSnap()
+                                onGesturePulse()
+                                if (dragX < 0f) onSwipeTab(1) else onSwipeTab(-1)
+                            }
+                            dragX = 0f
+                            dragY = 0f
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragX += dragAmount.x
+                            dragY += dragAmount.y
+                            val now = System.currentTimeMillis()
+                            if (now - lastPulseMs >= 48L) {
+                                lastPulseMs = now
+                                onGesturePulse()
+                            }
+                        },
+                    )
+                },
+        ) {
+            AnimatedContent(
+                targetState = pillState == PillState.COLLAPSED,
+                transitionSpec = {
+                    (fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo)) + scaleIn(
+                        initialScale = 0.94f,
+                        animationSpec = QBrowseMotion.CardSpring,
+                    )) togetherWith (fadeOut(tween(130)) + scaleOut(targetScale = 0.94f))
+                },
+                label = "pillCollapsedMorph",
+            ) { isCollapsed ->
+                if (isCollapsed) {
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .wrapContentWidth()
+                            .clickable {
+                                haptics.pillSnap()
+                                onPillStateChange(PillState.MINIMAL)
+                            }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (torActive) QBrowseIcons.TorOnion else if (shieldEnabled) QBrowseIcons.Shield else QBrowseIcons.Lock,
+                            contentDescription = null,
+                            tint = when {
+                                torActive -> qColors.torPurple
+                                shieldEnabled -> qColors.shieldGreen
+                                else -> qColors.spaceAccent
+                            },
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = tab?.displayHost ?: "QBrowse",
+                            color = qColors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Minimal Floating Pill row: lock/shield + domain URL + home/tor + refresh/menu
+                        if (pillState == PillState.DOCK_EXPANDED && !isTop) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        haptics.pillSnap()
+                                        onPillStateChange(PillState.MINIMAL)
+                                    }
+                                    .padding(top = 5.dp, bottom = 0.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 30.dp, height = 3.dp)
+                                        .clip(CircleShape)
+                                        .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.24f)),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .bounceClick {
+                                        if (activeSpace == SpaceType.GHOST) onOpenTorPanel() else onOpenSiteInfo()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        activeSpace == SpaceType.GHOST -> QBrowseIcons.TorOnion
+                                        shieldEnabled -> QBrowseIcons.Shield
+                                        else -> QBrowseIcons.Lock
+                                    },
+                                    contentDescription = if (activeSpace == SpaceType.GHOST) "Tor circuit" else "Site security",
+                                    tint = when {
+                                        torActive -> qColors.torPurple
+                                        activeSpace == SpaceType.GHOST -> qColors.spaceAccent
+                                        shieldEnabled -> qColors.shieldGreen
+                                        else -> qColors.textSecondary
+                                    },
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            haptics.tap()
+                                            onOpenOmnibox()
+                                        },
+                                        onLongClick = {
+                                            haptics.pillSnap()
+                                            onOpenTabSwitcher()
+                                        },
+                                    )
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = tab?.displayHost ?: "Search or enter URL",
+                                    color = if (tab?.isNewTab != false) qColors.textSecondary else qColors.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (tab?.isNewTab != false) qColors.spaceAccent.copy(alpha = 0.16f)
+                                        else androidx.compose.ui.graphics.Color.Transparent,
+                                    )
+                                    .bounceClick(pressedScale = 0.88f, onClick = onGoHome),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = QBrowseIcons.Home,
+                                    contentDescription = "Home",
+                                    tint = if (tab?.isNewTab != false) qColors.spaceAccent else qColors.textPrimary.copy(alpha = 0.86f),
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(2.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .bounceClick(pressedScale = 0.88f, onClick = onRefreshOrStop),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (tab?.isLoading == true) QBrowseIcons.X else QBrowseIcons.RefreshCw,
+                                    contentDescription = if (tab?.isLoading == true) "Stop loading" else "Refresh page",
+                                    tint = qColors.textPrimary.copy(alpha = 0.86f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+
+                        // Subtle loading progress bar integrated inside the pill
+                        if (tab?.isLoading == true && tab.progress > 0f && tab.progress < 1f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(tab.progress.coerceIn(0.05f, 1f))
+                                    .height(2.dp)
+                                    .background(qColors.spaceAccent),
+                            )
+                        }
+
+                        // Floating Quick Dock: single non-scrolling evenly spaced row of 3-7 customizable icons
+                        AnimatedVisibility(
+                            visible = pillState == PillState.DOCK_EXPANDED && !isTop,
+                            enter = expandVertically(QBrowseMotion.PillSizeSpring) + fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo)),
+                            exit = shrinkVertically(QBrowseMotion.PillSizeSpring) + fadeOut(tween(140)),
+                        ) {
+                            Column {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(0.5.dp)
+                                        .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f)),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 8.dp, end = 8.dp, bottom = 6.dp, top = 3.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val visibleActions = dockActions.take(7)
+                                    visibleActions.forEach { action ->
+                                        val enabled = when (action) {
+                                            DockAction.BACK -> tab?.canGoBack == true
+                                            DockAction.FORWARD -> tab?.canGoForward == true
+                                            else -> true
+                                        }
+                                        DockIconButton(
+                                            action = action,
+                                            enabled = enabled,
+                                            tabCount = tabCountInSpace,
+                                            accentColor = qColors.spaceAccent,
+                                            onClick = { onDockAction(action) },
+                                            onLongClick = if (action == DockAction.TABS) onNewTab else null,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+        if (isTop && swipePreviewTab != null) {
+            Spacer(Modifier.height(8.dp))
+            SwipeTabPreviewPill(
+                tab = swipePreviewTab,
+                goingNext = dragX < 0f,
+                armed = swipeWillSwitch,
+                webBackdrop = webBackdrop,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SwipeTabPreviewPill(
+    tab: BrowserTab,
+    goingNext: Boolean,
+    armed: Boolean,
+    webBackdrop: BackdropSnapshot?,
+) {
+    val qColors = LocalQBrowseColors.current
+    WebBackdropGlassContainer(
+        shape = RoundedCornerShape(999.dp),
+        webBackdrop = webBackdrop,
+        borderColor = if (armed) qColors.spaceAccent.copy(alpha = 0.72f) else null,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = if (goingNext) QBrowseIcons.ArrowRight else QBrowseIcons.ArrowLeft,
+                contentDescription = null,
+                tint = if (armed) qColors.spaceAccent else qColors.textSecondary,
+                modifier = Modifier.size(14.dp),
+            )
+            FaviconImage(
+                url = tab.url,
+                title = tab.title,
+                size = 16.dp,
+                cornerRadius = 4.dp,
+            )
+            Text(
+                text = tab.title.ifBlank { tab.displayHost.ifBlank { "New Tab" } },
+                color = if (armed) qColors.textPrimary else qColors.textSecondary,
+                fontSize = 11.5.sp,
+                fontWeight = if (armed) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DockIconButton(
+    action: DockAction,
+    enabled: Boolean,
+    tabCount: Int,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val qColors = LocalQBrowseColors.current
+    val tint = if (enabled) qColors.textPrimary else qColors.textSecondary.copy(alpha = 0.35f)
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .bounceClick(
+                enabled = enabled,
+                pressedScale = 0.88f,
+                onLongClick = onLongClick,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (action == DockAction.TABS) {
+            val countLabel = if (tabCount > 99) "99+" else tabCount.toString()
+            val countSize = if (tabCount >= 10) 9.5.sp else 11.sp
+            Box(
+                modifier = Modifier
+                    .size(21.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .border(1.5.dp, qColors.textPrimary.copy(alpha = 0.88f), RoundedCornerShape(6.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = countLabel,
+                    style = TextStyle(
+                        color = qColors.textPrimary,
+                        fontSize = countSize,
+                        lineHeight = countSize,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+        } else {
+            Icon(
+                imageVector = iconForDockAction(action),
+                contentDescription = action.label,
+                tint = if (action == DockAction.AI) accentColor else tint,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+    }
+}
+
+fun iconForDockAction(action: DockAction): ImageVector = when (action) {
+    DockAction.BACK -> QBrowseIcons.ArrowLeft
+    DockAction.FORWARD -> QBrowseIcons.ArrowRight
+    DockAction.TABS -> Icons.Rounded.ViewCarousel
+    DockAction.AI -> QBrowseIcons.Sparkles
+    DockAction.DOWNLOADS -> QBrowseIcons.Download
+    DockAction.READER -> QBrowseIcons.BookOpen
+    DockAction.VAULT -> QBrowseIcons.Key
+    DockAction.SHARE -> QBrowseIcons.Share2
+    DockAction.MENU -> QBrowseIcons.Menu
+}
+
+@Composable
+fun WebBackdropBlurLayer(
+    webBackdrop: BackdropSnapshot,
+    blurRadiusDp: Float,
+    modifier: Modifier = Modifier,
+) {
+    var myBounds by remember { mutableStateOf(Rect.Zero) }
+    val version = webBackdrop.version
+    val scrollYState = LocalWebScrollYState.current
+
+    Canvas(
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                myBounds = coords.boundsInWindow()
+            }
+            .blur(blurRadiusDp.dp),
+    ) {
+        // Read version and live scrollY inside draw phase so Compose updates at 120Hz without recomposition
+        @Suppress("UNUSED_VARIABLE")
+        val frameTick = version
+        val currentScrollY = scrollYState.intValue
+        val bmp = webBackdrop.bitmap
+        val bmpW = bmp.width
+        val bmpH = bmp.height
+        val webW = webBackdrop.webWidthPx.coerceAtLeast(1).toFloat()
+        val webH = webBackdrop.webHeightPx.coerceAtLeast(1).toFloat()
+        val dstW = size.width.roundToInt().coerceAtLeast(1)
+        val dstH = size.height.roundToInt().coerceAtLeast(1)
+
+        val relLeft = if (myBounds.width > 0f) myBounds.left - webBackdrop.webOriginX else 0f
+        val relTop = if (myBounds.height > 0f) myBounds.top - webBackdrop.webOriginY else 0f
+        val relW = if (myBounds.width > 0f) myBounds.width else size.width
+        val relH = if (myBounds.height > 0f) myBounds.height else size.height
+
+        val scaleX = bmpW.toFloat() / webW
+        val scaleY = bmpH.toFloat() / webH
+        val scrollDeltaPx = (currentScrollY - webBackdrop.capturedScrollY).toFloat().coerceIn(-webH * 0.45f, webH * 0.45f)
+
+        val srcW = (relW * scaleX).roundToInt().coerceIn(1, bmpW)
+        val srcH = (relH * scaleY).roundToInt().coerceIn(1, bmpH)
+        val srcLeft = (relLeft * scaleX).roundToInt().coerceIn(0, (bmpW - srcW).coerceAtLeast(0))
+        val srcTop = ((relTop + scrollDeltaPx) * scaleY).roundToInt().coerceIn(0, (bmpH - srcH).coerceAtLeast(0))
+
+        drawImage(
+            image = bmp,
+            srcOffset = IntOffset(srcLeft, srcTop),
+            srcSize = IntSize(srcW, srcH),
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(dstW, dstH),
+            filterQuality = FilterQuality.Medium,
+        )
+    }
+}
+
+@Composable
+fun WebBackdropGlassContainer(
+    shape: androidx.compose.ui.graphics.Shape,
+    webBackdrop: BackdropSnapshot?,
+    modifier: Modifier = Modifier,
+    borderColor: Color? = null,
+    tintAlphaMultiplier: Float = 0.44f,
+    content: @Composable () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    val canHazeBlur = LocalBackdropBlurAvailable.current
+    val useWebBackdrop = webBackdrop != null && qColors.isLiquidGlass && !canHazeBlur
+
+    Box(
+        modifier = modifier.clip(shape),
+    ) {
+        if (useWebBackdrop && webBackdrop != null) {
+            WebBackdropBlurLayer(
+                webBackdrop = webBackdrop,
+                blurRadiusDp = (qColors.glassBlurDp * 0.65f).coerceIn(10f, 22f),
+                modifier = Modifier.matchParentSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Color(0xFF0E1016).copy(alpha = (qColors.glassTintOpacity * tintAlphaMultiplier).coerceIn(0.14f, 0.42f)),
+                        shape,
+                    )
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.08f),
+                                Color.Transparent,
+                            ),
+                        ),
+                        shape,
+                    )
+                    .border(
+                        1.dp,
+                        borderColor?.let { Brush.linearGradient(listOf(it, it.copy(alpha = 0.55f))) }
+                            ?: Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.24f),
+                                    Color.White.copy(alpha = 0.09f),
+                                    Color.White.copy(alpha = 0.14f),
+                                ),
+                            ),
+                        shape,
+                    ),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .liquidGlassSurface(
+                        shape = shape,
+                        backgroundColor = qColors.surfaceElevated,
+                        borderColor = borderColor,
+                        borderWidth = 1.dp,
+                        blurRadius = qColors.glassBlurDp.dp,
+                        elevation = 0.dp,
+                    ),
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+fun TopModeBottomNavBar(
+    tab: BrowserTab?,
+    tabCountInSpace: Int,
+    webBackdrop: BackdropSnapshot? = null,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onOpenTabs: () -> Unit,
+    onNewTab: () -> Unit = {},
+    onOpenAi: () -> Unit,
+    onOpenQuickMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val qColors = LocalQBrowseColors.current
+    val haptics = rememberQBrowseHaptics()
+    val shape = RoundedCornerShape(24.dp)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        WebBackdropGlassContainer(
+            shape = shape,
+            webBackdrop = webBackdrop,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DockIconButton(
+                    action = DockAction.BACK,
+                    enabled = tab?.canGoBack == true,
+                    tabCount = tabCountInSpace,
+                    accentColor = qColors.spaceAccent,
+                    onClick = onBack,
+                )
+                DockIconButton(
+                    action = DockAction.FORWARD,
+                    enabled = tab?.canGoForward == true,
+                    tabCount = tabCountInSpace,
+                    accentColor = qColors.spaceAccent,
+                    onClick = onForward,
+                )
+                DockIconButton(
+                    action = DockAction.TABS,
+                    enabled = true,
+                    tabCount = tabCountInSpace,
+                    accentColor = qColors.spaceAccent,
+                    onClick = onOpenTabs,
+                    onLongClick = onNewTab,
+                )
+                DockIconButton(
+                    action = DockAction.AI,
+                    enabled = true,
+                    tabCount = tabCountInSpace,
+                    accentColor = qColors.spaceAccent,
+                    onClick = onOpenAi,
+                )
+                DockIconButton(
+                    action = DockAction.MENU,
+                    enabled = true,
+                    tabCount = tabCountInSpace,
+                    accentColor = qColors.spaceAccent,
+                    onClick = onOpenQuickMenu,
+                )
+            }
+        }
+    }
+}

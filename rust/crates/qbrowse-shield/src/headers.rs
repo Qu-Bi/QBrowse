@@ -283,6 +283,41 @@ fn delete_headers_case_insensitive(map: &mut Map<String, Value>, target_lower: &
     }
 }
 
+fn get_header_case_insensitive<'a>(
+    map: &'a Map<String, Value>,
+    target_lower: &str,
+) -> Option<(&'a String, &'a Value)> {
+    map.iter().find(|(k, _)| k.to_lowercase() == target_lower)
+}
+
+fn set_header_case_insensitive(map: &mut Map<String, Value>, preferred: &str, val: Value) {
+    let existing_key = map
+        .keys()
+        .find(|k| k.to_lowercase() == preferred.to_lowercase())
+        .cloned();
+    delete_headers_case_insensitive(map, &preferred.to_lowercase());
+    map.insert(existing_key.unwrap_or_else(|| preferred.to_string()), val);
+}
+
+fn build_chrome_sec_ch_ua(existing: Option<&Value>, version: &str, default_grease_ver: &str) -> String {
+    let raw = existing
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let grease = raw
+        .split(',')
+        .map(str::trim)
+        .find(|part| {
+            let l = part.to_lowercase();
+            l.contains("not") && l.contains("brand") && part.contains(";v=")
+        })
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("\"Not_A Brand\";v=\"{}\"", default_grease_ver));
+    format!(
+        "\"Google Chrome\";v=\"{}\", \"Chromium\";v=\"{}\", {}",
+        version, version, grease
+    )
+}
+
 pub fn evaluate_request_headers_inner(
     url: &str,
     top_url: &str,
@@ -298,36 +333,38 @@ pub fn evaluate_request_headers_inner(
     delete_headers_case_insensitive(&mut headers, "x-electron-version");
 
     if strip_fp_headers {
-        headers.insert(
-            "User-Agent".to_string(),
+        set_header_case_insensitive(
+            &mut headers,
+            "User-Agent",
             Value::String(DEFAULT_CHROME_USER_AGENT.to_string()),
         );
-        headers.insert(
-            "sec-ch-ua".to_string(),
-            Value::String(
-                "\"Google Chrome\";v=\"134\", \"Chromium\";v=\"134\", \"Not_A Brand\";v=\"24\""
-                    .to_string(),
-            ),
+        let existing_ch_ua = get_header_case_insensitive(&headers, "sec-ch-ua")
+            .map(|(_, v)| v.clone());
+        let ch_ua_val = build_chrome_sec_ch_ua(existing_ch_ua.as_ref(), "134", "24");
+        set_header_case_insensitive(&mut headers, "sec-ch-ua", Value::String(ch_ua_val));
+        set_header_case_insensitive(
+            &mut headers,
+            "sec-ch-ua-mobile",
+            Value::String("?0".to_string()),
         );
-        headers.insert("sec-ch-ua-mobile".to_string(), Value::String("?0".to_string()));
-        headers.insert(
-            "sec-ch-ua-platform".to_string(),
+        set_header_case_insensitive(
+            &mut headers,
+            "sec-ch-ua-platform",
             Value::String("\"Windows\"".to_string()),
         );
-        if headers.contains_key("sec-ch-ua-full-version-list") {
-            headers.insert(
-                "sec-ch-ua-full-version-list".to_string(),
-                Value::String(
-                    "\"Google Chrome\";v=\"134.0.0.0\", \"Chromium\";v=\"134.0.0.0\", \"Not_A Brand\";v=\"24.0.0.0\""
-                        .to_string(),
-                ),
+        if let Some((_, full_list_val)) = get_header_case_insensitive(&headers, "sec-ch-ua-full-version-list").map(|(k, v)| (k.clone(), v.clone())) {
+            let full_val = build_chrome_sec_ch_ua(Some(&full_list_val), "134.0.0.0", "24.0.0.0");
+            set_header_case_insensitive(
+                &mut headers,
+                "sec-ch-ua-full-version-list",
+                Value::String(full_val),
             );
         }
         delete_headers_case_insensitive(&mut headers, "x-client-data");
     }
 
     if send_dnt {
-        headers.insert("DNT".to_string(), Value::String("1".to_string()));
+        set_header_case_insensitive(&mut headers, "DNT", Value::String("1".to_string()));
     }
 
     if should_strip_third_party_cookies(

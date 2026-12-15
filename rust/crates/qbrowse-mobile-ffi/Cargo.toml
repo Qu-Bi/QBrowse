@@ -1,0 +1,23 @@
+[package]
+name = "qbrowse-mobile-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "qbrowse_mobile_ffi"
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow.workspace = true
+jni = "0.21"
+once_cell.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+qbrowse-reader = { path = "../qbrowse-reader" }
+qbrowse-shield = { path = "../qbrowse-shield" }
+qbrowse-sync = { path = "../qbrowse-sync" }
+qbrowse-torrent = { path = "../qbrowse-torrent" }
+qbrowse-vault = { path = "../qbrowse-vault" }

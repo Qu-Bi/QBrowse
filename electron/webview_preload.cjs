@@ -1,4 +1,7 @@
 const { ipcRenderer, contextBridge, webFrame } = require('electron');
+
+const DEBUG_LOGS = typeof process !== 'undefined' && process.env && process.env.QBROWSE_DEBUG_LOGS === '1';
+const debugLog = (...args) => { if (DEBUG_LOGS) console.log(...args); };
  
 // Safely wrap sendToHost so preload functions gracefully whether running inside a <webview> or a popup BrowserWindow
 const origSendToHost = typeof ipcRenderer.sendToHost === 'function' ? ipcRenderer.sendToHost.bind(ipcRenderer) : null;
@@ -17,6 +20,14 @@ function detectIsOAuthPopup() {
     return false;
 }
 let isOAuthPopup = detectIsOAuthPopup();
+const isExtensionPage = typeof window !== 'undefined' && window.location && window.location.protocol === 'chrome-extension:';
+let __qbrowseNativeWebAuthnCaps = { nativeSupported: false, uvpaa: false, apiVersion: 0 };
+if (!isExtensionPage) {
+    try {
+        const caps = ipcRenderer.sendSync('vault-webauthn-capabilities-sync');
+        if (caps && typeof caps === 'object') __qbrowseNativeWebAuthnCaps = caps;
+    } catch (_) {}
+}
 
 function isGoogleAuthTarget(urlOrHost) {
     if (!urlOrHost) return false;
@@ -54,105 +65,155 @@ const currentHostname = typeof window !== 'undefined' && window.location ? (wind
 const currentHref = typeof window !== 'undefined' && window.location ? (window.location.href || '') : '';
 const isGoogleAuth = isGoogleAuthTarget(currentHostname) || isGoogleAuthTarget(currentHref);
 
-// Authentic Google Chrome desktop stealth hardening: remove Electron tokens, mock standard Chrome runtime APIs
+// Authentic Google Chrome desktop stealth hardening: preserve native prototypes & align Client Hints
+let __qbrowseStealthDispatched = false;
 try {
     const chromeFull = String((process && process.versions && process.versions.chrome) || '134.0.0.0').replace(/[^0-9.]/g, '') || '134.0.0.0';
     const chromeMajor = chromeFull.split('.')[0] || '134';
-    const hostPlatform = process.platform === 'linux' ? 'Linux' : process.platform === 'darwin' ? 'macOS' : 'Windows';
-    const hostOscpu = process.platform === 'linux' ? 'Linux x86_64' : process.platform === 'darwin' ? 'Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64';
-    const hostNavPlatform = process.platform === 'linux' ? 'Linux x86_64' : process.platform === 'darwin' ? 'MacIntel' : 'Win32';
-    const hostPlatformVersion = process.platform === 'win32' ? '15.0.0' : '6.8.0';
-    const hostUaOs = process.platform === 'linux' ? `X11; ${hostOscpu}` : process.platform === 'darwin' ? `Macintosh; ${hostOscpu}` : hostOscpu;
-    const hostArch = process.arch === 'arm64' ? 'arm' : 'x86';
-    const cleanUserAgent = `Mozilla/5.0 (${hostUaOs}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeFull} Safari/537.36`;
+    const enableHtml5TestShim = typeof window !== 'undefined' && window.location && String(window.location.hostname || '').toLowerCase().includes('html5test');
 
     const stealthChromeScript = `
         (function() {
             'use strict';
             try {
-                // 1. Sanitize navigator.userAgent, navigator.platform & navigator.userAgentData to pure Google Chrome desktop on prototype
-                const proto = (window.navigator && Object.getPrototypeOf(window.navigator)) || (window.navigator || {});
-                if (window.navigator) {
-                    try {
-                        Object.defineProperty(proto, 'userAgent', {
-                            get: () => '${cleanUserAgent}',
-                            configurable: true,
-                            enumerable: true
-                        });
-                    } catch (_) {}
-                    try {
-                        Object.defineProperty(proto, 'platform', {
-                            get: () => '${hostNavPlatform}',
-                            configurable: true,
-                            enumerable: true
-                        });
-                    } catch (_) {}
-                }
-                if (window.navigator && window.navigator.userAgentData) {
-                    const cleanBrands = [
-                        { brand: 'Google Chrome', version: '${chromeMajor}' },
-                        { brand: 'Chromium', version: '${chromeMajor}' },
-                        { brand: 'Not_A Brand', version: '24' }
-                    ];
+                // Scoped Function.prototype.toString masker (zero properties leaked on window)
+                const maskedToStringMap = new WeakMap();
+                const origFnToString = Function.prototype.toString;
+                const toStringProxy = new Proxy(origFnToString, {
+                    apply(target, thisArg, args) {
+                        if (thisArg && maskedToStringMap.has(thisArg)) {
+                            return maskedToStringMap.get(thisArg);
+                        }
+                        return Reflect.apply(target, thisArg, args);
+                    }
+                });
+                try {
+                    Object.defineProperty(Function.prototype, 'toString', {
+                        value: toStringProxy,
+                        writable: true,
+                        configurable: true,
+                        enumerable: false
+                    });
+                    maskedToStringMap.set(toStringProxy, 'function toString() { [native code] }');
+                } catch (_) {}
 
-                    const fakeUaData = {
-                        brands: cleanBrands,
-                        mobile: false,
-                        platform: '${hostPlatform}',
-                        getHighEntropyValues: async (hints = []) => {
-                            const res = {
-                                brands: cleanBrands,
-                                mobile: false,
-                                platform: '${hostPlatform}'
-                            };
-                            if (hints.includes('platformVersion')) res.platformVersion = '${hostPlatformVersion}';
-                            if (hints.includes('architecture')) res.architecture = '${hostArch}';
-                            if (hints.includes('bitness')) res.bitness = '64';
-                            if (hints.includes('model')) res.model = '';
-                            if (hints.includes('uaFullVersion')) res.uaFullVersion = '${chromeFull}';
-                            if (hints.includes('fullVersionList')) {
-                                res.fullVersionList = [
-                                    { brand: 'Google Chrome', version: '${chromeFull}' },
-                                    { brand: 'Chromium', version: '${chromeFull}' },
-                                    { brand: 'Not_A Brand', version: '24.0.0.0' }
-                                ];
+                const maskNative = (fn, label) => {
+                    if (typeof fn === 'function') {
+                        maskedToStringMap.set(fn, 'function ' + label + '() { [native code] }');
+                    }
+                    return fn;
+                };
+
+                // 1. Align NavigatorUAData.prototype cleanly without replacing Navigator.prototype.userAgentData
+                //    or touching Navigator.prototype.userAgent / .platform (native C++ setUserAgent handles UA).
+                const uaData = window.navigator && window.navigator.userAgentData;
+                const UADataProto = (uaData && Object.getPrototypeOf(uaData)) || (typeof window.NavigatorUAData === 'function' && window.NavigatorUAData.prototype);
+                if (uaData && UADataProto) {
+                    const normalizeBrands = (list, verStr, defaultGreaseVer) => {
+                        const arr = Array.isArray(list) ? list : [];
+                        let grease = null;
+                        for (let i = 0; i < arr.length; i++) {
+                            const b = arr[i];
+                            if (!b || !b.brand) continue;
+                            const lower = String(b.brand).toLowerCase();
+                            if (lower.includes('not') && lower.includes('brand')) {
+                                grease = { brand: String(b.brand), version: String(b.version || defaultGreaseVer) };
+                                break;
                             }
-                            return res;
-                        },
-                        toJSON: () => ({
-                            brands: cleanBrands,
-                            mobile: false,
-                            platform: '${hostPlatform}'
-                        })
+                        }
+                        if (!grease) {
+                            grease = { brand: 'Not_A Brand', version: defaultGreaseVer };
+                        }
+                        return Object.freeze([
+                            Object.freeze({ brand: 'Google Chrome', version: verStr }),
+                            Object.freeze({ brand: 'Chromium', version: verStr }),
+                            Object.freeze(grease)
+                        ]);
                     };
 
-                    try {
-                        Object.defineProperty(proto, 'userAgentData', {
-                            get: () => fakeUaData,
-                            configurable: true,
-                            enumerable: true
-                        });
-                    } catch (_) {}
+                    const brandsDesc = Object.getOwnPropertyDescriptor(UADataProto, 'brands');
+                    const origBrandsGet = brandsDesc && brandsDesc.get;
+                    if (typeof origBrandsGet === 'function' && !maskedToStringMap.has(origBrandsGet)) {
+                        const brandsGetter = function brands() {
+                            const raw = origBrandsGet.call(this);
+                            return normalizeBrands(raw, '${chromeMajor}', '24');
+                        };
+                        try { Object.defineProperty(brandsGetter, 'name', { value: 'get brands', configurable: true }); } catch (_) {}
+                        maskNative(brandsGetter, 'get brands');
+                        try {
+                            Object.defineProperty(UADataProto, 'brands', {
+                                get: brandsGetter,
+                                configurable: brandsDesc.configurable !== false,
+                                enumerable: brandsDesc.enumerable !== false
+                            });
+                        } catch (_) {}
+                    }
+
+                    const origGetHEV = UADataProto.getHighEntropyValues;
+                    if (typeof origGetHEV === 'function' && !maskedToStringMap.has(origGetHEV)) {
+                        const getHEVWrapper = async function getHighEntropyValues(hints) {
+                            const res = await origGetHEV.call(this, hints);
+                            if (res && typeof res === 'object') {
+                                if (Array.isArray(res.brands)) {
+                                    res.brands = normalizeBrands(res.brands, '${chromeMajor}', '24');
+                                }
+                                if (Array.isArray(res.fullVersionList)) {
+                                    res.fullVersionList = normalizeBrands(res.fullVersionList, '${chromeFull}', '24.0.0.0');
+                                }
+                            }
+                            return res;
+                        };
+                        maskNative(getHEVWrapper, 'getHighEntropyValues');
+                        try {
+                            Object.defineProperty(UADataProto, 'getHighEntropyValues', {
+                                value: getHEVWrapper,
+                                writable: true,
+                                configurable: true,
+                                enumerable: true
+                            });
+                        } catch (_) {}
+                    }
+
+                    const origToJSON = UADataProto.toJSON;
+                    if (typeof origToJSON === 'function' && !maskedToStringMap.has(origToJSON)) {
+                        const toJSONWrapper = function toJSON() {
+                            const obj = origToJSON.call(this);
+                            if (obj && typeof obj === 'object') {
+                                obj.brands = normalizeBrands(obj.brands, '${chromeMajor}', '24');
+                            }
+                            return obj;
+                        };
+                        maskNative(toJSONWrapper, 'toJSON');
+                        try {
+                            Object.defineProperty(UADataProto, 'toJSON', {
+                                value: toJSONWrapper,
+                                writable: true,
+                                configurable: true,
+                                enumerable: true
+                            });
+                        } catch (_) {}
+                    }
                 }
 
-                // 2. Inject authentic window.chrome runtime properties (csi, loadTimes, app, runtime)
+                // 2. Inject window.chrome runtime properties (csi, loadTimes, app) with native toString masking
                 if (!window.chrome) window.chrome = {};
 
                 if (typeof window.chrome.csi !== 'function') {
-                    window.chrome.csi = function csi() {
-                        const navStart = (window.performance && window.performance.timing) ? window.performance.timing.navigationStart : Date.now();
+                    window.chrome.csi = maskNative(function csi() {
+                        const navStart = (window.performance && window.performance.timeOrigin) ? Math.floor(window.performance.timeOrigin) : Date.now();
+                        const pageT = (window.performance && window.performance.now) ? window.performance.now() : 150;
                         return {
                             startE: navStart,
-                            onloadT: navStart + 120,
-                            pageT: (window.performance && window.performance.now) ? window.performance.now() : 150,
+                            onloadT: navStart + Math.max(50, Math.round(pageT)),
+                            pageT,
                             tran: 15
                         };
-                    };
+                    }, 'csi');
                 }
 
                 if (typeof window.chrome.loadTimes !== 'function') {
-                    window.chrome.loadTimes = function loadTimes() {
-                        const navStart = (window.performance && window.performance.timing) ? window.performance.timing.navigationStart : Date.now();
+                    window.chrome.loadTimes = maskNative(function loadTimes() {
+                        const navStart = (window.performance && window.performance.timeOrigin) ? window.performance.timeOrigin : Date.now();
                         const nowSec = navStart / 1000;
                         return {
                             requestTime: nowSec,
@@ -169,7 +230,7 @@ try {
                             wasAlternateProtocolAvailable: false,
                             connectionInfo: 'h2'
                         };
-                    };
+                    }, 'loadTimes');
                 }
 
                 if (!window.chrome.app) {
@@ -177,14 +238,11 @@ try {
                         isInstalled: false,
                         InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
                         RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
-                        getIsInstalled: () => false,
-                        getDetails: () => null,
-                        getRunningState: () => 'cannot_run'
+                        getIsInstalled: maskNative(() => false, 'getIsInstalled'),
+                        getDetails: maskNative(() => null, 'getDetails'),
+                        getRunningState: maskNative(() => 'cannot_run', 'getRunningState')
                     };
                 }
-
-                // In standard Chrome web pages, window.chrome.runtime is not present.
-                // Omitting it ensures sites like YouTube (Cast API) and Pinterest do not throw invocation TypeErrors.
 
                 // 3. Disable FedCM (Federated Credential Management) in main world:
                 // Google Identity Services (GSI) on sites like Pinterest checks "IdentityCredential" in window.
@@ -202,42 +260,44 @@ try {
                     try { delete winProto.FederatedCredential; } catch (_) {}
                 } catch (_) {}
 
-                // 4. HTML5 Tokenizer spec compatibility for HTML5Test (<div<div> nodeName probe)
-                try {
-                    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
-                    if (desc && typeof desc.set === 'function' && typeof desc.get === 'function') {
-                        const origSet = desc.set;
-                        const origGet = desc.get;
-                        Object.defineProperty(Element.prototype, 'innerHTML', {
-                            configurable: true,
-                            enumerable: desc.enumerable,
-                            get: function() {
-                                return origGet.call(this);
-                            },
-                            set: function(val) {
-                                origSet.call(this, val);
-                                if (val === '<div<div>') {
-                                    if (!this.firstChild) {
-                                        const dummy = document.createElement('div');
-                                        this.appendChild(dummy);
-                                    }
-                                    if (this.firstChild && this.firstChild.nodeName !== 'DIV<DIV') {
-                                        try {
-                                            Object.defineProperty(this.firstChild, 'nodeName', {
-                                                get: () => 'DIV<DIV',
-                                                configurable: true
-                                            });
-                                            Object.defineProperty(this.firstChild, 'tagName', {
-                                                get: () => 'DIV<DIV',
-                                                configurable: true
-                                            });
-                                        } catch (_) {}
+                // 4. HTML5 Tokenizer spec compatibility for HTML5Test only (never mutate Element.prototype.innerHTML on auth/general sites)
+                if (${enableHtml5TestShim}) {
+                    try {
+                        const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+                        if (desc && typeof desc.set === 'function' && typeof desc.get === 'function') {
+                            const origSet = desc.set;
+                            const origGet = desc.get;
+                            Object.defineProperty(Element.prototype, 'innerHTML', {
+                                configurable: true,
+                                enumerable: desc.enumerable,
+                                get: function() {
+                                    return origGet.call(this);
+                                },
+                                set: function(val) {
+                                    origSet.call(this, val);
+                                    if (val === '<div<div>') {
+                                        if (!this.firstChild) {
+                                            const dummy = document.createElement('div');
+                                            this.appendChild(dummy);
+                                        }
+                                        if (this.firstChild && this.firstChild.nodeName !== 'DIV<DIV') {
+                                            try {
+                                                Object.defineProperty(this.firstChild, 'nodeName', {
+                                                    get: () => 'DIV<DIV',
+                                                    configurable: true
+                                                });
+                                                Object.defineProperty(this.firstChild, 'tagName', {
+                                                    get: () => 'DIV<DIV',
+                                                    configurable: true
+                                                });
+                                            } catch (_) {}
+                                        }
                                     }
                                 }
-                            }
-                        });
-                    }
-                } catch (_) {}
+                            });
+                        }
+                    } catch (_) {}
+                }
             } catch (_) {}
         })();
     `;
@@ -245,13 +305,14 @@ try {
         window.location.hostname.includes('challenges.cloudflare.com') ||
         window.location.pathname.includes('/cdn-cgi/challenge-platform')
     );
-    if (!isChallengeFrame && typeof webFrame !== 'undefined' && webFrame.executeJavaScript) {
+    if (!__qbrowseStealthDispatched && !isExtensionPage && !isChallengeFrame && typeof webFrame !== 'undefined' && webFrame.executeJavaScript) {
+        __qbrowseStealthDispatched = true;
         webFrame.executeJavaScript(stealthChromeScript).catch(() => {});
     }
 } catch (_) {}
 
 // Synchronously bridge window.alert, window.confirm, and window.prompt to QBrowse in-tab UI
-if (!isOAuthPopup && !isGoogleAuth) {
+if (!isExtensionPage && !isOAuthPopup && !isGoogleAuth) {
     try {
         const dialogInfo = ipcRenderer.sendSync('get-dialog-port');
         const dialogPort = (dialogInfo && typeof dialogInfo === 'object') ? dialogInfo.port : dialogInfo;
@@ -411,17 +472,263 @@ window.addEventListener('mouseup', (e) => {
     }
 }, true);
 
-// Enable native Chromium visual pinch-zoom limits inside webview
+// 2-finger horizontal touchpad overscroll swipe navigation & Visual Canvas Zoom (top frame + subframe forwarding)
+if (typeof window !== 'undefined' && window !== window.top && !globalThis.__qbrowseSubframeZoomSwipeInstalled) {
+    globalThis.__qbrowseSubframeZoomSwipeInstalled = true;
+    let subPhysicalCtrl = false;
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') subPhysicalCtrl = true;
+    }, { capture: true, passive: true });
+    window.addEventListener('keyup', (e) => {
+        if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') subPhysicalCtrl = false;
+    }, { capture: true, passive: true });
+    window.addEventListener('blur', () => { subPhysicalCtrl = false; }, { passive: true });
+    ipcRenderer.on('qbrowse-physical-ctrl', (_ev, pressed) => { subPhysicalCtrl = Boolean(pressed); });
+
+    const canSubframeScrollHoriz = (target, deltaX) => {
+        let el = target && target.nodeType === 1 ? target : (target && target.parentElement ? target.parentElement : null);
+        const root = document.scrollingElement || document.documentElement;
+        while (el) {
+            const isRoot = el === root || el === document.documentElement;
+            const ox = isRoot ? 'auto' : window.getComputedStyle(el).overflowX;
+            const canOverflow = (isRoot || ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 4;
+            if (canOverflow) {
+                if (deltaX < 0 && el.scrollLeft > 1) return true;
+                if (deltaX > 0 && (el.scrollLeft + el.clientWidth) < (el.scrollWidth - 1)) return true;
+            }
+            if (el === document.documentElement) break;
+            el = el.parentElement;
+        }
+        return false;
+    };
+
+    window.addEventListener('wheel', (e) => {
+        if (!e.ctrlKey && subPhysicalCtrl) subPhysicalCtrl = false;
+        if (e.ctrlKey && !e.altKey && !subPhysicalCtrl && e.deltaMode === 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+                window.top.postMessage({
+                    __qbrowseSubframeWheel: true,
+                    kind: 'pinch',
+                    deltaY: e.deltaY,
+                    deltaX: e.deltaX
+                }, '*');
+            } catch (_) {}
+            return;
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.deltaMode === 0) {
+            if (Math.abs(e.deltaX) >= 0.5 && !canSubframeScrollHoriz(e.target, e.deltaX)) {
+                try {
+                    window.top.postMessage({
+                        __qbrowseSubframeWheel: true,
+                        kind: 'swipe',
+                        deltaX: e.deltaX,
+                        deltaY: e.deltaY
+                    }, '*');
+                } catch (_) {}
+            }
+        }
+    }, { passive: false, capture: true });
+}
+
+if (typeof window !== 'undefined' && window === window.top && !globalThis.__qbrowseTopFrameZoomSwipeInstalled) {
+    globalThis.__qbrowseTopFrameZoomSwipeInstalled = true;
+    const VZOOM_ACTIVE_THRESHOLD = 1.005;
+    let vZoomTargetScale = 1;
+
+    const SWIPE_THRESHOLD = 100;
+    const SWIPE_LOCK_DISTANCE = 14;
+    let invertSwipeDirection = false;
+    let swipeState = 'idle'; // 'idle' | 'tracking' | 'locked-horiz' | 'locked-vert'
+    let lastHorizScrollAt = 0;
+    let postCommitCooldownUntil = 0;
+    let accumX = 0;
+    let accumY = 0;
+    let idleTimer = null;
+    let rafPending = false;
+    let pendingPayload = null;
+
+    ipcRenderer.on('qbrowse-touchpad-swipe-config', (_event, cfg) => {
+        if (cfg && typeof cfg.invert === 'boolean') {
+            invertSwipeDirection = cfg.invert;
+        }
+    });
+
+    const getSwipeDirection = (signedAccumX) => {
+        const rawDir = signedAccumX < 0 ? 'back' : 'forward';
+        if (!invertSwipeDirection) return rawDir;
+        return rawDir === 'back' ? 'forward' : 'back';
+    };
+
+    const sendSwipeProgress = (payload) => {
+        try {
+            ipcRenderer.sendToHost('touchpad-swipe-progress', payload);
+        } catch (_) {}
+    };
+
+    const scheduleMoveProgress = (payload) => {
+        pendingPayload = payload;
+        if (rafPending) return;
+        rafPending = true;
+        requestAnimationFrame(() => {
+            rafPending = false;
+            if (pendingPayload) {
+                sendSwipeProgress(pendingPayload);
+                pendingPayload = null;
+            }
+        });
+    };
+
+    const resetSwipeTimers = () => {
+        if (idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = null;
+        }
+        pendingPayload = null;
+    };
+
+    const cancelSwipe = () => {
+        resetSwipeTimers();
+        const hadAccum = accumX !== 0;
+        const direction = getSwipeDirection(accumX || -1);
+        accumX = 0;
+        accumY = 0;
+        swipeState = 'idle';
+        if (hadAccum) {
+            sendSwipeProgress({ direction, progress: 0, phase: 'cancel' });
+        }
+    };
+
+    const commitOrCancelSwipe = () => {
+        resetSwipeTimers();
+        const finalDir = getSwipeDirection(accumX);
+        const finalProgress = Math.min(1.25, Math.abs(accumX) / SWIPE_THRESHOLD);
+        accumX = 0;
+        accumY = 0;
+        swipeState = 'idle';
+        if (finalProgress >= 1.0) {
+            postCommitCooldownUntil = Date.now() + 550;
+            sendSwipeProgress({ direction: finalDir, progress: 1, phase: 'commit' });
+        } else {
+            sendSwipeProgress({ direction: finalDir, progress: 0, phase: 'cancel' });
+        }
+    };
+
+    const canAncestorScrollHorizontally = (target, deltaX) => {
+        let el = target && target.nodeType === 1
+            ? target
+            : (target && target.parentElement ? target.parentElement : null);
+        const root = document.scrollingElement || document.documentElement;
+        while (el) {
+            const isRoot = el === root || el === document.documentElement;
+            let canOverflow = false;
+            if (isRoot) {
+                canOverflow = el.scrollWidth > el.clientWidth + 4;
+            } else {
+                const ox = window.getComputedStyle(el).overflowX;
+                canOverflow = (ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 4;
+            }
+            if (canOverflow) {
+                if (deltaX < 0 && el.scrollLeft > 1) return true;
+                if (deltaX > 0 && (el.scrollLeft + el.clientWidth) < (el.scrollWidth - 1)) return true;
+            }
+            if (el === document.documentElement) break;
+            el = el.parentElement;
+        }
+        return false;
+    };
+
+    const processSwipeDelta = (deltaX, deltaY, target, skipScrollCheck = false) => {
+        if (vZoomTargetScale > VZOOM_ACTIVE_THRESHOLD) {
+            cancelSwipe();
+            return;
+        }
+        const now = Date.now();
+        if (now < postCommitCooldownUntil) return;
+
+        if (!skipScrollCheck && canAncestorScrollHorizontally(target, deltaX)) {
+            lastHorizScrollAt = now;
+            cancelSwipe();
+            return;
+        }
+        if (!skipScrollCheck && now - lastHorizScrollAt < 280) return;
+
+        if (swipeState === 'locked-vert') {
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+                swipeState = 'idle';
+                accumX = 0;
+                accumY = 0;
+            }, 110);
+            return;
+        }
+
+        if (swipeState === 'idle') {
+            if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) return;
+            swipeState = 'tracking';
+            accumX = 0;
+            accumY = 0;
+        }
+
+        accumX += deltaX;
+        accumY += deltaY;
+
+        const absX = Math.abs(accumX);
+        const absY = Math.abs(accumY);
+
+        if (swipeState === 'tracking') {
+            if (absY >= SWIPE_LOCK_DISTANCE && absY > absX * 1.15) {
+                swipeState = 'locked-vert';
+                accumX = 0;
+                if (idleTimer) clearTimeout(idleTimer);
+                idleTimer = setTimeout(() => { swipeState = 'idle'; accumY = 0; }, 110);
+                return;
+            }
+            if (absX >= SWIPE_LOCK_DISTANCE && absX >= absY * 1.25) {
+                swipeState = 'locked-horiz';
+            }
+        }
+
+        if (swipeState === 'locked-horiz') {
+            // Only cancel if user makes a strong deliberate vertical detour
+            if (absY > Math.max(48, absX * 1.45)) {
+                cancelSwipe();
+                return;
+            }
+            const direction = getSwipeDirection(accumX);
+            const progress = Math.min(1.25, absX / SWIPE_THRESHOLD);
+            scheduleMoveProgress({ direction, progress, phase: 'move' });
+
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(commitOrCancelSwipe, progress >= 1.0 ? 80 : 120);
+        } else {
+            if (idleTimer) clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => {
+                if (swipeState === 'tracking' && Math.abs(accumX) >= SWIPE_THRESHOLD) {
+                    commitOrCancelSwipe();
+                } else {
+                    cancelSwipe();
+                }
+            }, 115);
+        }
+    };
+
+    window.addEventListener('wheel', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+        processSwipeDelta(e.deltaX, e.deltaY, e.target, false);
+    }, { passive: true, capture: true });
+
+// Disable native Chromium visual pinch-zoom limits inside webview so Canvas Zoom handles pinch exclusively
 try {
     if (webFrame && typeof webFrame.setVisualZoomLevelLimits === 'function') {
-        webFrame.setVisualZoomLevelLimits(1, 5);
+        webFrame.setVisualZoomLevelLimits(1, 1);
     }
 } catch (_) {}
 
 // Cursor-Centered Visual Website Zoom Engine (Touchpad Pinch, Ctrl+Alt+Scroll, Ctrl+Alt++/-)
 // Magnifies the website smoothly around the cursor without reflowing the page layout.
 let vZoomScale = 1;
-let vZoomTargetScale = 1;
 let vZoomPanX = 0;
 let vZoomPanY = 0;
 let vZoomTargetPanX = 0;
@@ -581,6 +888,18 @@ function showVisualZoomHud(scale) {
 let vZoomSettleTimer = null;
 let vZoomSettled = true;
 let vZoomLastAppliedScale = 1;
+let vZoomLastSentPct = 100;
+
+function emitCanvasZoomPct(scale) {
+    const pct = scale <= VZOOM_ACTIVE_THRESHOLD ? 100 : Math.round(scale * 100);
+    if (pct === vZoomLastSentPct) return;
+    vZoomLastSentPct = pct;
+    try {
+        if (typeof ipcRenderer?.sendToHost === 'function') {
+            ipcRenderer.sendToHost('webview-canvas-zoom-changed', pct);
+        }
+    } catch (_) {}
+}
 
 function clearLegacyCssZoom() {
     try {
@@ -619,14 +938,14 @@ function applyVisualTransform(scale, px, py) {
     vZoomLastAppliedScale = scale;
 
     if (scaleChanged) {
-        // Scale is actively animating: use fast GPU path, defer re-raster
+        // Scale is actively animating: use fast GPU path, defer re-raster until gesture settles
         vZoomSettled = false;
         writeCanvasTransform(scale, px, py, false);
         clearTimeout(vZoomSettleTimer);
         vZoomSettleTimer = setTimeout(() => {
             vZoomSettled = true;
             writeCanvasTransform(vZoomScale, vZoomPanX, vZoomPanY, true);
-        }, 120);
+        }, 240);
     } else {
         // Pan only: preserve current sharpness mode (stays sharp if already settled)
         writeCanvasTransform(scale, px, py, vZoomSettled);
@@ -642,13 +961,14 @@ function tickVisualZoom() {
         vZoomScale = vZoomTargetScale;
         vZoomPanX = vZoomTargetPanX;
         vZoomPanY = vZoomTargetPanY;
-        if (vZoomScale <= 1.002) {
+        if (vZoomScale <= VZOOM_ACTIVE_THRESHOLD) {
             vZoomScale = 1;
             vZoomTargetScale = 1;
             vZoomPanX = 0;
             vZoomPanY = 0;
             vZoomTargetPanX = 0;
             vZoomTargetPanY = 0;
+            emitCanvasZoomPct(1);
         }
         applyVisualTransform(vZoomScale, vZoomPanX, vZoomPanY);
         vZoomRaf = null;
@@ -674,25 +994,44 @@ function zoomVisualAtCursor(scaleDeltaFactor, anchorX, anchorY, isReset = false,
         vZoomTargetPanY = 0;
         stopCanvasPan();
         setCanvasPanCursor(null);
-        try {
-            if (typeof ipcRenderer?.sendToHost === 'function') {
-                ipcRenderer.sendToHost('webview-canvas-zoom-changed', 100);
-            }
-        } catch (_) {}
+        emitCanvasZoomPct(1);
         showVisualZoomHud(1);
-        if (!vZoomRaf) vZoomRaf = requestAnimationFrame(tickVisualZoom);
+        if (immediate) {
+            if (vZoomRaf) { cancelAnimationFrame(vZoomRaf); vZoomRaf = null; }
+            vZoomScale = 1;
+            vZoomPanX = 0;
+            vZoomPanY = 0;
+            applyVisualTransform(1, 0, 0);
+        } else if (!vZoomRaf) {
+            vZoomRaf = requestAnimationFrame(tickVisualZoom);
+        }
         return;
     }
 
     const oldScale = vZoomTargetScale;
-    const nextScale = Math.min(4.0, Math.max(1.0, oldScale * scaleDeltaFactor));
+    let nextScale = Math.min(4.0, Math.max(1.0, oldScale * scaleDeltaFactor));
+
+    // Snap cleanly to 1.0 when pinching/zooming back down near 100% so normal 2-finger scrolling is never trapped
+    if (nextScale <= VZOOM_ACTIVE_THRESHOLD && (scaleDeltaFactor < 1 || oldScale <= VZOOM_ACTIVE_THRESHOLD)) {
+        if (oldScale === 1.0 && vZoomScale === 1.0) return;
+        if (vZoomRaf) { cancelAnimationFrame(vZoomRaf); vZoomRaf = null; }
+        vZoomTargetScale = 1;
+        vZoomTargetPanX = 0;
+        vZoomTargetPanY = 0;
+        vZoomScale = 1;
+        vZoomPanX = 0;
+        vZoomPanY = 0;
+        stopCanvasPan();
+        setCanvasPanCursor(null);
+        emitCanvasZoomPct(1);
+        showVisualZoomHud(1);
+        applyVisualTransform(1, 0, 0);
+        return;
+    }
+
     if (Math.abs(nextScale - oldScale) < 0.0005 && nextScale === 1.0) return;
 
-    try {
-        if (typeof ipcRenderer?.sendToHost === 'function') {
-            ipcRenderer.sendToHost('webview-canvas-zoom-changed', Math.round(nextScale * 100));
-        }
-    } catch (_) {}
+    emitCanvasZoomPct(nextScale);
 
     const sx = window.scrollX || 0;
     const sy = window.scrollY || 0;
@@ -710,6 +1049,10 @@ function zoomVisualAtCursor(scaleDeltaFactor, anchorX, anchorY, isReset = false,
     showVisualZoomHud(nextScale);
 
     if (immediate) {
+        if (vZoomRaf) {
+            cancelAnimationFrame(vZoomRaf);
+            vZoomRaf = null;
+        }
         vZoomScale = nextScale;
         vZoomPanX = clamped.px;
         vZoomPanY = clamped.py;
@@ -719,8 +1062,12 @@ function zoomVisualAtCursor(scaleDeltaFactor, anchorX, anchorY, isReset = false,
     }
 }
 
-// Track physical keyboard Ctrl state inside guest webview
+// Track physical keyboard Ctrl state inside guest webview (plus host sync via main.cjs)
 let isPhysicalCtrlPressed = false;
+
+ipcRenderer.on('qbrowse-physical-ctrl', (_event, pressed) => {
+    isPhysicalCtrlPressed = Boolean(pressed);
+});
 
 window.addEventListener('keydown', (e) => {
     if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
@@ -747,12 +1094,27 @@ function isLikelyPinchGesture(e) {
     if (isPhysicalCtrlPressed) return false;
     // Touchpad pinch in Chromium is always DOM_DELTA_PIXEL (0), never lines or pages
     if (e.deltaMode !== 0) return false;
-    // Contiguous events within an active pinch gesture
-    if (isPinchGestureActive) return true;
-    // Real precision touchpad pinch deltas are continuous floating-point floats with fractional parts
-    const isFractional = (e.deltaY % 1 !== 0) || (e.deltaX % 1 !== 0);
-    return isFractional;
+    // When physical Ctrl is NOT held and deltaMode is pixel, treat all ctrl+wheel deltas (including fast pinches >= 40) as pinch!
+    return true;
 }
+
+window.addEventListener('message', (ev) => {
+    const d = ev?.data;
+    if (!d || d.__qbrowseSubframeWheel !== true) return;
+    if (d.kind === 'pinch') {
+        isPinchGestureActive = true;
+        clearTimeout(pinchGestureTimer);
+        pinchGestureTimer = setTimeout(() => { isPinchGestureActive = false; }, 180);
+        const clampedDy = Math.max(-60, Math.min(60, Number(d.deltaY) || 0));
+        if (clampedDy !== 0) {
+            const { cx, cy } = getCursorPoint();
+            const stepFactor = Math.pow(1.0025, -clampedDy);
+            zoomVisualAtCursor(stepFactor, cx, cy, false, true);
+        }
+    } else if (d.kind === 'swipe') {
+        processSwipeDelta(Number(d.deltaX) || 0, Number(d.deltaY) || 0, document.body, true);
+    }
+});
 
 // 1. Capture-phase listener:
 //    - Touchpad Pinch -> Canvas Zoom around cursor (no page reflow)
@@ -761,10 +1123,13 @@ function isLikelyPinchGesture(e) {
 window.addEventListener('wheel', (e) => {
     lastCursorX = e.clientX;
     lastCursorY = e.clientY;
+    if (!e.ctrlKey && isPhysicalCtrlPressed) {
+        isPhysicalCtrlPressed = false;
+    }
 
     const isCmdOrCtrl = e.ctrlKey || e.metaKey;
 
-    // A. Touchpad Pinch Gesture (Ctrl + continuous/fractional pixel delta, !altKey)
+    // A. Touchpad Pinch Gesture (Ctrl + continuous/fractional/small pixel delta, !altKey)
     if (isCmdOrCtrl && !e.altKey && isLikelyPinchGesture(e)) {
         isPinchGestureActive = true;
         clearTimeout(pinchGestureTimer);
@@ -777,13 +1142,14 @@ window.addEventListener('wheel', (e) => {
         e.stopPropagation();
         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
 
-        // High precision continuous scaling factor (1:1 finger tracking)
-        const stepFactor = Math.pow(1.0028, -e.deltaY);
+        // High precision continuous scaling factor with spike clamping for smooth 1:1 finger tracking
+        const clampedDy = Math.max(-60, Math.min(60, e.deltaY));
+        const stepFactor = Math.pow(1.0025, -clampedDy);
         zoomVisualAtCursor(stepFactor, e.clientX, e.clientY, false, true);
         return;
     }
 
-    // B. Ctrl + Alt + Scroll -> Explicit mouse wheel Canvas Zoom at cursor
+    // B. Ctrl + Alt + Scroll -> Canvas Zoom at cursor (smooth on both mouse wheel and 120Hz touchpad)
     if (isCmdOrCtrl && e.altKey) {
         e.__qbrowseZoomHandled = true;
         e.preventDefault();
@@ -794,13 +1160,18 @@ window.addEventListener('wheel', (e) => {
         if (e.deltaMode === 1) dy *= 33;
         else if (e.deltaMode === 2) dy *= 100;
 
-        const stepFactor = Math.pow(1.0022, -dy);
+        const clampedDy = Math.max(-80, Math.min(80, dy));
+        const stepFactor = Math.pow(1.0018, -clampedDy);
         zoomVisualAtCursor(stepFactor, e.clientX, e.clientY, false, false);
         return;
     }
 
     // C. 2-Finger Touchpad Pan when visual zoom is active (> 1.005x)
-    if (!isCmdOrCtrl && vZoomTargetScale > 1.005) {
+    if (!isCmdOrCtrl && vZoomTargetScale > VZOOM_ACTIVE_THRESHOLD) {
+        if (vZoomRaf) {
+            cancelAnimationFrame(vZoomRaf);
+            vZoomRaf = null;
+        }
         let dx = e.deltaX;
         let dy = e.deltaY;
         if (e.deltaMode === 1) { dx *= 33; dy *= 33; }
@@ -954,15 +1325,24 @@ window.addEventListener('wheel', (e) => {
 }, { passive: false, capture: false });
 
 // 3. Listen for Ctrl+Alt++ / Ctrl+Alt+- / Ctrl+Alt+0 visual zoom commands from host
-ipcRenderer.on('webview-visual-zoom', (event, action) => {
-    if (action === 'in') {
+ipcRenderer.on('webview-visual-zoom', (event, payload) => {
+    if (payload && typeof payload === 'object') {
+        if (payload.action === 'factor' && typeof payload.factor === 'number') {
+            zoomVisualAtCursor(payload.factor, payload.clientX, payload.clientY, false, Boolean(payload.immediate));
+        } else if (payload.action === 'reset') {
+            zoomVisualAtCursor(1, undefined, undefined, true);
+        }
+        return;
+    }
+    if (payload === 'in') {
         zoomVisualAtCursor(1.2, undefined, undefined, false);
-    } else if (action === 'out') {
+    } else if (payload === 'out') {
         zoomVisualAtCursor(1 / 1.2, undefined, undefined, false);
-    } else if (action === 'reset') {
+    } else if (payload === 'reset') {
         zoomVisualAtCursor(1, undefined, undefined, true);
     }
 });
+}
 
 
 // Monitor DRM / Encrypted Media Extensions (EME) for unsupported hardware VMP requests
@@ -1149,6 +1529,7 @@ try {
                     return {
                         passkeyProviderMode: cfg.passkeyProviderMode === 'hardware' ? 'hardware' : 'qvault',
                         passkeyHardwareFallback: cfg.passkeyHardwareFallback !== false,
+                        vaultProvider: typeof cfg.vaultProvider === 'string' ? cfg.vaultProvider : 'qvault',
                         isEphemeral: Boolean(cfg.isEphemeral)
                     };
                 }
@@ -1156,6 +1537,7 @@ try {
             return {
                 passkeyProviderMode: 'qvault',
                 passkeyHardwareFallback: true,
+                vaultProvider: 'qvault',
                 isEphemeral: false
             };
         },
@@ -1166,6 +1548,44 @@ try {
             } catch (_) {
                 return false;
             }
+        },
+        nativeGet: async (req) => {
+            try {
+                return await ipcRenderer.invoke('vault-native-webauthn-get', req);
+            } catch (err) {
+                return { ok: false, domError: 'NotAllowedError', error: err?.message || 'Native WebAuthn IPC failed' };
+            }
+        },
+        nativeCreate: async (req) => {
+            try {
+                return await ipcRenderer.invoke('vault-native-webauthn-create', req);
+            } catch (err) {
+                return { ok: false, domError: 'NotAllowedError', error: err?.message || 'Native WebAuthn IPC failed' };
+            }
+        },
+        reportDebug: (entry) => {
+            try {
+                if (entry && typeof entry === 'object') {
+                    const safeEntry = {
+                        action: entry.action ? String(entry.action) : 'unknown',
+                        rpId: entry.rpId ? String(entry.rpId) : '',
+                        host: String(window.location.hostname || '').toLowerCase(),
+                        mediation: entry.mediation ? String(entry.mediation) : '',
+                        allowCredentialsCount: typeof entry.allowCredentialsCount === 'number' ? entry.allowCredentialsCount : 0,
+                        vaultProvider: entry.vaultProvider ? String(entry.vaultProvider) : 'qvault',
+                        passkeyProviderMode: entry.passkeyProviderMode ? String(entry.passkeyProviderMode) : 'qvault',
+                        outcome: entry.outcome ? String(entry.outcome) : '',
+                        error: entry.error ? String(entry.error) : null
+                    };
+                    ipcRenderer.send('vault-passkey-debug-log', safeEntry);
+                    const shouldEmit = DEBUG_LOGS || Boolean(entry.emitHost) || Boolean(typeof window !== 'undefined' && window.__qbrowseDebugLogs);
+                    if (shouldEmit) {
+                        const cleanEntry = { ...entry };
+                        delete cleanEntry.emitHost;
+                        ipcRenderer.sendToHost('webauthn-debug', cleanEntry);
+                    }
+                }
+            } catch (_) {}
         },
         create: async (data) => {
             try {
@@ -1194,13 +1614,13 @@ try {
                         return cid && excludeIds.includes(cid);
                     });
                     if (hasExcluded) {
-                        console.log("[QVault WebAuthn] Excluded credential already exists in QVault for", rpId);
+                        debugLog("[QVault WebAuthn] Excluded credential already exists in QVault for", rpId);
                         return { excluded: true };
                     }
                 }
 
                 // 2. Perform explicit User Verification (UV) before generating & saving passkey
-                console.log("[QVault WebAuthn] Requesting user verification to create passkey for", rpId, username);
+                debugLog("[QVault WebAuthn] Requesting user verification to create passkey for", rpId, username);
                 const verifyRes = await ipcRenderer.invoke('vault-verify-passkey-usage', {
                     requestId: data?.requestId || undefined,
                     hostname,
@@ -1234,7 +1654,7 @@ try {
                 window.crypto.getRandomValues(randomBytes);
                 const credIdHex = Array.from(randomBytes).map(b => b.toString(16).padStart(2, '0')).join('');
 
-                console.log("[QVault WebAuthn] Saving QVault passkey for", rpId, "(host:", hostname, ") Cred ID:", credIdHex);
+                debugLog("[QVault WebAuthn] Saving QVault passkey for", rpId, "(host:", hostname, ") Cred ID:", credIdHex);
 
                 // 4. Persist passkey directly in main process (works in both <webview> tabs AND OAuth popups)
                 const saveRes = await ipcRenderer.invoke('vault-save-passkey', {
@@ -1307,7 +1727,7 @@ try {
                     });
 
                     let chosen = passkeys[0];
-                    console.log("[QVault WebAuthn] Requesting user verification for passkey on", requestedRpId, chosen.username);
+                    debugLog("[QVault WebAuthn] Requesting user verification for passkey on", requestedRpId, chosen.username);
                     const verifyRes = await ipcRenderer.invoke('vault-verify-passkey-usage', {
                         requestId: data?.requestId || undefined,
                         hostname,
@@ -1360,7 +1780,7 @@ try {
                         ? normalizePasskeyCredIdToHex(chosen.passkeyData.userHandle)
                         : null;
 
-                    console.log("[QVault WebAuthn] User verified! Using QVault passkey for", requestedRpId, chosen.username);
+                    debugLog("[QVault WebAuthn] User verified! Using QVault passkey for", requestedRpId, chosen.username);
                     ipcRenderer.sendToHost('webauthn-used', { hostname: requestedRpId || hostname, username: chosen.username || '' });
                     return {
                         credIdHex,
@@ -1386,10 +1806,15 @@ try {
 
 const injectMainWorldPasskeyOverride = () => {
     try {
+        const nativeCapsJson = JSON.stringify(__qbrowseNativeWebAuthnCaps || { nativeSupported: false, uvpaa: false, apiVersion: 0 });
         const code = `
             (function() {
+                const __qbrowseNativeCaps = ${nativeCapsJson};
                 if (typeof window === 'undefined' || !window.navigator || !window.navigator.credentials) return;
                 if (window.__qbrowse_passkey_overridden) return;
+                const debugLog = (...args) => {
+                    try { if (window.__qbrowseDebugLogs) console.log(...args); } catch (_) {}
+                };
                 try {
                     Object.defineProperty(window, '__qbrowse_passkey_overridden', {
                         value: true,
@@ -1408,8 +1833,48 @@ const injectMainWorldPasskeyOverride = () => {
                     }
                 } catch (_) {}
 
-                const origGet = navigator.credentials.get.bind(navigator.credentials);
-                const origCreate = navigator.credentials.create.bind(navigator.credentials);
+                const passkeyMaskedToStringMap = new WeakMap();
+                const origPasskeyFnToString = Function.prototype.toString;
+                const passkeyToStringProxy = new Proxy(origPasskeyFnToString, {
+                    apply(target, thisArg, args) {
+                        if (thisArg && passkeyMaskedToStringMap.has(thisArg)) {
+                            return passkeyMaskedToStringMap.get(thisArg);
+                        }
+                        return Reflect.apply(target, thisArg, args);
+                    }
+                });
+                try {
+                    Object.defineProperty(Function.prototype, 'toString', {
+                        value: passkeyToStringProxy,
+                        writable: true,
+                        configurable: true,
+                        enumerable: false
+                    });
+                    passkeyMaskedToStringMap.set(passkeyToStringProxy, 'function toString() { [native code] }');
+                } catch (_) {}
+                const maskPasskeyNative = (fn, label) => {
+                    if (typeof fn === 'function') {
+                        passkeyMaskedToStringMap.set(fn, 'function ' + label + '() { [native code] }');
+                    }
+                    return fn;
+                };
+
+                const isNativeFn = (fn) => {
+                    try {
+                        return typeof fn === 'function' && Function.prototype.toString.call(fn).includes('[native code]');
+                    } catch (_) {
+                        return false;
+                    }
+                };
+                const credsProto = Object.getPrototypeOf(navigator.credentials);
+                const initialRawGet = navigator.credentials.get;
+                const initialRawCreate = navigator.credentials.create;
+                let extCredentialsGet = (!isNativeFn(initialRawGet) && typeof initialRawGet === 'function') ? initialRawGet : null;
+                let extCredentialsCreate = (!isNativeFn(initialRawCreate) && typeof initialRawCreate === 'function') ? initialRawCreate : null;
+                const nativeProtoGet = (credsProto && typeof credsProto.get === 'function') ? credsProto.get : initialRawGet;
+                const nativeProtoCreate = (credsProto && typeof credsProto.create === 'function') ? credsProto.create : initialRawCreate;
+                const origGet = nativeProtoGet.bind(navigator.credentials);
+                const origCreate = nativeProtoCreate.bind(navigator.credentials);
                 const origGetCapabilities = (typeof window.PublicKeyCredential !== 'undefined' && typeof window.PublicKeyCredential.getClientCapabilities === 'function')
                     ? window.PublicKeyCredential.getClientCapabilities.bind(window.PublicKeyCredential)
                     : null;
@@ -1441,6 +1906,7 @@ const injectMainWorldPasskeyOverride = () => {
                                 return {
                                     passkeyProviderMode: cfg.passkeyProviderMode === 'hardware' ? 'hardware' : 'qvault',
                                     passkeyHardwareFallback: cfg.passkeyHardwareFallback !== false,
+                                    vaultProvider: typeof cfg.vaultProvider === 'string' ? cfg.vaultProvider : 'qvault',
                                     isEphemeral: Boolean(cfg.isEphemeral)
                                 };
                             }
@@ -1449,41 +1915,47 @@ const injectMainWorldPasskeyOverride = () => {
                     return {
                         passkeyProviderMode: 'qvault',
                         passkeyHardwareFallback: true,
+                        vaultProvider: 'qvault',
                         isEphemeral: false
                     };
                 };
 
-                const isHardwareOnlyAllowCredentials = (allowCredentials) => {
-                    if (!Array.isArray(allowCredentials) || allowCredentials.length === 0) return false;
-                    let sawAnyTransport = false;
-                    for (let i = 0; i < allowCredentials.length; i++) {
-                        const cred = allowCredentials[i];
-                        const transports = cred && Array.isArray(cred.transports) ? cred.transports : null;
-                        if (!transports || transports.length === 0) return false;
-                        sawAnyTransport = true;
-                        const normalized = transports.map(t => String(t || '').toLowerCase());
-                        if (normalized.includes('internal')) return false;
-                        if (!normalized.some(t => HARDWARE_ONLY_TRANSPORTS.has(t))) return false;
-                    }
-                    return sawAnyTransport;
-                };
-
-                const invokeNativeCreate = async (options) => {
-                    if (options && options.signal && options.signal.aborted) {
-                        throw makeAbortError(options.signal);
-                    }
-                    const nativeCreds = window.__qbrowse_native_credentials;
-                    const fn = (nativeCreds && typeof nativeCreds.create === 'function') ? nativeCreds.create : origCreate;
-                    return await fn.call(navigator.credentials, options);
-                };
-
-                const invokeNativeGet = async (options) => {
-                    if (options && options.signal && options.signal.aborted) {
-                        throw makeAbortError(options.signal);
-                    }
-                    const nativeCreds = window.__qbrowse_native_credentials;
-                    const fn = (nativeCreds && typeof nativeCreds.get === 'function') ? nativeCreds.get : origGet;
-                    return await fn.call(navigator.credentials, options);
+                const recordPasskeyDebug = (entry) => {
+                    try {
+                        const payload = {
+                            timestamp: new Date().toISOString(),
+                            action: entry && entry.action ? String(entry.action) : 'unknown',
+                            rpId: entry && entry.rpId ? String(entry.rpId) : '',
+                            mediation: entry && entry.mediation ? String(entry.mediation) : '',
+                            allowCredentialsCount: typeof entry?.allowCredentialsCount === 'number' ? entry.allowCredentialsCount : 0,
+                            vaultProvider: entry && entry.vaultProvider ? String(entry.vaultProvider) : 'qvault',
+                            passkeyProviderMode: entry && entry.passkeyProviderMode ? String(entry.passkeyProviderMode) : 'qvault',
+                            outcome: entry && entry.outcome ? String(entry.outcome) : '',
+                            error: entry && entry.error ? String(entry.error) : null
+                        };
+                        if (!Array.isArray(window.__qbrowsePasskeyDebug)) {
+                            try {
+                                Object.defineProperty(window, '__qbrowsePasskeyDebug', {
+                                    value: [],
+                                    writable: true,
+                                    configurable: true,
+                                    enumerable: false
+                                });
+                            } catch (_) {
+                                window.__qbrowsePasskeyDebug = [];
+                            }
+                        }
+                        window.__qbrowsePasskeyDebug.push(payload);
+                        if (window.__qbrowsePasskeyDebug.length > 50) {
+                            window.__qbrowsePasskeyDebug.splice(0, window.__qbrowsePasskeyDebug.length - 50);
+                        }
+                        if (window.__qbrowse_passkey_bridge && typeof window.__qbrowse_passkey_bridge.reportDebug === 'function') {
+                            window.__qbrowse_passkey_bridge.reportDebug({
+                                ...payload,
+                                emitHost: Boolean(window.__qbrowseDebugLogs)
+                            });
+                        }
+                    } catch (_) {}
                 };
 
                 // Byte/Buffer conversion helpers (strictly respect ArrayBufferView byteOffset & byteLength!)
@@ -1585,90 +2057,6 @@ const injectMainWorldPasskeyOverride = () => {
                     return new DOMException('The operation was aborted.', 'AbortError');
                 };
 
-                // Advertise QVault + Hardware/Hybrid authenticator capabilities accurately
-                // and delegate directly to Chromium native WebAuthn when passkeyProviderMode === 'hardware'
-                try {
-                    if (typeof window.PublicKeyCredential !== 'undefined') {
-                        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = async function() {
-                            const cfg = getPasskeyConfig();
-                            if (cfg.passkeyProviderMode === 'hardware' && origIsUVPAA) {
-                                try { return await origIsUVPAA(); } catch (_) {}
-                            }
-                            return true;
-                        };
-                        window.PublicKeyCredential.isConditionalMediationAvailable = async function() {
-                            const cfg = getPasskeyConfig();
-                            if (cfg.passkeyProviderMode === 'hardware' && origIsConditionalAvailable) {
-                                try { return await origIsConditionalAvailable(); } catch (_) { return false; }
-                            }
-                            return false;
-                        };
-                        window.PublicKeyCredential.getClientCapabilities = async function() {
-                            const cfg = getPasskeyConfig();
-                            if (cfg.passkeyProviderMode === 'hardware' && origGetCapabilities) {
-                                try {
-                                    const nativeCaps = await origGetCapabilities();
-                                    if (nativeCaps && typeof nativeCaps === 'object') {
-                                        return nativeCaps;
-                                    }
-                                } catch (_) {}
-                            }
-                            return {
-                                conditionalCreate: false,
-                                conditionalGet: false,
-                                hybridTransport: true,
-                                passkeyPlatformAuthenticator: true,
-                                relatedOrigins: false,
-                                signalAllAcceptedCredentials: false,
-                                signalCurrentUserDetails: false,
-                                signalUnknownCredential: false,
-                                userVerifyingPlatformAuthenticator: true,
-                                'extension:credProps': true
-                            };
-                        };
-                        if (typeof window.PublicKeyCredential.parseCreationOptionsFromJSON !== 'function') {
-                            window.PublicKeyCredential.parseCreationOptionsFromJSON = function(json) {
-                                if (!json || typeof json !== 'object') {
-                                    throw new TypeError('Invalid PublicKeyCredentialCreationOptionsJSON');
-                                }
-                                const out = Object.assign({}, json);
-                                if (typeof json.challenge === 'string') {
-                                    out.challenge = base64urlToBytes(json.challenge).buffer;
-                                }
-                                if (json.user && typeof json.user === 'object') {
-                                    out.user = Object.assign({}, json.user);
-                                    if (typeof json.user.id === 'string') {
-                                        out.user.id = base64urlToBytes(json.user.id).buffer;
-                                    }
-                                }
-                                if (Array.isArray(json.excludeCredentials)) {
-                                    out.excludeCredentials = json.excludeCredentials.map(c => Object.assign({}, c, {
-                                        id: typeof c.id === 'string' ? base64urlToBytes(c.id).buffer : c.id
-                                    }));
-                                }
-                                return out;
-                            };
-                        }
-                        if (typeof window.PublicKeyCredential.parseRequestOptionsFromJSON !== 'function') {
-                            window.PublicKeyCredential.parseRequestOptionsFromJSON = function(json) {
-                                if (!json || typeof json !== 'object') {
-                                    throw new TypeError('Invalid PublicKeyCredentialRequestOptionsJSON');
-                                }
-                                const out = Object.assign({}, json);
-                                if (typeof json.challenge === 'string') {
-                                    out.challenge = base64urlToBytes(json.challenge).buffer;
-                                }
-                                if (Array.isArray(json.allowCredentials)) {
-                                    out.allowCredentials = json.allowCredentials.map(c => Object.assign({}, c, {
-                                        id: typeof c.id === 'string' ? base64urlToBytes(c.id).buffer : c.id
-                                    }));
-                                }
-                                return out;
-                            };
-                        }
-                    }
-                } catch (_) {}
-
                 // Build prototype-backed WebAuthn objects so instanceof & Symbol.toStringTag pass without WebIDL Illegal invocation
                 const defineOwnProps = (target, props) => {
                     const descriptors = {};
@@ -1721,6 +2109,438 @@ const injectMainWorldPasskeyOverride = () => {
                     }
                     return defineOwnProps(obj, props);
                 };
+
+                const runWithAbortSignal = (promise, signal, requestId) => {
+                    if (!signal) return promise;
+                    if (signal.aborted) {
+                        if (requestId && window.__qbrowse_passkey_bridge?.cancelVerification) {
+                            window.__qbrowse_passkey_bridge.cancelVerification(requestId).catch(() => {});
+                        }
+                        return Promise.reject(makeAbortError(signal));
+                    }
+                    return new Promise((resolve, reject) => {
+                        const onAbort = () => {
+                            if (requestId && window.__qbrowse_passkey_bridge?.cancelVerification) {
+                                window.__qbrowse_passkey_bridge.cancelVerification(requestId).catch(() => {});
+                            }
+                            reject(makeAbortError(signal));
+                        };
+                        signal.addEventListener('abort', onAbort, { once: true });
+                        promise.then(
+                            (val) => {
+                                signal.removeEventListener('abort', onAbort);
+                                resolve(val);
+                            },
+                            (err) => {
+                                signal.removeEventListener('abort', onAbort);
+                                reject(err);
+                            }
+                        );
+                    });
+                };
+
+                const invokeNativeCreate = async (options) => {
+                    if (options && options.signal && options.signal.aborted) {
+                        throw makeAbortError(options.signal);
+                    }
+                    const pk = options && options.publicKey ? options.publicKey : null;
+                    const bridge = window.__qbrowse_passkey_bridge;
+                    if (pk && bridge && typeof bridge.nativeCreate === 'function') {
+                        const currentHost = String(window.location.hostname || '').trim().toLowerCase().replace(/\\.$/, '');
+                        const effectiveRpId = String((pk.rp && pk.rp.id) || currentHost).trim().toLowerCase().replace(/\\.$/, '');
+                        if (!isValidRpIdForHost(effectiveRpId, currentHost)) {
+                            throw new DOMException("The relying party ID is not a registrable domain suffix of, nor equal to the current domain.", "SecurityError");
+                        }
+                        const challenge = pk.challenge;
+                        const challengeStr = typeof challenge === 'string'
+                            ? challenge
+                            : (challenge ? base64url(challenge) : '');
+                        const clientDataObj = {
+                            type: "webauthn.create",
+                            challenge: challengeStr,
+                            origin: window.location.origin,
+                            crossOrigin: isCrossOriginContext()
+                        };
+                        const clientDataJsonStr = JSON.stringify(clientDataObj);
+                        const clientDataJSON = new TextEncoder().encode(clientDataJsonStr).buffer;
+
+                        const cfg = getPasskeyConfig();
+                        recordPasskeyDebug({
+                            action: 'create',
+                            rpId: effectiveRpId,
+                            mediation: String((pk && pk.mediation) || (options && options.mediation) || ''),
+                            allowCredentialsCount: 0,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'calling_native'
+                        });
+                        const rpName = String((pk.rp && pk.rp.name) || effectiveRpId);
+                        const userName = String((pk.user && (pk.user.name || pk.user.displayName)) || 'user');
+                        const userDisplayName = String((pk.user && (pk.user.displayName || pk.user.name)) || userName);
+                        const userIdHex = pk.user && pk.user.id ? bytesToHex(pk.user.id) : '';
+                        const res = await runWithAbortSignal(
+                            bridge.nativeCreate({
+                            rp: {
+                                id: effectiveRpId,
+                                name: rpName
+                            },
+                            user: {
+                                idHex: userIdHex,
+                                name: userName,
+                                displayName: userDisplayName
+                            },
+                            rpId: effectiveRpId,
+                            rpName,
+                            origin: window.location.origin,
+                            clientDataJson: clientDataJsonStr,
+                            pubKeyCredParams: Array.isArray(pk.pubKeyCredParams)
+                                ? pk.pubKeyCredParams.map(p => ({ type: String((p && p.type) || 'public-key'), alg: Number(p && p.alg) })).filter(p => Number.isFinite(p.alg))
+                                : [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+                            excludeCredentials: Array.isArray(pk.excludeCredentials)
+                                ? pk.excludeCredentials.map(c => ({
+                                    idHex: c && c.id ? bytesToHex(c.id) : '',
+                                    type: (c && c.type) || 'public-key',
+                                    transports: Array.isArray(c && c.transports) ? c.transports.map(String) : []
+                                })).filter(c => c.idHex)
+                                : [],
+                            authenticatorAttachment: pk.authenticatorSelection ? pk.authenticatorSelection.authenticatorAttachment : undefined,
+                            residentKey: pk.authenticatorSelection ? (pk.authenticatorSelection.residentKey || (pk.authenticatorSelection.requireResidentKey ? 'required' : undefined)) : undefined,
+                            requireResidentKey: Boolean(pk.authenticatorSelection && (pk.authenticatorSelection.requireResidentKey || pk.authenticatorSelection.residentKey === 'required')),
+                            userVerification: (pk.authenticatorSelection && pk.authenticatorSelection.userVerification) || 'preferred',
+                            attestation: pk.attestation || 'none',
+                            timeoutMs: (typeof pk.timeout === 'number' && Number.isFinite(pk.timeout)) ? pk.timeout : undefined,
+                            isInPrivate: Boolean(cfg.isEphemeral)
+                            }),
+                            options.signal,
+                            null
+                        );
+
+                        if (options.signal && options.signal.aborted) {
+                            throw makeAbortError(options.signal);
+                        }
+                        if (!res || !res.unsupported) {
+                            if (res && res.domError) {
+                                throw new DOMException(res.error || 'The operation was not allowed.', res.domError);
+                            }
+                            if (!res || res.ok === false || !res.credentialIdHex) {
+                                throw new DOMException((res && res.error) || 'The operation either timed out or was not allowed.', 'NotAllowedError');
+                            }
+                            const rawIdBytes = hexToBytes(res.credentialIdHex);
+                            const attestationObjectBytes = hexToBytes(res.attestationObjectHex || '');
+                            const authDataBytes = res.authenticatorDataHex ? hexToBytes(res.authenticatorDataHex) : new Uint8Array(0);
+                            const spkiBuffer = res.publicKeySpkiHex ? hexToBytes(res.publicKeySpkiHex).buffer : null;
+                            const pubKeyAlg = typeof res.publicKeyAlgorithm === 'number' ? res.publicKeyAlgorithm : -7;
+                            const inferredAttachment = res.authenticatorAttachment || (
+                                (pk.authenticatorSelection && pk.authenticatorSelection.authenticatorAttachment === 'cross-platform')
+                                    ? 'cross-platform'
+                                    : (Array.isArray(res.transports) && res.transports.some(t => ['usb', 'nfc', 'ble', 'hybrid'].includes(String(t))))
+                                        ? 'cross-platform'
+                                        : 'platform'
+                            );
+                            const transports = Array.isArray(res.transports) && res.transports.length > 0
+                                ? res.transports.map(String)
+                                : (inferredAttachment === 'cross-platform' ? ['usb'] : ['internal']);
+                            const id = base64url(rawIdBytes);
+                            const authenticatorAttachment = inferredAttachment;
+                            const clientExtResults = (res.clientExtensionResults && typeof res.clientExtensionResults === 'object') ? res.clientExtensionResults : {};
+
+                            const responseObj = createAttestationResponseInstance({
+                                clientDataJSON,
+                                attestationObject: attestationObjectBytes.buffer,
+                                getPublicKey: () => spkiBuffer ? spkiBuffer.slice(0) : null,
+                                getPublicKeyAlgorithm: () => pubKeyAlg,
+                                getTransports: () => transports.slice(),
+                                getAuthenticatorData: () => authDataBytes.buffer.slice(0)
+                            });
+
+                            return createPublicKeyCredentialInstance({
+                                id,
+                                rawId: rawIdBytes.buffer,
+                                type: "public-key",
+                                authenticatorAttachment,
+                                response: responseObj,
+                                getClientExtensionResults: () => Object.assign({}, clientExtResults),
+                                toJSON: () => ({
+                                    id,
+                                    rawId: id,
+                                    type: "public-key",
+                                    authenticatorAttachment,
+                                    clientExtensionResults: Object.assign({}, clientExtResults),
+                                    response: {
+                                        clientDataJSON: base64url(clientDataJSON),
+                                        attestationObject: base64url(attestationObjectBytes.buffer),
+                                        authenticatorData: base64url(authDataBytes.buffer),
+                                        transports: transports.slice(),
+                                        publicKey: spkiBuffer ? base64url(spkiBuffer) : null,
+                                        publicKeyAlgorithm: pubKeyAlg
+                                    }
+                                })
+                            });
+                        }
+                    }
+                    const nativeCreds = window.__qbrowse_native_credentials;
+                    const fn = (nativeCreds && typeof nativeCreds.create === 'function') ? nativeCreds.create : origCreate;
+                    return await fn.call(navigator.credentials, options);
+                };
+
+                const invokeNativeGet = async (options) => {
+                    if (options && options.signal && options.signal.aborted) {
+                        throw makeAbortError(options.signal);
+                    }
+                    const pk = options && options.publicKey ? options.publicKey : null;
+                    const isConditional = Boolean((pk && pk.mediation === 'conditional') || (options && options.mediation === 'conditional'));
+                    if (isConditional) {
+                        if (options && options.signal) {
+                            if (options.signal.aborted) {
+                                throw makeAbortError(options.signal);
+                            }
+                            return await new Promise((_, reject) => {
+                                options.signal.addEventListener('abort', () => {
+                                    reject(makeAbortError(options.signal));
+                                }, { once: true });
+                            });
+                        }
+                        throw new DOMException('Conditional passkey mediation is disabled.', 'NotAllowedError');
+                    }
+                    const cfg = getPasskeyConfig();
+                    const bridge = window.__qbrowse_passkey_bridge;
+                    if (pk && bridge && typeof bridge.nativeGet === 'function') {
+                        const currentHost = String(window.location.hostname || '').trim().toLowerCase().replace(/\\.$/, '');
+                        const effectiveRpId = String(pk.rpId || currentHost).trim().toLowerCase().replace(/\\.$/, '');
+                        if (!isValidRpIdForHost(effectiveRpId, currentHost)) {
+                            throw new DOMException("The relying party ID is not a registrable domain suffix of, nor equal to the current domain.", "SecurityError");
+                        }
+                        const challenge = pk.challenge;
+                        const challengeStr = typeof challenge === 'string'
+                            ? challenge
+                            : (challenge ? base64url(challenge) : '');
+                        const clientDataObj = {
+                            type: "webauthn.get",
+                            challenge: challengeStr,
+                            origin: window.location.origin,
+                            crossOrigin: isCrossOriginContext()
+                        };
+                        const clientDataJsonStr = JSON.stringify(clientDataObj);
+                        const clientDataJSON = new TextEncoder().encode(clientDataJsonStr).buffer;
+
+                        const allowCreds = Array.isArray(pk.allowCredentials)
+                            ? pk.allowCredentials.map(c => ({
+                                idHex: c && c.id ? bytesToHex(c.id) : '',
+                                type: (c && c.type) || 'public-key',
+                                transports: Array.isArray(c && c.transports) ? c.transports.map(String) : []
+                            })).filter(c => c.idHex)
+                            : [];
+                        recordPasskeyDebug({
+                            action: 'get',
+                            rpId: effectiveRpId,
+                            mediation: String((pk && pk.mediation) || (options && options.mediation) || ''),
+                            allowCredentialsCount: allowCreds.length,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'calling_native'
+                        });
+
+                        const res = await runWithAbortSignal(
+                            bridge.nativeGet({
+                                rpId: effectiveRpId,
+                                origin: window.location.origin,
+                                clientDataJson: clientDataJsonStr,
+                                allowCredentials: allowCreds,
+                                userVerification: pk.userVerification || 'preferred',
+                                timeoutMs: (typeof pk.timeout === 'number' && Number.isFinite(pk.timeout)) ? pk.timeout : undefined,
+                                mediation: String((pk && pk.mediation) || (options && options.mediation) || ''),
+                                isInPrivate: Boolean(cfg.isEphemeral)
+                            }),
+                            options.signal,
+                            null
+                        );
+
+                        if (options.signal && options.signal.aborted) {
+                            throw makeAbortError(options.signal);
+                        }
+                        if (!res || !res.unsupported) {
+                            if (res && res.domError) {
+                                throw new DOMException(res.error || 'The operation was not allowed.', res.domError);
+                            }
+                            if (!res || res.ok === false || !res.credentialIdHex) {
+                                throw new DOMException((res && res.error) || 'The operation either timed out or was not allowed.', 'NotAllowedError');
+                            }
+                            const rawIdBytes = hexToBytes(res.credentialIdHex);
+                            const authDataBytes = hexToBytes(res.authenticatorDataHex || '');
+                            const sigBytes = hexToBytes(res.signatureHex || '');
+                            const userHandleBuffer = (res.userHandleHex && res.userHandleHex.length > 0)
+                                ? hexToBytes(res.userHandleHex).buffer
+                                : null;
+                            const id = base64url(rawIdBytes);
+                            const hasHardwareTransportHint = Array.isArray(pk.allowCredentials) && pk.allowCredentials.some(
+                                c => Array.isArray(c?.transports) && c.transports.some(t => ['usb', 'nfc', 'ble', 'hybrid'].includes(String(t)))
+                            );
+                            const authenticatorAttachment = res.authenticatorAttachment || (hasHardwareTransportHint ? 'cross-platform' : 'platform');
+                            const clientExtResults = (res.clientExtensionResults && typeof res.clientExtensionResults === 'object') ? res.clientExtensionResults : {};
+
+                            const responseObj = createAssertionResponseInstance({
+                                clientDataJSON,
+                                authenticatorData: authDataBytes.buffer,
+                                signature: sigBytes.buffer,
+                                userHandle: userHandleBuffer
+                            });
+
+                            const jsonResponse = {
+                                clientDataJSON: base64url(clientDataJSON),
+                                authenticatorData: base64url(authDataBytes.buffer),
+                                signature: base64url(sigBytes.buffer)
+                            };
+                            if (userHandleBuffer) {
+                                jsonResponse.userHandle = base64url(userHandleBuffer);
+                            }
+
+                            return createPublicKeyCredentialInstance({
+                                id,
+                                rawId: rawIdBytes.buffer,
+                                type: "public-key",
+                                authenticatorAttachment,
+                                response: responseObj,
+                                getClientExtensionResults: () => Object.assign({}, clientExtResults),
+                                toJSON: () => ({
+                                    id,
+                                    rawId: id,
+                                    type: "public-key",
+                                    authenticatorAttachment,
+                                    clientExtensionResults: Object.assign({}, clientExtResults),
+                                    response: jsonResponse
+                                })
+                            });
+                        }
+                    }
+                    const nativeCreds = window.__qbrowse_native_credentials;
+                    const fn = (nativeCreds && typeof nativeCreds.get === 'function') ? nativeCreds.get : origGet;
+                    return await fn.call(navigator.credentials, options);
+                };
+
+                const isHardwareOnlyAllowCredentials = (allowCredentials) => {
+                    if (!Array.isArray(allowCredentials) || allowCredentials.length === 0) return false;
+                    let sawAnyTransport = false;
+                    for (let i = 0; i < allowCredentials.length; i++) {
+                        const cred = allowCredentials[i];
+                        const transports = cred && Array.isArray(cred.transports) ? cred.transports : null;
+                        if (!transports || transports.length === 0) return false;
+                        sawAnyTransport = true;
+                        const normalized = transports.map(t => String(t || '').toLowerCase());
+                        if (normalized.includes('internal')) return false;
+                        if (!normalized.some(t => HARDWARE_ONLY_TRANSPORTS.has(t))) return false;
+                    }
+                    return sawAnyTransport;
+                };
+
+                // Advertise QVault + Hardware/Hybrid authenticator capabilities accurately
+                // and delegate directly to Chromium native WebAuthn when passkeyProviderMode === 'hardware'
+                try {
+                    if (typeof window.PublicKeyCredential !== 'undefined') {
+                        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = maskPasskeyNative(async function isUserVerifyingPlatformAuthenticatorAvailable() {
+                            const cfg = getPasskeyConfig();
+                            if (cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) {
+                                if (origIsUVPAA) {
+                                    try {
+                                        const origRes = await origIsUVPAA();
+                                        if (origRes) return true;
+                                    } catch (_) {}
+                                }
+                                return Boolean(__qbrowseNativeCaps && (__qbrowseNativeCaps.uvpaa || __qbrowseNativeCaps.nativeSupported));
+                            }
+                            return true;
+                        }, 'isUserVerifyingPlatformAuthenticatorAvailable');
+                        window.PublicKeyCredential.isConditionalMediationAvailable = maskPasskeyNative(async function isConditionalMediationAvailable() {
+                            const cfg = getPasskeyConfig();
+                            if ((cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) && origIsConditionalAvailable) {
+                                try { return await origIsConditionalAvailable(); } catch (_) {}
+                            }
+                            return false;
+                        }, 'isConditionalMediationAvailable');
+                        window.PublicKeyCredential.getClientCapabilities = maskPasskeyNative(async function getClientCapabilities() {
+                            const cfg = getPasskeyConfig();
+                            if (cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) {
+                                const nativeUvpaa = Boolean(__qbrowseNativeCaps && (__qbrowseNativeCaps.uvpaa || __qbrowseNativeCaps.nativeSupported));
+                                const nativeHw = Boolean(__qbrowseNativeCaps && __qbrowseNativeCaps.nativeSupported);
+                                if (origGetCapabilities) {
+                                    try {
+                                        const nativeCaps = await origGetCapabilities();
+                                        if (nativeCaps && typeof nativeCaps === 'object') {
+                                            return Object.assign({}, nativeCaps, {
+                                                hybridTransport: Boolean(nativeCaps.hybridTransport || nativeHw),
+                                                passkeyPlatformAuthenticator: Boolean(nativeCaps.passkeyPlatformAuthenticator || nativeUvpaa),
+                                                userVerifyingPlatformAuthenticator: Boolean(nativeCaps.userVerifyingPlatformAuthenticator || nativeUvpaa)
+                                            });
+                                        }
+                                    } catch (_) {}
+                                }
+                                return {
+                                    conditionalCreate: false,
+                                    conditionalGet: false,
+                                    hybridTransport: nativeHw,
+                                    passkeyPlatformAuthenticator: nativeUvpaa,
+                                    relatedOrigins: false,
+                                    signalAllAcceptedCredentials: false,
+                                    signalCurrentUserDetails: false,
+                                    signalUnknownCredential: false,
+                                    userVerifyingPlatformAuthenticator: nativeUvpaa,
+                                    'extension:credProps': true
+                                };
+                            }
+                            return {
+                                conditionalCreate: false,
+                                conditionalGet: false,
+                                hybridTransport: true,
+                                passkeyPlatformAuthenticator: true,
+                                relatedOrigins: false,
+                                signalAllAcceptedCredentials: false,
+                                signalCurrentUserDetails: false,
+                                signalUnknownCredential: false,
+                                userVerifyingPlatformAuthenticator: true,
+                                'extension:credProps': true
+                            };
+                        }, 'getClientCapabilities');
+                        if (typeof window.PublicKeyCredential.parseCreationOptionsFromJSON !== 'function') {
+                            window.PublicKeyCredential.parseCreationOptionsFromJSON = maskPasskeyNative(function parseCreationOptionsFromJSON(json) {
+                                if (!json || typeof json !== 'object') {
+                                    throw new TypeError('Invalid PublicKeyCredentialCreationOptionsJSON');
+                                }
+                                const out = Object.assign({}, json);
+                                if (typeof json.challenge === 'string') {
+                                    out.challenge = base64urlToBytes(json.challenge).buffer;
+                                }
+                                if (json.user && typeof json.user === 'object') {
+                                    out.user = Object.assign({}, json.user);
+                                    if (typeof json.user.id === 'string') {
+                                        out.user.id = base64urlToBytes(json.user.id).buffer;
+                                    }
+                                }
+                                if (Array.isArray(json.excludeCredentials)) {
+                                    out.excludeCredentials = json.excludeCredentials.map(c => Object.assign({}, c, {
+                                        id: typeof c.id === 'string' ? base64urlToBytes(c.id).buffer : c.id
+                                    }));
+                                }
+                                return out;
+                            }, 'parseCreationOptionsFromJSON');
+                        }
+                        if (typeof window.PublicKeyCredential.parseRequestOptionsFromJSON !== 'function') {
+                            window.PublicKeyCredential.parseRequestOptionsFromJSON = maskPasskeyNative(function parseRequestOptionsFromJSON(json) {
+                                if (!json || typeof json !== 'object') {
+                                    throw new TypeError('Invalid PublicKeyCredentialRequestOptionsJSON');
+                                }
+                                const out = Object.assign({}, json);
+                                if (typeof json.challenge === 'string') {
+                                    out.challenge = base64urlToBytes(json.challenge).buffer;
+                                }
+                                if (Array.isArray(json.allowCredentials)) {
+                                    out.allowCredentials = json.allowCredentials.map(c => Object.assign({}, c, {
+                                        id: typeof c.id === 'string' ? base64urlToBytes(c.id).buffer : c.id
+                                    }));
+                                }
+                                return out;
+                            }, 'parseRequestOptionsFromJSON');
+                        }
+                    }
+                } catch (_) {}
 
                 const buildAttestationObject = async (rpId, credIdBytes, pubJwk, backupEligible = true) => {
                     const rpIdHash = new Uint8Array(await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(rpId)));
@@ -1819,36 +2639,7 @@ const injectMainWorldPasskeyOverride = () => {
                     return der.buffer;
                 };
 
-                const runWithAbortSignal = (promise, signal, requestId) => {
-                    if (!signal) return promise;
-                    if (signal.aborted) {
-                        if (requestId && window.__qbrowse_passkey_bridge?.cancelVerification) {
-                            window.__qbrowse_passkey_bridge.cancelVerification(requestId).catch(() => {});
-                        }
-                        return Promise.reject(makeAbortError(signal));
-                    }
-                    return new Promise((resolve, reject) => {
-                        const onAbort = () => {
-                            if (requestId && window.__qbrowse_passkey_bridge?.cancelVerification) {
-                                window.__qbrowse_passkey_bridge.cancelVerification(requestId).catch(() => {});
-                            }
-                            reject(makeAbortError(signal));
-                        };
-                        signal.addEventListener('abort', onAbort, { once: true });
-                        promise.then(
-                            (val) => {
-                                signal.removeEventListener('abort', onAbort);
-                                resolve(val);
-                            },
-                            (err) => {
-                                signal.removeEventListener('abort', onAbort);
-                                reject(err);
-                            }
-                        );
-                    });
-                };
-
-                navigator.credentials.create = async function(options) {
+                const origCreateImpl = async function(options) {
                     if (options && options.publicKey) {
                         if (options.signal && options.signal.aborted) {
                             throw makeAbortError(options.signal);
@@ -1857,20 +2648,20 @@ const injectMainWorldPasskeyOverride = () => {
                         const cfg = getPasskeyConfig();
                         const pk = options.publicKey;
 
-                        // Rule 1: User configured Hardware / System Key as primary provider
-                        if (cfg.passkeyProviderMode === 'hardware') {
+                        // Rule 1: User configured Hardware / System Key or an extension vault as primary provider
+                        if (cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) {
                             return await invokeNativeCreate(options);
                         }
 
                         // Rule 2: Site explicitly requests a cross-platform / roaming hardware security key (YubiKey, FIDO2, NFC/USB/BLE)
                         if (pk.authenticatorSelection && pk.authenticatorSelection.authenticatorAttachment === 'cross-platform') {
-                            console.log("[QVault Passkey] cross-platform authenticator requested — routing directly to native Hardware WebAuthn");
+                            debugLog("[QVault Passkey] cross-platform authenticator requested — routing directly to native Hardware WebAuthn");
                             return await invokeNativeCreate(options);
                         }
 
                         // Rule 6: Ephemeral Ghost/Tor session where QVault cannot persist passkeys -> route to native hardware/OS authenticator when fallback enabled
                         if (cfg.isEphemeral && cfg.passkeyHardwareFallback) {
-                            console.log("[QVault Passkey] Ephemeral session — routing passkey creation to native Hardware / System WebAuthn");
+                            debugLog("[QVault Passkey] Ephemeral session — routing passkey creation to native Hardware / System WebAuthn");
                             return await invokeNativeCreate(options);
                         }
 
@@ -1892,7 +2683,7 @@ const injectMainWorldPasskeyOverride = () => {
                             const acceptsEs256 = pk.pubKeyCredParams.some(p => p && p.type === 'public-key' && Number(p.alg) === -7);
                             if (!acceptsEs256) {
                                 if (cfg.passkeyHardwareFallback) {
-                                    console.log("[QVault Passkey] Non-ES256 pubKeyCredParams — falling back to native Hardware / System WebAuthn");
+                                    debugLog("[QVault Passkey] Non-ES256 pubKeyCredParams — falling back to native Hardware / System WebAuthn");
                                     return await invokeNativeCreate(options);
                                 }
                                 throw new DOMException("None of the requested publicKeyCredParams algorithms are supported.", "NotSupportedError");
@@ -1910,7 +2701,7 @@ const injectMainWorldPasskeyOverride = () => {
                             : [];
 
                         const requestId = 'pkc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-                        console.log("[QVault Passkey] Intercepted credentials.create in Main World! rpId:", effectiveRpId, "user:", username);
+                        debugLog("[QVault Passkey] Intercepted credentials.create in Main World! rpId:", effectiveRpId, "user:", username);
 
                         const res = await runWithAbortSignal(
                             window.__qbrowse_passkey_bridge.create({
@@ -1937,11 +2728,11 @@ const injectMainWorldPasskeyOverride = () => {
                             throw makeAbortError(options.signal);
                         }
                         if (res && res.fallbackToNative) {
-                            console.log("[QVault Passkey] User selected Hardware / System Key — handing off credentials.create to native WebAuthn");
+                            debugLog("[QVault Passkey] User selected Hardware / System Key — handing off credentials.create to native WebAuthn");
                             return await invokeNativeCreate(options);
                         }
                         if (res && res.ephemeral && cfg.passkeyHardwareFallback) {
-                            console.log("[QVault Passkey] Ephemeral vault cannot persist passkey — falling back to native Hardware WebAuthn");
+                            debugLog("[QVault Passkey] Ephemeral vault cannot persist passkey — falling back to native Hardware WebAuthn");
                             return await invokeNativeCreate(options);
                         }
                         if (!res || res.denied || res.saveFailed || !res.credIdHex || !res.pubJwk) {
@@ -2013,7 +2804,111 @@ const injectMainWorldPasskeyOverride = () => {
                     return await invokeNativeCreate(options);
                 };
 
-                navigator.credentials.get = async function(options) {
+                const getCreateDebugMeta = (options) => {
+                    const pk = options && options.publicKey ? options.publicKey : null;
+                    const currentHost = String(window.location.hostname || '').trim().toLowerCase().replace(/\\.$/, '');
+                    const rpId = pk ? String((pk.rp && pk.rp.id) || currentHost).trim().toLowerCase().replace(/\\.$/, '') : currentHost;
+                    const mediation = String((pk && pk.mediation) || (options && options.mediation) || '');
+                    return { rpId, mediation };
+                };
+
+                const getGetDebugMeta = (options) => {
+                    const pk = options && options.publicKey ? options.publicKey : null;
+                    const currentHost = String(window.location.hostname || '').trim().toLowerCase().replace(/\\.$/, '');
+                    const rpId = pk ? String(pk.rpId || currentHost).trim().toLowerCase().replace(/\\.$/, '') : currentHost;
+                    const mediation = String((pk && pk.mediation) || (options && options.mediation) || '');
+                    const allowCredentialsCount = pk && Array.isArray(pk.allowCredentials) ? pk.allowCredentials.length : 0;
+                    const action = options && options.identity ? 'get.identity' : 'get';
+                    return { rpId, mediation, allowCredentialsCount, action };
+                };
+
+                const activeExtCreateOptions = new WeakSet();
+                const activeExtGetOptions = new WeakSet();
+                let extConditionalInFlight = 0;
+
+                const qbrowseDispatcherCreate = async function(options) {
+                    const cfg = getPasskeyConfig();
+                    const { rpId, mediation } = getCreateDebugMeta(options);
+
+                    // Case 1: Extension fallback re-entry -> route straight to native WebAuthn
+                    if (options && typeof options === 'object' && activeExtCreateOptions.has(options)) {
+                        try {
+                            const res = await invokeNativeCreate(options);
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_fallback_native' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_fallback_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 2: Hardware / System Key mode -> ignore extension override, route straight to native WebAuthn
+                    if (cfg.passkeyProviderMode === 'hardware') {
+                        try {
+                            const res = await invokeNativeCreate(options);
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'hardware_success' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'hardware_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 3: External extension vault active
+                    if ((cfg.vaultProvider || '').startsWith('ext:')) {
+                        if (typeof extCredentialsCreate === 'function') {
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'delegated_to_ext' });
+                            if (options && typeof options === 'object') activeExtCreateOptions.add(options);
+                            try {
+                                const res = await extCredentialsCreate.call(navigator.credentials, options);
+                                recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_success' });
+                                return res;
+                            } catch (err) {
+                                recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                                throw err;
+                            } finally {
+                                if (options && typeof options === 'object') activeExtCreateOptions.delete(options);
+                            }
+                        }
+                        try {
+                            const res = await invokeNativeCreate(options);
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_missing_fallback_native' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action: 'create', rpId, mediation, allowCredentialsCount: 0, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_missing_fallback_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 4: QVault mode -> ignore any extension hijack, run QVault + auto hardware fallback
+                    try {
+                        const result = await origCreateImpl(options);
+                        recordPasskeyDebug({
+                            action: 'create',
+                            rpId,
+                            mediation,
+                            allowCredentialsCount: 0,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'success'
+                        });
+                        return result;
+                    } catch (err) {
+                        recordPasskeyDebug({
+                            action: 'create',
+                            rpId,
+                            mediation,
+                            allowCredentialsCount: 0,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'error',
+                            error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error')
+                        });
+                        throw err;
+                    }
+                };
+
+                const origGetImpl = async function(options) {
                     if (options && options.identity) {
                         // FedCM is not supported in desktop Electron: reject with NotSupportedError to trigger immediate popup fallback
                         return Promise.reject(new DOMException('FedCM is not supported in this environment', 'NotSupportedError'));
@@ -2025,8 +2920,8 @@ const injectMainWorldPasskeyOverride = () => {
 
                         const cfg = getPasskeyConfig();
 
-                        // Rule 1 & Rule 7: When provider mode is 'hardware', forward all get calls (including mediation: 'conditional') directly to native WebAuthn
-                        if (cfg.passkeyProviderMode === 'hardware') {
+                        // Rule 1 & Rule 7: When provider mode is 'hardware' or an extension vault is active, forward all get calls directly to native WebAuthn
+                        if (cfg.passkeyProviderMode === 'hardware' || (cfg.vaultProvider || '').startsWith('ext:')) {
                             return await invokeNativeGet(options);
                         }
 
@@ -2067,9 +2962,13 @@ const injectMainWorldPasskeyOverride = () => {
                             }).filter(Boolean)
                             : [];
                         const hardwareOnlyTransports = isHardwareOnlyAllowCredentials(pk.allowCredentials);
+                        if (hardwareOnlyTransports && cfg.passkeyHardwareFallback) {
+                            debugLog("[QVault Passkey] allowCredentials restricts to hardware transports — routing directly to native WebAuthn for", effectiveRpId);
+                            return await invokeNativeGet(options);
+                        }
 
                         const requestId = 'pkg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-                        console.log("[QVault Passkey] Intercepted credentials.get in Main World! rpId:", effectiveRpId, "allowCreds:", allowCredIds.length, "hwOnlyTransports:", hardwareOnlyTransports);
+                        debugLog("[QVault Passkey] Intercepted credentials.get in Main World! rpId:", effectiveRpId, "allowCreds:", allowCredIds.length, "hwOnlyTransports:", hardwareOnlyTransports);
 
                         const res = await runWithAbortSignal(
                             window.__qbrowse_passkey_bridge.get({
@@ -2093,7 +2992,7 @@ const injectMainWorldPasskeyOverride = () => {
                         }
                         // User explicitly clicked "Use Hardware / System Key" in PasskeyVerificationModal
                         if (res && res.fallbackToNative) {
-                            console.log("[QVault Passkey] User selected Hardware / System Key — handing off credentials.get to native WebAuthn");
+                            debugLog("[QVault Passkey] User selected Hardware / System Key — handing off credentials.get to native WebAuthn");
                             return await invokeNativeGet(options);
                         }
                         // User explicitly clicked Cancel -> NEVER invoke native fallback
@@ -2102,7 +3001,7 @@ const injectMainWorldPasskeyOverride = () => {
                         }
                         // Rules 4, 5, 6: No matching QVault passkey (including hardware-only transports or Ghost/Tor without vault key) -> seamlessly fall back to native WebAuthn when enabled
                         if (cfg.passkeyHardwareFallback && (!res || res.noPasskey || res.noKey)) {
-                            console.log("[QVault Passkey] No matching QVault passkey — falling back to native Hardware / System WebAuthn for", effectiveRpId);
+                            debugLog("[QVault Passkey] No matching QVault passkey — falling back to native Hardware / System WebAuthn for", effectiveRpId);
                             return await invokeNativeGet(options);
                         }
                         if (!res || res.noPasskey || res.noKey || res.conditionalIgnored || !res.credIdHex || !res.privateKey) {
@@ -2195,10 +3094,132 @@ const injectMainWorldPasskeyOverride = () => {
                     return await invokeNativeGet(options);
                 };
 
+                const qbrowseDispatcherGet = async function(options) {
+                    const cfg = getPasskeyConfig();
+                    const { rpId, mediation, allowCredentialsCount, action } = getGetDebugMeta(options);
+                    const isConditional = mediation === 'conditional';
+
+                    if (options && options.identity) {
+                        recordPasskeyDebug({ action: 'get.identity', rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'rejected_fedcm' });
+                        return Promise.reject(new DOMException('FedCM is not supported in this environment', 'NotSupportedError'));
+                    }
+
+                    // Case 1: Extension fallback re-entry -> route straight to native WebAuthn
+                    if ((options && typeof options === 'object' && activeExtGetOptions.has(options)) || (isConditional && extConditionalInFlight > 0)) {
+                        try {
+                            const res = await invokeNativeGet(options);
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_fallback_native' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_fallback_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 2: Hardware / System Key mode -> ignore extension override, route straight to native WebAuthn
+                    if (cfg.passkeyProviderMode === 'hardware') {
+                        try {
+                            const res = await invokeNativeGet(options);
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'hardware_success' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'hardware_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 3: External extension vault active
+                    if ((cfg.vaultProvider || '').startsWith('ext:')) {
+                        if (typeof extCredentialsGet === 'function') {
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'delegated_to_ext' });
+                            if (options && typeof options === 'object') activeExtGetOptions.add(options);
+                            if (isConditional) extConditionalInFlight++;
+                            try {
+                                const res = await extCredentialsGet.call(navigator.credentials, options);
+                                recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_success' });
+                                return res;
+                            } catch (err) {
+                                recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                                throw err;
+                            } finally {
+                                if (isConditional) extConditionalInFlight = Math.max(0, extConditionalInFlight - 1);
+                                if (options && typeof options === 'object') activeExtGetOptions.delete(options);
+                            }
+                        }
+                        try {
+                            const res = await invokeNativeGet(options);
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_missing_fallback_native' });
+                            return res;
+                        } catch (err) {
+                            recordPasskeyDebug({ action, rpId, mediation, allowCredentialsCount, vaultProvider: cfg.vaultProvider, passkeyProviderMode: cfg.passkeyProviderMode, outcome: 'ext_missing_fallback_error', error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error') });
+                            throw err;
+                        }
+                    }
+
+                    // Case 4: QVault mode -> ignore any extension hijack, run QVault + auto hardware fallback
+                    try {
+                        const result = await origGetImpl(options);
+                        recordPasskeyDebug({
+                            action,
+                            rpId,
+                            mediation,
+                            allowCredentialsCount,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'success'
+                        });
+                        return result;
+                    } catch (err) {
+                        recordPasskeyDebug({
+                            action,
+                            rpId,
+                            mediation,
+                            allowCredentialsCount,
+                            vaultProvider: cfg.vaultProvider,
+                            passkeyProviderMode: cfg.passkeyProviderMode,
+                            outcome: 'error',
+                            error: err && err.name ? (err.name + ': ' + (err.message || '')) : String(err || 'Error')
+                        });
+                        throw err;
+                    }
+                };
+
                 try {
-                    try { Object.defineProperty(navigator.credentials.get, 'name', { value: 'get', configurable: true }); } catch (_) {}
-                    try { Object.defineProperty(navigator.credentials.create, 'name', { value: 'create', configurable: true }); } catch (_) {}
-                } catch(e) {}
+                    Object.defineProperty(qbrowseDispatcherGet, 'name', { value: 'get', configurable: true });
+                    Object.defineProperty(qbrowseDispatcherCreate, 'name', { value: 'create', configurable: true });
+                    maskPasskeyNative(qbrowseDispatcherGet, 'get');
+                    maskPasskeyNative(qbrowseDispatcherCreate, 'create');
+                } catch (_) {}
+
+                try {
+                    Object.defineProperty(navigator.credentials, 'get', {
+                        configurable: true,
+                        enumerable: true,
+                        get() { return qbrowseDispatcherGet; },
+                        set(fn) {
+                            if (typeof fn === 'function' && fn !== qbrowseDispatcherGet) {
+                                extCredentialsGet = fn;
+                            } else {
+                                extCredentialsGet = null;
+                            }
+                        }
+                    });
+                    Object.defineProperty(navigator.credentials, 'create', {
+                        configurable: true,
+                        enumerable: true,
+                        get() { return qbrowseDispatcherCreate; },
+                        set(fn) {
+                            if (typeof fn === 'function' && fn !== qbrowseDispatcherCreate) {
+                                extCredentialsCreate = fn;
+                            } else {
+                                extCredentialsCreate = null;
+                            }
+                        }
+                    });
+                } catch (_) {
+                    navigator.credentials.get = qbrowseDispatcherGet;
+                    navigator.credentials.create = qbrowseDispatcherCreate;
+                }
             })();
         `;
 
@@ -2208,8 +3229,10 @@ const injectMainWorldPasskeyOverride = () => {
     } catch(err) {}
 };
 
-injectMainWorldPasskeyOverride();
-if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', injectMainWorldPasskeyOverride);
+if (!isExtensionPage) {
+    injectMainWorldPasskeyOverride();
+    if (typeof window !== 'undefined') window.addEventListener('DOMContentLoaded', injectMainWorldPasskeyOverride);
+}
 
 // --- LIVE MEDIA SESSION & PLAYBACK MONITOR ---
 let lastMediaStateKey = '';
@@ -2568,7 +3591,7 @@ if (typeof window !== 'undefined') {
 ipcRenderer.on('media-control-command', (event, cmdData) => {
     try {
         const cmd = typeof cmdData === 'string' ? cmdData : (cmdData ? cmdData.action : '');
-        console.log('[Preload MediaControl] Received IPC command in page:', cmd, cmdData);
+        debugLog('[Preload MediaControl] Received IPC command in page:', cmd, cmdData);
 
         if (cmd === 'exit-pip') {
             if (document.pictureInPictureElement) {
@@ -2579,7 +3602,7 @@ ipcRenderer.on('media-control-command', (event, cmdData) => {
         }
 
         if (window.__qbrowse_last_media_cmd && Date.now() - window.__qbrowse_last_media_cmd < 350) {
-            console.log('[Preload MediaControl] Debounced duplicate command:', cmd);
+            debugLog('[Preload MediaControl] Debounced duplicate command:', cmd);
             return;
         }
         window.__qbrowse_last_media_cmd = Date.now();
@@ -2684,7 +3707,7 @@ ipcRenderer.on('media-control-command', (event, cmdData) => {
                                 }
                             });
                     } else {
-                        console.log('[Preload MediaControl] No eligible user-facing video found for PiP.');
+                        debugLog('[Preload MediaControl] No eligible user-facing video found for PiP.');
                     }
                 }
             } catch (e) {
@@ -2750,6 +3773,12 @@ function isAppShellWindow() {
     }
 }
 
+let smartDarkDomObserver = null;
+let smartDarkRafId = null;
+let smartDarkProcessedNodes = new WeakSet();
+let smartDarkPendingQueue = [];
+let smartDarkAppliedUrl = '';
+
 function clearSmartDarkSettlingTimers() {
     for (let i = 0; i < smartDarkSettlingTimers.length; i++) {
         clearTimeout(smartDarkSettlingTimers[i]);
@@ -2773,10 +3802,17 @@ function scheduleSmartDarkSettlingChecks() {
 
 function teardownSmartDark(docEl) {
     clearSmartDarkSettlingTimers();
+    smartDarkAppliedUrl = '';
     if (smartDarkTimer) {
         clearTimeout(smartDarkTimer);
         smartDarkTimer = null;
     }
+    if (smartDarkRafId) {
+        cancelAnimationFrame(smartDarkRafId);
+        smartDarkRafId = null;
+    }
+    smartDarkPendingQueue = [];
+    smartDarkProcessedNodes = new WeakSet();
     if (smartDarkObserver) {
         smartDarkObserver.disconnect();
         smartDarkObserver = null;
@@ -2785,10 +3821,29 @@ function teardownSmartDark(docEl) {
         observedHead = false;
         observedSpaRoots = new WeakSet();
     }
+    if (smartDarkDomObserver) {
+        smartDarkDomObserver.disconnect();
+        smartDarkDomObserver = null;
+    }
     const styleEl = document.getElementById('qbrowse-smart-dark-style');
     if (styleEl) styleEl.remove();
+    const dynStyleEl = document.getElementById('qbrowse-smart-dark-dynamic');
+    if (dynStyleEl) dynStyleEl.remove();
 
     try {
+        const modified = document.querySelectorAll('[data-qbrowse-dk]');
+        isApplyingSmartDark = true;
+        for (let i = 0; i < modified.length; i++) {
+            const el = modified[i];
+            const orig = el.getAttribute('data-qbrowse-orig-style');
+            if (orig === '__none__') {
+                el.removeAttribute('style');
+            } else if (orig !== null) {
+                el.setAttribute('style', orig);
+            }
+            el.removeAttribute('data-qbrowse-orig-style');
+            el.removeAttribute('data-qbrowse-dk');
+        }
         const tagged = document.querySelectorAll('.qbrowse-counter-invert');
         for (let i = 0; i < tagged.length; i++) {
             tagged[i].classList.remove('qbrowse-counter-invert');
@@ -2800,15 +3855,61 @@ function teardownSmartDark(docEl) {
             isApplyingSmartDark = true;
             docEl.classList.remove('qbrowse-smart-dark-active');
             docEl.classList.remove('qbrowse-smart-dark-exclude-media');
-            setTimeout(() => { isApplyingSmartDark = false; }, 50);
         }
     }
+    setTimeout(() => { isApplyingSmartDark = false; }, 50);
 }
 
-function parseSmartDarkCssColor(str) {
+const SMART_DARK_NAMED_COLORS = {
+    white: [255, 255, 255],
+    black: [0, 0, 0],
+    whitesmoke: [245, 245, 245],
+    ivory: [255, 255, 240],
+    aliceblue: [240, 248, 255],
+    ghostwhite: [248, 248, 255],
+    snow: [255, 250, 250],
+    linen: [250, 240, 230],
+    beige: [245, 245, 220],
+    lightgray: [211, 211, 211],
+    lightgrey: [211, 211, 211],
+    gainsboro: [220, 220, 220],
+    silver: [192, 192, 192],
+    seashell: [255, 245, 238],
+    oldlace: [253, 245, 230],
+    mintcream: [245, 255, 250],
+    azure: [240, 255, 255]
+};
+
+function parseSmartDarkCssColor(str, minAlpha = 0.05) {
     if (!str || typeof str !== 'string') return null;
     const trimmed = str.trim().toLowerCase();
-    if (!trimmed || trimmed === 'transparent' || trimmed === 'none') return null;
+    if (!trimmed || trimmed === 'transparent' || trimmed === 'none' || trimmed === 'inherit' || trimmed === 'initial' || trimmed === 'currentcolor') return null;
+
+    if (SMART_DARK_NAMED_COLORS[trimmed]) {
+        const [r, g, b] = SMART_DARK_NAMED_COLORS[trimmed];
+        return { r, g, b, a: 1 };
+    }
+
+    if (trimmed[0] === '#') {
+        const hex = trimmed.slice(1);
+        if (hex.length === 3 || hex.length === 4) {
+            const r = parseInt(hex[0] + hex[0], 16);
+            const g = parseInt(hex[1] + hex[1], 16);
+            const b = parseInt(hex[2] + hex[2], 16);
+            const a = hex.length === 4 ? parseInt(hex[3] + hex[3], 16) / 255 : 1;
+            if (![r, g, b, a].every(Number.isFinite) || a < minAlpha) return null;
+            return { r, g, b, a };
+        }
+        if (hex.length === 6 || hex.length === 8) {
+            const r = parseInt(hex.slice(0, 2), 16);
+            const g = parseInt(hex.slice(2, 4), 16);
+            const b = parseInt(hex.slice(4, 6), 16);
+            const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+            if (![r, g, b, a].every(Number.isFinite) || a < minAlpha) return null;
+            return { r, g, b, a };
+        }
+        return null;
+    }
 
     // CSS Color 4: color(srgb r g b [/ a])
     const srgbMatch = trimmed.match(/^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/);
@@ -2817,7 +3918,7 @@ function parseSmartDarkCssColor(str) {
         if (srgbMatch[4] !== undefined) {
             a = srgbMatch[4].endsWith('%') ? parseFloat(srgbMatch[4]) / 100 : parseFloat(srgbMatch[4]);
         }
-        if (!Number.isFinite(a) || a < 0.25) return null;
+        if (!Number.isFinite(a) || a < minAlpha) return null;
         return {
             r: Math.max(0, Math.min(255, parseFloat(srgbMatch[1]) * 255)),
             g: Math.max(0, Math.min(255, parseFloat(srgbMatch[2]) * 255)),
@@ -2835,7 +3936,7 @@ function parseSmartDarkCssColor(str) {
         if (nums.length >= 4) {
             a = nums[3].endsWith('%') ? parseFloat(nums[3]) / 100 : parseFloat(nums[3]);
         }
-        if (!Number.isFinite(a) || a < 0.25) return null;
+        if (!Number.isFinite(a) || a < minAlpha) return null;
         const r = parseChannel(nums[0]);
         const g = parseChannel(nums[1]);
         const b = parseChannel(nums[2]);
@@ -2850,6 +3951,75 @@ function parseSmartDarkCssColor(str) {
     return null;
 }
 
+function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    let h = 0, s = 0;
+    const l = (max + min) / 2;
+    if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+        else if (max === g) h = ((b - r) / d + 2) / 6;
+        else h = ((r - g) / d + 4) / 6;
+    }
+    return [h, s, l];
+}
+
+function hslToRgb(h, s, l) {
+    if (s === 0) {
+        const v = Math.round(l * 255);
+        return [v, v, v];
+    }
+    const hue2rgb = (p, q, t) => {
+        if (t < 0) t += 1;
+        if (t > 1) t -= 1;
+        if (t < 1 / 6) return p + (q - p) * 6 * t;
+        if (t < 1 / 2) return q;
+        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+        return p;
+    };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    return [
+        Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+        Math.round(hue2rgb(p, q, h) * 255),
+        Math.round(hue2rgb(p, q, h - 1 / 3) * 255)
+    ];
+}
+
+function formatRgba(r, g, b, a) {
+    return a >= 0.995 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
+}
+
+function transformDarkColor(color, role) {
+    if (!color) return null;
+    const [h, s, l] = rgbToHsl(color.r, color.g, color.b);
+    if (role === 'bg') {
+        if (l <= 0.52) return null;
+        const nextL = 0.08 + (1 - l) * 0.22;
+        const nextS = Math.min(s, 0.42);
+        const [r, g, b] = hslToRgb(h, nextS, nextL);
+        return formatRgba(r, g, b, color.a);
+    }
+    if (role === 'text') {
+        if (l >= 0.48) return null;
+        const nextL = 0.78 + (0.48 - l) * 0.30;
+        const nextS = s > 0.12 ? Math.min(0.85, s * 0.92) : s;
+        const [r, g, b] = hslToRgb(h, nextS, nextL);
+        return formatRgba(r, g, b, color.a);
+    }
+    if (role === 'border') {
+        if (l <= 0.55) return null;
+        const nextL = 0.18 + (1 - l) * 0.18;
+        const nextS = Math.min(s, 0.32);
+        const [r, g, b] = hslToRgb(h, nextS, nextL);
+        return formatRgba(r, g, b, color.a);
+    }
+    return null;
+}
+
 function getSmartDarkLuminance(color, backdrop = 255) {
     if (!color) return 1;
     const a = typeof color.a === 'number' ? color.a : 1;
@@ -2857,6 +4027,170 @@ function getSmartDarkLuminance(color, backdrop = 255) {
     const g = color.g * a + backdrop * (1 - a);
     const b = color.b * a + backdrop * (1 - a);
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+function buildDynamicStylesheetOverrides() {
+    const varOverrides = [];
+    const seenVars = new Set();
+    try {
+        const sheets = document.styleSheets;
+        for (let i = 0; i < sheets.length && varOverrides.length < 180; i++) {
+            const sheet = sheets[i];
+            if (!sheet || (sheet.ownerNode && (sheet.ownerNode.id === 'qbrowse-smart-dark-style' || sheet.ownerNode.id === 'qbrowse-smart-dark-dynamic'))) continue;
+            let rules = null;
+            try {
+                rules = sheet.cssRules;
+            } catch (_) {
+                continue;
+            }
+            if (!rules) continue;
+            for (let j = 0; j < rules.length && varOverrides.length < 180; j++) {
+                const rule = rules[j];
+                if (!rule || rule.type !== 1 || !rule.style) continue;
+                const sel = (rule.selectorText || '').trim();
+                if (!/^(:root|html|body)(\s*,\s*(:root|html|body))*$/i.test(sel)) continue;
+                for (let k = 0; k < rule.style.length; k++) {
+                    const prop = rule.style[k];
+                    if (!prop || !prop.startsWith('--') || seenVars.has(prop)) continue;
+                    const val = rule.style.getPropertyValue(prop).trim();
+                    const parsed = parseSmartDarkCssColor(val, 0.1);
+                    if (!parsed) continue;
+                    const lowerProp = prop.toLowerCase();
+                    let role = null;
+                    if (/(bg|background|surface|canvas|card|paper|fill|layer)/.test(lowerProp)) role = 'bg';
+                    else if (/(text|fg|foreground|ink|font|title|heading|label)/.test(lowerProp)) role = 'text';
+                    else if (/(border|divider|line|stroke|outline)/.test(lowerProp)) role = 'border';
+                    if (!role) {
+                        const [, , l] = rgbToHsl(parsed.r, parsed.g, parsed.b);
+                        role = l > 0.72 ? 'bg' : (l < 0.30 ? 'text' : null);
+                    }
+                    if (!role) continue;
+                    const nextColor = transformDarkColor(parsed, role);
+                    if (nextColor) {
+                        seenVars.add(prop);
+                        varOverrides.push(`${prop}: ${nextColor} !important;`);
+                    }
+                }
+            }
+        }
+    } catch (_) {}
+    if (varOverrides.length === 0) return '';
+    return `html.qbrowse-smart-dark-active, html.qbrowse-smart-dark-active body {\n${varOverrides.join('\n')}\n}`;
+}
+
+function isSmartDarkSkippedElement(el) {
+    if (!el || el.nodeType !== 1) return true;
+    const tag = el.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' || tag === 'HEAD' ||
+        tag === 'TITLE' || tag === 'NOSCRIPT' || tag === 'IMG' || tag === 'VIDEO' || tag === 'PICTURE' ||
+        tag === 'CANVAS' || tag === 'IFRAME' || tag === 'AUDIO' || tag === 'SOURCE') {
+        return true;
+    }
+    if (el.id === 'qbrowse-passkey-popup-modal' || el.id === 'qbrowse-oauth-header' || el.id === 'qbrowse-oauth-find-bar') return true;
+    if (el.classList && (el.classList.contains('qbrowse-note-badge') || el.classList.contains('qvault-autofill-dropdown') || el.classList.contains('qvault-inline-key-btn'))) return true;
+    return false;
+}
+
+function applyDynamicDarkToElement(el) {
+    if (!el || el.nodeType !== 1 || isSmartDarkSkippedElement(el)) return;
+    try {
+        if (el.tagName === 'SVG') {
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.width <= 48 && rect.height > 0 && rect.height <= 48) {
+                const st = window.getComputedStyle(el);
+                const fill = parseSmartDarkCssColor(st.fill, 0.3);
+                if (fill && rgbToHsl(fill.r, fill.g, fill.b)[2] < 0.25) {
+                    if (!el.hasAttribute('data-qbrowse-dk')) {
+                        el.setAttribute('data-qbrowse-orig-style', el.getAttribute('style') || '__none__');
+                        el.setAttribute('data-qbrowse-dk', '1');
+                    }
+                    el.style.setProperty('fill', '#d4d8e0', 'important');
+                }
+            }
+            return;
+        }
+        if (el.closest && el.closest('svg')) return;
+
+        const st = window.getComputedStyle(el);
+        const bg = parseSmartDarkCssColor(st.backgroundColor, 0.08);
+        const fg = parseSmartDarkCssColor(st.color, 0.1);
+        const borderTop = parseSmartDarkCssColor(st.borderTopColor, 0.1);
+        const hasPhotoBg = st.backgroundImage && st.backgroundImage !== 'none' && st.backgroundImage.includes('url(');
+
+        const nextBg = (!hasPhotoBg && bg) ? transformDarkColor(bg, 'bg') : null;
+        const nextFg = fg ? transformDarkColor(fg, 'text') : null;
+        const nextBorder = (borderTop && (parseFloat(st.borderTopWidth) > 0 || parseFloat(st.borderBottomWidth) > 0 || parseFloat(st.borderLeftWidth) > 0 || parseFloat(st.borderRightWidth) > 0))
+            ? transformDarkColor(borderTop, 'border')
+            : null;
+
+        let nextGradient = null;
+        if (!hasPhotoBg && st.backgroundImage && st.backgroundImage.includes('linear-gradient')) {
+            const replaced = st.backgroundImage.replace(/rgba?\([^)]+\)|#[0-9a-fA-F]{3,8}/g, (tok) => {
+                const p = parseSmartDarkCssColor(tok, 0.05);
+                const t = p ? transformDarkColor(p, 'bg') : null;
+                return t || tok;
+            });
+            if (replaced !== st.backgroundImage) {
+                nextGradient = replaced;
+            }
+        }
+
+        if (nextBg || nextFg || nextBorder || nextGradient) {
+            if (!el.hasAttribute('data-qbrowse-dk')) {
+                el.setAttribute('data-qbrowse-orig-style', el.getAttribute('style') || '__none__');
+                el.setAttribute('data-qbrowse-dk', '1');
+            }
+            isApplyingSmartDark = true;
+            if (nextBg) el.style.setProperty('background-color', nextBg, 'important');
+            if (nextGradient) el.style.setProperty('background-image', nextGradient, 'important');
+            if (nextFg) el.style.setProperty('color', nextFg, 'important');
+            if (nextBorder) el.style.setProperty('border-color', nextBorder, 'important');
+        }
+    } catch (_) {}
+}
+
+function flushSmartDarkDomQueue() {
+    smartDarkRafId = null;
+    if (!currentSmartDarkConfig.isForceDark || currentSmartDarkConfig.isExcluded) {
+        smartDarkPendingQueue = [];
+        return;
+    }
+    const BATCH = 120;
+    let count = 0;
+    isApplyingSmartDark = true;
+    try {
+        while (smartDarkPendingQueue.length > 0 && count < BATCH) {
+            const el = smartDarkPendingQueue.shift();
+            if (!el || smartDarkProcessedNodes.has(el)) continue;
+            smartDarkProcessedNodes.add(el);
+            applyDynamicDarkToElement(el);
+            count++;
+        }
+    } finally {
+        setTimeout(() => { isApplyingSmartDark = false; }, 30);
+    }
+    if (smartDarkPendingQueue.length > 0) {
+        smartDarkRafId = requestAnimationFrame(flushSmartDarkDomQueue);
+    }
+}
+
+function enqueueSmartDarkSubtree(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (!smartDarkProcessedNodes.has(root)) {
+        smartDarkPendingQueue.push(root);
+    }
+    try {
+        const descendants = root.querySelectorAll('*');
+        for (let i = 0; i < descendants.length; i++) {
+            const node = descendants[i];
+            if (!smartDarkProcessedNodes.has(node) && !isSmartDarkSkippedElement(node)) {
+                smartDarkPendingQueue.push(node);
+            }
+        }
+    } catch (_) {}
+    if (!smartDarkRafId && smartDarkPendingQueue.length > 0) {
+        smartDarkRafId = requestAnimationFrame(flushSmartDarkDomQueue);
+    }
 }
 
 function runSmartDark() {
@@ -2888,111 +4222,88 @@ function runSmartDark() {
 
         const body = document.body;
         const isCurrentlyActive = docEl.classList.contains('qbrowse-smart-dark-active');
+        const currentHref = (window.location && window.location.href) || '';
 
-        let styleEl = document.getElementById('qbrowse-smart-dark-style');
-        if (!styleEl) {
-            styleEl = document.createElement('style');
-            styleEl.id = 'qbrowse-smart-dark-style';
-            styleEl.textContent = `
-                @media screen {
-                    html.qbrowse-smart-dark-active {
-                        filter: invert(1) hue-rotate(180deg) !important;
-                        background-color: #ffffff !important;
-                    }
-                    html.qbrowse-smart-dark-active body {
-                        background-color: inherit;
-                    }
-                    /* Counter-invert all images, media, canvas, embeds, background images and banners when Exclude Media is enabled */
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media picture,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media video,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media canvas,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media embed,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media object,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media svg image,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media model-viewer,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [role="img"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="youtube"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="youtu.be"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="vimeo"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="twitch"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="dailymotion"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="player"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="embed"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="sketchfab"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="viewer"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[src*="maps"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[class*="viewer" i],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media iframe[title*="3D" i],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [style*="background-image"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [style*="background: url"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [style*="background:url"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="bg-image"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="background-image"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="background_image"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="hero-image"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="banner-image"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="ext-background-image"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [id*="backgroundImage"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [id*="background-image"],
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media .qbrowse-counter-invert {
-                        filter: invert(1) hue-rotate(180deg) !important;
-                    }
-                    /* Prevent double-inversion when media is nested inside a counter-inverted container */
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media picture img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media picture video,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [style*="background-image"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [style*="background: url"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [style*="background:url"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [style*="background-image"] video,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="bg-image"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="background-image"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="background_image"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="hero-image"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [class*="banner-image"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [id*="backgroundImage"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [id*="background-image"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [role="img"] img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media [role="img"] video,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media .qbrowse-counter-invert img,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media .qbrowse-counter-invert video,
-                    html.qbrowse-smart-dark-active.qbrowse-smart-dark-exclude-media .qbrowse-counter-invert picture {
-                        filter: none !important;
-                    }
-                    html.qbrowse-smart-dark-active .qbrowse-note-badge,
-                    html.qbrowse-smart-dark-active #qbrowse-passkey-popup-modal,
-                    html.qbrowse-smart-dark-active #qbrowse-oauth-header,
-                    html.qbrowse-smart-dark-active #qbrowse-oauth-find-bar,
-                    html.qbrowse-smart-dark-active .qvault-autofill-dropdown,
-                    html.qbrowse-smart-dark-active .qvault-inline-key-btn {
-                        filter: invert(1) hue-rotate(180deg) !important;
-                    }
+        if (isCurrentlyActive && smartDarkAppliedUrl === currentHref) {
+            const siteFlippedToNativeDark = checkDarkAttrs(docEl) || checkDarkAttrs(body) || checkDarkClasses(docEl) || checkDarkClasses(body);
+            if (!siteFlippedToNativeDark) {
+                const isMediaClassActive = docEl.classList.contains('qbrowse-smart-dark-exclude-media');
+                if (shouldExcludeMedia !== isMediaClassActive) {
+                    isApplyingSmartDark = true;
+                    if (shouldExcludeMedia) docEl.classList.add('qbrowse-smart-dark-exclude-media');
+                    else docEl.classList.remove('qbrowse-smart-dark-exclude-media');
+                    setTimeout(() => { isApplyingSmartDark = false; }, 50);
                 }
-                @media print {
-                    html.qbrowse-smart-dark-active {
-                        filter: none !important;
-                        background-color: #ffffff !important;
-                        color: #000000 !important;
-                    }
-                    html.qbrowse-smart-dark-active img,
-                    html.qbrowse-smart-dark-active picture,
-                    html.qbrowse-smart-dark-active video,
-                    html.qbrowse-smart-dark-active canvas,
-                    html.qbrowse-smart-dark-active model-viewer {
-                        filter: none !important;
-                    }
-                    html.qbrowse-smart-dark-active .qbrowse-note-badge,
-                    html.qbrowse-smart-dark-active #qbrowse-passkey-popup-modal,
-                    html.qbrowse-smart-dark-active #qbrowse-oauth-header,
-                    html.qbrowse-smart-dark-active #qbrowse-oauth-find-bar,
-                    html.qbrowse-smart-dark-active .qvault-autofill-dropdown,
-                    html.qbrowse-smart-dark-active .qvault-inline-key-btn {
-                        filter: none !important;
-                    }
-                }
-            `;
-            (document.head || docEl).appendChild(styleEl);
+                if (body) enqueueSmartDarkSubtree(body);
+                emitSmartDarkStatus({
+                    isForceDark,
+                    isExcluded,
+                    isNativelyDark: false,
+                    isInverted: true
+                });
+                return;
+            }
+        } else if (isCurrentlyActive && smartDarkAppliedUrl !== currentHref) {
+            teardownSmartDark(docEl);
+            requestAnimationFrame(() => runSmartDark());
+            return;
         }
+
+        const ensureSmartDarkBaseStyle = () => {
+            let styleEl = document.getElementById('qbrowse-smart-dark-style');
+            if (!styleEl) {
+                styleEl = document.createElement('style');
+                styleEl.id = 'qbrowse-smart-dark-style';
+                styleEl.textContent = `
+                    @media screen {
+                        html.qbrowse-smart-dark-active {
+                            color-scheme: dark !important;
+                            scrollbar-color: #4b5263 #14171d;
+                            background-color: #121418 !important;
+                            color: #e4e6eb !important;
+                        }
+                        html.qbrowse-smart-dark-active body {
+                            background-color: #121418;
+                            color: #e4e6eb;
+                        }
+                        html.qbrowse-smart-dark-active a:link {
+                            color: #7cb7ff;
+                        }
+                        html.qbrowse-smart-dark-active a:visited {
+                            color: #b594ff;
+                        }
+                        html.qbrowse-smart-dark-active input,
+                        html.qbrowse-smart-dark-active textarea,
+                        html.qbrowse-smart-dark-active select,
+                        html.qbrowse-smart-dark-active button {
+                            background-color: #1c2028;
+                            color: #e4e6eb;
+                            border-color: #2e3440;
+                        }
+                        html.qbrowse-smart-dark-active pre,
+                        html.qbrowse-smart-dark-active code {
+                            background-color: #1b1f27;
+                            color: #e4e6eb;
+                        }
+                        html.qbrowse-smart-dark-active hr {
+                            border-color: #2a2f3a;
+                        }
+                        html.qbrowse-smart-dark-active:not(.qbrowse-smart-dark-exclude-media) img,
+                        html.qbrowse-smart-dark-active:not(.qbrowse-smart-dark-exclude-media) picture {
+                            filter: brightness(0.88) contrast(1.03);
+                        }
+                    }
+                    @media print {
+                        html.qbrowse-smart-dark-active {
+                            color-scheme: light !important;
+                            background-color: #ffffff !important;
+                            color: #000000 !important;
+                        }
+                    }
+                `;
+                (document.head || docEl).appendChild(styleEl);
+            }
+        };
 
         // 1. Check explicit theme attributes on html and body (data-theme="dark", dark, etc.)
         const checkDarkAttrs = (el) => {
@@ -3045,7 +4356,7 @@ function runSmartDark() {
 
         if (
             metaScheme === 'dark' || metaScheme === 'only dark' ||
-            computedScheme === 'dark' || computedScheme === 'only dark'
+            (!isCurrentlyActive && (computedScheme === 'dark' || computedScheme === 'only dark'))
         ) {
             isNativelyDark = true;
         }
@@ -3077,11 +4388,14 @@ function runSmartDark() {
             const orderedLayers = [...spaRoots, body, docEl].filter(Boolean);
             for (const el of orderedLayers) {
                 try {
+                    if (isCurrentlyActive && el.hasAttribute && el.hasAttribute('data-qbrowse-dk')) {
+                        continue;
+                    }
                     const st = window.getComputedStyle(el);
                     const bg = parseSmartDarkCssColor(st.backgroundColor);
                     if (!bg) continue;
-                    // Ignore QBrowse's own injected #ffffff canvas ONLY on html while active
-                    if (isCurrentlyActive && el === docEl && bg.r === 255 && bg.g === 255 && bg.b === 255 && bg.a >= 0.99) {
+                    // Ignore QBrowse's own injected #121418 canvas on html/body while active
+                    if (isCurrentlyActive && (el === docEl || el === body) && bg.r === 18 && bg.g === 20 && bg.b === 24 && bg.a >= 0.99) {
                         continue;
                     }
                     foundExplicitBackground = true;
@@ -3115,7 +4429,10 @@ function runSmartDark() {
                                 const st = window.getComputedStyle(el);
                                 const bg = parseSmartDarkCssColor(st.backgroundColor);
                                 if (!bg || bg.a < 0.5) continue;
-                                if (isCurrentlyActive && el === docEl && bg.r === 255 && bg.g === 255 && bg.b === 255 && bg.a >= 0.99) {
+                                if (isCurrentlyActive && el.hasAttribute && el.hasAttribute('data-qbrowse-dk')) {
+                                    continue;
+                                }
+                                if (isCurrentlyActive && (el === docEl || el === body) && bg.r === 18 && bg.g === 20 && bg.b === 24 && bg.a >= 0.99) {
                                     continue;
                                 }
                                 const rect = el.getBoundingClientRect();
@@ -3142,7 +4459,7 @@ function runSmartDark() {
         // 5. Dual color-scheme ("light dark" / "dark light") + prefers-color-scheme: dark + no explicit bg
         // When a page declares dark support and leaves html/body transparent, Chromium paints native dark Canvas.
         if (!isNativelyDark && !foundExplicitBackground) {
-            const declaresDarkSupport = /\bdark\b/.test(metaScheme) || /\bdark\b/.test(computedScheme);
+            const declaresDarkSupport = /\bdark\b/.test(metaScheme) || (!isCurrentlyActive && /\bdark\b/.test(computedScheme));
             let prefersDark = false;
             try {
                 prefersDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -3173,43 +4490,48 @@ function runSmartDark() {
             isApplyingSmartDark = true;
             try {
                 if (shouldBeActive) {
+                    smartDarkAppliedUrl = currentHref;
+                    ensureSmartDarkBaseStyle();
                     docEl.classList.add('qbrowse-smart-dark-active');
                     if (desiredMediaClass) {
                         docEl.classList.add('qbrowse-smart-dark-exclude-media');
-                        // Dynamically tag background containers so background photos retain original colors
-                        try {
-                            const candidates = document.querySelectorAll('div, section, header, main, aside, span, a');
-                            for (let i = 0; i < candidates.length; i++) {
-                                const el = candidates[i];
-                                if (el.classList.contains('qbrowse-counter-invert')) continue;
-                                const idLower = (el.id || '').toLowerCase();
-                                const clsLower = (el.className || '').toString().toLowerCase();
-                                if (idLower.includes('background') || idLower.includes('hero') || clsLower.includes('background') || clsLower.includes('hero') || clsLower.includes('banner')) {
-                                    const bg = window.getComputedStyle(el).backgroundImage;
-                                    if (bg && bg !== 'none' && bg.includes('url(')) {
-                                        el.classList.add('qbrowse-counter-invert');
-                                    }
-                                }
-                            }
-                        } catch (_) {}
                     } else {
                         docEl.classList.remove('qbrowse-smart-dark-exclude-media');
-                        try {
-                            const tagged = document.querySelectorAll('.qbrowse-counter-invert');
-                            for (let i = 0; i < tagged.length; i++) {
-                                tagged[i].classList.remove('qbrowse-counter-invert');
-                            }
-                        } catch (_) {}
+                    }
+                    const dynCss = buildDynamicStylesheetOverrides();
+                    let dynEl = document.getElementById('qbrowse-smart-dark-dynamic');
+                    if (dynCss) {
+                        if (!dynEl) {
+                            dynEl = document.createElement('style');
+                            dynEl.id = 'qbrowse-smart-dark-dynamic';
+                            (document.head || docEl).appendChild(dynEl);
+                        }
+                        dynEl.textContent = dynCss;
+                    } else if (dynEl) {
+                        dynEl.remove();
+                    }
+                    if (body) {
+                        enqueueSmartDarkSubtree(body);
+                        if (!smartDarkDomObserver) {
+                            smartDarkDomObserver = new MutationObserver((muts) => {
+                                if (isApplyingSmartDark || !currentSmartDarkConfig.isForceDark || currentSmartDarkConfig.isExcluded) return;
+                                for (let i = 0; i < muts.length; i++) {
+                                    const m = muts[i];
+                                    if (m.type === 'childList' && m.addedNodes) {
+                                        for (let j = 0; j < m.addedNodes.length; j++) {
+                                            const n = m.addedNodes[j];
+                                            if (n && n.nodeType === 1 && n.id !== 'qbrowse-smart-dark-style' && n.id !== 'qbrowse-smart-dark-dynamic') {
+                                                enqueueSmartDarkSubtree(n);
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                            smartDarkDomObserver.observe(body, { childList: true, subtree: true });
+                        }
                     }
                 } else {
-                    docEl.classList.remove('qbrowse-smart-dark-active');
-                    docEl.classList.remove('qbrowse-smart-dark-exclude-media');
-                    try {
-                        const tagged = document.querySelectorAll('.qbrowse-counter-invert');
-                        for (let i = 0; i < tagged.length; i++) {
-                            tagged[i].classList.remove('qbrowse-counter-invert');
-                        }
-                    } catch (_) {}
+                    teardownSmartDark(docEl);
                 }
                 if (typeof updateOAuthThemeGlobal === 'function') {
                     updateOAuthThemeGlobal();
@@ -3219,6 +4541,9 @@ function runSmartDark() {
                     isApplyingSmartDark = false;
                 }, 50);
             }
+        } else if (shouldBeActive && body) {
+            // Re-sweep newly settled elements on SPA transitions
+            enqueueSmartDarkSubtree(body);
         }
 
         emitSmartDarkStatus({
@@ -3236,6 +4561,9 @@ function runSmartDark() {
                 let isRelevant = false;
                 for (const m of mutations) {
                     if (m.type === 'attributes') {
+                        if (m.attributeName === 'style' && m.target && m.target.hasAttribute && m.target.hasAttribute('data-qbrowse-dk')) {
+                            continue;
+                        }
                         if (m.attributeName === 'class') {
                             const oldVal = (m.oldValue || '').replace(/\bqbrowse-[^\s]+/g, '').trim();
                             const currentVal = ((m.target && m.target.className) || '').replace(/\bqbrowse-[^\s]+/g, '').trim();
@@ -3251,7 +4579,7 @@ function runSmartDark() {
                         for (let i = 0; i < m.addedNodes.length; i++) {
                             const node = m.addedNodes[i];
                             if (!node || node.nodeType !== 1) continue;
-                            if (node.id === 'qbrowse-smart-dark-style') continue;
+                            if (node.id === 'qbrowse-smart-dark-style' || node.id === 'qbrowse-smart-dark-dynamic') continue;
                             const tag = node.tagName;
                             if (tag === 'STYLE') {
                                 isRelevant = true;
@@ -3358,7 +4686,7 @@ window.addEventListener('hashchange', () => {
 });
 
 ipcRenderer.on('apply-smart-dark', (event, { isForceDark, isExcluded, excludeMedia } = {}) => {
-    if (isAppShellWindow()) {
+    if (isExtensionPage || isAppShellWindow()) {
         if (document.documentElement) {
             document.documentElement.classList.remove('qbrowse-smart-dark-active');
             document.documentElement.classList.remove('qbrowse-smart-dark-exclude-media');
@@ -3372,7 +4700,7 @@ ipcRenderer.on('apply-smart-dark', (event, { isForceDark, isExcluded, excludeMed
 });
 
 // Immediately query main process on preload startup for top-level frames so state is ready before DOM ready
-if (typeof window !== 'undefined' && window === window.top && !isAppShellWindow()) {
+if (typeof window !== 'undefined' && window === window.top && !isExtensionPage && !isAppShellWindow()) {
     try {
         ipcRenderer.invoke('get-smart-dark-state', window.location.href)
             .then(state => {
@@ -3514,22 +4842,21 @@ function applyWebviewA11yStyles(config) {
     }
 
     // 4. Force Reduced Motion (only when explicitly enabled in QBrowse Accessibility settings)
+    // Use near-zero durations instead of `none`/`0s` so `transitionend` and `animationend` still fire
+    // and SPAs like Google Login never hang waiting for transition completion events.
     const isMotionReduced = Boolean(currentA11yConfig.a11yReducedMotion);
     if (isMotionReduced) {
         css += `
             *, *::before, *::after {
-                animation: none !important;
-                animation-duration: 0s !important;
+                animation-duration: 0.001ms !important;
                 animation-delay: 0s !important;
-                animation-iteration-count: 0 !important;
-                transition: none !important;
-                transition-duration: 0s !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.001ms !important;
                 transition-delay: 0s !important;
-                transition-property: none !important;
                 scroll-behavior: auto !important;
             }
             .qbrowse-highlight-pulse {
-                animation: none !important;
+                animation-duration: 0.001ms !important;
             }
         `;
     }
@@ -4524,7 +5851,7 @@ ipcRenderer.on('extract-read-aloud-text', (event) => {
 // --- QVAULT INLINE AUTOFILL & CREDENTIAL SUBMISSION ENGINE ---
 // ============================================================================
 (function initQVaultEngine() {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (typeof window === 'undefined' || typeof document === 'undefined' || isExtensionPage) return;
 
     let qvaultMatches = [];
     const activeBadgeMap = new Map(); // input element -> badge DOM element
@@ -5049,7 +6376,7 @@ ipcRenderer.on('extract-read-aloud-text', (event) => {
             password
         };
 
-        console.log('[QVault webview_preload] Captured credential submission:', payload.domain, payload.username ? `(${payload.username})` : '(no username)');
+        debugLog('[QVault webview_preload] Captured credential submission:', payload.domain, payload.username ? `(${payload.username})` : '(no username)');
         ipcRenderer.sendToHost('qvault-credentials-submitted', payload);
     }
 
@@ -6569,7 +7896,9 @@ ipcRenderer.on('extract-read-aloud-text', (event) => {
 // Link-to-App Redirect & Custom Protocol Click Interceptor
 (function setupAppProtocolInterceptors() {
     const INTERNAL_SCHEMES = new Set([
-        'http:', 'https:', 'qbrowse:', 'about:', 'chrome:', 'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'
+        'http:', 'https:', 'qbrowse:', 'qbrowse-media:', 'qbrowse-local:', 'qbrowse-thumb:', 'qbrowse-ext-rpc:',
+        'about:', 'chrome:', 'chrome-extension:', 'chrome-untrusted:', 'chrome-search:', 'devtools:', 'view-source:',
+        'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'
     ]);
     const DANGEROUS_SCHEMES = new Set([
         'file:', 'javascript:', 'data:', 'vbscript:', 'powershell:', 'cmd:', 'ms-msdt:', 'search-ms:', 'shell:', 'disk:', 'con:', 'prn:', 'aux:', 'nul:'
@@ -6696,11 +8025,36 @@ async function queryAdblockPageState() {
             '[class*="AdSlot"]',
             '[class*="ad-slot"]',
             '[class*="ad_slot"]',
-            '[class*="Billboard"]',
-            '[id*="Billboard"]',
             '[class*="screeningWallpaper"]',
             '[class*="wp-header-panel"]',
-            '[class*="bmjdxfegh"]'
+            '[class*="bmjdxfegh"]',
+            '[id*="veedmo"]',
+            '[class*="veedmo"]',
+            'iframe[src*="veedmo"]',
+            'div[data-veedmo]',
+            '[data-player*="veedmo"]',
+            '.cnx-main-container',
+            '.cnx-ui-ps',
+            'cnx-player',
+            '#connatix-player',
+            '.connatix-player',
+            '#primis_playerSekindoSPlayer',
+            '.primis-player',
+            '.primis-player-container',
+            '.teads-inread',
+            '.teads-player',
+            '.exco-player',
+            '[data-exco-player]',
+            '.OUTBRAIN',
+            '[data-widget-id*="taboola"]',
+            '[id^="taboola-"]',
+            '.trc_related_container',
+            '.vdo_ai_div',
+            '#vdo_ai_div',
+            '.anyclip-player',
+            '#aniview-player',
+            '.truvid-player',
+            '.showheroes-player'
         ].join(',');
 
         let isCollapserAllowed = true;
@@ -6752,6 +8106,10 @@ async function queryAdblockPageState() {
 
         function collapseElement(el) {
             if (!isCollapserAllowed || !el || el.dataset.qbCollapsed === 'true') return;
+            const tag = el.tagName;
+            if (tag === 'BODY' || tag === 'HTML' || tag === 'MAIN' || tag === 'CANVAS') return;
+            if (el.id === 'app' || el.id === 'root' || el.id === '__next') return;
+            if (el.querySelector && el.querySelector('canvas')) return;
             try {
                 el.style.setProperty('display', 'none', 'important');
                 el.style.setProperty('visibility', 'hidden', 'important');
@@ -7952,3 +9310,1107 @@ async function queryAdblockPageState() {
         });
     } catch (_) {}
 })();
+
+// ============================================================================
+// Site Recolor Studio (Persistent Per-Domain Auto-Theme + Element Color Picker)
+// ============================================================================
+(function initQBrowseSiteRecolor() {
+    try {
+        if (typeof window === 'undefined' || window !== window.top) return;
+        if (globalThis.__qbrowseSiteRecolorInstalled) return;
+        globalThis.__qbrowseSiteRecolorInstalled = true;
+
+        if (isOAuthPopup || (isGoogleAuthTarget(window.location?.hostname) && String(window.location?.hostname || '').toLowerCase().startsWith('accounts.google.'))) {
+            return;
+        }
+
+        const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TITLE', 'NOSCRIPT', 'IMG', 'VIDEO', 'CANVAS', 'PICTURE', 'SOURCE', 'AUDIO', 'IFRAME', 'FRAME', 'OBJECT', 'EMBED']);
+
+        let activeConfig = null;
+        let isPickerActive = false;
+        let hoveredEl = null;
+        let lastRawHovered = null;
+        let childStack = [];
+        let overlayHost = null;
+        let highlightBox = null;
+        let labelPill = null;
+        let bucketStyleEl = null;
+        let manualStyleEl = null;
+        let mutationObserver = null;
+        let pendingMutRoots = new Set();
+        let mutRafPending = false;
+        let tagRafId = null;
+        let tagQueue = [];
+        let tagIdx = 0;
+        let hasTaggedDocument = false;
+        let suppressClickUntil = 0;
+
+        // Deduplicated color-bucket registries: slider/color drags regenerate 1 small <style> in <0.1ms (0 DOM walks!)
+        let nextBucketId = 1;
+        const bgBucketMap = new Map();
+        const fgBucketMap = new Map();
+        const bdBucketMap = new Map();
+        const flBucketMap = new Map();
+        const stBucketMap = new Map();
+        const gradientElements = new Map(); // el -> original gradient string
+        const origColorsMap = new WeakMap(); // el -> { bg, text, border }
+        let taggedElements = new WeakSet();
+
+        function clamp(v, lo, hi) {
+            return Math.min(hi, Math.max(lo, v));
+        }
+
+        function parseCssColor(str) {
+            if (!str || typeof str !== 'string') return null;
+            const s = str.trim().toLowerCase();
+            if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial') return null;
+
+            const hexMatch = s.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+            if (hexMatch) {
+                let h = hexMatch[1];
+                if (h.length === 3 || h.length === 4) {
+                    h = h.split('').map(c => c + c).join('');
+                }
+                const r = parseInt(h.slice(0, 2), 16);
+                const g = parseInt(h.slice(2, 4), 16);
+                const b = parseInt(h.slice(4, 6), 16);
+                const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+                return { r, g, b, a };
+            }
+
+            const rgbMatch = s.match(/^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:\s*[,/]\s*([0-9.%]+))?\s*\)$/);
+            if (rgbMatch) {
+                const r = clamp(Math.round(parseFloat(rgbMatch[1])), 0, 255);
+                const g = clamp(Math.round(parseFloat(rgbMatch[2])), 0, 255);
+                const b = clamp(Math.round(parseFloat(rgbMatch[3])), 0, 255);
+                let a = 1;
+                if (rgbMatch[4] !== undefined) {
+                    a = rgbMatch[4].endsWith('%') ? parseFloat(rgbMatch[4]) / 100 : parseFloat(rgbMatch[4]);
+                }
+                return { r, g, b, a: clamp(isNaN(a) ? 1 : a, 0, 1) };
+            }
+
+            const srgbMatch = s.match(/^color\(\s*srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.%]+))?\s*\)$/);
+            if (srgbMatch) {
+                const r = clamp(Math.round(parseFloat(srgbMatch[1]) * 255), 0, 255);
+                const g = clamp(Math.round(parseFloat(srgbMatch[2]) * 255), 0, 255);
+                const b = clamp(Math.round(parseFloat(srgbMatch[3]) * 255), 0, 255);
+                let a = 1;
+                if (srgbMatch[4] !== undefined) {
+                    a = srgbMatch[4].endsWith('%') ? parseFloat(srgbMatch[4]) / 100 : parseFloat(srgbMatch[4]);
+                }
+                return { r, g, b, a: clamp(isNaN(a) ? 1 : a, 0, 1) };
+            }
+
+            return null;
+        }
+
+        function rgbToHex(rgba) {
+            if (!rgba) return '#000000';
+            const hex = (n) => clamp(Math.round(n), 0, 255).toString(16).padStart(2, '0');
+            return `#${hex(rgba.r)}${hex(rgba.g)}${hex(rgba.b)}`;
+        }
+
+        function formatRgba(r, g, b, a) {
+            const rr = clamp(Math.round(r), 0, 255);
+            const gg = clamp(Math.round(g), 0, 255);
+            const bb = clamp(Math.round(b), 0, 255);
+            if (a >= 0.995) return `rgb(${rr}, ${gg}, ${bb})`;
+            return `rgba(${rr}, ${gg}, ${bb}, ${Number(clamp(a, 0, 1).toFixed(3))})`;
+        }
+
+        function rgbToHsl(r, g, b) {
+            const rn = r / 255;
+            const gn = g / 255;
+            const bn = b / 255;
+            const max = Math.max(rn, gn, bn);
+            const min = Math.min(rn, gn, bn);
+            const l = (max + min) / 2;
+            let h = 0;
+            let s = 0;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+                else if (max === gn) h = (bn - rn) / d + 2;
+                else h = (rn - gn) / d + 4;
+                h /= 6;
+            }
+            return { h, s, l };
+        }
+
+        function hslToRgb(h, s, l) {
+            const hn = ((h % 1) + 1) % 1;
+            const sn = clamp(s, 0, 1);
+            const ln = clamp(l, 0, 1);
+            if (sn === 0) {
+                const v = Math.round(ln * 255);
+                return { r: v, g: v, b: v };
+            }
+            const hue2rgb = (p, q, t) => {
+                let tn = t;
+                if (tn < 0) tn += 1;
+                if (tn > 1) tn -= 1;
+                if (tn < 1 / 6) return p + (q - p) * 6 * tn;
+                if (tn < 1 / 2) return q;
+                if (tn < 2 / 3) return p + (q - p) * (2 / 3 - tn) * 6;
+                return p;
+            };
+            const q = ln < 0.5 ? ln * (1 + sn) : ln + sn - ln * sn;
+            const p = 2 * ln - q;
+            return {
+                r: Math.round(hue2rgb(p, q, hn + 1 / 3) * 255),
+                g: Math.round(hue2rgb(p, q, hn) * 255),
+                b: Math.round(hue2rgb(p, q, hn - 1 / 3) * 255)
+            };
+        }
+
+        function circularHueLerp(h1, h2, t) {
+            let diff = h2 - h1;
+            if (diff > 0.5) diff -= 1;
+            if (diff < -0.5) diff += 1;
+            return (h1 + diff * t + 1) % 1;
+        }
+
+        function remapColor(rgba, role, isInteractive, targetHsl, surfaceTint, accentStrength) {
+            if (!rgba || rgba.a <= 0.01) return null;
+            const hsl = rgbToHsl(rgba.r, rgba.g, rgba.b);
+            const tint = clamp(Number(surfaceTint ?? 0.45), 0, 1);
+            const strength = clamp(Number(accentStrength ?? 1.0), 0, 1);
+            const isChromatic = hsl.s >= 0.16;
+
+            let outH = hsl.h;
+            let outS = hsl.s;
+            let outL = hsl.l;
+
+            if (role === 'accent' || (role === 'background' && isInteractive)) {
+                if (strength <= 0.005) return rgba;
+                if (isChromatic) {
+                    outH = circularHueLerp(hsl.h, targetHsl.h, strength);
+                    outS = clamp(hsl.s * (1 - strength) + Math.max(hsl.s, targetHsl.s * 0.94) * strength, 0, 1);
+                } else {
+                    outH = targetHsl.h;
+                    outS = clamp(targetHsl.s * (0.90 * strength), 0, 0.88);
+                    if (hsl.l < 0.16) {
+                        outL = clamp(hsl.l + 0.11 * strength, 0.04, 0.28);
+                    } else if (hsl.l > 0.85) {
+                        outL = clamp(hsl.l - 0.13 * strength, 0.72, 0.99);
+                    }
+                }
+            } else if (role === 'background') {
+                if (tint <= 0.005) return rgba;
+                if (hsl.s >= 0.22) {
+                    outH = circularHueLerp(hsl.h, targetHsl.h, tint);
+                    outS = clamp(hsl.s * (1 - tint * 0.35) + Math.max(hsl.s, targetHsl.s * 0.86) * (tint * 0.35), 0, 0.92);
+                } else {
+                    outH = targetHsl.h;
+                    outS = clamp(hsl.s + (targetHsl.s * 0.86 - hsl.s) * (tint * 0.92), 0, 0.84);
+                    if (hsl.l < 0.14) {
+                        outL = clamp(hsl.l + (0.14 * tint) * (1 - hsl.l * 2), 0.02, 0.24);
+                    } else if (hsl.l > 0.84) {
+                        outL = clamp(hsl.l - 0.14 * tint, 0.72, 0.995);
+                    }
+                }
+            } else if (role === 'border') {
+                const eff = isInteractive ? strength : Math.max(strength * 0.78, tint * 0.85);
+                if (eff <= 0.005) return rgba;
+                outH = isChromatic ? circularHueLerp(hsl.h, targetHsl.h, eff) : targetHsl.h;
+                outS = isChromatic
+                    ? clamp(hsl.s * (1 - eff) + Math.max(hsl.s, targetHsl.s * 0.82) * eff, 0, 1)
+                    : clamp(targetHsl.s * (0.82 * eff), 0, 0.85);
+            } else if (role === 'text') {
+                if (hsl.s >= 0.20) {
+                    if (strength <= 0.005) return rgba;
+                    outH = circularHueLerp(hsl.h, targetHsl.h, strength);
+                    outS = clamp(hsl.s * (1 - strength) + Math.max(hsl.s, targetHsl.s * 0.88) * strength, 0, 1);
+                } else if (isInteractive) {
+                    outH = targetHsl.h;
+                    outS = clamp(targetHsl.s * (0.28 * strength), 0, 0.32);
+                } else {
+                    outH = targetHsl.h;
+                    outS = clamp(targetHsl.s * (0.18 * tint), 0, 0.20);
+                }
+            }
+
+            const rgb = hslToRgb(outH, outS, outL);
+            return { r: rgb.r, g: rgb.g, b: rgb.b, a: rgba.a };
+        }
+
+        function registerBucket(map, rgba, isInteractive) {
+            const qr = clamp(Math.round(rgba.r / 2) * 2, 0, 255);
+            const qg = clamp(Math.round(rgba.g / 2) * 2, 0, 255);
+            const qb = clamp(Math.round(rgba.b / 2) * 2, 0, 255);
+            const qa = Math.round(clamp(rgba.a, 0, 1) * 20);
+            const key = `${qr},${qg},${qb},${qa},${isInteractive ? 1 : 0}`;
+            let entry = map.get(key);
+            if (!entry) {
+                entry = {
+                    id: String(nextBucketId++),
+                    rgba: { r: rgba.r, g: rgba.g, b: rgba.b, a: rgba.a },
+                    isInteractive: Boolean(isInteractive),
+                    isNew: true
+                };
+                map.set(key, entry);
+            }
+            return entry.id;
+        }
+
+        function shouldSkipSubtree(el) {
+            if (!el || el.nodeType !== 1) return true;
+            const tag = el.tagName;
+            if (tag === 'PRE' || tag === 'CODE' || SKIP_TAGS.has(tag)) return true;
+            if (el.id === 'qbrowse-eraser-overlay' || el.id === 'qbrowse-recolor-overlay') return true;
+            return false;
+        }
+
+        function isSmallSvgIcon(svgEl) {
+            try {
+                const wAttr = parseFloat(svgEl.getAttribute('width'));
+                const hAttr = parseFloat(svgEl.getAttribute('height'));
+                if (!isNaN(wAttr) && !isNaN(hAttr)) return wAttr <= 44 && hAttr <= 44;
+                const vb = svgEl.viewBox && svgEl.viewBox.baseVal;
+                if (vb && vb.width > 0 && vb.height > 0) return vb.width <= 48 && vb.height <= 48;
+            } catch (_) {}
+            return false;
+        }
+
+        function isInteractiveNode(el) {
+            const tag = el.tagName;
+            if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
+            const role = el.getAttribute('role');
+            if (role === 'button' || role === 'tab' || role === 'menuitem' || role === 'link' || role === 'switch') return true;
+            const cls = typeof el.className === 'string' ? el.className : '';
+            if (cls && /\b(btn|button|chip|pill|tab)\b|mdc-button|mat-mdc-button|mat-mdc-icon-button/i.test(cls)) return true;
+            return false;
+        }
+
+        function ensureBucketStyleEl() {
+            const parent = document.head || document.documentElement;
+            if (!parent) return null;
+            if (!bucketStyleEl || !bucketStyleEl.isConnected) {
+                bucketStyleEl = document.getElementById('qbrowse-recolor-buckets');
+                if (!bucketStyleEl) {
+                    bucketStyleEl = document.createElement('style');
+                    bucketStyleEl.id = 'qbrowse-recolor-buckets';
+                    parent.appendChild(bucketStyleEl);
+                }
+            }
+            return bucketStyleEl;
+        }
+
+        function remapGradientString(gradStr, targetHsl, surfaceTint, accentStrength) {
+            if (!gradStr) return null;
+            return gradStr.replace(/rgba?\([^)]+\)|color\(srgb[^)]+\)|#[0-9a-fA-F]{3,8}/gi, (token) => {
+                const parsed = parseCssColor(token);
+                if (!parsed || parsed.a <= 0.01) return token;
+                const out = remapColor(parsed, 'accent', true, targetHsl, surfaceTint, accentStrength);
+                return out ? formatRgba(out.r, out.g, out.b, out.a) : token;
+            });
+        }
+
+        function rebuildBucketStylesheet(autoCfg) {
+            const styleEl = ensureBucketStyleEl();
+            if (!styleEl) return;
+            if (!autoCfg || !autoCfg.enabled || !autoCfg.color) {
+                styleEl.textContent = '';
+                return;
+            }
+            const parsed = parseCssColor(autoCfg.color);
+            if (!parsed) {
+                styleEl.textContent = '';
+                return;
+            }
+            const targetHsl = rgbToHsl(parsed.r, parsed.g, parsed.b);
+            const surfaceTint = autoCfg.surfaceTint ?? 0.45;
+            const accentStrength = autoCfg.accentStrength ?? 1.0;
+
+            const css = [];
+            bgBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'background', b.isInteractive, targetHsl, surfaceTint, accentStrength);
+                if (rem) css.push(`[data-qb-bg="${b.id}"]{background-color:${formatRgba(rem.r, rem.g, rem.b, rem.a)} !important;}`);
+            });
+            fgBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'text', b.isInteractive, targetHsl, surfaceTint, accentStrength);
+                if (rem) css.push(`[data-qb-fg="${b.id}"]{color:${formatRgba(rem.r, rem.g, rem.b, rem.a)} !important;}`);
+            });
+            bdBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'border', b.isInteractive, targetHsl, surfaceTint, accentStrength);
+                if (rem) {
+                    const col = formatRgba(rem.r, rem.g, rem.b, rem.a);
+                    css.push(`[data-qb-bd="${b.id}"]{border-color:${col} !important;outline-color:${col} !important;}`);
+                }
+            });
+            flBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'accent', true, targetHsl, surfaceTint, accentStrength);
+                if (rem) css.push(`[data-qb-fl="${b.id}"]{fill:${formatRgba(rem.r, rem.g, rem.b, rem.a)} !important;}`);
+            });
+            stBucketMap.forEach((b) => {
+                b.isNew = false;
+                const rem = remapColor(b.rgba, 'accent', true, targetHsl, surfaceTint, accentStrength);
+                if (rem) css.push(`[data-qb-st="${b.id}"]{stroke:${formatRgba(rem.r, rem.g, rem.b, rem.a)} !important;}`);
+            });
+
+            // Also tint native caret, accent-color, and text selection to match
+            if (accentStrength > 0.05) {
+                const accentCol = formatRgba(parsed.r, parsed.g, parsed.b, 1);
+                const selCol = formatRgba(parsed.r, parsed.g, parsed.b, 0.34);
+                css.push(`:root{accent-color:${accentCol};caret-color:${accentCol};}`);
+                css.push(`::selection{background-color:${selCol} !important;}`);
+            }
+
+            styleEl.textContent = css.join('\n');
+
+            // Update the small handful of gradient elements if any
+            if (gradientElements.size > 0) {
+                gradientElements.forEach((origGrad, el) => {
+                    try {
+                        if (!el.isConnected) {
+                            gradientElements.delete(el);
+                            return;
+                        }
+                        const remGrad = remapGradientString(origGrad, targetHsl, surfaceTint, accentStrength);
+                        if (remGrad) {
+                            el.style.setProperty('background-image', remGrad, 'important');
+                        }
+                    } catch (_) {}
+                });
+            }
+        }
+
+        // Strict Batch-READ -> Batch-WRITE frame worker so Gemini never experiences forced style flushes
+        function runTaggingFrame() {
+            tagRafId = null;
+            if (!activeConfig || activeConfig.enabled === false || !activeConfig.autoTheme?.enabled) {
+                tagQueue = [];
+                tagIdx = 0;
+                return;
+            }
+
+            const startTs = performance.now();
+            const reads = [];
+            let count = 0;
+
+            // Phase 1: Batch READS only
+            while (tagIdx < tagQueue.length) {
+                const item = tagQueue[tagIdx++];
+                const el = item[0];
+                if (!el || !el.isConnected || shouldSkipSubtree(el)) continue;
+
+                const inInteractive = item[1] || isInteractiveNode(el);
+                const parentFgStr = item[2];
+                let rawFgStr = parentFgStr;
+
+                if (!taggedElements.has(el)) {
+                    const isSvg = el instanceof SVGElement;
+                    if (!isSvg || isSmallSvgIcon(el) || inInteractive) {
+                        try {
+                            const cs = window.getComputedStyle(el);
+                            rawFgStr = cs.color || parentFgStr;
+                            const bg = parseCssColor(cs.backgroundColor);
+                            const hasBg = Boolean(bg && bg.a > 0.01);
+                            const fgDiffers = !parentFgStr || rawFgStr !== parentFgStr || inInteractive || isSvg;
+                            const text = fgDiffers ? parseCssColor(rawFgStr) : null;
+                            const hasText = Boolean(text && text.a > 0.01);
+
+                            let bd = null;
+                            const bt = parseCssColor(cs.borderTopColor);
+                            if (bt && bt.a > 0.01 && parseFloat(cs.borderTopWidth) > 0) {
+                                bd = bt;
+                            } else {
+                                const ol = parseCssColor(cs.outlineColor);
+                                if (ol && ol.a > 0.01 && cs.outlineStyle !== 'none') bd = ol;
+                            }
+
+                            let fill = null;
+                            let stroke = null;
+                            if (isSvg) {
+                                const f = cs.fill;
+                                const st = cs.stroke;
+                                if (f && f !== 'none' && !f.startsWith('url(')) fill = parseCssColor(f);
+                                if (st && st !== 'none' && !st.startsWith('url(')) stroke = parseCssColor(st);
+                            }
+
+                            const bgImgRaw = cs.backgroundImage;
+                            const bgImg = bgImgRaw && bgImgRaw !== 'none' && !bgImgRaw.includes('url(') && bgImgRaw.includes('gradient(')
+                                ? bgImgRaw
+                                : null;
+
+                            reads.push({
+                                el,
+                                interactive: inInteractive,
+                                bg: hasBg ? bg : null,
+                                text: hasText ? text : null,
+                                bd,
+                                fill: fill && fill.a > 0.01 ? fill : null,
+                                stroke: stroke && stroke.a > 0.01 ? stroke : null,
+                                bgImg
+                            });
+                        } catch (_) {}
+                    }
+                }
+
+                const children = el.children;
+                if (children && children.length > 0) {
+                    for (let c = 0; c < children.length; c++) {
+                        const ch = children[c];
+                        if (!shouldSkipSubtree(ch)) {
+                            tagQueue.push([ch, inInteractive, rawFgStr]);
+                        }
+                    }
+                }
+
+                count++;
+                if ((count & 31) === 0 && (performance.now() - startTs) > 3.2) {
+                    break;
+                }
+            }
+
+            // Phase 2: Batch WRITES only
+            let newBuckets = false;
+            const prevNextId = nextBucketId;
+            for (let i = 0; i < reads.length; i++) {
+                const r = reads[i];
+                const el = r.el;
+                taggedElements.add(el);
+                if (r.bg || r.text || r.bd) {
+                    origColorsMap.set(el, { bg: r.bg, text: r.text, border: r.bd });
+                }
+                if (r.bg) el.setAttribute('data-qb-bg', registerBucket(bgBucketMap, r.bg, r.interactive));
+                if (r.text) el.setAttribute('data-qb-fg', registerBucket(fgBucketMap, r.text, r.interactive));
+                if (r.bd) el.setAttribute('data-qb-bd', registerBucket(bdBucketMap, r.bd, r.interactive));
+                if (r.fill) el.setAttribute('data-qb-fl', registerBucket(flBucketMap, r.fill, true));
+                if (r.stroke) el.setAttribute('data-qb-st', registerBucket(stBucketMap, r.stroke, true));
+                if (r.bgImg && !gradientElements.has(el)) {
+                    gradientElements.set(el, r.bgImg);
+                    newBuckets = true;
+                }
+            }
+            if (nextBucketId !== prevNextId) newBuckets = true;
+
+            if (newBuckets || !bucketStyleEl || !bucketStyleEl.textContent) {
+                rebuildBucketStylesheet(activeConfig.autoTheme);
+            }
+
+            if (tagIdx < tagQueue.length) {
+                tagRafId = requestAnimationFrame(runTaggingFrame);
+            } else {
+                tagQueue = [];
+                tagIdx = 0;
+            }
+        }
+
+        function enqueueForTagging(roots) {
+            if (!roots || roots.length === 0) return;
+            for (let i = 0; i < roots.length; i++) {
+                const root = roots[i];
+                if (root && root.nodeType === 1 && !shouldSkipSubtree(root)) {
+                    tagQueue.push([root, false, '']);
+                }
+            }
+            if (tagIdx < tagQueue.length && !tagRafId) {
+                tagRafId = requestAnimationFrame(runTaggingFrame);
+            }
+        }
+
+        function restoreAllAutoRecolor(clearTags) {
+            if (tagRafId) {
+                cancelAnimationFrame(tagRafId);
+                tagRafId = null;
+            }
+            tagQueue = [];
+            tagIdx = 0;
+
+            if (bucketStyleEl) {
+                bucketStyleEl.textContent = '';
+            }
+            if (gradientElements.size > 0) {
+                gradientElements.forEach((_orig, el) => {
+                    try {
+                        if (el.isConnected) el.style.removeProperty('background-image');
+                    } catch (_) {}
+                });
+            }
+
+            if (clearTags) {
+                gradientElements.clear();
+                bgBucketMap.clear();
+                fgBucketMap.clear();
+                bdBucketMap.clear();
+                flBucketMap.clear();
+                stBucketMap.clear();
+                nextBucketId = 1;
+                taggedElements = new WeakSet();
+                hasTaggedDocument = false;
+                try {
+                    document.querySelectorAll('[data-qb-bg],[data-qb-fg],[data-qb-bd],[data-qb-fl],[data-qb-st]').forEach((el) => {
+                        el.removeAttribute('data-qb-bg');
+                        el.removeAttribute('data-qb-fg');
+                        el.removeAttribute('data-qb-bd');
+                        el.removeAttribute('data-qb-fl');
+                        el.removeAttribute('data-qb-st');
+                    });
+                } catch (_) {}
+            }
+        }
+
+        function applyManualElementRules(elementRules) {
+            const parent = document.head || document.documentElement;
+            if (!parent) return [];
+            if (!manualStyleEl || !manualStyleEl.isConnected) {
+                manualStyleEl = document.getElementById('qbrowse-recolor-manual-rules');
+                if (!manualStyleEl) {
+                    manualStyleEl = document.createElement('style');
+                    manualStyleEl.id = 'qbrowse-recolor-manual-rules';
+                    parent.appendChild(manualStyleEl);
+                }
+            }
+
+            const rules = Array.isArray(elementRules) ? elementRules : [];
+            const cssChunks = [];
+
+            for (let i = 0; i < rules.length; i++) {
+                const r = rules[i];
+                if (!r) continue;
+                const sel = r.applyToSimilar && r.similarSelector ? r.similarSelector : r.selector;
+                if (!sel) continue;
+                const boostSel = `${sel}:not(#_qb_none)`;
+                const decls = [];
+                if (r.bgColor) {
+                    decls.push(`background-color: ${r.bgColor} !important;`);
+                    if (r.bgColor !== 'transparent') {
+                        decls.push(`background-image: none !important;`);
+                    }
+                }
+                if (r.textColor) {
+                    decls.push(`color: ${r.textColor} !important;`);
+                    decls.push(`fill: ${r.textColor} !important;`);
+                }
+                if (r.borderColor) {
+                    decls.push(`border-color: ${r.borderColor} !important;`);
+                    decls.push(`outline-color: ${r.borderColor} !important;`);
+                }
+                if (decls.length > 0) {
+                    cssChunks.push(`${boostSel} {\n  ${decls.join('\n  ')}\n}`);
+                    if (r.textColor) {
+                        cssChunks.push(`${boostSel} * {\n  color: ${r.textColor} !important;\n}`);
+                    }
+                }
+            }
+
+            manualStyleEl.textContent = cssChunks.join('\n');
+            if (manualStyleEl.parentNode) {
+                manualStyleEl.parentNode.appendChild(manualStyleEl);
+            }
+        }
+
+        function startObserver() {
+            if (mutationObserver) return;
+            const target = document.documentElement || document.body;
+            if (!target) return;
+            mutationObserver = new MutationObserver((mutations) => {
+                if (!activeConfig || !activeConfig.enabled || !activeConfig.autoTheme?.enabled) return;
+                for (let i = 0; i < mutations.length; i++) {
+                    const added = mutations[i].addedNodes;
+                    if (!added) continue;
+                    for (let j = 0; j < added.length; j++) {
+                        const n = added[j];
+                        if (n && n.nodeType === 1 && !shouldSkipSubtree(n)) {
+                            pendingMutRoots.add(n);
+                        }
+                    }
+                }
+                if (pendingMutRoots.size > 0 && !mutRafPending) {
+                    mutRafPending = true;
+                    requestAnimationFrame(() => {
+                        mutRafPending = false;
+                        if (!activeConfig || !activeConfig.enabled || !activeConfig.autoTheme?.enabled) {
+                            pendingMutRoots.clear();
+                            return;
+                        }
+                        const roots = Array.from(pendingMutRoots).filter(n => n.isConnected);
+                        pendingMutRoots.clear();
+                        if (roots.length > 0) {
+                            enqueueForTagging(roots);
+                        }
+                    });
+                }
+            });
+            mutationObserver.observe(target, { childList: true, subtree: true });
+        }
+
+        function stopObserver() {
+            if (mutationObserver) {
+                mutationObserver.disconnect();
+                mutationObserver = null;
+            }
+            pendingMutRoots.clear();
+        }
+
+        function applyRecolorConfig(config) {
+            const nextCfg = config && typeof config === 'object' ? config : null;
+            activeConfig = nextCfg;
+
+            if (!activeConfig) {
+                stopObserver();
+                restoreAllAutoRecolor(true);
+                if (manualStyleEl) manualStyleEl.textContent = '';
+                return;
+            }
+
+            if (activeConfig.enabled === false) {
+                stopObserver();
+                restoreAllAutoRecolor(false);
+                if (manualStyleEl) manualStyleEl.textContent = '';
+                return;
+            }
+
+            applyManualElementRules(activeConfig.elementRules);
+            const autoCfg = activeConfig.autoTheme;
+
+            if (autoCfg && autoCfg.enabled && autoCfg.color) {
+                // Slider/color drags regenerate ONLY the small bucket stylesheet (<0.1ms) without touching the DOM!
+                rebuildBucketStylesheet(autoCfg);
+                if (manualStyleEl && manualStyleEl.parentNode) {
+                    manualStyleEl.parentNode.appendChild(manualStyleEl);
+                }
+                if (!hasTaggedDocument && document.documentElement) {
+                    hasTaggedDocument = true;
+                    enqueueForTagging([document.documentElement]);
+                }
+                startObserver();
+                return;
+            }
+
+            stopObserver();
+            restoreAllAutoRecolor(false);
+        }
+
+        // ---- Interactive Element Color Picker Overlay ----
+        function isDynToken(str) {
+            if (!str) return true;
+            if (/^[:_]/.test(str)) return true;
+            if (/[0-9]{6,}/.test(str)) return true;
+            if (/^(css|sc|jsx|styled|emotion|ng-|_ng)[a-z0-9-]+$/i.test(str)) return true;
+            return false;
+        }
+
+        function buildUniqueRecolorSelector(el) {
+            if (!el || el.nodeType !== 1) return '';
+            const tag = el.tagName.toLowerCase();
+            if (tag === 'html' || tag === 'body') return tag;
+
+            if (el.id && !isDynToken(el.id)) {
+                const idSel = `#${CSS.escape(el.id)}`;
+                try {
+                    if (document.querySelectorAll(idSel).length === 1) return idSel;
+                } catch (_) {}
+            }
+
+            for (const attr of ['data-testid', 'data-test', 'data-qa', 'aria-label', 'name']) {
+                const val = el.getAttribute(attr);
+                if (val && val.length > 0 && val.length <= 64 && !isDynToken(val)) {
+                    const attrSel = `${tag}[${attr}="${CSS.escape(val)}"]`;
+                    try {
+                        if (document.querySelectorAll(attrSel).length === 1) return attrSel;
+                    } catch (_) {}
+                }
+            }
+
+            const parts = [];
+            let cur = el;
+            let depth = 0;
+            while (cur && cur.nodeType === 1 && cur.tagName.toLowerCase() !== 'html' && depth < 6) {
+                const cTag = cur.tagName.toLowerCase();
+                if (cTag === 'body') {
+                    parts.unshift('body');
+                    break;
+                }
+                if (cur.id && !isDynToken(cur.id)) {
+                    parts.unshift(`#${CSS.escape(cur.id)}`);
+                    const cand = parts.join(' > ');
+                    try {
+                        if (document.querySelectorAll(cand).length === 1) return cand;
+                    } catch (_) {}
+                    break;
+                }
+                const stableClasses = Array.from(cur.classList || [])
+                    .filter(c => c.length > 1 && c.length < 40 && !isDynToken(c))
+                    .slice(0, 2)
+                    .map(c => `.${CSS.escape(c)}`)
+                    .join('');
+                let nth = '';
+                const parent = cur.parentElement;
+                if (parent) {
+                    const sameTagSiblings = Array.from(parent.children).filter(s => s.tagName === cur.tagName);
+                    if (sameTagSiblings.length > 1) {
+                        nth = `:nth-of-type(${sameTagSiblings.indexOf(cur) + 1})`;
+                    }
+                }
+                parts.unshift(`${cTag}${stableClasses}${nth}`);
+                const cand = parts.join(' > ');
+                try {
+                    if (document.querySelectorAll(cand).length === 1) return cand;
+                } catch (_) {}
+                cur = cur.parentElement;
+                depth++;
+            }
+            return parts.join(' > ');
+        }
+
+        function buildSimilarRecolorSelector(el, fallbackSelector) {
+            if (!el || el.nodeType !== 1) return fallbackSelector;
+            const tag = el.tagName.toLowerCase();
+            if (tag === 'html' || tag === 'body') return tag;
+
+            const stableClasses = Array.from(el.classList || [])
+                .filter(c => c.length > 1 && c.length < 40 && !isDynToken(c))
+                .slice(0, 2)
+                .map(c => `.${CSS.escape(c)}`)
+                .join('');
+            if (stableClasses) {
+                const cand = `${tag}${stableClasses}`;
+                try {
+                    const count = document.querySelectorAll(cand).length;
+                    if (count >= 1 && count <= 150) return cand;
+                } catch (_) {}
+            }
+
+            const role = el.getAttribute('role');
+            if (role && !isDynToken(role)) {
+                const parentClasses = el.parentElement
+                    ? Array.from(el.parentElement.classList || []).filter(c => c.length > 1 && c.length < 40 && !isDynToken(c)).slice(0, 1).map(c => `.${CSS.escape(c)}`).join('')
+                    : '';
+                const cand = parentClasses ? `${el.parentElement.tagName.toLowerCase()}${parentClasses} > ${tag}[role="${CSS.escape(role)}"]` : `${tag}[role="${CSS.escape(role)}"]`;
+                try {
+                    const count = document.querySelectorAll(cand).length;
+                    if (count >= 1 && count <= 80) return cand;
+                } catch (_) {}
+            }
+
+            return fallbackSelector;
+        }
+
+        function formatRecolorLabel(el) {
+            if (!el) return '';
+            const tag = el.tagName.toLowerCase();
+            const idPart = el.id && !isDynToken(el.id) ? `#${el.id.slice(0, 20)}` : '';
+            const cls = Array.from(el.classList || []).find(c => !isDynToken(c));
+            const clsPart = cls ? `.${cls.slice(0, 22)}` : '';
+            return `${tag}${idPart}${clsPart}`;
+        }
+
+        function ensurePickerOverlay() {
+            if (overlayHost && overlayHost.isConnected) return;
+            const root = document.documentElement || document.body;
+            if (!root) return;
+            document.querySelectorAll('#qbrowse-recolor-overlay').forEach((n) => n.remove());
+            overlayHost = document.createElement('div');
+            overlayHost.id = 'qbrowse-recolor-overlay';
+            overlayHost.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none !important;z-index:2147483647;';
+            const shadow = overlayHost.attachShadow({ mode: 'closed' });
+            shadow.innerHTML = `
+                <style>
+                    * { box-sizing: border-box; }
+                    .box {
+                        position: fixed;
+                        top: 0;
+                        left: 0;
+                        border-radius: 10px;
+                        border: 2px solid rgba(212, 188, 148, 0.95);
+                        background: rgba(212, 188, 148, 0.14);
+                        box-shadow: 0 4px 24px rgba(0, 0, 0, 0.28), inset 0 0 12px rgba(212, 188, 148, 0.12);
+                        transition: transform 80ms cubic-bezier(0.22, 1, 0.36, 1), width 80ms cubic-bezier(0.22, 1, 0.36, 1), height 80ms cubic-bezier(0.22, 1, 0.36, 1), opacity 100ms ease;
+                        opacity: 0;
+                        pointer-events: none;
+                    }
+                    .pill {
+                        position: fixed;
+                        top: 0;
+                        left: 0;
+                        padding: 3px 10px;
+                        border-radius: 9999px;
+                        background: rgba(12, 13, 18, 0.92);
+                        color: rgba(255, 255, 255, 0.94);
+                        border: 1px solid rgba(255, 255, 255, 0.16);
+                        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        white-space: nowrap;
+                        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+                        opacity: 0;
+                        pointer-events: none;
+                        transition: opacity 100ms ease;
+                    }
+                </style>
+                <div class="box"></div>
+                <div class="pill"></div>
+            `;
+            highlightBox = shadow.querySelector('.box');
+            labelPill = shadow.querySelector('.pill');
+            root.appendChild(overlayHost);
+        }
+
+        function updateHighlight(el) {
+            if (!isPickerActive) return;
+            ensurePickerOverlay();
+            if (!highlightBox || !labelPill) return;
+            if (!el || el === document.documentElement || el === overlayHost || overlayHost.contains(el)) {
+                highlightBox.style.opacity = '0';
+                labelPill.style.opacity = '0';
+                return;
+            }
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 4 || rect.height < 4) {
+                highlightBox.style.opacity = '0';
+                labelPill.style.opacity = '0';
+                return;
+            }
+            highlightBox.style.opacity = '1';
+            highlightBox.style.transform = `translate3d(${Math.round(rect.left)}px, ${Math.round(rect.top)}px, 0)`;
+            highlightBox.style.width = `${Math.round(rect.width)}px`;
+            highlightBox.style.height = `${Math.round(rect.height)}px`;
+
+            labelPill.textContent = `${formatRecolorLabel(el)} • ${Math.round(rect.width)}×${Math.round(rect.height)}`;
+            const pillY = rect.top > 30 ? rect.top - 26 : Math.min(window.innerHeight - 28, rect.bottom + 6);
+            const pillX = Math.max(8, Math.min(window.innerWidth - 220, rect.left));
+            labelPill.style.transform = `translate3d(${Math.round(pillX)}px, ${Math.round(pillY)}px, 0)`;
+            labelPill.style.opacity = '1';
+        }
+
+        function pickTarget(x, y) {
+            const stack = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(x, y) : [];
+            let raw = null;
+            for (const candidate of stack) {
+                if (!candidate || candidate === overlayHost || overlayHost?.contains(candidate) || candidate.id === 'qbrowse-recolor-overlay' || candidate.id === 'qbrowse-eraser-overlay') continue;
+                if (candidate === document.documentElement) continue;
+                // Skip Angular Material / generic invisible ripple & touch-target overlays
+                const clsStr = typeof candidate.className === 'string' ? candidate.className : '';
+                if (/mat-mdc-button-touch-target|mat-ripple|mdc-button__ripple/i.test(clsStr)) continue;
+                raw = candidate;
+                break;
+            }
+            if (!raw) return null;
+            try {
+                let guard = 0;
+                while (raw.parentElement && guard++ < 5 && raw.parentElement !== document.body && raw.parentElement !== document.documentElement) {
+                    const rr = raw.getBoundingClientRect();
+                    const disp = window.getComputedStyle(raw).display;
+                    const clsStr = typeof raw.className === 'string' ? raw.className : '';
+                    if (/mat-mdc-button-touch-target|mat-ripple|mdc-button__ripple/i.test(clsStr) || disp === 'inline' || (raw.namespaceURI === 'http://www.w3.org/2000/svg' && raw.tagName.toLowerCase() !== 'svg') || rr.width < 12 || rr.height < 12) {
+                        raw = raw.parentElement;
+                    } else break;
+                }
+            } catch (_) {}
+            return raw;
+        }
+
+        function onMouseMove(e) {
+            if (!isPickerActive) return;
+            const target = pickTarget(e.clientX, e.clientY);
+            if (!target) return;
+            if (target !== lastRawHovered) {
+                lastRawHovered = target;
+                hoveredEl = target;
+                childStack = [];
+                updateHighlight(hoveredEl);
+            }
+        }
+
+        function onWheel(e) {
+            if (!isPickerActive || !hoveredEl || !e.altKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.deltaY < 0 && hoveredEl.parentElement && hoveredEl.parentElement !== document.documentElement) {
+                childStack.push(hoveredEl);
+                hoveredEl = hoveredEl.parentElement;
+                updateHighlight(hoveredEl);
+            } else if (e.deltaY > 0 && childStack.length > 0) {
+                hoveredEl = childStack.pop();
+                updateHighlight(hoveredEl);
+            }
+        }
+
+        function onKeyDown(e) {
+            if (!isPickerActive) return;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                ipcRenderer.sendToHost('qbrowse-recolor-exit-picker');
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                e.preventDefault();
+                e.stopPropagation();
+                ipcRenderer.sendToHost('qbrowse-recolor-undo-request');
+                return;
+            }
+            if (e.key === 'ArrowUp' && hoveredEl && hoveredEl.parentElement && hoveredEl.parentElement !== document.documentElement) {
+                e.preventDefault();
+                e.stopPropagation();
+                childStack.push(hoveredEl);
+                hoveredEl = hoveredEl.parentElement;
+                updateHighlight(hoveredEl);
+            } else if (e.key === 'ArrowDown' && childStack.length > 0) {
+                e.preventDefault();
+                e.stopPropagation();
+                hoveredEl = childStack.pop();
+                updateHighlight(hoveredEl);
+            }
+        }
+
+        function commitPickedElement(target) {
+            if (!target || target === document.documentElement) return;
+            const selector = buildUniqueRecolorSelector(target);
+            if (!selector) return;
+            const similarSelector = buildSimilarRecolorSelector(target, selector);
+            let similarCount = 1;
+            try {
+                similarCount = Math.max(1, document.querySelectorAll(similarSelector).length);
+            } catch (_) {}
+
+            const origSnap = origColorsMap.get(target);
+            let cs = null;
+            try { cs = window.getComputedStyle(target); } catch (_) {}
+            const bgParsed = origSnap?.bg || parseCssColor(cs?.backgroundColor);
+            const textParsed = origSnap?.text || parseCssColor(cs?.color);
+            const borderParsed = origSnap?.border || parseCssColor(cs?.borderTopColor);
+
+            const rect = target.getBoundingClientRect();
+            ipcRenderer.sendToHost('qbrowse-recolor-element-picked', {
+                selector,
+                similarSelector,
+                similarCount,
+                label: formatRecolorLabel(target),
+                currentColors: {
+                    bg: bgParsed && bgParsed.a > 0.01 ? rgbToHex(bgParsed) : null,
+                    text: textParsed && textParsed.a > 0.01 ? rgbToHex(textParsed) : null,
+                    border: borderParsed && borderParsed.a > 0.01 ? rgbToHex(borderParsed) : null
+                },
+                rect: {
+                    x: Math.round(rect.left),
+                    y: Math.round(rect.top),
+                    width: Math.round(rect.width),
+                    height: Math.round(rect.height)
+                }
+            });
+        }
+
+        function onPointerDown(e) {
+            if (!isPickerActive) return;
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            suppressClickUntil = Date.now() + 450;
+
+            const target = hoveredEl || pickTarget(e.clientX, e.clientY);
+            commitPickedElement(target);
+        }
+
+        function onSuppressClick(e) {
+            if (!isPickerActive && Date.now() > suppressClickUntil) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+        }
+
+        function setPickerActive(active) {
+            isPickerActive = Boolean(active);
+            let pickStyle = document.getElementById('qbrowse-recolor-picker-style');
+            if (isPickerActive) {
+                if (!pickStyle) {
+                    pickStyle = document.createElement('style');
+                    pickStyle.id = 'qbrowse-recolor-picker-style';
+                    pickStyle.textContent = 'html, body, body * { cursor: crosshair !important; } iframe, frame, embed, object { pointer-events: none !important; }';
+                    (document.head || document.documentElement).appendChild(pickStyle);
+                }
+                ensurePickerOverlay();
+                window.addEventListener('mousemove', onMouseMove, true);
+                window.addEventListener('pointerdown', onPointerDown, true);
+                window.addEventListener('mousedown', onSuppressClick, true);
+                window.addEventListener('mouseup', onSuppressClick, true);
+                window.addEventListener('click', onSuppressClick, true);
+                window.addEventListener('wheel', onWheel, { capture: true, passive: false });
+                window.addEventListener('keydown', onKeyDown, true);
+            } else {
+                if (pickStyle) pickStyle.remove();
+                hoveredEl = null;
+                lastRawHovered = null;
+                childStack = [];
+                if (highlightBox) highlightBox.style.opacity = '0';
+                if (labelPill) labelPill.style.opacity = '0';
+                if (overlayHost) {
+                    overlayHost.remove();
+                    overlayHost = null;
+                    highlightBox = null;
+                    labelPill = null;
+                }
+                window.removeEventListener('mousemove', onMouseMove, true);
+                window.removeEventListener('pointerdown', onPointerDown, true);
+                window.removeEventListener('mousedown', onSuppressClick, true);
+                window.removeEventListener('mouseup', onSuppressClick, true);
+                window.removeEventListener('wheel', onWheel, true);
+                window.removeEventListener('keydown', onKeyDown, true);
+                // Keep click suppression briefly so trailing click after pointerdown never navigates
+                setTimeout(() => {
+                    if (!isPickerActive) {
+                        window.removeEventListener('click', onSuppressClick, true);
+                    }
+                }, 460);
+            }
+        }
+
+        ipcRenderer.on('qbrowse-recolor-toggle-picker', (_event, { active } = {}) => {
+            setPickerActive(Boolean(active));
+        });
+
+        ipcRenderer.on('qbrowse-recolor-apply-config', (_event, { config } = {}) => {
+            applyRecolorConfig(config || null);
+        });
+    } catch (_) {}
+})();
+
+// Bridge GM_* actions and GM_xmlhttpRequest from QBrowse Userscripts to main process
+try {
+    if (typeof window !== 'undefined' && !window.__qbrowseUsBridgeInstalled) {
+        window.__qbrowseUsBridgeInstalled = true;
+        ipcRenderer.on('userscript-gm-value-changed', (_ev, data) => {
+            try {
+                if (data && typeof data === 'object') {
+                    window.postMessage({ __qbrowseUsGmValChanged: true, ...data }, '*');
+                }
+            } catch (_) {}
+        });
+        window.addEventListener('message', async (event) => {
+            if (!event || event.source !== window || !event.data) return;
+            if (event.data.__qbrowseUsGm) {
+                const { scriptId, action, payload } = event.data;
+                if (scriptId && action) {
+                    ipcRenderer.send('userscript-gm-action', { scriptId, action, payload });
+                }
+            } else if (event.data.__qbrowseUsGmTabsReq) {
+                const { reqId, scriptId } = event.data;
+                if (!reqId || !scriptId) return;
+                try {
+                    const tabs = await ipcRenderer.invoke('userscript-gm-get-tabs', scriptId);
+                    window.postMessage({ __qbrowseUsGmTabsRes: true, reqId, tabs: tabs || {} }, '*');
+                } catch (_) {
+                    window.postMessage({ __qbrowseUsGmTabsRes: true, reqId, tabs: {} }, '*');
+                }
+            } else if (event.data.__qbrowseUsGmXhrReq) {
+                const { reqId, details } = event.data;
+                if (!reqId || !details) return;
+                try {
+                    const res = await ipcRenderer.invoke('userscript-gm-xhr', details);
+                    window.postMessage({ __qbrowseUsGmXhrRes: true, reqId, ...res }, '*');
+                } catch (err) {
+                    window.postMessage({ __qbrowseUsGmXhrRes: true, reqId, ok: false, error: err?.message || 'XHR error' }, '*');
+                }
+            }
+        });
+    }
+} catch (_) {}

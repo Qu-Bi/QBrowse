@@ -11,12 +11,31 @@ members = [
   "crates/qbrowse-sys",
   "crates/qbrowse-ai",
   "crates/qbrowse-tor",
+  "crates/qbrowse-torrent",
+  "crates/qbrowse-extensions",
+  "crates/qbrowse-napi",
+  "crates/qbrowse-mobile-ffi",
+  "crates/qbrowse-installer",
+]
+default-members = [
+  "crates/qbrowse-storage",
+  "crates/qbrowse-sync",
+  "crates/qbrowse-shield",
+  "crates/qbrowse-reader",
+  "crates/qbrowse-github",
+  "crates/qbrowse-vault",
+  "crates/qbrowse-media",
+  "crates/qbrowse-sys",
+  "crates/qbrowse-ai",
+  "crates/qbrowse-tor",
+  "crates/qbrowse-torrent",
+  "crates/qbrowse-extensions",
   "crates/qbrowse-napi",
   "crates/qbrowse-installer",
 ]
 
 [workspace.package]
-version = "1.5.1"
+version = "1.6.4"
 edition = "2021"
 license = "MIT"
 
@@ -24,6 +43,14 @@ license = "MIT"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+strip = true
+
+[profile.release-mobile]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 strip = true
 
 [workspace.dependencies]

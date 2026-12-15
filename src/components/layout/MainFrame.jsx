@@ -2,14 +2,16 @@ import React, { useState, useEffect, useRef, useLayoutEffect, useCallback } from
 import { createPortal } from 'react-dom';
 import {
     Command, Search, ChevronUp, ChevronDown, X, Moon, Sun, Trash2,
-    ShieldAlert, Download, Cpu, Pause, XCircle, FolderOpen,
+    ShieldAlert, Download, Cpu, Pause, Play, XCircle, FolderOpen,
     Music, SkipBack, SkipForward, ExternalLink, Maximize, WifiOff,
     RefreshCw, Ghost, MonitorPlay, ShieldCheck, Zap, Check, FileText, ArrowLeftRight, Globe,
     ZoomIn, RotateCcw, AlertCircle, Info, Sliders, Camera, Copy,
-    Columns, LayoutGrid, SplitSquareHorizontal, SplitSquareVertical, Layers, Sparkles, CornerDownLeft, Plus
+    Columns, LayoutGrid, SplitSquareHorizontal, SplitSquareVertical, Layers, Sparkles, CornerDownLeft, Plus, Puzzle, Loader2
 } from 'lucide-react';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses, getLiquidGlassCardClasses } from '../common/ContextMenuProvider';
+import DownloadSpeedGraph from '../common/DownloadSpeedGraph';
 import ElementEraserHUD from '../common/ElementEraserHUD';
+import SiteRecolorHUD from '../common/SiteRecolorHUD';
 import SlidingPillSwitcher from '../common/SlidingPillSwitcher';
 import { findDarkModeExclusionMatch } from '../../utils/darkModeWhitelist';
 
@@ -104,12 +106,15 @@ function getToastIcon(message, isBright = false) {
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import useHistoryStore from '../../store/useHistoryStore';
+import useExtensionStore, { extractCwsExtensionId } from '../../store/useExtensionStore';
+import useProfileStore from '../../store/useProfileStore';
 import { topSites } from '../../utils/topSites';
 import TopBar from './TopBar';
 import WebViewContainer from './WebViewContainer';
 import SavePasswordBanner from '../popovers/SavePasswordBanner';
 import SiteInfoPopover from '../popovers/SiteInfoPopover';
 import PermissionPromptPopup from '../popovers/PermissionPromptPopup';
+import DeviceChooserPopup from '../popovers/DeviceChooserPopup';
 import { formatCompactNumber } from '../../utils/formatters';
 import MediaPlayerPopover from '../common/MediaPlayerPopover';
 import FindInPageBar from '../common/FindInPageBar';
@@ -119,6 +124,10 @@ import SnippingOverlay from '../common/SnippingOverlay';
 import BrowserDialogOverlay from './BrowserDialogOverlay';
 import usePopoverAnchor from '../../hooks/usePopoverAnchor';
 import HomepageOmnibox from '../features/HomepageOmnibox';
+import HomeCustomizePopover from '../popovers/HomeCustomizePopover';
+import useUserscriptStore from '../../store/useUserscriptStore';
+import { SlidersHorizontal } from 'lucide-react';
+import ExtensionsPopover from '../popovers/ExtensionsPopover';
 
 const QVaultPopover = React.lazy(() => import('../popovers/QVaultPopover'));
 const TorCircuitPopover = React.lazy(() => import('../popovers/TorCircuitPopover'));
@@ -132,36 +141,226 @@ function LazyPopoverGate({ when, children }) {
 const DownloadPopup = () => {
     const { t } = useTranslation();
     const downloads = useUIStore(state => state.downloads);
+    const activeDownloadPopupIds = useUIStore(state => state.activeDownloadPopupIds);
     const activeDownloadPopup = useUIStore(state => state.activeDownloadPopup);
-    const setActiveDownloadPopup = useUIStore(state => state.setActiveDownloadPopup);
+    const dismissDownloadPopup = useUIStore(state => state.dismissDownloadPopup);
+    const dismissAllDownloadPopups = useUIStore(state => state.dismissAllDownloadPopups);
+    const setRightPanelTab = useUIStore(state => state.setRightPanelTab);
+    const setIsRightPanelOpen = useUIStore(state => state.setIsRightPanelOpen);
     const theme = useUIStore(state => state.theme);
     const activeSpace = useTabStore(state => state.activeSpace);
     const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
 
-    const [popupData, setPopupData] = useState(null);
+    const [popupItems, setPopupItems] = useState([]);
     const [isClosing, setIsClosing] = useState(false);
+    const closeTimerRef = useRef(null);
 
-    const activePopupDownload = downloads.find(d => d.id === activeDownloadPopup);
+    const targetIds = (Array.isArray(activeDownloadPopupIds) && activeDownloadPopupIds.length > 0)
+        ? activeDownloadPopupIds
+        : (activeDownloadPopup ? [activeDownloadPopup] : []);
+    const activePopupDownloads = targetIds
+        .map(id => (downloads || []).find(d => d.id === id))
+        .filter(Boolean);
 
     useEffect(() => {
-        if (activePopupDownload) {
-            setPopupData(activePopupDownload);
+        if (activePopupDownloads.length > 0) {
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+                closeTimerRef.current = null;
+            }
+            setPopupItems(activePopupDownloads);
             setIsClosing(false);
-        } else if (popupData && !isClosing) {
+        } else if (popupItems.length > 0 && !isClosing) {
             setIsClosing(true);
-            const timer = setTimeout(() => {
-                setPopupData(null);
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+            }
+            closeTimerRef.current = setTimeout(() => {
+                closeTimerRef.current = null;
+                setPopupItems([]);
                 setIsClosing(false);
             }, 200);
-            return () => clearTimeout(timer);
         }
-    }, [activeDownloadPopup, activePopupDownload]);
+    }, [activeDownloadPopupIds, activeDownloadPopup, downloads]);
 
-    if (!popupData || typeof document === 'undefined') return null;
+    useEffect(() => {
+        return () => {
+            if (closeTimerRef.current) {
+                clearTimeout(closeTimerRef.current);
+                closeTimerRef.current = null;
+            }
+        };
+    }, []);
+
+    if (popupItems.length === 0 || typeof document === 'undefined') return null;
+
+    const isMulti = popupItems.length > 1;
+    const popupData = popupItems[0];
+    const activeCount = popupItems.filter(d => d.state === 'progressing' || d.state === 'paused').length;
+    const totalSpeed = popupItems.reduce((sum, d) => sum + (d.state === 'progressing' ? (d.speedBytesPerSec || 0) : 0), 0);
+
+    const handleCloseAll = (e) => {
+        if (e) e.stopPropagation();
+        if (dismissAllDownloadPopups) {
+            dismissAllDownloadPopups();
+        } else if (popupData) {
+            dismissDownloadPopup(popupData.id);
+        }
+    };
+
+    const handleOpenDownloadsHub = (e) => {
+        if (e) e.stopPropagation();
+        setRightPanelTab?.('downloads');
+        setIsRightPanelOpen?.(true);
+    };
+
+    if (isMulti) {
+        return (
+            <div
+                id="download-toast-popup"
+                onClick={e => e.stopPropagation()}
+                style={getLiquidGlassInlineStyle(isBright)}
+                className={`absolute top-4 right-5 w-80 rounded-2xl p-1.5 select-none outline-none origin-top-right z-[70000] ${getLiquidGlassSurfaceClasses(isBright)} ${isClosing ? 'animate-slide-up-fade-out pointer-events-none' : 'animate-slide-down-fade'}`}
+            >
+                <div className={`flex items-center justify-between px-2.5 py-1.5 text-xs font-semibold border-b mb-1 ${isBright ? 'text-zinc-700 border-black/[0.08]' : 'text-white/75 border-white/[0.08]'}`}>
+                    <div className="flex items-center gap-2 min-w-0">
+                        <Download size={13} className="text-accent flex-shrink-0" />
+                        <span className="truncate">
+                            {activeCount > 0
+                                ? t('chrome.downloadingMultiTitle', { count: activeCount }, `Downloading ${activeCount} files`)
+                                : t('chrome.downloadsMultiTitle', { count: popupItems.length }, `${popupItems.length} downloads`)}
+                        </span>
+                        {totalSpeed > 0 && (
+                            <span className="text-[10px] font-mono text-accent shrink-0">
+                                {totalSpeed < 1048576
+                                    ? `${(totalSpeed / 1024).toFixed(0)} KB/s`
+                                    : `${(totalSpeed / 1024 / 1024).toFixed(1)} MB/s`}
+                            </span>
+                        )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                        <button
+                            type="button"
+                            onClick={handleOpenDownloadsHub}
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/60 hover:text-white hover:bg-white/10'}`}
+                            title={t('chrome.openDownloadsManager', null, 'Open Downloads Manager')}
+                        >
+                            {t('common.all', null, 'All')}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleCloseAll}
+                            className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/55 hover:text-white hover:bg-white/10'}`}
+                        >
+                            <X size={12} />
+                        </button>
+                    </div>
+                </div>
+
+                <div className="max-h-[280px] overflow-y-auto space-y-1.5 pr-0.5">
+                    {popupItems.map((item) => {
+                        const pct = Math.min(100, Math.max(0, ((item.receivedBytes || 0) / (item.totalBytes || 1)) * 100));
+                        const isLive = item.state === 'progressing' || item.state === 'paused';
+                        return (
+                            <div key={item.id} className={`px-2.5 py-2 rounded-xl transition ${getLiquidGlassCardClasses(isBright)}`}>
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className={`text-xs font-medium truncate ${isBright ? 'text-zinc-900' : 'text-white/95'}`} title={item.fileName}>
+                                        {item.fileName}
+                                    </div>
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                        {isLive && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => item.state === 'paused' ? window.electronAPI?.resumeDownload?.(item.id) : window.electronAPI?.pauseDownload?.(item.id)}
+                                                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/65 hover:text-white hover:bg-white/10'}`}
+                                                    title={item.state === 'paused' ? t('chrome.resume', null, 'Resume') : t('chrome.pause', null, 'Pause')}
+                                                >
+                                                    {item.state === 'paused' ? <Play size={11} className="text-accent" /> : <Pause size={11} />}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => window.electronAPI?.cancelDownload?.(item.id)}
+                                                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-rose-600 hover:bg-rose-500/10' : 'text-rose-400 hover:bg-rose-500/10'}`}
+                                                    title={t('common.cancel', null, 'Cancel')}
+                                                >
+                                                    <XCircle size={11} />
+                                                </button>
+                                            </>
+                                        )}
+                                        {item.state === 'completed' && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => window.electronAPI?.openFile?.(item.savePath)}
+                                                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'}`}
+                                                    title={t('chrome.open', null, 'Open')}
+                                                >
+                                                    <ExternalLink size={11} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => window.electronAPI?.showItemInFolder?.(item.savePath)}
+                                                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/70 hover:text-white hover:bg-white/10'}`}
+                                                    title={t('chrome.folder', null, 'Folder')}
+                                                >
+                                                    <FolderOpen size={11} />
+                                                </button>
+                                            </>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => dismissDownloadPopup(item.id)}
+                                            className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.06]' : 'text-white/45 hover:text-white hover:bg-white/10'}`}
+                                            title={t('pop.savePwd.dismiss', null, 'Dismiss')}
+                                        >
+                                            <X size={11} />
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className={`flex items-center gap-2 text-[10px] font-mono mt-0.5 ${isBright ? 'text-zinc-600' : 'text-white/55'}`}>
+                                    <span>
+                                        {isLive
+                                            ? `${((item.receivedBytes || 0) / 1024 / 1024).toFixed(1)} / ${((item.totalBytes || 1) / 1024 / 1024).toFixed(1)} MB`
+                                            : item.state === 'cancelled'
+                                                ? <span className={isBright ? 'text-rose-600 font-semibold' : 'text-rose-400 font-semibold'}>{t('chrome.downloadCancelled', null, 'Cancelled')}</span>
+                                                : (item.state === 'failed' || item.state === 'interrupted')
+                                                    ? <span className={isBright ? 'text-rose-600 font-semibold' : 'text-rose-400 font-semibold'}>{item.error || t('chrome.downloadFailed', null, 'Failed')}</span>
+                                                    : (item.actualBytes || item.totalBytes) > 0
+                                                        ? (item.actualBytes || item.totalBytes) < 1048576
+                                                            ? `${((item.actualBytes || item.totalBytes) / 1024).toFixed(1)} KB`
+                                                            : `${((item.actualBytes || item.totalBytes) / 1024 / 1024).toFixed(1)} MB`
+                                                        : t('chrome.downloadSaved', null, 'Saved')}
+                                    </span>
+                                    {item.state === 'progressing' && item.speedBytesPerSec > 0 && (
+                                        <span className="text-accent font-semibold">
+                                            • {item.speedBytesPerSec < 1048576
+                                                ? `${(item.speedBytesPerSec / 1024).toFixed(0)} KB/s`
+                                                : `${(item.speedBytesPerSec / 1024 / 1024).toFixed(1)} MB/s`}
+                                        </span>
+                                    )}
+                                    {item.state === 'completed' && item.verified && (
+                                        <span className={`font-semibold flex items-center gap-0.5 ${isBright ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                                            • <ShieldCheck size={10} /> {t('chrome.downloadVerified', null, 'Verified')}
+                                        </span>
+                                    )}
+                                </div>
+                                {isLive && (
+                                    <div className={`w-full h-1 rounded-full overflow-hidden mt-1.5 ${isBright ? 'bg-black/10' : 'bg-white/10'}`}>
+                                        <div className={`h-full transition-all duration-200 ${item.state === 'paused' ? 'bg-amber-400' : 'bg-accent'}`} style={{ width: `${pct}%` }} />
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        );
+    }
 
     const handleClose = (e) => {
         if (e) e.stopPropagation();
-        setActiveDownloadPopup(null);
+        dismissDownloadPopup(popupData.id);
     };
 
     return (
@@ -193,7 +392,9 @@ const DownloadPopup = () => {
                                 ? (popupData.verified
                                     ? t('chrome.downloadVerifiedTitle', null, 'Verified Download')
                                     : t('chrome.downloadCompleteTitle', null, 'Download Complete'))
-                                : popupData.state === 'cancelled'
+                                : popupData.state === 'paused'
+                                    ? t('chrome.downloadPausedTitle', null, 'Download Paused')
+                                    : popupData.state === 'cancelled'
                                     ? t('chrome.downloadCancelledTitle', null, 'Download Cancelled')
                                     : popupData.state === 'failed' || popupData.state === 'interrupted'
                                         ? t('chrome.downloadFailedTitle', null, 'Download Failed')
@@ -216,7 +417,7 @@ const DownloadPopup = () => {
                 </div>
                 <div className={`flex items-center gap-2 text-[10px] font-mono mt-0.5 ${isBright ? 'text-zinc-600' : 'text-white/55'}`}>
                     <span>
-                        {popupData.state === 'progressing'
+                        {(popupData.state === 'progressing' || popupData.state === 'paused')
                             ? `${((popupData.receivedBytes || 0) / 1024 / 1024).toFixed(1)} / ${((popupData.totalBytes || 1) / 1024 / 1024).toFixed(1)} MB`
                             : popupData.state === 'cancelled'
                                 ? <span className={isBright ? 'text-rose-600 font-semibold' : 'text-rose-400 font-semibold'}>{t('chrome.downloadCancelled', null, 'Cancelled')}</span>
@@ -231,7 +432,9 @@ const DownloadPopup = () => {
                     </span>
                     {popupData.state === 'progressing' && popupData.speedBytesPerSec > 0 && (
                         <span className="text-accent font-semibold">
-                            • {((popupData.speedBytesPerSec || 0) / 1024 / 1024).toFixed(1)} MB/s
+                            • {popupData.speedBytesPerSec < 1048576
+                                ? `${(popupData.speedBytesPerSec / 1024).toFixed(0)} KB/s`
+                                : `${(popupData.speedBytesPerSec / 1024 / 1024).toFixed(1)} MB/s`}
                         </span>
                     )}
                     {popupData.state === 'completed' && popupData.verified && (
@@ -250,10 +453,59 @@ const DownloadPopup = () => {
                 </div>
             </div>
 
-            {/* Progress Bar (if progressing) */}
-            {popupData.state === 'progressing' && (
-                <div className={`w-full h-1 rounded-full overflow-hidden my-1.5 ${isBright ? 'bg-black/10' : 'bg-white/10'}`}>
-                    <div className="h-full bg-accent transition-all duration-200" style={{ width: `${Math.min(100, Math.max(0, ((popupData.receivedBytes || 0) / (popupData.totalBytes || 1)) * 100))}%` }}></div>
+            {/* Live Speed Sparkline & Progress Bar (if progressing or paused) */}
+            {(popupData.state === 'progressing' || popupData.state === 'paused') && (
+                <div className="my-1.5 flex flex-col gap-1.5">
+                    <DownloadSpeedGraph
+                        samples={popupData.speedHistory}
+                        isPaused={popupData.state === 'paused'}
+                        isBright={isBright}
+                        height={42}
+                    />
+                    <div className={`w-full h-1 rounded-full overflow-hidden ${isBright ? 'bg-black/10' : 'bg-white/10'}`}>
+                        <div className={`h-full transition-all duration-200 ${popupData.state === 'paused' ? 'bg-amber-400' : 'bg-accent'}`} style={{ width: `${Math.min(100, Math.max(0, ((popupData.receivedBytes || 0) / (popupData.totalBytes || 1)) * 100))}%` }}></div>
+                    </div>
+                </div>
+            )}
+
+            {/* Action Buttons for progressing / paused downloads */}
+            {(popupData.state === 'progressing' || popupData.state === 'paused') && (
+                <div className={`flex items-center gap-1 mt-1 pt-1 border-t ${isBright ? 'border-black/[0.08]' : 'border-white/[0.08]'}`}>
+                    <button
+                        onClick={() => {
+                            if (popupData.state === 'paused') {
+                                window.electronAPI?.resumeDownload?.(popupData.id);
+                            } else {
+                                window.electronAPI?.pauseDownload?.(popupData.id);
+                            }
+                        }}
+                        className={`flex items-center justify-center gap-1.5 flex-1 px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer outline-none ${isBright
+                                ? 'text-zinc-800 hover:text-zinc-950 hover:bg-black/[0.06] active:bg-black/10'
+                                : 'text-white/85 hover:text-white hover:bg-white/10 active:bg-white/15'
+                            }`}
+                    >
+                        {popupData.state === 'paused' ? (
+                            <>
+                                <Play size={13} className="text-accent" />
+                                <span>{t('chrome.resume', null, 'Resume')}</span>
+                            </>
+                        ) : (
+                            <>
+                                <Pause size={13} className={isBright ? 'text-zinc-600' : 'text-white/60'} />
+                                <span>{t('chrome.pause', null, 'Pause')}</span>
+                            </>
+                        )}
+                    </button>
+                    <button
+                        onClick={() => window.electronAPI?.cancelDownload?.(popupData.id)}
+                        className={`flex items-center justify-center gap-1.5 flex-1 px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer outline-none ${isBright
+                                ? 'text-rose-700 hover:text-rose-950 hover:bg-rose-500/10 active:bg-rose-500/20'
+                                : 'text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 active:bg-rose-500/20'
+                            }`}
+                    >
+                        <XCircle size={13} className={isBright ? 'text-rose-600' : 'text-rose-400'} />
+                        <span>{t('common.cancel', null, 'Cancel')}</span>
+                    </button>
                 </div>
             )}
 
@@ -320,6 +572,118 @@ const DownloadPopup = () => {
     );
 };
 
+const CwsExtensionPopup = () => {
+    const { t } = useTranslation();
+    const theme = useUIStore(state => state.theme);
+    const activeDownloadPopup = useUIStore(state => state.activeDownloadPopup);
+    const showToast = useUIStore(state => state.showToast);
+    const activeSpace = useTabStore(state => state.activeSpace);
+    const getTabsForSpace = useTabStore(state => state.getTabsForSpace);
+    const privateTabs = useTabStore(state => state.privateTabs);
+    const workTabs = useTabStore(state => state.workTabs);
+    const ghostTabs = useTabStore(state => state.ghostTabs);
+    const torTabs = useTabStore(state => state.torTabs);
+    const customSpaceTabs = useTabStore(state => state.customSpaceTabs);
+    const installedExtensions = useExtensionStore(state => state.extensions);
+    const activeProfileId = useProfileStore(state => state.activeProfileId);
+    const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
+
+    const [dismissedCwsExtId, setDismissedCwsExtId] = useState(null);
+    const [isClosing, setIsClosing] = useState(false);
+    const [isPreviewLoading, setIsPreviewLoading] = useState(false);
+    const closeTimerRef = useRef(null);
+
+    useEffect(() => {
+        return () => {
+            if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        };
+    }, []);
+
+    const activeTabs = getTabsForSpace(activeSpace) || [];
+    const activeTab = activeTabs.find(tab => tab.active) || activeTabs[0];
+    const activeUrl = activeTab?.url || '';
+    const isCwsDetailUrl = /^https:\/\/chrome(?:webstore\.google|\.google)\.com\/(?:webstore\/)?detail\//i.test(activeUrl);
+    const cwsExtId = isCwsDetailUrl ? extractCwsExtensionId(activeUrl) : null;
+
+    if (!cwsExtId || dismissedCwsExtId === cwsExtId) return null;
+
+    const isAlreadyInstalled = (installedExtensions || []).some(e => e.id === cwsExtId);
+
+    const handleDismiss = (e) => {
+        if (e) e.stopPropagation();
+        if (isClosing) return;
+        setIsClosing(true);
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+            setDismissedCwsExtId(cwsExtId);
+            setIsClosing(false);
+            closeTimerRef.current = null;
+        }, 180);
+    };
+
+    return (
+        <div
+            id="cws-extension-popup"
+            key={`cws-popup-${cwsExtId}`}
+            onClick={e => e.stopPropagation()}
+            style={getLiquidGlassInlineStyle(isBright)}
+            className={`absolute ${activeDownloadPopup ? 'top-[116px]' : 'top-4'} right-5 w-72 rounded-2xl p-1.5 select-none outline-none origin-top-right z-[65000] transition-[top] duration-200 ${getLiquidGlassSurfaceClasses(isBright)} ${isClosing ? 'animate-slide-up-fade-out pointer-events-none' : 'animate-slide-down-fade'}`}
+        >
+            <div className={`flex items-center justify-between px-2.5 py-1 text-xs font-semibold border-b mb-1 ${isBright ? 'text-zinc-600 border-black/[0.08]' : 'text-white/60 border-white/[0.08]'}`}>
+                <div className="flex items-center gap-2 truncate">
+                    <Puzzle size={13} className="text-accent flex-shrink-0" />
+                    <span className="truncate">{t('tools.extensions.chromeWebStore', null, 'Chrome Web Store')}</span>
+                </div>
+                <button
+                    onClick={handleDismiss}
+                    className={`p-1 rounded-lg transition cursor-pointer ${isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.06]' : 'text-white/55 hover:text-white hover:bg-white/10'}`}
+                    title={t('common.close', null, 'Close')}
+                >
+                    <X size={12} />
+                </button>
+            </div>
+
+            <div className={`px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 transition ${getLiquidGlassCardClasses(isBright)}`}>
+                <span className={`text-xs font-medium truncate ${isBright ? 'text-zinc-900' : 'text-white/95'}`}>
+                    {isAlreadyInstalled
+                        ? t('tools.extensions.cwsInstalledShort', null, 'Installed in QBrowse')
+                        : t('tools.extensions.cwsDetectedShort', null, 'Extension detected')}
+                </span>
+                {isAlreadyInstalled ? (
+                    <span className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 shrink-0 animate-pop-in ${
+                        isBright ? 'bg-emerald-500/15 text-emerald-700' : 'bg-emerald-500/20 text-emerald-300'
+                    }`}>
+                        <Check size={11} />
+                        {t('tools.extensions.installedBadge', null, 'Installed')}
+                    </span>
+                ) : (
+                    <button
+                        disabled={isPreviewLoading}
+                        onClick={async () => {
+                            if (isPreviewLoading) return;
+                            setIsPreviewLoading(true);
+                            try {
+                                const res = await useExtensionStore.getState().previewCwsInstall(cwsExtId, activeProfileId);
+                                if (res?.ok && useUIStore.getState().activePopover !== 'extensions') {
+                                    useUIStore.getState().togglePopover('extensions');
+                                } else if (!res?.ok) {
+                                    showToast(res?.error || t('tools.extensions.installPreviewFailed', null, 'Could not load extension details'));
+                                }
+                            } finally {
+                                setIsPreviewLoading(false);
+                            }
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-accent text-black hover:brightness-110 active:scale-95 transition-all duration-150 cursor-pointer whitespace-nowrap flex items-center gap-1.5 shrink-0 disabled:opacity-70 shadow-xs"
+                    >
+                        {isPreviewLoading && <Loader2 size={11} className="animate-spin" />}
+                        <span>{t('tools.extensions.addToQBrowse', null, 'Add to QBrowse')}</span>
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+};
+
 export default function MainFrame() {
     const { t, resolvedLanguage, intlLocale } = useTranslation();
     const isFullscreen = useUIStore(state => state.isFullscreen);
@@ -359,8 +723,24 @@ export default function MainFrame() {
     const isCanvasZoomHUDVisible = useUIStore(state => state.isCanvasZoomHUDVisible);
 
     const handleResetCanvasZoom = useCallback(() => {
-        const activeTab = useTabStore.getState().getActiveTab();
-        const wv = activeTab ? document.querySelector(`webview#webview-${activeTab.id}`) : document.querySelector('webview');
+        const ui = useUIStore.getState();
+        const spaceTabs = useTabStore.getState().getActiveList() || [];
+        let targetTab = useTabStore.getState().getActiveTab();
+        if (ui.isSplitView) {
+            const slots = resolveSplitSlotTabs(
+                spaceTabs,
+                ui.splitOrientation,
+                ui.splitPaneTabIds,
+                ui.splitRightTabId,
+                targetTab?.id
+            );
+            const focusedSlot = getFocusedSlotIndex(ui.focusedPane, ui.splitOrientation);
+            const focusedCandidate = slots[focusedSlot];
+            if (focusedCandidate && !isBlankSplitTab(focusedCandidate)) {
+                targetTab = focusedCandidate;
+            }
+        }
+        const wv = targetTab ? document.querySelector(`webview#webview-${targetTab.id}`) : document.querySelector('webview');
         if (wv && typeof wv.send === 'function') {
             try { wv.send('webview-visual-zoom', 'reset'); } catch (_) { }
         }
@@ -382,6 +762,8 @@ export default function MainFrame() {
     const setIsDraggingSplit = useUIStore(state => state.setIsDraggingSplit);
     const isSplitAxisAnimating = useUIStore(state => state.isSplitAxisAnimating);
     const setIsSplitAxisAnimating = useUIStore(state => state.setIsSplitAxisAnimating);
+    const isSplitClosing = useUIStore(state => state.isSplitClosing);
+    const closingSplitSnapshot = useUIStore(state => state.closingSplitSnapshot);
     const setIsSplitClosingStore = useUIStore(state => state.setIsSplitClosing);
     const setSplitTransitionMode = useUIStore(state => state.setSplitTransitionMode);
     const isVerticalSplit = splitOrientation === 'vertical';
@@ -396,9 +778,9 @@ export default function MainFrame() {
     const sidebarPosition = useUIStore(state => state.settings?.sidebarPosition || 'left');
     const isSplitLeft = sidebarPosition === 'right';
 
-    const darkmodeAnchor = usePopoverAnchor('#tour-darkmode-trigger', 320, { defaultRight: 128 });
-    const adblockAnchor = usePopoverAnchor('#tour-shield-trigger', 288, { defaultRight: 48 });
-    const downloadsAnchor = usePopoverAnchor('#tour-downloads-trigger', 320, { defaultRight: 24 });
+    const darkmodeAnchor = usePopoverAnchor('#tour-darkmode-trigger', 320, { defaultRight: 128, enabled: activePopover === 'darkmode' });
+    const adblockAnchor = usePopoverAnchor('#tour-shield-trigger', 288, { defaultRight: 48, enabled: activePopover === 'adblock' });
+    const downloadsAnchor = usePopoverAnchor('#tour-downloads-trigger', 320, { defaultRight: 24, enabled: activePopover === 'downloads' });
 
     const [darkPopoverInput, setDarkPopoverInput] = useState('');
     const [hoveredThemePreview, setHoveredThemePreview] = useState(null);
@@ -428,6 +810,74 @@ export default function MainFrame() {
 
     const isIncognito = activeSpace === 'ghost';
     const isTor = activeSpace === 'tor';
+
+    const installedExtensions = useExtensionStore(state => state.extensions);
+    const activeProfileId = useProfileStore(state => state.activeProfileId);
+
+    // Initialize Extension listeners & handle ext-tab-command
+    useEffect(() => {
+        const unsubExt = useExtensionStore.getState().initListeners();
+
+        const handleTabCmd = (cmd) => {
+            const cmdType = cmd?.type || cmd?.action;
+            if (!cmd || !cmdType) return;
+            const tabStore = useTabStore.getState();
+            const resolveTabId = (id) => {
+                if (typeof id === 'number') {
+                    return tabStore.getTabIdByWebContentsId?.(id) || id;
+                }
+                return id;
+            };
+            if (cmdType === 'create' || cmdType === 'windows.create') {
+                const urls = Array.isArray(cmd.url) ? cmd.url : [cmd.url || ''];
+                const shouldActivate = cmd.active !== false;
+                urls.forEach((u, idx) => {
+                    tabStore.handleNewTab(u || '', idx === 0 ? shouldActivate : false);
+                });
+                if (shouldActivate && useUIStore.getState().activePopover === 'extensions') {
+                    useUIStore.getState().closePopover?.();
+                }
+            } else if (cmdType === 'update' && cmd.tabId != null) {
+                const targetId = resolveTabId(cmd.tabId);
+                if (cmd.url) {
+                    tabStore.handleNavigateTab(targetId, cmd.url);
+                }
+                if (cmd.active && typeof tabStore.setActiveTab === 'function') {
+                    tabStore.setActiveTab(targetId);
+                }
+            } else if (cmdType === 'remove') {
+                const ids = Array.isArray(cmd.tabIds) ? cmd.tabIds : (cmd.tabId != null ? [cmd.tabId] : []);
+                ids.forEach((id) => {
+                    const targetId = resolveTabId(id);
+                    if (targetId != null) tabStore.handleCloseTab(targetId);
+                });
+            } else if (cmdType === 'reload') {
+                const targetId = cmd.tabId != null ? resolveTabId(cmd.tabId) : null;
+                const wv = targetId && typeof window !== 'undefined' ? window.qbrowseWebviews?.[targetId] : null;
+                if (wv && typeof wv.reload === 'function') {
+                    wv.reload();
+                } else {
+                    useUIStore.getState().refresh?.();
+                }
+            }
+        };
+
+        const unsubCmd = window.electronAPI?.onExtTabCommand?.(handleTabCmd);
+        const onWindowCmd = (e) => handleTabCmd(e?.detail);
+        window.addEventListener('ext-tab-command', onWindowCmd);
+
+        return () => {
+            if (typeof unsubExt === 'function') unsubExt();
+            if (typeof unsubCmd === 'function') unsubCmd();
+            window.removeEventListener('ext-tab-command', onWindowCmd);
+        };
+    }, []);
+
+    // Sync active space tabs to main process for chrome.tabs API
+    useEffect(() => {
+        const activeTabs = getTabsForSpace(activeSpace) || [];
+        useExtensionStore.getState().syncTabsToMain(activeTabs);
+    }, [activeSpace, privateTabs, workTabs, ghostTabs, torTabs, customSpaceTabs, getTabsForSpace]);
     const isBright = theme === 'light' && !isIncognito && !isTor;
 
     const getEffectiveLeftTab = (tabs) => {
@@ -463,24 +913,84 @@ export default function MainFrame() {
     const accentColor = useUIStore(state => state.accentColor);
     const uiScale = useUIStore(state => state.settings?.uiScale);
     const frameCurvature = useUIStore(state => state.settings?.frameCurvature || 'default');
+    const homeSettings = useUIStore(state => state.settings) || {};
+    const setSettingValue = useUIStore(state => state.setSettingValue);
+    const handleNewTab = useTabStore(state => state.handleNewTab);
+
+    const homeShowClock = homeSettings.homeShowClock !== false;
+    const homeShowDate = homeSettings.homeShowDate !== false;
+    const homeShowSearchBar = homeSettings.homeShowSearchBar !== false;
+    const homeClockFormat = homeSettings.homeClockFormat || '24h';
+    const homeClockShowSeconds = Boolean(homeSettings.homeClockShowSeconds);
+    const homeClockStyle = homeSettings.homeClockStyle || 'bold';
+    const homeVerticalAlign = homeSettings.homeVerticalAlign || 'upper';
+    const homeShowGreeting = Boolean(homeSettings.homeShowGreeting);
+    const homeGreetingMode = homeSettings.homeGreetingMode || 'auto';
+    const homeCustomMotto = homeSettings.homeCustomMotto || '';
+    const homeShowQuickLinks = Boolean(homeSettings.homeShowQuickLinks);
+    const homeQuickLinks = Array.isArray(homeSettings.homeQuickLinks) ? homeSettings.homeQuickLinks : [];
+
+    const [isHomeCustomizeOpen, setIsHomeCustomizeOpen] = useState(false);
+    const [isAddingQuickLink, setIsAddingQuickLink] = useState(false);
+    const [quickLinkTitle, setQuickLinkTitle] = useState('');
+    const [quickLinkUrl, setQuickLinkUrl] = useState('');
+
+    useEffect(() => {
+        if (homeShowQuickLinks && homeQuickLinks.length === 0) {
+            setSettingValue('homeQuickLinks', [
+                { id: 'ql_github', title: 'GitHub', url: 'https://github.com' },
+                { id: 'ql_youtube', title: 'YouTube', url: 'https://youtube.com' },
+                { id: 'ql_wikipedia', title: 'Wikipedia', url: 'https://wikipedia.org' },
+                { id: 'ql_reddit', title: 'Reddit', url: 'https://reddit.com' }
+            ]);
+        }
+    }, [homeShowQuickLinks]);
 
     const [currentTime, setCurrentTime] = useState(() => new Date());
 
     useEffect(() => {
+        const intervalMs = homeClockShowSeconds ? 1000 : 5000;
         const timer = setInterval(() => {
             const now = new Date();
-            setCurrentTime(prev => (prev.getMinutes() !== now.getMinutes() ? now : prev));
-        }, 5000);
+            setCurrentTime(prev => (
+                homeClockShowSeconds
+                    ? (prev.getSeconds() !== now.getSeconds() ? now : prev)
+                    : (prev.getMinutes() !== now.getMinutes() ? now : prev)
+            ));
+        }, intervalMs);
         return () => clearInterval(timer);
-    }, []);
+    }, [homeClockShowSeconds]);
 
     const dateString = currentTime.toLocaleDateString(intlLocale, { weekday: 'long', month: 'long', day: 'numeric' });
-    const timeString = currentTime.toLocaleTimeString(intlLocale, { hour: '2-digit', minute: '2-digit', hour12: false });
+    const timeString = currentTime.toLocaleTimeString(intlLocale, {
+        hour: '2-digit',
+        minute: '2-digit',
+        ...(homeClockShowSeconds ? { second: '2-digit' } : {}),
+        hour12: homeClockFormat === '12h'
+    });
 
-    // Mock states for UI
-    const [formEmail, setFormEmail] = useState('admin@qbrowse.local');
-    const [formPassword, setFormPassword] = useState('super_secret_password_123');
+    const getAutoGreeting = () => {
+        const h = currentTime.getHours();
+        if (h >= 5 && h < 12) return t('home.greeting.morning', null, 'Good morning');
+        if (h >= 12 && h < 17) return t('home.greeting.afternoon', null, 'Good afternoon');
+        if (h >= 17 && h < 22) return t('home.greeting.evening', null, 'Good evening');
+        return t('home.greeting.night', null, 'Good night');
+    };
+
     const [zenDropdownOpenBySpace, setZenDropdownOpenBySpace] = useState({});
+
+    const clockStyleClasses = {
+        bold: 'text-[5rem] md:text-[8rem] font-black tracking-tighter',
+        minimal: 'text-[4.25rem] md:text-[6.5rem] font-semibold tracking-tight',
+        thin: 'text-[5rem] md:text-[7.5rem] font-extralight tracking-normal',
+        compact: 'text-[3rem] md:text-[4.5rem] font-bold tracking-tight'
+    }[homeClockStyle] || 'text-[5rem] md:text-[8rem] font-black tracking-tighter';
+
+    const alignOffsetClass = {
+        upper: 'mt-[-10vh]',
+        center: 'mt-0',
+        lower: 'mt-[10vh]'
+    }[homeVerticalAlign] || 'mt-[-10vh]';
 
     const renderZenDashboard = (spaceName) => {
         const isDark = spaceName === 'ghost' || spaceName === 'tor' ? true : !isBright;
@@ -488,62 +998,211 @@ export default function MainFrame() {
         const isSpaceBright = spaceName === 'ghost' || spaceName === 'tor' ? false : isBright;
         const isActiveSpace = activeSpace === spaceName;
         const isZenDropdownOpen = Boolean(zenDropdownOpenBySpace[spaceName]);
+        const greetingText = homeShowGreeting
+            ? (homeGreetingMode === 'custom' ? homeCustomMotto.trim() : getAutoGreeting())
+            : '';
 
         return (
             <div className={`absolute inset-0 flex flex-col items-center justify-center overflow-visible z-10 w-full h-full ${isReducedMotion ? 'transition-none' : 'animate-pop-in'}`}>
                 <div
-                    className={`relative z-10 flex flex-col items-center origin-center w-full mt-[-10vh] ${isReducedMotion ? 'transition-none' : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
+                    className={`relative z-10 flex flex-col items-center origin-center w-full ${alignOffsetClass} ${isReducedMotion ? 'transition-none' : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
                     style={{ transform: `translateY(${isZenDropdownOpen ? '-10vh' : '0px'}) scale(${zoomLevel / 100})` }}
                 >
-                    <div className={`flex flex-col items-center px-4 w-full text-center ${isReducedMotion ? 'transition-none' : 'transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${isZenDropdownOpen ? 'mb-6 md:mb-8' : 'mb-10 md:mb-14'
-                        }`}>
-                        <span className={`text-sm font-bold uppercase tracking-[0.4em] mb-4 drop-shadow-sm transition-colors duration-500 ${isSpaceTor ? 'text-purple-300/60' : (isDark ? 'text-white/50' : 'text-zinc-700 font-bold')
-                            }`}>{dateString}</span>
-                        <h1
-                            className={`qbrowse-hero-clock text-[5rem] md:text-[8rem] leading-none font-black tracking-tighter text-transparent bg-clip-text bg-gradient-to-b ${isSpaceTor
-                                    ? 'from-purple-200 via-purple-300/85 to-purple-500/20'
-                                    : (isDark
-                                        ? 'from-white via-white/90 to-white/20'
-                                        : 'from-zinc-900 via-zinc-800 to-zinc-700')
-                                } select-none transition-colors duration-500 px-4`}
-                            style={{
-                                fontFamily: 'var(--clock-font-family)',
-                                filter: isSpaceTor
-                                    ? 'drop-shadow(0 16px 36px rgba(168,85,247,0.35)) drop-shadow(0 4px 12px rgba(0,0,0,0.45))'
-                                    : (isDark
-                                        ? 'drop-shadow(0 18px 40px rgba(0,0,0,0.55)) drop-shadow(0 0 28px rgba(var(--accent-rgb),0.14))'
-                                        : 'drop-shadow(0 16px 36px rgba(0,0,0,0.08))')
-                            }}
-                        >
-                            {timeString}
-                        </h1>
-                    </div>
+                    {(homeShowDate || homeShowClock || greetingText) && (
+                        <div className={`flex flex-col items-center px-4 w-full text-center ${isReducedMotion ? 'transition-none' : 'transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${isZenDropdownOpen ? 'mb-6 md:mb-8' : 'mb-10 md:mb-14'
+                            }`}>
+                            {homeShowDate && (
+                                <span className={`text-sm font-bold uppercase tracking-[0.4em] mb-4 drop-shadow-sm transition-colors duration-500 ${isSpaceTor ? 'text-purple-300/60' : (isDark ? 'text-white/50' : 'text-zinc-700 font-bold')
+                                    }`}>{dateString}</span>
+                            )}
+                            {homeShowClock && (
+                                <h1
+                                    className={`qbrowse-hero-clock ${clockStyleClasses} leading-none text-transparent bg-clip-text bg-gradient-to-b ${isSpaceTor
+                                            ? 'from-purple-200 via-purple-300/85 to-purple-500/20'
+                                            : (isDark
+                                                ? 'from-white via-white/90 to-white/20'
+                                                : 'from-zinc-900 via-zinc-800 to-zinc-700')
+                                        } select-none transition-colors duration-500 px-4`}
+                                    style={{
+                                        fontFamily: 'var(--clock-font-family)',
+                                        filter: isSpaceTor
+                                            ? 'drop-shadow(0 16px 36px rgba(168,85,247,0.35)) drop-shadow(0 4px 12px rgba(0,0,0,0.45))'
+                                            : (isDark
+                                                ? 'drop-shadow(0 18px 40px rgba(0,0,0,0.55)) drop-shadow(0 0 28px rgba(var(--accent-rgb),0.14))'
+                                                : 'drop-shadow(0 16px 36px rgba(0,0,0,0.08))')
+                                    }}
+                                >
+                                    {timeString}
+                                </h1>
+                            )}
+                            {greetingText && (
+                                <p
+                                    className={`${homeShowClock ? 'mt-4' : ''} text-sm md:text-[15px] font-medium tracking-[0.06em] select-none transition-colors duration-500 ${
+                                        isSpaceTor ? 'text-purple-200/75' : (isDark ? 'text-white/65' : 'text-zinc-700/85')
+                                    }`}
+                                    style={{
+                                        fontFamily: 'var(--app-font-family)',
+                                        textShadow: isDark ? '0 2px 12px rgba(0,0,0,0.45)' : '0 1px 8px rgba(0,0,0,0.08)'
+                                    }}
+                                >
+                                    {greetingText}
+                                </p>
+                            )}
+                        </div>
+                    )}
 
-                    <HomepageOmnibox
-                        isTor={isSpaceTor}
-                        isDark={isDark}
-                        isBright={isSpaceBright}
-                        isActiveSpace={isActiveSpace}
-                        onDropdownOpenChange={(isOpen) => {
-                            setZenDropdownOpenBySpace(prev => {
-                                if (Boolean(prev[spaceName]) === Boolean(isOpen)) return prev;
-                                return { ...prev, [spaceName]: Boolean(isOpen) };
-                            });
-                        }}
-                    />
+                    {homeShowSearchBar && (
+                        <HomepageOmnibox
+                            isTor={isSpaceTor}
+                            isDark={isDark}
+                            isBright={isSpaceBright}
+                            isActiveSpace={isActiveSpace}
+                            onDropdownOpenChange={(isOpen) => {
+                                setZenDropdownOpenBySpace(prev => {
+                                    if (Boolean(prev[spaceName]) === Boolean(isOpen)) return prev;
+                                    return { ...prev, [spaceName]: Boolean(isOpen) };
+                                });
+                            }}
+                        />
+                    )}
+
+                    {/* Minimalistic Quick Links Row */}
+                    {homeShowQuickLinks && (
+                        <div className={`mt-6 flex flex-wrap items-center justify-center gap-3 px-4 max-w-xl transition-opacity duration-300 ${isZenDropdownOpen ? 'opacity-20 pointer-events-none' : 'opacity-100'}`}>
+                            {homeQuickLinks.slice(0, 8).map((ql) => {
+                                let host = '';
+                                try { host = new URL(ql.url).hostname; } catch (_) {}
+                                const iconSrc = host ? `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host)}` : '';
+                                return (
+                                    <div key={ql.id} className="group relative flex flex-col items-center gap-1.5 w-14">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleNewTab(ql.url, true)}
+                                            style={getLiquidGlassInlineStyle(isSpaceBright)}
+                                            className={`w-11 h-11 rounded-2xl border flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${getLiquidGlassCardClasses(isSpaceBright)}`}
+                                            title={ql.title || ql.url}
+                                        >
+                                            {iconSrc ? (
+                                                <img src={iconSrc} alt="" className="w-5 h-5 rounded-md object-contain" />
+                                            ) : (
+                                                <Globe size={16} className="text-accent" />
+                                            )}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSettingValue('homeQuickLinks', homeQuickLinks.filter(x => x.id !== ql.id));
+                                            }}
+                                            className={`opacity-0 group-hover:opacity-100 absolute -top-1 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px] transition cursor-pointer ${isSpaceBright ? 'bg-zinc-900 text-white' : 'bg-white/20 text-white hover:bg-red-500/80'}`}
+                                            title={t('common.remove', null, 'Remove')}
+                                        >
+                                            <X size={9} />
+                                        </button>
+                                        <span className={`text-[10px] font-medium truncate w-full text-center ${isSpaceBright ? 'text-zinc-700' : 'text-white/70'}`}>
+                                            {ql.title || host}
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                            {homeQuickLinks.length < 8 && (
+                                <div className="relative flex flex-col items-center gap-1.5 w-14">
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsAddingQuickLink(v => !v)}
+                                        style={getLiquidGlassInlineStyle(isSpaceBright)}
+                                        className={`w-11 h-11 rounded-2xl border border-dashed flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer ${isSpaceBright ? 'border-black/20 text-zinc-600 hover:text-zinc-950' : 'border-white/20 text-white/60 hover:text-white'}`}
+                                        title={t('home.customize.addQuickLink', null, 'Add Quick Link')}
+                                    >
+                                        <Plus size={15} />
+                                    </button>
+                                    <span className={`text-[10px] font-medium ${isSpaceBright ? 'text-zinc-500' : 'text-white/45'}`}>
+                                        {t('common.add', null, 'Add')}
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {homeShowQuickLinks && isAddingQuickLink && (
+                        <form
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                const rawUrl = quickLinkUrl.trim();
+                                if (!rawUrl) return;
+                                const finalUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+                                let fallbackTitle = rawUrl;
+                                try { fallbackTitle = new URL(finalUrl).hostname.replace(/^www\./, ''); } catch (_) {}
+                                const next = [
+                                    ...homeQuickLinks,
+                                    { id: `ql_${Date.now()}`, title: quickLinkTitle.trim() || fallbackTitle, url: finalUrl }
+                                ].slice(0, 8);
+                                setSettingValue('homeQuickLinks', next);
+                                setQuickLinkTitle('');
+                                setQuickLinkUrl('');
+                                setIsAddingQuickLink(false);
+                            }}
+                            style={getLiquidGlassInlineStyle(isSpaceBright)}
+                            className={`mt-3 p-2.5 rounded-2xl border flex items-center gap-1.5 animate-pop-in ${getLiquidGlassSurfaceClasses(isSpaceBright)}`}
+                        >
+                            <input
+                                type="text"
+                                value={quickLinkTitle}
+                                onChange={(e) => setQuickLinkTitle(e.target.value)}
+                                placeholder={t('home.customize.linkTitlePlaceholder', null, 'Name')}
+                                className={`w-24 h-7 rounded-full px-2.5 text-xs outline-none border ${isSpaceBright ? 'bg-black/[0.04] border-black/10 text-zinc-900' : 'bg-black/30 border-white/10 text-white'}`}
+                            />
+                            <input
+                                type="text"
+                                value={quickLinkUrl}
+                                onChange={(e) => setQuickLinkUrl(e.target.value)}
+                                placeholder="https://..."
+                                className={`w-40 h-7 rounded-full px-2.5 text-xs outline-none border ${isSpaceBright ? 'bg-black/[0.04] border-black/10 text-zinc-900' : 'bg-black/30 border-white/10 text-white'}`}
+                                autoFocus
+                            />
+                            <button
+                                type="submit"
+                                className="px-3 h-7 rounded-full text-xs font-bold bg-accent text-zinc-950 hover:brightness-110 transition cursor-pointer"
+                            >
+                                {t('common.add', null, 'Add')}
+                            </button>
+                        </form>
+                    )}
                 </div>
+
+                {/* Discreet Bottom-Right Home Customize Trigger */}
+                {isActiveSpace && (
+                    <>
+                        <button
+                            type="button"
+                            data-home-customize-trigger="true"
+                            onClick={() => setIsHomeCustomizeOpen(v => !v)}
+                            style={getLiquidGlassInlineStyle(isSpaceBright)}
+                            className={`group absolute bottom-4 right-5 z-20 px-2.5 py-1.5 rounded-full border flex items-center gap-1.5 text-[11px] font-medium transition-all duration-200 cursor-pointer ${
+                                isHomeCustomizeOpen ? 'opacity-100' : 'opacity-45 hover:opacity-100'
+                            } ${getLiquidGlassCardClasses(isSpaceBright)}`}
+                            title={t('home.customize.title', null, 'Customize Home')}
+                        >
+                            <SlidersHorizontal size={12} className="text-accent" />
+                            <span className="hidden group-hover:inline">{t('home.customize.btn', null, 'Customize')}</span>
+                        </button>
+                        <HomeCustomizePopover
+                            isOpen={isHomeCustomizeOpen}
+                            onClose={() => setIsHomeCustomizeOpen(false)}
+                            isBright={isSpaceBright}
+                        />
+                    </>
+                )}
             </div>
         );
     };
 
     const [isSplitMenuHovered, setIsSplitMenuHovered] = useState(false);
     const [isSplitMenuPinned, setIsSplitMenuPinned] = useState(false);
-    const [isSplitClosing, setIsSplitClosing] = useState(false);
     const [isInstantSplitSwitch, setIsInstantSplitSwitch] = useState(false);
     const [splitFadeNonce, setSplitFadeNonce] = useState(0);
     const splitMenuLeaveTimerRef = useRef(null);
     const splitAxisAnimTimerRef = useRef(null);
-    const splitCloseTimerRef = useRef(null);
     const splitInstantTimerRef = useRef(null);
     const prevSplitViewRef = useRef(isSplitView);
     const closingSplitSnapshotRef = useRef({ orientation: splitOrientation, slots: [], slotCount: 2 });
@@ -556,7 +1215,53 @@ export default function MainFrame() {
     const [toastCenterX, setToastCenterX] = useState(() => (typeof window !== 'undefined' ? window.innerWidth / 2 : 0));
 
     useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        let resizeEndTimer = null;
+        const handleWindowResizing = () => {
+            document.documentElement.classList.add('is-window-resizing');
+            if (resizeEndTimer) clearTimeout(resizeEndTimer);
+            resizeEndTimer = setTimeout(() => {
+                document.documentElement.classList.remove('is-window-resizing');
+                resizeEndTimer = null;
+            }, 140);
+        };
+        window.addEventListener('resize', handleWindowResizing);
+        return () => {
+            window.removeEventListener('resize', handleWindowResizing);
+            if (resizeEndTimer) clearTimeout(resizeEndTimer);
+            document.documentElement.classList.remove('is-window-resizing');
+        };
+    }, []);
+
+    const activeModal = useUIStore(state => state.activeModal);
+    const isModalClosing = useUIStore(state => state.isModalClosing);
+    const closingModal = useUIStore(state => state.closingModal);
+    const isOmniboxOpen = useUIStore(state => state.isOmniboxOpen);
+    const isTabMapOpen = useUIStore(state => state.isTabMapOpen);
+    const passkeyPrompt = useUIStore(state => state.passkeyPrompt);
+    const activeDialog = useUIStore(state => state.activeDialog);
+    const pendingInstallPrompt = useUserscriptStore(state => state.pendingInstallPrompt);
+
+    const isOverlayAboveWebview = Boolean(
+        activeModal ||
+        (isModalClosing && closingModal) ||
+        isOmniboxOpen ||
+        isTabMapOpen ||
+        passkeyPrompt ||
+        activeDialog ||
+        pendingInstallPrompt
+    );
+
+    useEffect(() => {
+        if (!toast && !isToastClosing) return undefined;
+
         const updateToastCenter = () => {
+            if (isOverlayAboveWebview) {
+                if (typeof window !== 'undefined') {
+                    setToastCenterX(window.innerWidth / 2);
+                }
+                return;
+            }
             const el = viewportFrameRef.current;
             if (el) {
                 const rect = el.getBoundingClientRect();
@@ -570,20 +1275,30 @@ export default function MainFrame() {
             }
         };
 
+        let rafId = null;
+        const scheduleToastCenter = () => {
+            if (rafId !== null) return;
+            rafId = requestAnimationFrame(() => {
+                rafId = null;
+                updateToastCenter();
+            });
+        };
+
         updateToastCenter();
-        window.addEventListener('resize', updateToastCenter);
+        window.addEventListener('resize', scheduleToastCenter);
 
         let ro = null;
         if (typeof ResizeObserver !== 'undefined' && viewportFrameRef.current) {
-            ro = new ResizeObserver(updateToastCenter);
+            ro = new ResizeObserver(scheduleToastCenter);
             ro.observe(viewportFrameRef.current);
         }
 
         return () => {
-            window.removeEventListener('resize', updateToastCenter);
+            if (rafId !== null) cancelAnimationFrame(rafId);
+            window.removeEventListener('resize', scheduleToastCenter);
             if (ro) ro.disconnect();
         };
-    }, [toast, isToastClosing, sidebarPosition]);
+    }, [toast, isToastClosing, sidebarPosition, isOverlayAboveWebview]);
     const currentRatioXRef = useRef(splitRatio);
     const currentRatioYRef = useRef(splitRatioY);
 
@@ -608,7 +1323,6 @@ export default function MainFrame() {
         return () => {
             if (splitMenuLeaveTimerRef.current) clearTimeout(splitMenuLeaveTimerRef.current);
             if (splitAxisAnimTimerRef.current) clearTimeout(splitAxisAnimTimerRef.current);
-            if (splitCloseTimerRef.current) clearTimeout(splitCloseTimerRef.current);
             if (splitInstantTimerRef.current) clearTimeout(splitInstantTimerRef.current);
         };
     }, []);
@@ -620,12 +1334,7 @@ export default function MainFrame() {
 
         if (isSplitView !== wasSplit && mode === 'instant') {
             // Instant tab-switch crossfade between standalone tab and Split Group (no resizing glide)
-            if (splitCloseTimerRef.current) {
-                clearTimeout(splitCloseTimerRef.current);
-                splitCloseTimerRef.current = null;
-            }
             if (splitInstantTimerRef.current) clearTimeout(splitInstantTimerRef.current);
-            setIsSplitClosing(false);
             setIsSplitClosingStore(false);
             setIsInstantSplitSwitch(true);
             setIsSplitAxisAnimating(true);
@@ -641,29 +1350,16 @@ export default function MainFrame() {
         }
 
         if (isSplitView && !wasSplit) {
-            if (splitCloseTimerRef.current) {
-                clearTimeout(splitCloseTimerRef.current);
-                splitCloseTimerRef.current = null;
-            }
-            setIsSplitClosing(false);
             setIsSplitClosingStore(false);
             triggerSplitAxisAnim(520);
         } else if (!isSplitView && wasSplit) {
             setIsSplitMenuHovered(false);
             setIsSplitMenuPinned(false);
             if (isReducedMotion) {
-                setIsSplitClosing(false);
                 setIsSplitClosingStore(false);
                 setIsSplitAxisAnimating(false);
             } else {
-                triggerSplitAxisAnim(440);
-                setIsSplitClosing(true);
-                setIsSplitClosingStore(true);
-                if (splitCloseTimerRef.current) clearTimeout(splitCloseTimerRef.current);
-                splitCloseTimerRef.current = setTimeout(() => {
-                    setIsSplitClosing(false);
-                    setIsSplitClosingStore(false);
-                }, 440);
+                triggerSplitAxisAnim(520);
             }
         }
     }, [isSplitView, isReducedMotion, setIsSplitAxisAnimating, setIsSplitClosingStore, setSplitTransitionMode, triggerSplitAxisAnim]);
@@ -940,10 +1636,14 @@ export default function MainFrame() {
                             <button
                                 type="button"
                                 onClick={() => setIsForceDark(!isForceDark)}
-                                className={`w-9 h-5 rounded-full flex items-center p-0.5 transition-colors duration-200 cursor-pointer ${isForceDark ? 'bg-accent shadow-[0_0_8px_var(--accent)]' : (isBright ? 'bg-zinc-300' : 'bg-white/20')
+                                className={`w-9 h-5 rounded-full border flex items-center p-0.5 transition-colors duration-200 cursor-pointer ${isForceDark ? 'shadow-[0_0_8px_var(--accent-40)]' : (isBright ? 'bg-zinc-300 border-black/10' : 'bg-white/20 border-transparent')
                                     }`}
+                                style={isForceDark ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
                             >
-                                <div className={`w-4 h-4 bg-white rounded-full transition-transform duration-200 shadow-sm ${isForceDark ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                                <div
+                                    className={`w-4 h-4 rounded-full ring-1 ring-black/10 transition-transform duration-200 shadow-sm ${isForceDark ? 'translate-x-4' : 'translate-x-0'}`}
+                                    style={{ backgroundColor: isForceDark ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
+                                ></div>
                             </button>
                         </div>
 
@@ -955,10 +1655,14 @@ export default function MainFrame() {
                             <button
                                 type="button"
                                 onClick={() => setDarkExcludeMedia(!darkExcludeMedia)}
-                                className={`w-9 h-5 rounded-full flex items-center p-0.5 transition-colors duration-200 cursor-pointer ${darkExcludeMedia ? 'bg-accent shadow-[0_0_8px_var(--accent)]' : (isBright ? 'bg-zinc-300' : 'bg-white/20')
+                                className={`w-9 h-5 rounded-full border flex items-center p-0.5 transition-colors duration-200 cursor-pointer ${darkExcludeMedia ? 'shadow-[0_0_8px_var(--accent-40)]' : (isBright ? 'bg-zinc-300 border-black/10' : 'bg-white/20 border-transparent')
                                     }`}
+                                style={darkExcludeMedia ? { backgroundColor: 'var(--accent-switch-track, var(--accent))', borderColor: 'var(--accent-switch-border, transparent)' } : undefined}
                             >
-                                <div className={`w-4 h-4 bg-white rounded-full transition-transform duration-200 shadow-sm ${darkExcludeMedia ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                                <div
+                                    className={`w-4 h-4 rounded-full ring-1 ring-black/10 transition-transform duration-200 shadow-sm ${darkExcludeMedia ? 'translate-x-4' : 'translate-x-0'}`}
+                                    style={{ backgroundColor: darkExcludeMedia ? 'var(--accent-thumb, #ffffff)' : '#ffffff' }}
+                                ></div>
                             </button>
                         </div>
 
@@ -1264,6 +1968,10 @@ export default function MainFrame() {
             <LazyPopoverGate when={activePopover === 'tor' || (isPopoverClosing && activePopover === 'tor')}>
                 <TorCircuitPopover isClosing={isPopoverClosing} />
             </LazyPopoverGate>
+            <LazyPopoverGate when={activePopover === 'extensions' || (isPopoverClosing && activePopover === 'extensions')}>
+                <ExtensionsPopover isClosing={isPopoverClosing} />
+            </LazyPopoverGate>
+
             {((activePopover && activePopover !== 'user' && activePopover !== 'userProfile') || (isPopoverClosing && activePopover !== 'user' && activePopover !== 'userProfile')) && (
                 <div className="absolute inset-0 z-[50] bg-transparent" onClick={closePopover} />
             )}
@@ -1271,15 +1979,27 @@ export default function MainFrame() {
             {(() => {
                 const isZenActive = isSpaceEmpty(activeSpace);
                 const activeIndex = Math.max(0, visibleSpaces.findIndex(s => s.id === activeSpace));
+                const renderSplitActive = isSplitView || isSplitClosing;
+                const effectiveSplitOrientation = isSplitView
+                    ? splitOrientation
+                    : (closingSplitSnapshot?.orientation || closingSplitSnapshotRef.current.orientation);
                 const slot0Rect = getSlotRectCss({
-                    isSplitView,
-                    splitOrientation,
+                    isSplitView: renderSplitActive,
+                    splitOrientation: effectiveSplitOrientation,
                     isSplitLeft,
                     slotIndex: 0
                 });
-                const renderSplitActive = isSplitView || isSplitClosing;
-                const effectiveSplitOrientation = isSplitView ? splitOrientation : closingSplitSnapshotRef.current.orientation;
-                const effectiveSlots = isSplitView ? splitSlots : closingSplitSnapshotRef.current.slots;
+                const effectiveSlots = isSplitView
+                    ? splitSlots
+                    : (closingSplitSnapshot
+                        ? resolveSplitSlotTabs({
+                            spaceTabs,
+                            isSplitView: true,
+                            splitOrientation: effectiveSplitOrientation,
+                            splitPaneTabIds: closingSplitSnapshot.splitPaneTabIds,
+                            splitRightTabId: closingSplitSnapshot.splitRightTabId
+                        }).slots
+                        : closingSplitSnapshotRef.current.slots);
                 const effectiveIsVertical = effectiveSplitOrientation === 'vertical';
                 const effectiveIsQuad = effectiveSplitOrientation === 'quad';
                 const secondarySlotIndices = renderSplitActive
@@ -1340,10 +2060,13 @@ export default function MainFrame() {
                                 }`}
                         >
                             <DownloadPopup />
+                            <CwsExtensionPopup />
                             <PermissionPromptPopup />
+                            <DeviceChooserPopup />
                             <FindInPageBar />
                             <ScreenshotBar />
                             <ElementEraserHUD />
+                            <SiteRecolorHUD />
                             <ReadAloudPlayer />
                             <SnippingOverlay />
                             <LazyPopoverGate when={isReaderOpen || isReaderClosing}>
@@ -1375,7 +2098,7 @@ export default function MainFrame() {
                                         const isSpaceTor = sp.id === 'tor';
                                         const isSpaceGhost = sp.id === 'ghost';
                                         const visualOrder = visibleSpaces.findIndex(v => v.id === sp.id);
-                                        const zenRect = (isActive && isSplitView) ? slot0Rect : { left: '0%', top: '0%', width: '100%', height: '100%' };
+                                        const zenRect = (isActive && renderSplitActive) ? slot0Rect : { left: '0%', top: '0%', width: '100%', height: '100%' };
 
                                         return (
                                             <div
@@ -1453,10 +2176,12 @@ export default function MainFrame() {
                                             width: rectCss.width,
                                             height: rectCss.height,
                                             opacity: isSplitClosing ? 0 : 1,
-                                            transform: isSplitClosing ? 'scale(0.96)' : 'scale(1)',
-                                            transition: (isDraggingSplit || isSplitAxisAnimating || isReducedMotion)
-                                                ? 'opacity 220ms ease-out, transform 300ms cubic-bezier(0.22,1,0.36,1)'
-                                                : 'left 340ms cubic-bezier(0.22,1,0.36,1), top 340ms cubic-bezier(0.22,1,0.36,1), width 340ms cubic-bezier(0.22,1,0.36,1), height 340ms cubic-bezier(0.22,1,0.36,1), opacity 280ms ease-out, transform 300ms cubic-bezier(0.22,1,0.36,1)'
+                                            transform: isSplitClosing ? 'scale(0.92)' : 'scale(1)',
+                                            transition: isReducedMotion
+                                                ? 'none'
+                                                : (isDraggingSplit || isSplitAxisAnimating)
+                                                    ? 'opacity 320ms cubic-bezier(0.32, 0.72, 0, 1), transform 400ms cubic-bezier(0.32, 0.72, 0, 1)'
+                                                    : 'left 340ms cubic-bezier(0.22,1,0.36,1), top 340ms cubic-bezier(0.22,1,0.36,1), width 340ms cubic-bezier(0.22,1,0.36,1), height 340ms cubic-bezier(0.22,1,0.36,1), opacity 320ms cubic-bezier(0.32, 0.72, 0, 1), transform 400ms cubic-bezier(0.32, 0.72, 0, 1)'
                                         }}
                                         className={`absolute z-20 overflow-hidden ${slotTab || isSplitClosing ? 'pointer-events-none' : 'pointer-events-auto'} ${(!isReducedMotion && splitFadeNonce > 0 && !isSplitClosing) ? 'animate-pane-fade-in' : ''}`}
                                     >
@@ -1928,7 +2653,7 @@ export default function MainFrame() {
                     aria-live="polite"
                     style={{
                         ...getLiquidGlassInlineStyle(isBright),
-                        left: `${toastCenterX}px`,
+                        left: isOverlayAboveWebview ? '50%' : `${toastCenterX}px`,
                         bottom: '24px'
                     }}
                     className={`fixed -translate-x-1/2 z-[99999] px-4 py-2 !rounded-full text-xs font-medium ${getLiquidGlassSurfaceClasses(isBright)} ${isToastClosing ? 'animate-toast-out' : 'animate-toast'

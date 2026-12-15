@@ -7,6 +7,13 @@ export const listenToEvent = async (event, handler) => {
   export const unlockVault = async (password) => {
     return await window.electronAPI.unlockVault(password);
   };
+
+  export const qsyncWipeAllLocalData = async () => {
+    if (window.electronAPI && typeof window.electronAPI.qsyncWipeAllLocalData === 'function') {
+      return await window.electronAPI.qsyncWipeAllLocalData();
+    }
+    return { ok: false };
+  };
   
   export const unlockVaultWindowsHello = async () => {
     if (window.electronAPI && window.electronAPI.unlockVaultWindowsHello) {

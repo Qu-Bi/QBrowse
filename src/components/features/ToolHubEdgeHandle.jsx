@@ -12,7 +12,8 @@ export default function ToolHubEdgeHandle() {
     const isModalClosing = useUIStore(state => state.isModalClosing);
 
     const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
-    const isHandleHidden = Boolean(activeModal || isModalClosing || isRightPanelOpen);
+    const isTourModal = activeModal === 'tutorial' || activeModal === 'tour';
+    const isHandleHidden = Boolean((activeModal && !isTourModal) || isModalClosing || isRightPanelOpen);
 
     return (
         <div
@@ -26,6 +27,11 @@ export default function ToolHubEdgeHandle() {
                     ? `opacity-0 pointer-events-none ${toolHubPosition === 'left' ? '-translate-x-4' : 'translate-x-4'} select-none`
                     : 'opacity-100 pointer-events-auto translate-x-0'
             }`}
+            onMouseEnter={() => {
+                if (!isHandleHidden) {
+                    import('./ToolHub').catch(() => {});
+                }
+            }}
             onClick={() => {
                 if (!isHandleHidden) {
                     setIsRightPanelOpen(true);

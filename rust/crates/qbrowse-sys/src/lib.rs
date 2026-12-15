@@ -1,5 +1,6 @@
 pub mod linux_update;
 pub mod telemetry;
+pub mod webauthn_win;
 pub mod windows_sys;
 
 pub use linux_update::{
@@ -10,6 +11,12 @@ pub use linux_update::{
     LinuxDesktopEntryState, LinuxInstallInfo, ReleaseAsset, SelectedLinuxAsset,
 };
 pub use telemetry::{compare_semver, get_process_telemetry, parse_latest_yml, ProcessTelemetry};
+pub use webauthn_win::{
+    webauthn_get_api_version, webauthn_get_assertion, webauthn_is_supported, webauthn_is_uvpaa,
+    webauthn_make_credential, WebAuthnCreateRequest, WebAuthnCreateResponse,
+    WebAuthnCredentialDescriptor, WebAuthnGetRequest, WebAuthnGetResponse,
+    WebAuthnPubKeyCredParam, WebAuthnRpEntity, WebAuthnUserEntity,
+};
 pub use windows_sys::{
     check_default_browser, is_reduced_motion_enabled, normalize_corner_preference,
     register_default_browser_hkcu, set_window_rounded_corners, DefaultBrowserStatus,

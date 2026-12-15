@@ -1,13 +1,13 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { 
-    X, ArrowRight, ArrowLeft, Check, Layers, Shield, 
-    KeyRound, StickyNote, Command, Sparkles, Compass, CheckCircle2,
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
+import {
+    X, ArrowRight, ArrowLeft, Check, Layers, Shield,
+    KeyRound, StickyNote, Command, CheckCircle2,
     MousePointerClick, Columns, ShieldCheck, Moon
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
-import qbrowseLogo from '../../assets/icon.png';
 import { useTranslation } from '../../i18n/index';
+import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses } from '../../utils/liquidGlassStyles';
 
 const getOsKey = () => {
     const osPlatform = (typeof window !== 'undefined' && window.electronAPI?.platform) || (typeof navigator !== 'undefined' && navigator.platform?.toLowerCase().includes('linux') ? 'linux' : typeof navigator !== 'undefined' && navigator.platform?.toLowerCase().includes('mac') ? 'darwin' : 'win32');
@@ -28,7 +28,7 @@ const TOUR_STEPS = [
         title: 'Multi-Space Isolation',
         icon: Layers,
         badge: 'Workspaces',
-        description: 'Keep your workflows cleanly separated. Each workspace (Personal, Work, Ghost, Tor) maintains its own completely isolated logins, cookies, and tabs so work never bleeds into personal browsing.',
+        description: 'Keep your workflows cleanly separated. Each workspace (Personal, Work, Ghost, Tor) maintains its own isolated logins, cookies, and tabs so work never bleeds into personal browsing.',
         missionInstruction: 'Click the "Work" workspace in the sidebar switcher or press Ctrl+2',
         missionSuccess: 'Workspace switched! Notice how your tabs, logins, and session cookies are now cleanly isolated.',
         shortcut: 'Ctrl+1, 2, 3'
@@ -40,9 +40,9 @@ const TOUR_STEPS = [
         title: 'Native Split-Screen View',
         icon: Columns,
         badge: 'Multitasking',
-        description: 'Browse two websites simultaneously side-by-side without opening separate windows. Perfect for research, coding with documentation open, or comparing items side-by-side.',
+        description: 'Browse two websites simultaneously side-by-side without opening separate windows. Ideal for research, coding beside documentation, or comparing pages.',
         missionInstruction: 'Click the Split View icon on the top bar or press Ctrl+\\ to toggle dual-pane browsing',
-        missionSuccess: 'Split view toggled! Notice the secondary browser window that just appeared on the right.',
+        missionSuccess: 'Split view toggled! Notice the secondary browser pane that just opened alongside your tab.',
         shortcut: 'Ctrl+\\'
     },
     {
@@ -52,9 +52,9 @@ const TOUR_STEPS = [
         title: 'Built-in Tor Onion Network',
         icon: Shield,
         badge: 'Privacy & Onion',
-        description: 'Browse the decentralized web with built-in multi-hop circuit encryption. QBrowse routes your connection through encrypted Tor relays to access .onion domains without third-party proxies.',
+        description: 'Browse the decentralized web with built-in multi-hop circuit encryption. QBrowse routes traffic through encrypted Tor relays to reach .onion domains without third-party proxies.',
         missionInstruction: 'Click the Tor Network icon on the top bar to inspect your active relay circuit',
-        missionSuccess: 'Tor circuit open! You can see your multi-hop relay nodes and toggle onion routing at any time.',
+        missionSuccess: 'Tor circuit open! You can view your multi-hop relay nodes and toggle onion routing anytime.',
         shortcut: 'Top Bar'
     },
     {
@@ -65,8 +65,8 @@ const TOUR_STEPS = [
         icon: KeyRound,
         badge: 'Hardware Security',
         description: supportsBiometrics
-            ? `Your master passwords, passkeys, and credit card autofills are encrypted directly on your device using local hardware keys and ${getBiometricLabel()} biometric security. Zero plain text ever leaves your PC.`
-            : 'Your master passwords, passkeys, and credit card autofills are encrypted locally on your device. Zero plain text ever leaves your PC.',
+            ? `Your passwords, passkeys, and autofills are encrypted locally on your device using hardware keys and ${getBiometricLabel()} biometric security. Zero plain text ever leaves your PC.`
+            : 'Your passwords, passkeys, and autofills are encrypted locally on your device. Zero plain text ever leaves your PC.',
         missionInstruction: 'Click the QVault icon on the top bar to open your local QVault',
         missionSuccess: supportsBiometrics
             ? 'QVault opened! All stored credentials are encrypted locally on your hardware with biometric protection.'
@@ -80,446 +80,519 @@ const TOUR_STEPS = [
         title: 'Native Ad & Tracker Interceptor',
         icon: ShieldCheck,
         badge: 'Protection',
-        description: 'Hardware-accelerated native network blocking stops third-party telemetry, crypto-miners, fingerprinting scripts, and intrusive ads before network packets even reach your computer.',
+        description: 'Native network filtering stops third-party telemetry, crypto-miners, fingerprinting scripts, and intrusive ads before requests leave your machine.',
         missionInstruction: 'Click the Shield icon on the top bar to inspect blocked trackers and protection rules',
-        missionSuccess: 'QShield inspector open! You can view live blocked telemetry domains and toggle the interceptor.',
+        missionSuccess: 'QShield inspector open! You can view live blocked telemetry domains and toggle protection rules.',
         shortcut: 'Top Bar'
     },
     {
         id: 'darkmode',
         targetId: 'tour-darkmode-trigger',
         featureSelector: '#popover-darkmode-container',
-        title: 'Smart Dark Mode & System Themes',
+        title: 'Smart Dark Mode & Themes',
         icon: Moon,
         badge: 'Appearance',
-        description: 'Effortlessly tailor your visual aesthetics. Switch between sleek dark themes, crisp light mode, or toggle Smart Invert to force high-contrast dark styles across legacy bright websites.',
+        description: 'Tailor your visual aesthetic effortlessly. Switch between dark, light, or Smart Invert to adapt bright websites without harsh glare.',
         missionInstruction: 'Click the Theme icon on the top bar to inspect appearance options',
-        missionSuccess: 'Theme panel opened! You can toggle between dark, light, and smart invert modes.',
+        missionSuccess: 'Theme panel opened! You can switch between dark, light, and smart invert modes.',
         shortcut: 'Top Bar'
     },
     {
         id: 'toolhub',
         targetId: 'tour-toolhub-trigger',
         featureSelector: '#toolhub-container, #toolhub-drawer-panel',
-        title: 'ToolHub & Persistent Sticky Notes',
+        title: 'ToolHub & Sticky Notes',
         icon: StickyNote,
         badge: 'Research & Tools',
-        description: 'Highlight any text on any webpage to pin persistent notes that survive page reloads and browser restarts. Also includes an integrated private AI assistant, clean PDF exports, and clipboard history.',
-        missionInstruction: 'Click the ToolHub handle on the right screen edge or press Ctrl+J to open the drawer',
-        missionSuccess: 'ToolHub is open! You can attach notes to any site, review clips, or chat with your local AI assistant.',
+        description: 'Highlight text on any webpage to pin persistent notes that survive reloads and restarts, alongside a local AI assistant, clean PDF exports, and clipboard history.',
+        missionInstruction: 'Click the ToolHub edge handle or press Ctrl+J to open the drawer',
+        missionSuccess: 'ToolHub is open! Attach notes to any site, browse clips, or chat with your local AI assistant.',
         shortcut: 'Ctrl+J'
     },
     {
         id: 'omnibox',
         targetId: 'tour-omnibox-trigger',
-        featureSelector: '#omnibox-palette',
+        featureSelector: '#omnibox-palette, #omnibox-card',
         title: 'Smart Omnibox & Command Palette',
         icon: Command,
         badge: 'Universal Command',
-        description: 'A universal launchpad for everything. Search with bang shortcuts (!yt, @github), run power browser commands (>pdf, >clear), calculate math expressions, or interact with your local private AI model.',
-        missionInstruction: 'Press Ctrl+K or click the center address bar to command QBrowse',
-        missionSuccess: 'Omnibox activated! Type !yt to search YouTube, @github for repos, or > for power-user commands.',
+        description: 'A universal launchpad for everything. Search with bang shortcuts (!yt, @github), run power commands (>pdf, >clear), compute math, or query local AI.',
+        missionInstruction: 'Press Ctrl+K or click the address bar to command QBrowse',
+        missionSuccess: 'Omnibox activated! Type !yt for YouTube, @github for repos, or > for browser commands.',
         shortcut: 'Ctrl+K'
     }
 ];
 
-const areRectsDifferent = (r1, r2) => {
-    if (!r1 && !r2) return false;
-    if (!r1 || !r2) return true;
-    return Math.abs(r1.top - r2.top) > 1 ||
-           Math.abs(r1.left - r2.left) > 1 ||
-           Math.abs(r1.width - r2.width) > 1 ||
-           Math.abs(r1.height - r2.height) > 1 ||
-           Math.abs((r1.cornerRadius || 0) - (r2.cornerRadius || 0)) > 1;
-};
+function lerpVal(a, b, alpha) {
+    return a + (b - a) * alpha;
+}
+
+function rectsClose(r1, r2, eps = 0.5) {
+    if (!r1 && !r2) return true;
+    if (!r1 || !r2) return false;
+    return (
+        Math.abs(r1.top - r2.top) <= eps &&
+        Math.abs(r1.left - r2.left) <= eps &&
+        Math.abs(r1.width - r2.width) <= eps &&
+        Math.abs(r1.height - r2.height) <= eps &&
+        Math.abs((r1.cornerRadius || 0) - (r2.cornerRadius || 0)) <= eps
+    );
+}
+
+function measureElementRect(el, { isTrigger = false, frameCurvature = 'default' } = {}) {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) {
+        return null;
+    }
+
+    const isSmallButton = isTrigger && r.width <= 48 && r.height <= 48;
+    const pad = isSmallButton ? 4 : 5;
+    const top = Math.max(0, r.top - pad);
+    const left = Math.max(0, r.left - pad);
+    const width = r.width + pad * 2;
+    const height = r.height + pad * 2;
+    const maxRadius = Math.min(width, height) / 2;
+
+    // Resolve radius accurately without forcing rounded pills onto sharp split panes
+    let cornerRadius = 0;
+    const rawBr = parseFloat(cs.borderRadius);
+    const hasNumericBr = Number.isFinite(rawBr) && rawBr > 0;
+    const isFullPill = el.classList.contains('rounded-full') || cs.borderRadius.includes('9999px') || (hasNumericBr && rawBr >= Math.min(r.width, r.height) / 2 - 1);
+
+    if (isTrigger) {
+        if (isFullPill || isSmallButton) {
+            cornerRadius = frameCurvature === 'square' ? Math.min(6, maxRadius) : maxRadius;
+        } else {
+            cornerRadius = hasNumericBr ? Math.min(rawBr + pad, maxRadius) : (frameCurvature === 'square' ? 0 : 12);
+        }
+    } else {
+        // Feature panel / drawer / omnibox / split pane: preserve exact CSS radius (0 for sharp panes!)
+        if (!hasNumericBr) {
+            // Check first child card if wrapper itself has no radius (e.g. #omnibox-palette -> #omnibox-card)
+            const firstChild = el.firstElementChild;
+            const childBr = firstChild ? parseFloat(window.getComputedStyle(firstChild).borderRadius) : 0;
+            cornerRadius = Number.isFinite(childBr) && childBr > 0 ? Math.min(childBr + pad, maxRadius) : 0;
+        } else {
+            cornerRadius = Math.min(rawBr + pad, Math.min(34, maxRadius));
+        }
+    }
+
+    return { top, left, width, height, cornerRadius };
+}
+
+function computeAnchoredPlacement(anchorRect, cardWidth, cardHeight, vw, vh) {
+    const margin = 16;
+    const gap = 14;
+    const safeW = Math.min(cardWidth, vw - margin * 2);
+    const safeH = Math.min(cardHeight, vh - margin * 2);
+
+    if (!anchorRect || (anchorRect.width > vw * 0.65 && anchorRect.height > vh * 0.65)) {
+        return {
+            left: Math.round((vw - safeW) / 2),
+            top: Math.max(margin, vh - safeH - 24),
+            placement: 'center',
+            caretOffset: null
+        };
+    }
+
+    const anchorCenterX = anchorRect.left + anchorRect.width / 2;
+    const anchorCenterY = anchorRect.top + anchorRect.height / 2;
+    const anchorBottom = anchorRect.top + anchorRect.height;
+    const anchorRight = anchorRect.left + anchorRect.width;
+
+    const spaceBelow = vh - anchorBottom - margin;
+    const spaceAbove = anchorRect.top - margin;
+    const spaceRight = vw - anchorRight - margin;
+    const spaceLeft = anchorRect.left - margin;
+
+    const clampX = (x) => Math.max(margin, Math.min(vw - safeW - margin, x));
+    const clampY = (y) => Math.max(margin, Math.min(vh - safeH - margin, y));
+
+    // Prefer side placement for tall vertical panels (Sidebar / ToolHub / Split-screen pane)
+    const isTallPanel = anchorRect.height > vh * 0.45 && anchorRect.width < vw * 0.58;
+    if (isTallPanel) {
+        if (spaceRight >= safeW + gap) {
+            const left = Math.round(anchorRight + gap);
+            const top = Math.round(clampY(anchorCenterY - safeH / 2));
+            return { left, top, placement: 'right', caretOffset: Math.max(24, Math.min(safeH - 24, anchorCenterY - top)) };
+        }
+        if (spaceLeft >= safeW + gap) {
+            const left = Math.round(anchorRect.left - safeW - gap);
+            const top = Math.round(clampY(anchorCenterY - safeH / 2));
+            return { left, top, placement: 'left', caretOffset: Math.max(24, Math.min(safeH - 24, anchorCenterY - top)) };
+        }
+    }
+
+    // Prefer below for top-half elements, above for bottom-half elements
+    if (anchorCenterY <= vh * 0.52 && spaceBelow >= safeH + gap) {
+        const left = Math.round(clampX(anchorCenterX - safeW / 2));
+        const top = Math.round(anchorBottom + gap);
+        return { left, top, placement: 'bottom', caretOffset: Math.max(24, Math.min(safeW - 24, anchorCenterX - left)) };
+    }
+    if (spaceAbove >= safeH + gap) {
+        const left = Math.round(clampX(anchorCenterX - safeW / 2));
+        const top = Math.round(anchorRect.top - safeH - gap);
+        return { left, top, placement: 'top', caretOffset: Math.max(24, Math.min(safeW - 24, anchorCenterX - left)) };
+    }
+    if (spaceBelow >= safeH + gap) {
+        const left = Math.round(clampX(anchorCenterX - safeW / 2));
+        const top = Math.round(anchorBottom + gap);
+        return { left, top, placement: 'bottom', caretOffset: Math.max(24, Math.min(safeW - 24, anchorCenterX - left)) };
+    }
+    if (spaceRight >= safeW + gap) {
+        const left = Math.round(anchorRight + gap);
+        const top = Math.round(clampY(anchorCenterY - safeH / 2));
+        return { left, top, placement: 'right', caretOffset: Math.max(24, Math.min(safeH - 24, anchorCenterY - top)) };
+    }
+    if (spaceLeft >= safeW + gap) {
+        const left = Math.round(anchorRect.left - safeW - gap);
+        const top = Math.round(clampY(anchorCenterY - safeH / 2));
+        return { left, top, placement: 'left', caretOffset: Math.max(24, Math.min(safeH - 24, anchorCenterY - top)) };
+    }
+
+    return {
+        left: Math.round((vw - safeW) / 2),
+        top: Math.max(margin, vh - safeH - 24),
+        placement: 'center',
+        caretOffset: null
+    };
+}
 
 export default function LivingTour({ onExit }) {
     const { t } = useTranslation();
-    // stage: 'selection' | 'tour'
-    const [stage, setStage] = useState('selection');
-    const [tourMode, setTourMode] = useState('advanced'); // 'quick' | 'advanced'
+    const [tourMode, setTourMode] = useState('advanced'); // 'advanced' | 'quick'
     const [currentStep, setCurrentStep] = useState(0);
-    const [slideDirection, setSlideDirection] = useState('next'); // 'next' | 'back'
+    const [slideDirection, setSlideDirection] = useState('next');
 
-    // Box 1: Primary trigger element
     const [targetRect, setTargetRect] = useState(null);
-    // Box 2: Activated feature element (e.g. split view right pane, popovers, omnibox card)
     const [featureRect, setFeatureRect] = useState(null);
+    const [cardSize, setCardSize] = useState({ width: 416, height: 280 });
+    const [viewportSize, setViewportSize] = useState(() => ({
+        width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+        height: typeof window !== 'undefined' ? window.innerHeight : 800
+    }));
 
-    const prevTargetRef = useRef(null);
-    const prevFeatureRef = useRef(null);
+    const cardRef = useRef(null);
+    const goalTargetRef = useRef(null);
+    const goalFeatureRef = useRef(null);
+    const animTargetRef = useRef(null);
+    const animFeatureRef = useRef(null);
 
-    // Reset rect cache references when jumping between steps or stages
-    useEffect(() => {
-        prevTargetRef.current = null;
-        prevFeatureRef.current = null;
-    }, [currentStep, stage]);
-
-    // Live App State Hooks to detect real user actions
+    // Live App State Hooks
+    const theme = useUIStore(state => state.theme);
     const activeSpace = useTabStore(state => state.activeSpace);
     const isSplitView = useUIStore(state => state.isSplitView);
     const activePopover = useUIStore(state => state.activePopover);
     const isRightPanelOpen = useUIStore(state => state.isRightPanelOpen);
     const isOmniboxOpen = useUIStore(state => state.isOmniboxOpen);
     const showToast = useUIStore(state => state.showToast);
+    const isModalClosing = useUIStore(state => state.isModalClosing);
+    const closingModal = useUIStore(state => state.closingModal);
+    const settings = useUIStore(state => state.settings);
+    const isSystemReducedMotion = useUIStore(state => state.isSystemReducedMotion);
+
+    const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
+    const isReducedMotion = Boolean(settings?.a11yReducedMotion || isSystemReducedMotion);
+    const isClosing = isModalClosing && (closingModal === 'tutorial' || closingModal === 'tour');
+    const toolHubPosition = settings?.toolHubPosition || 'right';
+    const frameCurvature = settings?.frameCurvature || 'default';
+    const hasWorkSpace = (settings?.customSpaces || []).some(s => s.id === 'work');
 
     const localizedSteps = useMemo(() => {
         const osKey = getOsKey();
         const biometric = t(`tools.passkey.biometrics.${osKey}`, null, getBiometricLabel());
-        return TOUR_STEPS.map(s => ({
-            ...s,
-            title: t(`tools.tour.steps.${s.id}.title`, null, s.title),
-            badge: t(`tools.tour.steps.${s.id}.badge`, null, s.badge),
-            description: s.id === 'vault'
-                ? t('tools.tour.steps.vault.description', { biometric }, s.description)
-                : t(`tools.tour.steps.${s.id}.description`, null, s.description),
-            missionInstruction: t(`tools.tour.steps.${s.id}.missionInstruction`, null, s.missionInstruction),
-            missionSuccess: t(`tools.tour.steps.${s.id}.missionSuccess`, null, s.missionSuccess),
-            shortcut: s.shortcut === 'Top Bar' ? t('tools.tour.topBarShortcut', null, 'Top Bar') : s.shortcut
-        }));
-    }, [t]);
+        const edgeSide = toolHubPosition === 'left'
+            ? t('tools.tour.leftEdge', null, 'left screen edge')
+            : t('tools.tour.rightEdge', null, 'right screen edge');
+
+        return TOUR_STEPS.map(s => {
+            let missionInstruction = t(`tools.tour.steps.${s.id}.missionInstruction`, null, s.missionInstruction);
+            if (s.id === 'spaces' && !hasWorkSpace) {
+                missionInstruction = t('tools.tour.steps.spaces.missionInstructionFallback', null, 'Click Ghost / Tor in the sidebar switcher or press Ctrl+2');
+            } else if (s.id === 'toolhub') {
+                missionInstruction = t(
+                    'tools.tour.steps.toolhub.missionInstructionSide',
+                    { side: edgeSide },
+                    `Click the ToolHub handle on the ${edgeSide} or press Ctrl+J to open the drawer`
+                );
+            }
+
+            return {
+                ...s,
+                title: t(`tools.tour.steps.${s.id}.title`, null, s.title),
+                badge: t(`tools.tour.steps.${s.id}.badge`, null, s.badge),
+                description: s.id === 'vault'
+                    ? t('tools.tour.steps.vault.description', { biometric }, s.description)
+                    : t(`tools.tour.steps.${s.id}.description`, null, s.description),
+                missionInstruction,
+                missionSuccess: t(`tools.tour.steps.${s.id}.missionSuccess`, null, s.missionSuccess),
+                shortcut: s.shortcut === 'Top Bar' ? t('tools.tour.topBarShortcut', null, 'Top Bar') : s.shortcut
+            };
+        });
+    }, [t, toolHubPosition, hasWorkSpace]);
 
     const step = localizedSteps[currentStep] || localizedSteps[0];
 
-    // Helper to dismiss all active popovers, drawers, and reset split view
-    const dismissOpenOverlays = () => {
+    const dismissOpenOverlays = useCallback(() => {
         const ui = useUIStore.getState();
         ui.closePopover();
         ui.closeOmnibox();
         ui.setIsRightPanelOpen(false);
         ui.closeTabMap();
         if (ui.isSplitView) {
-            useUIStore.setState({ isSplitView: false, splitRightTabId: null, focusedPane: 'left' });
+            ui.toggleSplitView();
         }
-    };
+    }, []);
 
-    // Detect if current step's real mission was achieved by user
+    const handleExitTour = useCallback(() => {
+        dismissOpenOverlays();
+        localStorage.setItem('qbrowse_tutorial_done', 'true');
+        showToast(t('tools.tour.exitToast', null, 'Tour closed. Press Ctrl+K anytime to explore QBrowse!'));
+        if (onExit) {
+            onExit();
+        } else {
+            useUIStore.getState().setTutorialDone(true);
+            useUIStore.getState().closeModal();
+        }
+    }, [dismissOpenOverlays, onExit, showToast, t]);
+
+    const handleNext = useCallback(() => {
+        dismissOpenOverlays();
+        setSlideDirection('next');
+        if (currentStep < TOUR_STEPS.length - 1) {
+            setCurrentStep(prev => prev + 1);
+        } else {
+            handleExitTour();
+        }
+    }, [currentStep, dismissOpenOverlays, handleExitTour]);
+
+    const handleBack = useCallback(() => {
+        dismissOpenOverlays();
+        setSlideDirection('back');
+        if (currentStep > 0) {
+            setCurrentStep(prev => prev - 1);
+        }
+    }, [currentStep, dismissOpenOverlays]);
+
+    const handleStepJump = useCallback((idx) => {
+        dismissOpenOverlays();
+        setSlideDirection(idx >= currentStep ? 'next' : 'back');
+        setCurrentStep(idx);
+    }, [currentStep, dismissOpenOverlays]);
+
     const isMissionCompleted = useMemo(() => {
         switch (currentStep) {
-            case 0: // Spaces: switched to work, ghost, or tor
+            case 0:
                 return activeSpace === 'work' || activeSpace === 'ghost' || activeSpace === 'tor';
-            case 1: // Split-Screen: isSplitView is true
+            case 1:
                 return isSplitView;
-            case 2: // Tor: opened Tor popover or tor space
+            case 2:
                 return activePopover === 'tor' || activeSpace === 'tor';
-            case 3: // Vault: opened vault popover
+            case 3:
                 return activePopover === 'vault';
-            case 4: // QShield: opened adblock popover
+            case 4:
                 return activePopover === 'adblock';
-            case 5: // Darkmode Theme: opened darkmode popover
+            case 5:
                 return activePopover === 'darkmode';
-            case 6: // ToolHub: right panel open
+            case 6:
                 return isRightPanelOpen;
-            case 7: // Omnibox: omnibox open
+            case 7:
                 return isOmniboxOpen;
             default:
                 return false;
         }
     }, [currentStep, activeSpace, isSplitView, activePopover, isRightPanelOpen, isOmniboxOpen]);
 
-    // High-performance measurement loop with bounded corner radii
-    useEffect(() => {
-        if (stage !== 'tour') return;
+    // Track card size for smart anchored placement
+    useLayoutEffect(() => {
+        const el = cardRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const update = () => {
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                setCardSize(prev => (
+                    Math.abs(prev.width - rect.width) > 2 || Math.abs(prev.height - rect.height) > 2
+                        ? { width: rect.width, height: rect.height }
+                        : prev
+                ));
+            }
+        };
+        update();
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [currentStep, tourMode, isMissionCompleted]);
 
-        const measure = () => {
-            // 1. Measure Box 1 (Trigger)
-            let nextTarget = null;
-            
-            // When omnibox or ToolHub drawer is open, transfer highlight exclusively to the opened panel
-            const shouldHideTargetForFeature = 
+    // Synchronized 60fps rAF measurement & interpolation loop:
+    // Both SVG <mask> cutouts and focus rings read the exact same interpolated rects -> zero desync.
+    useEffect(() => {
+        let rafId = null;
+
+        const updateMeasurements = () => {
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            setViewportSize(prev => (prev.width !== vw || prev.height !== vh ? { width: vw, height: vh } : prev));
+
+            const shouldHideTargetForFeature =
                 (step.id === 'omnibox' && isOmniboxOpen) ||
                 (step.id === 'toolhub' && isRightPanelOpen);
 
-            if (!shouldHideTargetForFeature) {
-                const triggerEl = document.getElementById(step.targetId);
-                if (triggerEl) {
-                    const r = triggerEl.getBoundingClientRect();
-                    if (r.width > 0 && r.height > 0) {
-                        const isSmallButton = r.width <= 48 && r.height <= 48;
-                        const pad = isSmallButton ? 3 : 4;
-                        const w = r.width + pad * 2;
-                        const h = r.height + pad * 2;
+            const triggerEl = shouldHideTargetForFeature ? null : document.getElementById(step.targetId);
+            goalTargetRef.current = measureElementRect(triggerEl, { isTrigger: true, frameCurvature });
 
-                        const cs = window.getComputedStyle(triggerEl);
-                        const br = parseFloat(cs.borderRadius) || 0;
-                        const isPill = triggerEl.classList.contains('rounded-full') || 
-                                       cs.borderRadius.includes('9999px') || 
-                                       isSmallButton;
-                        
-                        // Mathematically bound capsule radius to half the smaller dimension
-                        const maxRadius = Math.min(w, h) / 2;
-                        const cornerRadius = isPill ? maxRadius : Math.min(Math.round(br) + pad, 20);
-
-                        nextTarget = {
-                            top: Math.max(0, r.top - pad),
-                            left: Math.max(0, r.left - pad),
-                            width: w,
-                            height: h,
-                            cornerRadius
-                        };
-                    }
-                }
-            }
-
-            if (areRectsDifferent(prevTargetRef.current, nextTarget)) {
-                prevTargetRef.current = nextTarget;
-                setTargetRect(nextTarget);
-            }
-
-            // 2. Measure Box 2 (Feature element if active/open)
-            let nextFeature = null;
+            let featEl = null;
             if (step.featureSelector) {
-                const featEl = document.querySelector(step.featureSelector);
-                if (featEl) {
-                    const r = featEl.getBoundingClientRect();
-                    if (r.width > 30 && r.height > 30) {
-                        const style = window.getComputedStyle(featEl);
-                        if (style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0') {
-                            const pad = 4;
-                            const w = r.width + pad * 2;
-                            const h = r.height + pad * 2;
-                            const cs = window.getComputedStyle(featEl);
-                            const br = parseFloat(cs.borderRadius) || 0;
-
-                            // Feature elements are panels/drawers/modals: corner radius MUST match element's own border-radius, NOT half-width!
-                            const maxRadius = Math.min(w, h) / 2;
-                            const cornerRadius = Math.min(Math.round(br) || 24, Math.min(32, maxRadius));
-
-                            nextFeature = {
-                                top: Math.max(0, r.top - pad),
-                                left: Math.max(0, r.left - pad),
-                                width: w,
-                                height: h,
-                                cornerRadius
-                            };
+                const candidates = step.featureSelector.split(',').map(s => s.trim()).filter(Boolean);
+                for (const sel of candidates) {
+                    const found = document.querySelector(sel);
+                    if (found) {
+                        const m = measureElementRect(found, { isTrigger: false, frameCurvature });
+                        if (m && m.width > 30 && m.height > 30) {
+                            featEl = m;
+                            break;
                         }
                     }
                 }
             }
-
-            if (areRectsDifferent(prevFeatureRef.current, nextFeature)) {
-                prevFeatureRef.current = nextFeature;
-                setFeatureRect(nextFeature);
-            }
+            goalFeatureRef.current = featEl;
         };
 
-        measure();
-        const interval = setInterval(measure, 70);
-        window.addEventListener('resize', measure);
+        const tick = () => {
+            updateMeasurements();
+
+            const stepRect = (animRef, goalRef, setter) => {
+                const goal = goalRef.current;
+                const cur = animRef.current;
+
+                if (!goal) {
+                    if (cur !== null) {
+                        animRef.current = null;
+                        setter(null);
+                    }
+                    return;
+                }
+
+                if (!cur || isReducedMotion) {
+                    animRef.current = goal;
+                    setter(goal);
+                    return;
+                }
+
+                if (rectsClose(cur, goal, 0.4)) {
+                    if (!rectsClose(cur, goal, 0.05)) {
+                        animRef.current = goal;
+                        setter(goal);
+                    }
+                    return;
+                }
+
+                const alpha = 0.26;
+                const next = {
+                    top: lerpVal(cur.top, goal.top, alpha),
+                    left: lerpVal(cur.left, goal.left, alpha),
+                    width: lerpVal(cur.width, goal.width, alpha),
+                    height: lerpVal(cur.height, goal.height, alpha),
+                    cornerRadius: lerpVal(cur.cornerRadius, goal.cornerRadius, alpha)
+                };
+                animRef.current = next;
+                setter(next);
+            };
+
+            stepRect(animTargetRef, goalTargetRef, setTargetRect);
+            stepRect(animFeatureRef, goalFeatureRef, setFeatureRect);
+
+            rafId = requestAnimationFrame(tick);
+        };
+
+        rafId = requestAnimationFrame(tick);
         return () => {
-            clearInterval(interval);
-            window.removeEventListener('resize', measure);
+            if (rafId) cancelAnimationFrame(rafId);
         };
-    }, [stage, currentStep, step.targetId, step.featureSelector, isOmniboxOpen, isRightPanelOpen, activePopover, isSplitView, activeSpace]);
+    }, [step.id, step.targetId, step.featureSelector, isOmniboxOpen, isRightPanelOpen, activePopover, isSplitView, activeSpace, frameCurvature, isReducedMotion]);
 
-    // Keyboard Shortcuts
+    // Capture-phase keyboard handling so Escape dismisses open sub-overlays first without double-exiting the tour
     useEffect(() => {
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
-                handleExitTour();
-            } else if (stage === 'tour') {
-                if (e.key === 'ArrowRight') {
-                    e.preventDefault();
-                    handleNext();
-                } else if (e.key === 'ArrowLeft' && currentStep > 0) {
-                    e.preventDefault();
-                    handleBack();
+                e.stopPropagation();
+                if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+
+                const ui = useUIStore.getState();
+                if (ui.activePopover) {
+                    ui.closePopover();
+                    return;
                 }
+                if (ui.isOmniboxOpen) {
+                    ui.closeOmnibox();
+                    return;
+                }
+                if (ui.isRightPanelOpen) {
+                    ui.setIsRightPanelOpen(false);
+                    return;
+                }
+                if (ui.isTabMapOpen) {
+                    ui.closeTabMap();
+                    return;
+                }
+                handleExitTour();
+                return;
+            }
+
+            if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                handleNext();
+            } else if (e.key === 'ArrowLeft' && currentStep > 0) {
+                e.preventDefault();
+                handleBack();
             }
         };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [stage, currentStep]);
 
-    const handleExitTour = () => {
-        dismissOpenOverlays();
-        localStorage.setItem('qbrowse_tutorial_done', 'true');
-        useUIStore.getState().closeModal();
-        showToast(t('tools.tour.exitToast', null, "Tour closed. Press Ctrl+K anytime to explore QBrowse!"));
-        if (onExit) onExit();
-    };
-
-    const handleStartTour = (selectedMode) => {
-        dismissOpenOverlays();
-        setTourMode(selectedMode);
-        setStage('tour');
-        setCurrentStep(0);
-        setSlideDirection('next');
-    };
-
-    const handleNext = () => {
-        dismissOpenOverlays();
-        setSlideDirection('next');
-        if (currentStep < TOUR_STEPS.length - 1) {
-            setCurrentStep(currentStep + 1);
-        } else {
-            handleExitTour();
-        }
-    };
-
-    const handleStepJump = (idx) => {
-        dismissOpenOverlays();
-        setSlideDirection(idx >= currentStep ? 'next' : 'back');
-        setCurrentStep(idx);
-    };
-
-    const handleBack = () => {
-        dismissOpenOverlays();
-        setSlideDirection('back');
-        if (currentStep > 0) {
-            setCurrentStep(currentStep - 1);
-        }
-    };
+        window.addEventListener('keydown', handleKeyDown, true);
+        return () => window.removeEventListener('keydown', handleKeyDown, true);
+    }, [currentStep, handleBack, handleExitTour, handleNext]);
 
     const StepIcon = step.icon;
+    const anchorGoal = goalFeatureRef.current || goalTargetRef.current || featureRect || targetRect;
+    const cardPos = useMemo(
+        () => computeAnchoredPlacement(anchorGoal, cardSize.width, cardSize.height, viewportSize.width, viewportSize.height),
+        [anchorGoal, cardSize.width, cardSize.height, viewportSize.width, viewportSize.height]
+    );
 
-    // ==========================================
-    // 1. DEDICATED SELECTION SCREEN (Frosted Glass)
-    // ==========================================
-    if (stage === 'selection') {
-        return (
-            <div className="fixed inset-0 z-[600000] flex items-center justify-center bg-black/60 backdrop-blur-xl select-none font-sans animate-fade-in p-6">
-                <style>{`
-                    @keyframes hudCardEnter {
-                        0% { opacity: 0; transform: scale(0.95) translateY(24px); }
-                        100% { opacity: 1; transform: scale(1) translateY(0); }
-                    }
-                    .animate-hud-enter {
-                        animation: hudCardEnter 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
-                    }
-                `}</style>
-                <div id="living-tour-welcome-modal" className="max-w-xl w-full rounded-[2.5rem] bg-[#0c0d16]/85 backdrop-blur-3xl border border-white/[0.06] p-8 shadow-[0_30px_90px_rgba(0,0,0,0.75)] flex flex-col items-center text-center space-y-6 relative overflow-hidden animate-hud-enter">
-                    {/* Glassmorphic Ambient Mesh Gradients */}
-                    <div className="absolute -top-24 left-1/4 w-80 h-36 bg-accent/20 rounded-full blur-3xl pointer-events-none" />
-                    <div className="absolute -bottom-24 right-1/4 w-80 h-36 bg-purple-500/12 rounded-full blur-3xl pointer-events-none" />
-                    <div className="absolute inset-0 bg-gradient-to-b from-white/[0.07] via-white/[0.02] to-transparent pointer-events-none rounded-[2.5rem]" />
-                    <div className="absolute top-0 inset-x-8 h-px bg-gradient-to-r from-transparent via-white/40 to-transparent pointer-events-none" />
+    const scrimFill = isBright ? 'rgba(15, 23, 42, 0.34)' : 'rgba(6, 8, 14, 0.58)';
+    const accentGlow = '0 0 0 4px rgba(var(--accent-rgb, 212, 188, 148), 0.16), 0 12px 32px rgba(0, 0, 0, 0.28)';
 
-                    {/* Brand Icon & Welcome */}
-                    <div className="flex flex-col items-center space-y-2 relative z-10">
-                        <div className="w-14 h-14 rounded-2xl bg-white/[0.06] border border-white/15 p-2 shadow-lg backdrop-blur-xl flex items-center justify-center">
-                            <img src={qbrowseLogo} alt="QBrowse" className="w-full h-full object-contain drop-shadow" />
-                        </div>
-                        <h2 className="text-2xl font-black text-white tracking-tight mt-2">
-                            {t('tools.tour.welcomeTitle', null, 'Welcome to QBrowse')}
-                        </h2>
-                        <p className="text-white/60 text-xs max-w-md leading-relaxed">
-                            {t('tools.tour.welcomeSubtitle', null, 'Choose how you would like to experience the browser walkthrough:')}
-                        </p>
-                    </div>
-
-                    {/* Path Selection Cards */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full text-left relative z-10">
-                        {/* PATH A: QUICK OVERVIEW (SIMPLIFIED) */}
-                        <div 
-                            onClick={() => handleStartTour('quick')}
-                            className="p-5 rounded-2xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/10 hover:border-accent/50 cursor-pointer transition-all duration-300 group flex flex-col justify-between space-y-4 hover:scale-102 shadow-lg backdrop-blur-xl"
-                        >
-                            <div className="space-y-3">
-                                <div className="flex items-center justify-between">
-                                    <div className="w-9 h-9 rounded-xl bg-accent-10 border border-accent-30 flex items-center justify-center text-accent">
-                                        <Compass size={18} />
-                                    </div>
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-white/40 bg-white/5 px-2 py-0.5 rounded-full border border-white/5">
-                                        {t('tools.tour.overviewBadge', null, 'Overview')}
-                                    </span>
-                                </div>
-                                <div>
-                                    <h4 className="font-bold text-sm text-white group-hover:text-accent transition-colors">
-                                        {t('tools.tour.quickTitle', null, 'Quick Overview')}
-                                    </h4>
-                                    <p className="text-xs text-white/50 mt-1 leading-snug">
-                                        {t('tools.tour.quickDesc', null, 'Swift visual tour of the layout, workspaces, and navigation with clear explanations.')}
-                                    </p>
-                                </div>
-                            </div>
-                            <button className="w-full py-2 bg-white/10 group-hover:bg-accent group-hover:text-black text-white text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 pointer-events-none">
-                                <span>{t('tools.tour.startQuick', null, 'Start Quick Tour')}</span>
-                                <ArrowRight size={13} />
-                            </button>
-                        </div>
-
-                        {/* PATH B: INTERACTIVE GUIDED MISSION (ADVANCED) */}
-                        <div 
-                            onClick={() => handleStartTour('advanced')}
-                            className="p-5 rounded-2xl bg-accent/10 hover:bg-accent/15 border-2 border-accent/40 hover:border-accent cursor-pointer transition-all duration-300 group flex flex-col justify-between space-y-4 hover:scale-102 shadow-xl shadow-accent/10 backdrop-blur-xl"
-                        >
-                            <div className="space-y-3">
-                                <div className="flex items-center justify-between">
-                                    <div className="w-9 h-9 rounded-xl bg-accent text-black flex items-center justify-center shadow-md">
-                                        <Sparkles size={18} />
-                                    </div>
-                                    <span className="text-[10px] font-bold uppercase tracking-wider bg-accent text-black px-2 py-0.5 rounded-full shadow-xs">
-                                        {t('tools.tour.interactiveBadge', null, 'Interactive')}
-                                    </span>
-                                </div>
-                                <div>
-                                    <h4 className="font-bold text-sm text-white group-hover:text-accent transition-colors">
-                                        {t('tools.tour.interactiveTitle', null, 'Interactive Masterclass')}
-                                    </h4>
-                                    <p className="text-xs text-white/70 mt-1 leading-snug">
-                                        {t('tools.tour.interactiveDesc', null, 'Real guided missions that prompt you to use the actual browser UI: click buttons, test Tor, and master shortcuts.')}
-                                    </p>
-                                </div>
-                            </div>
-                            <button className="w-full py-2 bg-accent text-black text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 shadow-md shadow-accent/20 pointer-events-none">
-                                <span>{t('tools.tour.startInteractive', null, 'Start Interactive Tour')}</span>
-                                <ArrowRight size={13} />
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Skip / Exit Option */}
-                    <button
-                        onClick={handleExitTour}
-                        className="text-xs text-white/40 hover:text-white/80 transition cursor-pointer pt-1 relative z-10"
-                    >
-                        {t('tools.tour.skipWelcome', null, 'Skip Tour and Start Browsing (Esc)')}
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
-    // ==========================================
-    // 2. HARDWARE-ACCELERATED DUAL-BOX SPOTLIGHT
-    // ==========================================
     return (
-        <div className="fixed inset-0 z-[600000] pointer-events-none select-none font-sans">
-            {/* Scoped CSS animations for fluid sliding and glassmorphic card entrance */}
+        <div
+            className={`fixed inset-0 z-[600000] pointer-events-none select-none font-sans transition-opacity duration-200 ${
+                isClosing ? 'opacity-0' : 'opacity-100'
+            }`}
+        >
             <style>{`
                 @keyframes hudSlideNext {
-                    0% { opacity: 0; transform: translateX(36px); }
+                    0% { opacity: 0; transform: translateX(18px); }
                     100% { opacity: 1; transform: translateX(0); }
                 }
                 @keyframes hudSlideBack {
-                    0% { opacity: 0; transform: translateX(-36px); }
+                    0% { opacity: 0; transform: translateX(-18px); }
                     100% { opacity: 1; transform: translateX(0); }
                 }
-                @keyframes hudCardEnter {
-                    0% { opacity: 0; transform: translate(-50%, 30px); }
-                    100% { opacity: 1; transform: translate(-50%, 0); }
-                }
                 .animate-hud-slide-next {
-                    animation: hudSlideNext 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+                    animation: hudSlideNext 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
                 }
                 .animate-hud-slide-back {
-                    animation: hudSlideBack 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
-                }
-                .animate-hud-card-enter {
-                    animation: hudCardEnter 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+                    animation: hudSlideBack 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
                 }
             `}</style>
 
-            {/* GPU-Accelerated SVG Mask Overlay (Punches crisp, smooth cut-outs without 9999px box-shadows) */}
+            {/* Synchronized SVG Mask Overlay (cutouts share exact rAF coordinates with focus rings) */}
             <svg className="fixed inset-0 w-full h-full pointer-events-none z-[600000]">
                 <defs>
                     <mask id="qbrowse-spotlight-mask">
-                        {/* Solid white = dark everywhere */}
                         <rect x="0" y="0" width="100%" height="100%" fill="white" />
-                        
-                        {/* Cutout 1: Primary Trigger Element (Disappears cleanly when transferred to feature) */}
                         {targetRect && (
                             <rect
                                 x={targetRect.left}
@@ -531,8 +604,6 @@ export default function LivingTour({ onExit }) {
                                 fill="black"
                             />
                         )}
-
-                        {/* Cutout 2: Activated Feature Element (when open) */}
                         {featureRect && (
                             <rect
                                 x={featureRect.left}
@@ -546,163 +617,260 @@ export default function LivingTour({ onExit }) {
                         )}
                     </mask>
                 </defs>
-
-                {/* 50% Dimmed Backdrop */}
                 <rect
                     x="0"
                     y="0"
                     width="100%"
                     height="100%"
-                    fill="rgba(0, 0, 0, 0.50)"
+                    fill={scrimFill}
                     mask="url(#qbrowse-spotlight-mask)"
                 />
             </svg>
 
-            {/* Glowing Accent Border Ring 1: Primary Trigger */}
+            {/* Single VisionOS Specular Halo: Trigger */}
             {targetRect && (
-                <div 
-                    className="fixed pointer-events-none border-2 border-accent transition-all duration-300 ease-out z-[600005]"
+                <div
+                    className="fixed pointer-events-none z-[600005]"
                     style={{
                         top: targetRect.top,
                         left: targetRect.left,
                         width: targetRect.width,
                         height: targetRect.height,
                         borderRadius: `${targetRect.cornerRadius}px`,
-                        boxShadow: '0 0 16px var(--accent, #d4bc94)'
+                        border: '1.5px solid var(--accent, #d4bc94)',
+                        boxShadow: accentGlow
                     }}
-                >
-                    <div 
-                        className="absolute -inset-1 border border-accent/40 animate-pulse pointer-events-none" 
-                        style={{ borderRadius: `${targetRect.cornerRadius + 2}px` }}
-                    />
-                </div>
+                />
             )}
 
-            {/* Glowing Accent Border Ring 2: Activated Feature (e.g. Split Screen, Popover, Drawer, Omnibox) */}
+            {/* Single VisionOS Specular Halo: Activated Feature */}
             {featureRect && (
-                <div 
-                    className="fixed pointer-events-none border-2 border-accent transition-all duration-300 ease-out z-[600005] animate-pop-in"
+                <div
+                    className="fixed pointer-events-none z-[600005]"
                     style={{
                         top: featureRect.top,
                         left: featureRect.left,
                         width: featureRect.width,
                         height: featureRect.height,
                         borderRadius: `${featureRect.cornerRadius}px`,
-                        boxShadow: '0 0 25px var(--accent, #d4bc94)'
+                        border: '1.5px solid var(--accent, #d4bc94)',
+                        boxShadow: accentGlow
                     }}
-                >
-                    <div 
-                        className="absolute -inset-1 border border-accent/40 animate-pulse pointer-events-none" 
-                        style={{ borderRadius: `${featureRect.cornerRadius + 2}px` }}
-                    />
-                </div>
+                />
             )}
 
-            {/* Expansive HUD Card (Frosted Glassmorphism, Specular Reflection, Zero Truncation) */}
-            <div 
+            {/* Contextually Anchored Liquid Glass Spatial Popover Card */}
+            <div
+                ref={cardRef}
                 id="tour-hud-card"
                 style={{
                     position: 'fixed',
-                    bottom: '24px',
-                    left: '50%',
-                    transform: 'translateX(-50%)'
+                    left: `${cardPos.left}px`,
+                    top: `${cardPos.top}px`,
+                    width: '416px',
+                    maxWidth: 'calc(100vw - 32px)',
+                    transition: isReducedMotion
+                        ? 'opacity 180ms ease-out'
+                        : 'left 360ms cubic-bezier(0.22, 1, 0.36, 1), top 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease-out, transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    transform: isClosing ? 'scale(0.96)' : 'scale(1)',
+                    ...getLiquidGlassInlineStyle(isBright)
                 }}
-                className="z-[600010] pointer-events-auto w-[94vw] max-w-[680px] rounded-[2rem] p-6 backdrop-blur-3xl transition-all duration-300 shadow-[0_30px_90px_rgba(0,0,0,0.75)] border border-white/[0.06] bg-[#0c0d16]/85 text-white flex flex-col gap-4 overflow-hidden animate-hud-card-enter"
+                className={`z-[600010] pointer-events-auto rounded-[1.5rem] p-5 flex flex-col gap-3.5 relative ${getLiquidGlassSurfaceClasses(isBright)}`}
             >
-                {/* Multi-layered Glassmorphic Ambient Mesh Gradients */}
-                <div className="absolute -top-24 left-1/4 w-80 h-36 bg-accent/20 rounded-full blur-3xl pointer-events-none" />
-                <div className="absolute -bottom-24 right-1/4 w-80 h-36 bg-purple-500/12 rounded-full blur-3xl pointer-events-none" />
-                <div className="absolute inset-0 bg-gradient-to-b from-white/[0.07] via-white/[0.02] to-transparent pointer-events-none rounded-[2rem]" />
-                
-                {/* Top Specular Rim Reflection */}
-                <div className="absolute top-0 inset-x-6 h-px bg-gradient-to-r from-transparent via-white/40 to-transparent pointer-events-none" />
-
-                {/* Top Illuminated Sliding Progress Bar */}
-                <div className="absolute top-0 inset-x-0 h-[2.5px] bg-white/[0.08] overflow-hidden rounded-t-[2rem]">
-                    <div 
-                        className="h-full bg-gradient-to-r from-accent/50 via-accent to-accent-light transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] shadow-[0_0_12px_var(--accent,#d4bc94)]"
-                        style={{ width: `${((currentStep + 1) / TOUR_STEPS.length) * 100}%` }}
+                {/* Directional Glass Caret */}
+                {cardPos.caretOffset !== null && cardPos.placement === 'bottom' && (
+                    <div
+                        style={{ left: `${cardPos.caretOffset}px` }}
+                        className={`absolute -top-[6px] -translate-x-1/2 w-3 h-3 rotate-45 border-l border-t pointer-events-none ${
+                            isBright
+                                ? 'bg-white/90 border-black/[0.08]'
+                                : 'bg-[#181a28]/95 border-white/[0.12]'
+                        }`}
                     />
-                </div>
+                )}
+                {cardPos.caretOffset !== null && cardPos.placement === 'top' && (
+                    <div
+                        style={{ left: `${cardPos.caretOffset}px` }}
+                        className={`absolute -bottom-[6px] -translate-x-1/2 w-3 h-3 rotate-45 border-r border-b pointer-events-none ${
+                            isBright
+                                ? 'bg-white/90 border-black/[0.08]'
+                                : 'bg-[#181a28]/95 border-white/[0.12]'
+                        }`}
+                    />
+                )}
+                {cardPos.caretOffset !== null && cardPos.placement === 'right' && (
+                    <div
+                        style={{ top: `${cardPos.caretOffset}px` }}
+                        className={`absolute -left-[6px] -translate-y-1/2 w-3 h-3 rotate-45 border-l border-b pointer-events-none ${
+                            isBright
+                                ? 'bg-white/90 border-black/[0.08]'
+                                : 'bg-[#181a28]/95 border-white/[0.12]'
+                        }`}
+                    />
+                )}
+                {cardPos.caretOffset !== null && cardPos.placement === 'left' && (
+                    <div
+                        style={{ top: `${cardPos.caretOffset}px` }}
+                        className={`absolute -right-[6px] -translate-y-1/2 w-3 h-3 rotate-45 border-r border-t pointer-events-none ${
+                            isBright
+                                ? 'bg-white/90 border-black/[0.08]'
+                                : 'bg-[#181a28]/95 border-white/[0.12]'
+                        }`}
+                    />
+                )}
 
-                {/* Animated Sliding Step Content Container */}
-                <div 
-                    key={currentStep}
-                    className={`flex flex-col gap-3.5 relative z-10 ${
-                        slideDirection === 'next' ? 'animate-hud-slide-next' : 'animate-hud-slide-back'
-                    }`}
-                >
-                    {/* Header Row: Icon, Badge, Title, Step Counter, Dismiss */}
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 rounded-xl bg-accent-10 border border-accent-30 flex items-center justify-center text-accent shrink-0 shadow-xs">
-                                <StepIcon size={16} />
-                            </div>
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-accent bg-accent/15 px-2.5 py-0.5 rounded-full border border-accent/20 shrink-0">
-                                {step.badge}
-                            </span>
-                            <h3 className="text-sm font-bold text-white tracking-tight truncate">
-                                {step.title}
-                            </h3>
-                        </div>
+                {/* Top Specular Rim Reflection */}
+                <div
+                    className={`absolute top-0 inset-x-6 h-px bg-gradient-to-r from-transparent ${
+                        isBright ? 'via-black/10' : 'via-white/30'
+                    } to-transparent pointer-events-none`}
+                />
 
-                        <div className="flex items-center gap-3 shrink-0">
-                            <span className="text-[11px] text-white/40 font-mono">
-                                {t('tools.tour.stepCounter', { current: currentStep + 1, total: localizedSteps.length }, `Step ${currentStep + 1} of ${localizedSteps.length}`)}
-                            </span>
-                            <button 
-                                onClick={handleExitTour}
-                                className="p-1 hover:bg-white/10 text-white/40 hover:text-white rounded-lg transition cursor-pointer"
-                                title={t('tools.tour.closeTitle', null, 'Close Tour (Esc)')}
-                            >
-                                <X size={15} />
-                            </button>
+                {/* Header Row: Icon, Category Badge, Inline Guided/Quick Switcher, Close */}
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-7 h-7 rounded-xl bg-accent/15 border border-accent/25 flex items-center justify-center text-accent shrink-0">
+                            <StepIcon size={14} />
                         </div>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-accent bg-accent/12 px-2 py-0.5 rounded-full border border-accent/20 truncate">
+                            {step.badge}
+                        </span>
                     </div>
 
-                    {/* Explanatory Body Text: Full comfortable readable text without truncation */}
-                    <p className="text-xs text-white/80 leading-relaxed font-normal">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <div
+                            className={`flex items-center p-0.5 rounded-lg border text-[10px] font-semibold ${
+                                isBright
+                                    ? 'bg-black/[0.04] border-black/[0.08]'
+                                    : 'bg-white/[0.05] border-white/[0.08]'
+                            }`}
+                        >
+                            <button
+                                type="button"
+                                onClick={() => setTourMode('advanced')}
+                                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                                    tourMode === 'advanced'
+                                        ? 'bg-accent text-zinc-950 font-bold shadow-sm'
+                                        : (isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/55 hover:text-white')
+                                }`}
+                            >
+                                {t('tools.tour.interactiveBadge', null, 'Guided')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setTourMode('quick')}
+                                className={`px-2 py-0.5 rounded-md transition cursor-pointer ${
+                                    tourMode === 'quick'
+                                        ? 'bg-accent text-zinc-950 font-bold shadow-sm'
+                                        : (isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-white/55 hover:text-white')
+                                }`}
+                            >
+                                {t('tools.tour.overviewBadge', null, 'Quick')}
+                            </button>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={handleExitTour}
+                            className={`p-1 rounded-lg transition cursor-pointer ${
+                                isBright
+                                    ? 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.06]'
+                                    : 'text-white/45 hover:text-white hover:bg-white/10'
+                            }`}
+                            title={t('tools.tour.closeTitle', null, 'Close Tour (Esc)')}
+                        >
+                            <X size={14} />
+                        </button>
+                    </div>
+                </div>
+
+                {/* Animated Step Body */}
+                <div
+                    key={currentStep}
+                    className={`flex flex-col gap-2.5 ${
+                        isReducedMotion
+                            ? ''
+                            : (slideDirection === 'next' ? 'animate-hud-slide-next' : 'animate-hud-slide-back')
+                    }`}
+                >
+                    <div className="flex items-center justify-between gap-2">
+                        <h3 className={`text-[15px] font-bold tracking-tight ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                            {step.title}
+                        </h3>
+                        {step.shortcut && (
+                            <kbd
+                                className={`px-2 py-0.5 rounded-md border font-mono text-[10px] font-semibold shrink-0 ${
+                                    isBright
+                                        ? 'bg-black/[0.04] border-black/[0.10] text-zinc-700'
+                                        : 'bg-white/[0.07] border-white/[0.12] text-white/75'
+                                }`}
+                            >
+                                {step.shortcut}
+                            </kbd>
+                        )}
+                    </div>
+
+                    <p className={`text-xs leading-relaxed ${isBright ? 'text-zinc-600' : 'text-white/75'}`}>
                         {step.description}
                     </p>
 
-                    {/* Real Interactive Guidance Mission Box (Advanced Mode) */}
                     {tourMode === 'advanced' && (
-                        <div className={`p-3 rounded-2xl transition-all duration-300 border flex items-center gap-3 backdrop-blur-md ${
-                            isMissionCompleted
-                                ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-200 shadow-md shadow-emerald-500/10'
-                                : 'bg-white/[0.04] border-white/10 text-white/90 shadow-sm'
-                        }`}>
-                            <div className="shrink-0">
+                        <div
+                            className={`px-3 py-2.5 rounded-xl border flex items-start gap-2.5 transition-colors duration-200 ${
+                                isMissionCompleted
+                                    ? (isBright
+                                        ? 'bg-emerald-500/12 border-emerald-600/25 text-emerald-900'
+                                        : 'bg-emerald-500/12 border-emerald-500/30 text-emerald-200')
+                                    : (isBright
+                                        ? 'bg-black/[0.03] border-black/[0.07] text-zinc-800'
+                                        : 'bg-white/[0.04] border-white/[0.08] text-white/90')
+                            }`}
+                        >
+                            <div className="shrink-0 mt-0.5">
                                 {isMissionCompleted ? (
-                                    <CheckCircle2 size={18} className="text-emerald-400 animate-bounce" />
+                                    <CheckCircle2
+                                        size={15}
+                                        className={`${isBright ? 'text-emerald-600' : 'text-emerald-400'} ${isReducedMotion ? '' : 'animate-checkmark-bloom'}`}
+                                    />
                                 ) : (
-                                    <MousePointerClick size={18} className="text-accent animate-pulse" />
+                                    <MousePointerClick size={15} className="text-accent" />
                                 )}
                             </div>
-                            <div className="flex-1 text-xs">
-                                <p className="font-semibold leading-snug">
-                                    {isMissionCompleted ? step.missionSuccess : step.missionInstruction}
-                                </p>
-                            </div>
+                            <p className="text-[11.5px] font-medium leading-snug">
+                                {isMissionCompleted ? step.missionSuccess : step.missionInstruction}
+                            </p>
                         </div>
                     )}
                 </div>
 
-                {/* Bottom Row: Navigation, Dots, Shortcuts */}
-                <div className="flex items-center justify-between pt-1 relative z-10">
-                    {/* Left: Skip & Back */}
-                    <div className="flex items-center gap-2">
+                {/* Footer Controls: Skip / Back / Step Pills / Next */}
+                <div
+                    className={`flex items-center justify-between pt-2 border-t ${
+                        isBright ? 'border-black/[0.07]' : 'border-white/[0.08]'
+                    }`}
+                >
+                    <div className="flex items-center gap-1.5">
                         <button
+                            type="button"
                             onClick={handleExitTour}
-                            className="text-xs text-white/40 hover:text-white transition px-2 py-1 rounded cursor-pointer"
+                            className={`text-[11px] font-medium px-2 py-1 rounded-lg transition cursor-pointer ${
+                                isBright
+                                    ? 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.05]'
+                                    : 'text-white/45 hover:text-white hover:bg-white/[0.06]'
+                            }`}
                         >
-                            {t('tools.tour.skipTour', null, 'Skip Tour')}
+                            {t('tools.tour.skipTour', null, 'Skip')}
                         </button>
 
                         {currentStep > 0 && (
                             <button
+                                type="button"
                                 onClick={handleBack}
-                                className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/80 font-semibold text-xs rounded-xl transition flex items-center gap-1 cursor-pointer border border-white/5 shadow-xs"
+                                className={`px-2.5 py-1.5 font-semibold text-[11px] rounded-xl transition flex items-center gap-1 cursor-pointer border ${
+                                    isBright
+                                        ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.08] text-zinc-800'
+                                        : 'bg-white/[0.05] hover:bg-white/[0.10] border-white/[0.08] text-white/85'
+                                }`}
                             >
                                 <ArrowLeft size={12} />
                                 <span>{t('tools.tour.back', null, 'Back')}</span>
@@ -710,31 +878,39 @@ export default function LivingTour({ onExit }) {
                         )}
                     </div>
 
-                    {/* Center: Step Dots */}
-                    <div className="flex items-center gap-1.5">
+                    {/* Step Progress Pills */}
+                    <div className="flex items-center gap-1" title={`${currentStep + 1} / ${localizedSteps.length}`}>
                         {localizedSteps.map((_, idx) => (
-                            <div 
+                            <button
                                 key={idx}
+                                type="button"
                                 onClick={() => handleStepJump(idx)}
-                                className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                                    currentStep === idx 
-                                        ? 'w-6 bg-accent' 
-                                        : (idx < currentStep ? 'w-2 bg-emerald-400/80' : 'w-2 bg-white/20 hover:bg-white/40')
+                                aria-label={`Step ${idx + 1}`}
+                                className={`h-1.5 rounded-full transition-all duration-200 cursor-pointer ${
+                                    currentStep === idx
+                                        ? 'w-5 bg-accent'
+                                        : idx < currentStep
+                                            ? 'w-1.5 bg-emerald-400/80 hover:bg-emerald-400'
+                                            : (isBright ? 'w-1.5 bg-black/15 hover:bg-black/30' : 'w-1.5 bg-white/20 hover:bg-white/40')
                                 }`}
                             />
                         ))}
                     </div>
 
-                    {/* Right: Next / Finish Button */}
                     <button
+                        type="button"
                         onClick={handleNext}
-                        className={`px-5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-md ${
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 ${
                             tourMode === 'advanced' && isMissionCompleted
-                                ? 'bg-emerald-400 text-black shadow-emerald-400/25 hover:scale-105 active:scale-95 animate-pulse'
-                                : 'bg-accent text-black shadow-accent/25 hover:scale-105 active:scale-95'
+                                ? 'bg-emerald-400 text-zinc-950 shadow-md shadow-emerald-500/20 hover:brightness-105'
+                                : 'bg-accent text-zinc-950 shadow-md shadow-accent/20 hover:brightness-105'
                         }`}
                     >
-                        <span>{currentStep === localizedSteps.length - 1 ? t('tools.tour.finishTour', null, 'Finish Tour') : t('tools.tour.nextStep', null, 'Next Step')}</span>
+                        <span>
+                            {currentStep === localizedSteps.length - 1
+                                ? t('tools.tour.finishTour', null, 'Finish')
+                                : t('tools.tour.nextStep', null, 'Next')}
+                        </span>
                         {currentStep === localizedSteps.length - 1 ? <Check size={13} strokeWidth={3} /> : <ArrowRight size={13} />}
                     </button>
                 </div>

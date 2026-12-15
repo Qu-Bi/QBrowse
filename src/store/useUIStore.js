@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+
+let globalSplitCloseTimer = null;
 import { parseArticle } from '../utils/readerExtractor.js';
 import { playDownloadCompleteChime } from '../utils/bootAudio.js';
 import { 
@@ -108,6 +110,15 @@ export const syncRootAccentCssVariables = (accentHex, theme = 'dark') => {
             finalAccent = '#c08434';
         }
         const rgb = hexToRgbString(finalAccent);
+        const [r, g, b] = rgb.split(',').map((n) => parseInt(n.trim(), 10) || 0);
+        const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        const isHighLum = lum > 0.62;
+        const switchTrack = (isBright && lum > 0.80) ? '#18181b' : `rgb(${rgb})`;
+        const switchThumb = (isBright && lum > 0.80) ? '#ffffff' : (isHighLum ? '#18181b' : '#ffffff');
+        const switchBorder = isHighLum
+            ? (isBright ? 'rgba(0, 0, 0, 0.25)' : 'rgba(255, 255, 255, 0.35)')
+            : 'transparent';
+
         root.style.setProperty('--accent', `rgb(${rgb})`);
         root.style.setProperty('--accent-rgb', rgb);
         root.style.setProperty('--accent-10', `rgba(${rgb}, 0.1)`);
@@ -115,6 +126,10 @@ export const syncRootAccentCssVariables = (accentHex, theme = 'dark') => {
         root.style.setProperty('--accent-20', `rgba(${rgb}, 0.2)`);
         root.style.setProperty('--accent-30', `rgba(${rgb}, 0.3)`);
         root.style.setProperty('--accent-40', `rgba(${rgb}, 0.4)`);
+        root.style.setProperty('--accent-thumb', switchThumb);
+        root.style.setProperty('--accent-on', isHighLum ? '#09090b' : '#ffffff');
+        root.style.setProperty('--accent-switch-track', switchTrack);
+        root.style.setProperty('--accent-switch-border', switchBorder);
     } catch (_) {}
 };
 
@@ -145,7 +160,8 @@ const loadInitialDownloads = () => {
 const saveDownloadsToStorage = (downloads) => {
     try {
         if (typeof window !== 'undefined' && window.localStorage) {
-            localStorage.setItem('qbrowse_downloads', JSON.stringify((downloads || []).slice(0, 50)));
+            const sanitized = (downloads || []).slice(0, 50).map(({ speedHistory, ...rest }) => rest);
+            localStorage.setItem('qbrowse_downloads', JSON.stringify(sanitized));
         }
     } catch (_) {}
 };
@@ -173,8 +189,57 @@ const saveCustomShortcutsToStorage = (shortcuts) => {
     } catch (_) {}
 };
 
+let globalRecolorPersistTimer = null;
+const scheduleRecolorPersist = (map) => {
+    try {
+        if (globalRecolorPersistTimer) clearTimeout(globalRecolorPersistTimer);
+        globalRecolorPersistTimer = setTimeout(() => {
+            globalRecolorPersistTimer = null;
+            try {
+                localStorage.setItem('qbrowse_site_recolor', JSON.stringify(map));
+            } catch (_) {}
+        }, 280);
+    } catch (_) {}
+};
+
+const ctxCloseTimers = new Map();
+const clearContextMenuTimer = (key) => {
+    const tid = ctxCloseTimers.get(key);
+    if (tid) {
+        clearTimeout(tid);
+        ctxCloseTimers.delete(key);
+    }
+};
+const clearAllContextMenuTimers = () => {
+    ctxCloseTimers.forEach((tid) => clearTimeout(tid));
+    ctxCloseTimers.clear();
+};
+const scheduleContextMenuClose = (key, stateKey, closingKey, get, set) => {
+    const cur = get();
+    if (!cur[stateKey]) {
+        clearContextMenuTimer(key);
+        if (cur[closingKey]) set({ [closingKey]: false });
+        return;
+    }
+    if (cur[closingKey]) return;
+    clearContextMenuTimer(key);
+    const isReduced = Boolean(cur.settings?.a11yReducedMotion || cur.isSystemReducedMotion);
+    if (isReduced) {
+        set({ [stateKey]: null, [closingKey]: false });
+        return;
+    }
+    set({ [closingKey]: true });
+    const tid = setTimeout(() => {
+        ctxCloseTimers.delete(key);
+        set({ [stateKey]: null, [closingKey]: false });
+    }, 220);
+    ctxCloseTimers.set(key, tid);
+};
+
 const defaultSettings = {
     sidebarPosition: 'left', // 'left' | 'right'
+    sidebarStyle: 'classic', // 'classic' | 'floating' | 'hidden'
+    tabLayout: 'sidebar', // 'sidebar' | 'top'
     topBarPosition: 'top',    // 'top' | 'bottom'
     toolHubPosition: 'right', // 'right' | 'left'
     glassBlur: 'balanced', // 'subtle' | 'balanced' | 'frosted' | 'off'
@@ -216,6 +281,29 @@ const defaultSettings = {
     askSave: false,
     groupDownloads: true,
     downloadSound: true,
+    builtInTorrentEnabled: true,
+    torrentStopSeedingOnComplete: true,
+    torrentDownloadPath: '',
+    torrentAskOptionsOnAdd: false,
+    torrentStartPaused: false,
+    torrentDownloadLimitKbps: 0,
+    torrentUploadLimitKbps: 0,
+    torrentMaxActiveDownloads: 0,
+    torrentSeedRatioLimit: 0,
+    torrentSeedTimeLimitMinutes: 0,
+    torrentEnableDht: true,
+    torrentEnableLsd: true,
+    torrentEnableUtp: false,
+    torrentEnableUpnp: false,
+    torrentListenPort: 0,
+    torrentIpv4Only: false,
+    torrentMaxPeers: 128,
+    torrentConcurrentInitLimit: 4,
+    torrentDisableTrackers: false,
+    torrentDefaultTrackers: '',
+    torrentBlocklistUrl: '',
+    torrentProxyUrl: '',
+    torrentFastresume: true,
     uiScale: 'comfortable',
     faviconGlow: true,
     doh: 'cloudflare',
@@ -241,7 +329,24 @@ const defaultSettings = {
     restoreTabsOnStartup: true,
     visualTabSwitcher: true, // Show Windows-style visual card switcher overlay on Ctrl+Tab
     tabSwitcherOrder: 'mru', // 'mru' (Recently Used) | 'sidebar' (Sidebar Order)
+    touchpadSwipeNavigation: true,
+    invertTouchpadSwipe: false,
     playStartupSound: false,
+    selectionToolsMode: 'popup', // 'popup' | 'contextMenu' | 'disabled'
+
+    // Minimalistic Home Screen Customization
+    homeShowClock: true,
+    homeShowDate: true,
+    homeShowSearchBar: true,
+    homeClockFormat: '24h', // '24h' | '12h'
+    homeClockShowSeconds: false,
+    homeClockStyle: 'bold', // 'bold' | 'minimal' | 'thin' | 'compact'
+    homeVerticalAlign: 'upper', // 'upper' | 'center' | 'lower'
+    homeShowGreeting: false,
+    homeGreetingMode: 'auto', // 'auto' | 'custom'
+    homeCustomMotto: '',
+    homeShowQuickLinks: false,
+    homeQuickLinks: [],
 
     // Accessibility (EU European Accessibility Act / EN 301 549 & WCAG 2.1 AA)
     a11yHighContrast: false,
@@ -294,6 +399,7 @@ const defaultSettings = {
     // Passkey & Hardware Security Key Routing
     passkeyProviderMode: 'qvault', // 'qvault' (QVault with hardware fallback) | 'hardware' (Always use Hardware / System Key)
     passkeyHardwareFallback: true, // Automatically fall back to Hardware/OS authenticator when QVault has no matching passkey or is unavailable
+    vaultProvider: 'qvault', // 'qvault' | 'ext:<extensionId>'
 
     // Network Privacy & Background Services Kill Switch
     strictOfflineMode: false,
@@ -329,6 +435,12 @@ const loadSettings = () => {
             }
             if (!parsed.sidebarPosition) {
                 parsed.sidebarPosition = 'left';
+            }
+            if (!['classic', 'floating', 'hidden'].includes(parsed.sidebarStyle)) {
+                parsed.sidebarStyle = 'classic';
+            }
+            if (parsed.tabLayout !== 'top' && parsed.tabLayout !== 'sidebar') {
+                parsed.tabLayout = 'sidebar';
             }
             if (!parsed.topBarPosition) {
                 parsed.topBarPosition = 'top';
@@ -368,6 +480,12 @@ const loadSettings = () => {
             }
             if (typeof parsed.passkeyHardwareFallback !== 'boolean') {
                 parsed.passkeyHardwareFallback = true;
+            }
+            if (typeof parsed.vaultProvider !== 'string' || (!/^qvault$|^ext:[a-zA-Z0-9_-]{1,64}$/.test(parsed.vaultProvider))) {
+                parsed.vaultProvider = 'qvault';
+            }
+            if (!['popup', 'contextMenu', 'disabled'].includes(parsed.selectionToolsMode)) {
+                parsed.selectionToolsMode = 'popup';
             }
             const merged = { ...defaultSettings, ...parsed };
             try {
@@ -441,6 +559,7 @@ const useUIStore = create((set, get) => ({
   isDraggingSplit: false,
   isSplitAxisAnimating: false,
   isSplitClosing: false,
+  closingSplitSnapshot: null,
   splitTransitionMode: 'animate', // 'animate' | 'instant'
   activeSplitGroupId: null,
   activeSplitGroupName: '',
@@ -475,9 +594,15 @@ const useUIStore = create((set, get) => ({
     };
 
     if (!state.isSplitView) {
+      if (globalSplitCloseTimer) {
+        clearTimeout(globalSplitCloseTimer);
+        globalSplitCloseTimer = null;
+      }
       // Enable Split View cleanly with the tab-selection launcher instead of corrupting layout
       set({
         isSplitView: true,
+        isSplitClosing: false,
+        closingSplitSnapshot: null,
         splitOrientation: next,
         splitTransitionMode: 'animate',
         splitRightTabId: null,
@@ -596,8 +721,14 @@ const useUIStore = create((set, get) => ({
       } catch (_) {}
     }
 
+    if (globalSplitCloseTimer) {
+      clearTimeout(globalSplitCloseTimer);
+      globalSplitCloseTimer = null;
+    }
     set({
       isSplitView: false,
+      isSplitClosing: false,
+      closingSplitSnapshot: null,
       activeSplitGroupId: null,
       activeSplitGroupName: '',
       splitTransitionMode: instant ? 'instant' : 'animate',
@@ -691,10 +822,16 @@ const useUIStore = create((set, get) => ({
       lastActiveAt: activeSet.has(t.id) ? nowTs : t.lastActiveAt
     })));
 
+    if (globalSplitCloseTimer) {
+      clearTimeout(globalSplitCloseTimer);
+      globalSplitCloseTimer = null;
+    }
     const focusedPaneMap = { 0: 'left', 1: 'right', 2: 'pane-2', 3: 'pane-3' };
     const focusedTabObj = (list || []).find(t => t.id === (resolvedSlotIdx === 0 ? primaryId : (paneIds[resolvedSlotIdx - 1] || primaryId)));
     set({
       isSplitView: true,
+      isSplitClosing: false,
+      closingSplitSnapshot: null,
       activeSplitGroupId: pg.id,
       activeSplitGroupName: pg.name || '',
       splitTransitionMode: useInstant ? 'instant' : 'animate',
@@ -774,9 +911,25 @@ const useUIStore = create((set, get) => ({
     const currentState = useUIStore.getState();
     const nextState = !currentState.isSplitView;
 
+    if (globalSplitCloseTimer) {
+      clearTimeout(globalSplitCloseTimer);
+      globalSplitCloseTimer = null;
+    }
+
     if (!nextState) {
+      const isReduced = Boolean(currentState.settings?.a11yReducedMotion || currentState.isSystemReducedMotion);
+      const snapshotSlots = [...(currentState.splitPaneTabIds || [currentState.splitRightTabId || null, null, null])];
+      const snapshot = isReduced ? null : {
+        orientation: currentState.splitOrientation || 'horizontal',
+        splitRightTabId: currentState.splitRightTabId || snapshotSlots[0] || null,
+        splitPaneTabIds: snapshotSlots
+      };
+
       useUIStore.setState({
         isSplitView: false,
+        isSplitClosing: !isReduced,
+        isSplitAxisAnimating: !isReduced,
+        closingSplitSnapshot: snapshot,
         activeSplitGroupId: null,
         activeSplitGroupName: '',
         splitTransitionMode: 'animate',
@@ -784,6 +937,21 @@ const useUIStore = create((set, get) => ({
         splitPaneTabIds: [null, null, null],
         focusedPane: 'left'
       });
+
+      if (!isReduced) {
+        globalSplitCloseTimer = setTimeout(() => {
+          globalSplitCloseTimer = null;
+          const live = useUIStore.getState();
+          if (!live.isSplitView && live.isSplitClosing) {
+            useUIStore.setState({
+              isSplitClosing: false,
+              isSplitAxisAnimating: false,
+              closingSplitSnapshot: null
+            });
+          }
+        }, 520);
+      }
+
       useUIStore.getState().showToast(tr('stores.ui.splitDisabled', 'Split View: Disabled'));
       return;
     }
@@ -820,6 +988,8 @@ const useUIStore = create((set, get) => ({
     // always open the Split Screen tab-selection launcher instead of auto-picking a tab.
     useUIStore.setState({
       isSplitView: true,
+      isSplitClosing: false,
+      closingSplitSnapshot: null,
       activeSplitGroupId: nextGroupId,
       activeSplitGroupName: '',
       splitTransitionMode: 'animate',
@@ -867,9 +1037,9 @@ const useUIStore = create((set, get) => ({
       if (window.electronAPI?.getSystemReducedMotion) {
         window.electronAPI.getSystemReducedMotion().then((nativeVal) => {
           if (typeof nativeVal === 'boolean') {
-            set({ isSystemReducedMotion: nativeVal || mediaQueryMatches });
-          } else if (mediaQueryMatches) {
-            set({ isSystemReducedMotion: true });
+            set({ isSystemReducedMotion: nativeVal });
+          } else {
+            set({ isSystemReducedMotion: mediaQueryMatches });
           }
         }).catch(() => {
           set({ isSystemReducedMotion: mediaQueryMatches });
@@ -884,10 +1054,7 @@ const useUIStore = create((set, get) => ({
     if (window.electronAPI?.onSystemReducedMotionChanged) {
       window.electronAPI.onSystemReducedMotionChanged((nativeVal) => {
         if (typeof nativeVal === 'boolean') {
-          const mediaQueryMatches = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
-            ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-            : false;
-          set({ isSystemReducedMotion: nativeVal || mediaQueryMatches });
+          set({ isSystemReducedMotion: nativeVal });
         }
       });
     }
@@ -1044,12 +1211,21 @@ const useUIStore = create((set, get) => ({
     set({ downloads });
   },
   addDownload: (download) => set(state => {
-    const next = [download, ...(state.downloads || []).filter(d => d.id !== download.id)];
+    const withHistory = { speedHistory: [0], ...download };
+    const next = [withHistory, ...(state.downloads || []).filter(d => d.id !== download.id)];
     saveDownloadsToStorage(next);
     return { downloads: next };
   }),
   updateDownload: (id, updates) => set(state => {
-    const next = (state.downloads || []).map(d => d.id === id ? { ...d, ...updates } : d);
+    const next = (state.downloads || []).map(d => {
+      if (d.id !== id) return d;
+      let speedHistory = Array.isArray(d.speedHistory) ? d.speedHistory : [];
+      if (typeof updates?.speedBytesPerSec === 'number' && (updates.state === 'progressing' || updates.state === 'paused' || d.state === 'progressing')) {
+        const sample = Math.max(0, Number(updates.speedBytesPerSec) || 0);
+        speedHistory = [...speedHistory.slice(-47), sample];
+      }
+      return { ...d, ...updates, speedHistory };
+    });
     saveDownloadsToStorage(next);
     return { downloads: next };
   }),
@@ -1075,7 +1251,53 @@ const useUIStore = create((set, get) => ({
   }),
 
   activeDownloadPopup: null,
-  setActiveDownloadPopup: (popup) => set({ activeDownloadPopup: popup }),
+  activeDownloadPopupIds: [],
+  dismissedDownloadPopupIds: [],
+  addActiveDownloadPopup: (id) => set((state) => {
+    if (!id) return {};
+    const existing = Array.isArray(state.activeDownloadPopupIds) ? state.activeDownloadPopupIds : [];
+    const nextIds = [id, ...existing.filter(x => x !== id)].slice(0, 6);
+    return {
+      activeDownloadPopupIds: nextIds,
+      activeDownloadPopup: nextIds[0] || null,
+      dismissedDownloadPopupIds: (state.dismissedDownloadPopupIds || []).filter(x => x !== id)
+    };
+  }),
+  removeActiveDownloadPopup: (id) => set((state) => {
+    const existing = Array.isArray(state.activeDownloadPopupIds) ? state.activeDownloadPopupIds : [];
+    const nextIds = existing.filter(x => x !== id);
+    return {
+      activeDownloadPopupIds: nextIds,
+      activeDownloadPopup: nextIds[0] || null
+    };
+  }),
+  setActiveDownloadPopup: (popup) => {
+    if (!popup) {
+      set({ activeDownloadPopup: null, activeDownloadPopupIds: [] });
+      return;
+    }
+    get().addActiveDownloadPopup(popup);
+  },
+  dismissDownloadPopup: (id) => set((state) => {
+    const existing = Array.isArray(state.activeDownloadPopupIds) ? state.activeDownloadPopupIds : [];
+    const nextIds = id ? existing.filter(x => x !== id) : [];
+    return {
+      activeDownloadPopupIds: nextIds,
+      activeDownloadPopup: nextIds[0] || null,
+      dismissedDownloadPopupIds: id && !state.dismissedDownloadPopupIds.includes(id)
+        ? [...state.dismissedDownloadPopupIds, id]
+        : state.dismissedDownloadPopupIds
+    };
+  }),
+  dismissAllDownloadPopups: () => set((state) => {
+    const existing = Array.isArray(state.activeDownloadPopupIds) ? state.activeDownloadPopupIds : [];
+    const mergedDismissed = Array.from(new Set([...(state.dismissedDownloadPopupIds || []), ...existing]));
+    return {
+      activeDownloadPopupIds: [],
+      activeDownloadPopup: null,
+      dismissedDownloadPopupIds: mergedDismissed
+    };
+  }),
 
   registerScreenshotDownload: (res, title, type = 'Screenshot') => {
     if (!res || !res.success || !res.filePath) return;
@@ -1122,107 +1344,67 @@ const useUIStore = create((set, get) => ({
 
   contextMenu: null,
   isContextMenuClosing: false,
-  setContextMenu: (menu) => set({ contextMenu: menu, isContextMenuClosing: false }),
-  closeContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ contextMenu: null, isContextMenuClosing: false });
-      return;
-    }
-    set({ isContextMenuClosing: true });
-    setTimeout(() => set({ contextMenu: null, isContextMenuClosing: false }), 200);
+  setContextMenu: (menu) => {
+    clearContextMenuTimer('context');
+    set({ contextMenu: menu, isContextMenuClosing: false });
   },
+  closeContextMenu: () => scheduleContextMenuClose('context', 'contextMenu', 'isContextMenuClosing', get, set),
 
   tabContextMenu: null,
   isTabContextMenuClosing: false,
-  setTabContextMenu: (menu) => set({ tabContextMenu: menu, isTabContextMenuClosing: false }),
-  closeTabContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ tabContextMenu: null, isTabContextMenuClosing: false });
-      return;
-    }
-    set({ isTabContextMenuClosing: true });
-    setTimeout(() => set({ tabContextMenu: null, isTabContextMenuClosing: false }), 200);
+  setTabContextMenu: (menu) => {
+    clearContextMenuTimer('tab');
+    set({ tabContextMenu: menu, isTabContextMenuClosing: false });
   },
+  closeTabContextMenu: () => scheduleContextMenuClose('tab', 'tabContextMenu', 'isTabContextMenuClosing', get, set),
 
   folderContextMenu: null,
   isFolderContextMenuClosing: false,
-  setFolderContextMenu: (menu) => set({ folderContextMenu: menu, isFolderContextMenuClosing: false }),
-  closeFolderContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ folderContextMenu: null, isFolderContextMenuClosing: false });
-      return;
-    }
-    set({ isFolderContextMenuClosing: true });
-    setTimeout(() => set({ folderContextMenu: null, isFolderContextMenuClosing: false }), 200);
+  setFolderContextMenu: (menu) => {
+    clearContextMenuTimer('folder');
+    set({ folderContextMenu: menu, isFolderContextMenuClosing: false });
   },
+  closeFolderContextMenu: () => scheduleContextMenuClose('folder', 'folderContextMenu', 'isFolderContextMenuClosing', get, set),
 
   pinnedContextMenu: null,
   isPinnedContextMenuClosing: false,
-  setPinnedContextMenu: (menu) => set({ pinnedContextMenu: menu, isPinnedContextMenuClosing: false }),
-  closePinnedContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ pinnedContextMenu: null, isPinnedContextMenuClosing: false });
-      return;
-    }
-    set({ isPinnedContextMenuClosing: true });
-    setTimeout(() => set({ pinnedContextMenu: null, isPinnedContextMenuClosing: false }), 200);
+  setPinnedContextMenu: (menu) => {
+    clearContextMenuTimer('pinned');
+    set({ pinnedContextMenu: menu, isPinnedContextMenuClosing: false });
   },
+  closePinnedContextMenu: () => scheduleContextMenuClose('pinned', 'pinnedContextMenu', 'isPinnedContextMenuClosing', get, set),
 
   topBarContextMenu: null,
   isTopBarContextMenuClosing: false,
-  setTopBarContextMenu: (menu) => set({ topBarContextMenu: menu, isTopBarContextMenuClosing: false }),
-  closeTopBarContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ topBarContextMenu: null, isTopBarContextMenuClosing: false });
-      return;
-    }
-    set({ isTopBarContextMenuClosing: true });
-    setTimeout(() => set({ topBarContextMenu: null, isTopBarContextMenuClosing: false }), 200);
+  setTopBarContextMenu: (menu) => {
+    clearContextMenuTimer('topBar');
+    set({ topBarContextMenu: menu, isTopBarContextMenuClosing: false });
   },
+  closeTopBarContextMenu: () => scheduleContextMenuClose('topBar', 'topBarContextMenu', 'isTopBarContextMenuClosing', get, set),
 
   toolHubContextMenu: null,
   isToolHubContextMenuClosing: false,
-  setToolHubContextMenu: (menu) => set({ toolHubContextMenu: menu, isToolHubContextMenuClosing: false }),
-  closeToolHubContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ toolHubContextMenu: null, isToolHubContextMenuClosing: false });
-      return;
-    }
-    set({ isToolHubContextMenuClosing: true });
-    setTimeout(() => set({ toolHubContextMenu: null, isToolHubContextMenuClosing: false }), 200);
+  setToolHubContextMenu: (menu) => {
+    clearContextMenuTimer('toolHub');
+    set({ toolHubContextMenu: menu, isToolHubContextMenuClosing: false });
   },
+  closeToolHubContextMenu: () => scheduleContextMenuClose('toolHub', 'toolHubContextMenu', 'isToolHubContextMenuClosing', get, set),
 
   spaceContextMenu: null,
   isSpaceContextMenuClosing: false,
-  setSpaceContextMenu: (menu) => set({ spaceContextMenu: menu, isSpaceContextMenuClosing: false }),
-  closeSpaceContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ spaceContextMenu: null, isSpaceContextMenuClosing: false });
-      return;
-    }
-    set({ isSpaceContextMenuClosing: true });
-    setTimeout(() => set({ spaceContextMenu: null, isSpaceContextMenuClosing: false }), 200);
+  setSpaceContextMenu: (menu) => {
+    clearContextMenuTimer('space');
+    set({ spaceContextMenu: menu, isSpaceContextMenuClosing: false });
   },
+  closeSpaceContextMenu: () => scheduleContextMenuClose('space', 'spaceContextMenu', 'isSpaceContextMenuClosing', get, set),
 
   inputContextMenu: null,
   isInputContextMenuClosing: false,
-  setInputContextMenu: (menu) => set({ inputContextMenu: menu, isInputContextMenuClosing: false }),
-  closeInputContextMenu: () => {
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ inputContextMenu: null, isInputContextMenuClosing: false });
-      return;
-    }
-    set({ isInputContextMenuClosing: true });
-    setTimeout(() => set({ inputContextMenu: null, isInputContextMenuClosing: false }), 200);
+  setInputContextMenu: (menu) => {
+    clearContextMenuTimer('input');
+    set({ inputContextMenu: menu, isInputContextMenuClosing: false });
   },
+  closeInputContextMenu: () => scheduleContextMenuClose('input', 'inputContextMenu', 'isInputContextMenuClosing', get, set),
 
   renamingSpaceId: null,
   setRenamingSpaceId: (id) => set({ renamingSpaceId: id }),
@@ -1231,6 +1413,7 @@ const useUIStore = create((set, get) => ({
     const state = useUIStore.getState();
     const isReduced = Boolean(state.settings?.a11yReducedMotion || state.isSystemReducedMotion);
     if (isReduced) {
+      clearAllContextMenuTimers();
       set({
         contextMenu: null,
         isContextMenuClosing: false,
@@ -1248,44 +1431,37 @@ const useUIStore = create((set, get) => ({
         isSpaceContextMenuClosing: false,
         inputContextMenu: null,
         isInputContextMenuClosing: false,
-        activePinnedStack: null
+        activePinnedStack: null,
+        isPinnedStackClosing: false
       });
       return;
     }
-    if (state.contextMenu) {
-      set({ isContextMenuClosing: true });
-      setTimeout(() => set({ contextMenu: null, isContextMenuClosing: false }), 200);
+    if (state.contextMenu && !state.isContextMenuClosing) {
+      scheduleContextMenuClose('context', 'contextMenu', 'isContextMenuClosing', get, set);
     }
-    if (state.tabContextMenu) {
-      set({ isTabContextMenuClosing: true });
-      setTimeout(() => set({ tabContextMenu: null, isTabContextMenuClosing: false }), 200);
+    if (state.tabContextMenu && !state.isTabContextMenuClosing) {
+      scheduleContextMenuClose('tab', 'tabContextMenu', 'isTabContextMenuClosing', get, set);
     }
-    if (state.folderContextMenu) {
-      set({ isFolderContextMenuClosing: true });
-      setTimeout(() => set({ folderContextMenu: null, isFolderContextMenuClosing: false }), 200);
+    if (state.folderContextMenu && !state.isFolderContextMenuClosing) {
+      scheduleContextMenuClose('folder', 'folderContextMenu', 'isFolderContextMenuClosing', get, set);
     }
-    if (state.pinnedContextMenu) {
-      set({ isPinnedContextMenuClosing: true });
-      setTimeout(() => set({ pinnedContextMenu: null, isPinnedContextMenuClosing: false }), 200);
+    if (state.pinnedContextMenu && !state.isPinnedContextMenuClosing) {
+      scheduleContextMenuClose('pinned', 'pinnedContextMenu', 'isPinnedContextMenuClosing', get, set);
     }
-    if (state.topBarContextMenu) {
-      set({ isTopBarContextMenuClosing: true });
-      setTimeout(() => set({ topBarContextMenu: null, isTopBarContextMenuClosing: false }), 200);
+    if (state.topBarContextMenu && !state.isTopBarContextMenuClosing) {
+      scheduleContextMenuClose('topBar', 'topBarContextMenu', 'isTopBarContextMenuClosing', get, set);
     }
-    if (state.toolHubContextMenu) {
-      set({ isToolHubContextMenuClosing: true });
-      setTimeout(() => set({ toolHubContextMenu: null, isToolHubContextMenuClosing: false }), 200);
+    if (state.toolHubContextMenu && !state.isToolHubContextMenuClosing) {
+      scheduleContextMenuClose('toolHub', 'toolHubContextMenu', 'isToolHubContextMenuClosing', get, set);
     }
-    if (state.spaceContextMenu) {
-      set({ isSpaceContextMenuClosing: true });
-      setTimeout(() => set({ spaceContextMenu: null, isSpaceContextMenuClosing: false }), 200);
+    if (state.spaceContextMenu && !state.isSpaceContextMenuClosing) {
+      scheduleContextMenuClose('space', 'spaceContextMenu', 'isSpaceContextMenuClosing', get, set);
     }
-    if (state.inputContextMenu) {
-      set({ isInputContextMenuClosing: true });
-      setTimeout(() => set({ inputContextMenu: null, isInputContextMenuClosing: false }), 200);
+    if (state.inputContextMenu && !state.isInputContextMenuClosing) {
+      scheduleContextMenuClose('input', 'inputContextMenu', 'isInputContextMenuClosing', get, set);
     }
-    if (state.activePinnedStack) {
-      set({ activePinnedStack: null });
+    if (state.activePinnedStack && !state.isPinnedStackClosing) {
+      state.closePinnedStack?.();
     }
   },
 
@@ -2276,6 +2452,32 @@ const useUIStore = create((set, get) => ({
   }),
   clearPermissionPrompts: () => set({ permissionQueue: [] }),
 
+  // Physical Device Chooser Queue (WebHID, WebUSB, WebSerial, WebBluetooth) & Bluetooth Pairing
+  deviceChooserQueue: [],
+  enqueueDeviceChooser: (chooser) => set((state) => {
+    if (!chooser || !chooser.requestId) return state;
+    if ((state.deviceChooserQueue || []).some(c => c.requestId === chooser.requestId)) {
+      return state;
+    }
+    return { deviceChooserQueue: [...(state.deviceChooserQueue || []), chooser] };
+  }),
+  updateDeviceChooserDevices: (requestId, devices) => set((state) => {
+    if (!requestId) return state;
+    const list = state.deviceChooserQueue || [];
+    if (!list.some(c => c.requestId === requestId)) return state;
+    return {
+      deviceChooserQueue: list.map(c => c.requestId === requestId ? { ...c, devices: Array.isArray(devices) ? devices : [] } : c)
+    };
+  }),
+  dismissDeviceChooser: (requestId) => set((state) => {
+    if (!requestId) return state;
+    const next = (state.deviceChooserQueue || []).filter(c => c.requestId !== requestId);
+    if (next.length === (state.deviceChooserQueue || []).length) return state;
+    return { deviceChooserQueue: next };
+  }),
+  bluetoothPairingPrompt: null,
+  setBluetoothPairingPrompt: (prompt) => set({ bluetoothPairingPrompt: prompt || null }),
+
   // Browser In-Tab Dialogs (Alerts, Confirms, Prompts, HTTP Auth)
   activeDialog: null,
   setActiveDialog: (dialog) => set({ activeDialog: dialog }),
@@ -2317,12 +2519,25 @@ const useUIStore = create((set, get) => ({
       clearTimeout(globalModalCloseTimeout);
       globalModalCloseTimeout = null;
     }
-    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
-    if (isReduced) {
-      set({ activeModal: null, closingModal: null, isModalClosing: false, onboardingStep: 0, tutorialStep: 0 });
+    const currentModal = get().activeModal;
+    const returnModal = currentModal === 'presetStudio' ? get().presetStudioReturnModal : null;
+    if (returnModal) {
+      set({
+        activeModal: returnModal,
+        presetStudioReturnModal: null,
+        closingModal: null,
+        isModalClosing: false,
+        onboardingStep: 0,
+        tutorialStep: 0
+      });
       return;
     }
-    const targetModal = get().activeModal;
+    const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
+    if (isReduced) {
+      set({ activeModal: null, presetStudioReturnModal: null, closingModal: null, isModalClosing: false, onboardingStep: 0, tutorialStep: 0 });
+      return;
+    }
+    const targetModal = currentModal;
     set({ isModalClosing: true, closingModal: targetModal });
     const tier = get().activePerformanceTier;
     const optimizeEcoVisuals = shouldOptimizeEcoVisuals(tier, get().reduceVisualsOnEco);
@@ -2331,7 +2546,7 @@ const useUIStore = create((set, get) => ({
       globalModalCloseTimeout = null;
       const state = get();
       if (state.isModalClosing && state.closingModal === targetModal) {
-        set({ activeModal: null, closingModal: null, isModalClosing: false, onboardingStep: 0, tutorialStep: 0 });
+        set({ activeModal: null, presetStudioReturnModal: null, closingModal: null, isModalClosing: false, onboardingStep: 0, tutorialStep: 0 });
       }
     }, timeout);
   },
@@ -2826,6 +3041,269 @@ const useUIStore = create((set, get) => ({
           localStorage.setItem('qbrowse_hidden_elements', JSON.stringify(nextMap));
       } catch (_) {}
   },
+
+  // Per-Domain Website Recolor Studio (Auto-Adjust Palette + Custom Element Picks)
+  isSiteRecolorActive: false,
+  isSiteRecolorPicking: false,
+  recolorPickedCandidate: null, // { tabId, domain, selector, similarSelector, similarCount, label, currentColors }
+  recolorSessionByTab: {}, // { [tabId]: domainConfig } for Ghost / Tor ephemeral tabs
+  recolorUndoStack: [], // Array<{ domain, tabId, ruleId, ephemeral }>
+  siteRecolorByDomain: (() => {
+      try {
+          const stored = localStorage.getItem('qbrowse_site_recolor');
+          if (stored) {
+              const parsed = JSON.parse(stored);
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  return parsed;
+              }
+          }
+      } catch (_) {}
+      return {};
+  })(),
+  toggleSiteRecolor: (forced) => {
+      const next = typeof forced === 'boolean' ? forced : !get().isSiteRecolorActive;
+      set({
+          isSiteRecolorActive: next,
+          isSiteRecolorPicking: false,
+          ...(next
+              ? { isElementEraserActive: false, activePopover: null, isPopoverClosing: false, isTopBarOmniboxActive: false }
+              : { recolorPickedCandidate: null })
+      });
+  },
+  setSiteRecolorPicking: (forced) => {
+      const next = typeof forced === 'boolean' ? forced : !get().isSiteRecolorPicking;
+      set({
+          isSiteRecolorPicking: next,
+          ...(next ? { isSiteRecolorActive: true, isElementEraserActive: false } : {})
+      });
+  },
+  setRecolorPickedCandidate: (candidate) => set({ recolorPickedCandidate: candidate || null }),
+  updateDomainAutoRecolor: (domain, partialAutoTheme, options = {}) => {
+      const isEphemeral = Boolean(options.ephemeral || !domain);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+      const defaultAuto = {
+          enabled: true,
+          color: '#f472b6',
+          surfaceTint: 0.45,
+          accentStrength: 1.0,
+          shiftImages: false
+      };
+
+      const buildNextEntry = (prevEntry) => {
+          const prev = prevEntry && typeof prevEntry === 'object' ? prevEntry : {};
+          const prevAuto = prev.autoTheme && typeof prev.autoTheme === 'object' ? prev.autoTheme : defaultAuto;
+          const nextAuto = { ...defaultAuto, ...prevAuto, ...(partialAutoTheme || {}) };
+          return {
+              enabled: prev.enabled !== false,
+              autoTheme: nextAuto,
+              elementRules: Array.isArray(prev.elementRules) ? prev.elementRules : [],
+              updatedAt: Date.now()
+          };
+      };
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          const nextSession = { ...prevSession, [tabId]: buildNextEntry(prevSession[tabId]) };
+          set({ recolorSessionByTab: nextSession });
+          return;
+      }
+      if (!cleanDomain) return;
+      const prevMap = get().siteRecolorByDomain || {};
+      const nextMap = { ...prevMap, [cleanDomain]: buildNextEntry(prevMap[cleanDomain]) };
+      set({ siteRecolorByDomain: nextMap });
+      scheduleRecolorPersist(nextMap);
+  },
+  setDomainRecolorEnabled: (domain, enabled, options = {}) => {
+      const isEphemeral = Boolean(options.ephemeral || !domain);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+
+      const applyToggle = (prevEntry) => {
+          if (!prevEntry) return null;
+          return { ...prevEntry, enabled: Boolean(enabled), updatedAt: Date.now() };
+      };
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          const next = applyToggle(prevSession[tabId]);
+          if (!next) return;
+          set({ recolorSessionByTab: { ...prevSession, [tabId]: next } });
+          return;
+      }
+      if (!cleanDomain) return;
+      const prevMap = get().siteRecolorByDomain || {};
+      const next = applyToggle(prevMap[cleanDomain]);
+      if (!next) return;
+      const nextMap = { ...prevMap, [cleanDomain]: next };
+      set({ siteRecolorByDomain: nextMap });
+      try {
+          localStorage.setItem('qbrowse_site_recolor', JSON.stringify(nextMap));
+      } catch (_) {}
+  },
+  upsertSiteRecolorRule: (domain, rule, options = {}) => {
+      if (!rule || (!rule.selector && !rule.similarSelector)) return null;
+      const isEphemeral = Boolean(options.ephemeral || !domain);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+      const ruleId = rule.id || `rc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      const updateEntry = (prevEntry) => {
+          const prev = prevEntry && typeof prevEntry === 'object' ? prevEntry : {};
+          const existingRules = Array.isArray(prev.elementRules) ? prev.elementRules : [];
+          const nextRule = {
+              id: ruleId,
+              selector: rule.selector || rule.similarSelector,
+              similarSelector: rule.similarSelector || rule.selector,
+              applyToSimilar: Boolean(rule.applyToSimilar),
+              label: rule.label || rule.selector || 'Element',
+              bgColor: rule.bgColor ?? null,
+              textColor: rule.textColor ?? null,
+              borderColor: rule.borderColor ?? null,
+              createdAt: rule.createdAt || Date.now(),
+              updatedAt: Date.now()
+          };
+          const hasAnyColor = Boolean(nextRule.bgColor || nextRule.textColor || nextRule.borderColor);
+          const idx = existingRules.findIndex(r => r.id === ruleId);
+          let nextRules;
+          if (!hasAnyColor) {
+              nextRules = idx >= 0 ? existingRules.filter((_, i) => i !== idx) : existingRules;
+          } else if (idx >= 0) {
+              nextRules = existingRules.map((r, i) => (i === idx ? nextRule : r));
+          } else {
+              nextRules = [...existingRules, nextRule];
+          }
+          return {
+              entry: {
+                  enabled: true,
+                  autoTheme: prev.autoTheme || {
+                      enabled: false,
+                      color: '#f472b6',
+                      surfaceTint: 0.45,
+                      accentStrength: 1.0,
+                      shiftImages: false
+                  },
+                  elementRules: nextRules,
+                  updatedAt: Date.now()
+              },
+              isNew: idx < 0 && hasAnyColor,
+              ruleId
+          };
+      };
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          const { entry, isNew } = updateEntry(prevSession[tabId]);
+          const nextSession = { ...prevSession, [tabId]: entry };
+          set({
+              recolorSessionByTab: nextSession,
+              ...(isNew ? { recolorUndoStack: [...(get().recolorUndoStack || []), { domain: null, tabId, ruleId, ephemeral: true }] } : {})
+          });
+          return ruleId;
+      }
+
+      if (!cleanDomain) return null;
+      const prevMap = get().siteRecolorByDomain || {};
+      const { entry, isNew } = updateEntry(prevMap[cleanDomain]);
+      const nextMap = { ...prevMap, [cleanDomain]: entry };
+      set({
+          siteRecolorByDomain: nextMap,
+          ...(isNew ? { recolorUndoStack: [...(get().recolorUndoStack || []), { domain: cleanDomain, tabId, ruleId, ephemeral: false }] } : {})
+      });
+      scheduleRecolorPersist(nextMap);
+      return ruleId;
+  },
+  removeSiteRecolorRule: (domain, ruleId, options = {}) => {
+      if (!ruleId) return;
+      const isEphemeral = Boolean(options.ephemeral);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+
+      const pruneEntry = (prevEntry) => {
+          if (!prevEntry) return null;
+          const nextRules = (prevEntry.elementRules || []).filter(r => r.id !== ruleId);
+          if (nextRules.length === 0 && !prevEntry.autoTheme?.enabled) return null;
+          return { ...prevEntry, elementRules: nextRules, updatedAt: Date.now() };
+      };
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          const pruned = pruneEntry(prevSession[tabId]);
+          const nextSession = { ...prevSession };
+          if (pruned) nextSession[tabId] = pruned;
+          else delete nextSession[tabId];
+          set({
+              recolorSessionByTab: nextSession,
+              recolorUndoStack: (get().recolorUndoStack || []).filter(u => !(u.ephemeral && u.tabId === tabId && u.ruleId === ruleId))
+          });
+          return;
+      }
+      if (!cleanDomain) return;
+      const prevMap = get().siteRecolorByDomain || {};
+      const pruned = pruneEntry(prevMap[cleanDomain]);
+      const nextMap = { ...prevMap };
+      if (pruned) nextMap[cleanDomain] = pruned;
+      else delete nextMap[cleanDomain];
+      set({
+          siteRecolorByDomain: nextMap,
+          recolorUndoStack: (get().recolorUndoStack || []).filter(u => !(!u.ephemeral && u.domain === cleanDomain && u.ruleId === ruleId))
+      });
+      try {
+          localStorage.setItem('qbrowse_site_recolor', JSON.stringify(nextMap));
+      } catch (_) {}
+  },
+  undoLastSiteRecolorRule: (domain, options = {}) => {
+      const isEphemeral = Boolean(options.ephemeral);
+      const tabId = options.tabId || null;
+      const cleanDomain = domain ? String(domain).replace(/^www\./i, '').toLowerCase() : '';
+      const stack = get().recolorUndoStack || [];
+      for (let i = stack.length - 1; i >= 0; i--) {
+          const item = stack[i];
+          if (isEphemeral ? (item.ephemeral && item.tabId === tabId) : (!item.ephemeral && item.domain === cleanDomain)) {
+              get().removeSiteRecolorRule(cleanDomain, item.ruleId, options);
+              return true;
+          }
+      }
+      const currentEntry = isEphemeral ? get().recolorSessionByTab?.[tabId] : get().siteRecolorByDomain?.[cleanDomain];
+      const rules = currentEntry?.elementRules || [];
+      if (rules.length > 0) {
+          get().removeSiteRecolorRule(cleanDomain, rules[rules.length - 1].id, options);
+          return true;
+      }
+      return false;
+  },
+  clearSiteRecolorForDomain: (domain, options = {}) => {
+      const isEphemeral = Boolean(options.ephemeral);
+      const tabId = options.tabId || null;
+
+      if (isEphemeral && tabId) {
+          const prevSession = get().recolorSessionByTab || {};
+          if (!prevSession[tabId]) return;
+          const nextSession = { ...prevSession };
+          delete nextSession[tabId];
+          set({
+              recolorSessionByTab: nextSession,
+              recolorPickedCandidate: null,
+              recolorUndoStack: (get().recolorUndoStack || []).filter(u => !(u.ephemeral && u.tabId === tabId))
+          });
+          return;
+      }
+
+      if (!domain) return;
+      const cleanDomain = String(domain).replace(/^www\./i, '').toLowerCase();
+      const prevMap = get().siteRecolorByDomain || {};
+      if (!prevMap[cleanDomain]) return;
+      const nextMap = { ...prevMap };
+      delete nextMap[cleanDomain];
+      set({
+          siteRecolorByDomain: nextMap,
+          recolorPickedCandidate: null,
+          recolorUndoStack: (get().recolorUndoStack || []).filter(u => !(!u.ephemeral && u.domain === cleanDomain))
+      });
+      try {
+          localStorage.setItem('qbrowse_site_recolor', JSON.stringify(nextMap));
+      } catch (_) {}
+  },
   
   settings: loadSettings(),
   initSettingsFromDisk: async () => {
@@ -3035,7 +3513,8 @@ const useUIStore = create((set, get) => ({
       if (window.electronAPI.syncPasskeySettings) {
         window.electronAPI.syncPasskeySettings({
           passkeyProviderMode: 'qvault',
-          passkeyHardwareFallback: true
+          passkeyHardwareFallback: true,
+          vaultProvider: 'qvault'
         });
       }
     }
@@ -3065,10 +3544,11 @@ const useUIStore = create((set, get) => ({
           if (window.electronAPI && window.electronAPI.saveSetting) {
               window.electronAPI.saveSetting(key, newSettings[key]);
           }
-          if ((key === 'passkeyProviderMode' || key === 'passkeyHardwareFallback') && window.electronAPI?.syncPasskeySettings) {
+          if ((key === 'passkeyProviderMode' || key === 'passkeyHardwareFallback' || key === 'vaultProvider') && window.electronAPI?.syncPasskeySettings) {
               window.electronAPI.syncPasskeySettings({
                   passkeyProviderMode: newSettings.passkeyProviderMode || 'qvault',
-                  passkeyHardwareFallback: newSettings.passkeyHardwareFallback !== false
+                  passkeyHardwareFallback: newSettings.passkeyHardwareFallback !== false,
+                  vaultProvider: newSettings.vaultProvider || 'qvault'
               });
           }
           return { settings: newSettings };
@@ -3102,10 +3582,11 @@ const useUIStore = create((set, get) => ({
           if (window.electronAPI && window.electronAPI.saveSetting) {
               window.electronAPI.saveSetting(key, value);
           }
-          if ((key === 'passkeyProviderMode' || key === 'passkeyHardwareFallback') && window.electronAPI?.syncPasskeySettings) {
+          if ((key === 'passkeyProviderMode' || key === 'passkeyHardwareFallback' || key === 'vaultProvider') && window.electronAPI?.syncPasskeySettings) {
               window.electronAPI.syncPasskeySettings({
                   passkeyProviderMode: newSettings.passkeyProviderMode || 'qvault',
-                  passkeyHardwareFallback: newSettings.passkeyHardwareFallback !== false
+                  passkeyHardwareFallback: newSettings.passkeyHardwareFallback !== false,
+                  vaultProvider: newSettings.vaultProvider || 'qvault'
               });
           }
           if (typeof key === 'string' && key.startsWith('appFont')) {
@@ -3367,12 +3848,17 @@ const useUIStore = create((set, get) => ({
   customPresets: loadCustomPresets(),
   activePresetId: getSavedPresetId(),
   presetStudioInitialId: null,
+  presetStudioReturnModal: null,
 
   setPresetStudioInitialId: (id) => set({ presetStudioInitialId: id }),
 
   openPresetStudio: (presetId = null) => {
+      const normalizedPresetId = (typeof presetId === 'string' && presetId.trim()) ? presetId.trim() : null;
+      const currentModal = get().activeModal;
+      const returnModal = currentModal === 'settings' ? 'settings' : (currentModal === 'presetStudio' ? get().presetStudioReturnModal : null);
       set({ 
-          presetStudioInitialId: presetId, 
+          presetStudioInitialId: normalizedPresetId, 
+          presetStudioReturnModal: returnModal,
           activeModal: 'presetStudio', 
           closingModal: null, 
           isModalClosing: false, 
@@ -3517,6 +4003,8 @@ const useUIStore = create((set, get) => ({
           searchEngineName: s.searchEngine === 'duckduckgo' ? 'DuckDuckGo' : s.searchEngine === 'brave' ? 'Brave' : 'Google',
           uiScale: s.uiScale || 'comfortable',
           sidebarPosition: sidebarPos,
+          sidebarStyle: s.sidebarStyle || 'classic',
+          tabLayout: s.tabLayout || 'sidebar',
           topBarPosition: topBarPos,
           toolHubPosition: toolHubPos,
           omniboxStyle: s.omniboxStyle || 'capsule',
@@ -4473,7 +4961,8 @@ export const syncInitialSettingsToElectron = () => {
       if (window.electronAPI.syncPasskeySettings) {
         window.electronAPI.syncPasskeySettings({
           passkeyProviderMode: state.settings?.passkeyProviderMode === 'hardware' ? 'hardware' : 'qvault',
-          passkeyHardwareFallback: state.settings?.passkeyHardwareFallback !== false
+          passkeyHardwareFallback: state.settings?.passkeyHardwareFallback !== false,
+          vaultProvider: state.settings?.vaultProvider || 'qvault'
         });
       }
       if (window.electronAPI.syncTextHighlightState) {

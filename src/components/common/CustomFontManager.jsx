@@ -726,6 +726,21 @@ export default function CustomFontManager({ isStudio = false, isBright: isBright
                                     <span className={`text-[10px] font-mono font-medium ${isBright ? 'text-emerald-600' : 'text-emerald-400'}`}>
                                         {t('tools.fontManager.activeCustomFace', null, 'Active Custom Font Face')}
                                     </span>
+                                    {(() => {
+                                        const rawLen = typeof settings.appFontFileData === 'string' ? settings.appFontFileData.length : 0;
+                                        const canQSync = rawLen > 0 && rawLen <= 700 * 1024;
+                                        return (
+                                            <span className={`ml-2 inline-flex items-center px-1.5 py-0.5 rounded-full text-[9.5px] font-mono border ${
+                                                canQSync
+                                                    ? (isBright ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30')
+                                                    : (isBright ? 'bg-amber-500/10 text-amber-700 border-amber-500/25' : 'bg-amber-500/15 text-amber-300 border-amber-500/30')
+                                            }`}>
+                                                {canQSync
+                                                    ? t('tools.fontManager.qsyncReady', null, 'QSync ready')
+                                                    : t('tools.fontManager.qsyncTooLarge', null, 'Local only (>700 KB)')}
+                                            </span>
+                                        );
+                                    })()}
                                 </div>
                             </div>
 

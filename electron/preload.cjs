@@ -51,7 +51,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
         const match = url.trim().match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
         if (!match) return false;
         const proto = match[1].toLowerCase() + ':';
-        const internal = ['http:', 'https:', 'qbrowse:', 'about:', 'chrome:', 'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'];
+        const internal = [
+            'http:', 'https:', 'qbrowse:', 'qbrowse-media:', 'qbrowse-local:', 'qbrowse-thumb:', 'qbrowse-ext-rpc:',
+            'about:', 'chrome:', 'chrome-extension:', 'chrome-untrusted:', 'chrome-search:', 'devtools:', 'view-source:',
+            'data:', 'blob:', 'javascript:', 'file:', 'ws:', 'wss:'
+        ];
         const dangerous = ['file:', 'javascript:', 'data:', 'vbscript:', 'powershell:', 'cmd:', 'ms-msdt:', 'search-ms:', 'shell:', 'disk:', 'con:', 'prn:', 'aux:', 'nul:'];
         return !internal.includes(proto) && !dangerous.includes(proto);
     },
@@ -127,6 +131,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     stopAiServer: () => ipcRenderer.invoke('ai-stop-server'),
     updateAiEngine: () => ipcRenderer.invoke('ai-update-engine'),
     getAiStatus: () => ipcRenderer.invoke('ai-get-status'),
+    getAiAuthToken: () => ipcRenderer.invoke('ai-get-auth-token'),
     getAiLogs: () => ipcRenderer.invoke('ai-get-logs'),
     pickAiModelFile: () => ipcRenderer.invoke('ai-pick-model-file'),
     downloadAiModel: (options) => ipcRenderer.invoke('ai-download-model', options),
@@ -235,10 +240,59 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     openFile: (path) => ipcRenderer.invoke('open-file', path),
     showItemInFolder: (path) => ipcRenderer.invoke('show-item-in-folder', path),
+    cancelDownload: (id) => ipcRenderer.invoke('download-cancel', id),
+    pauseDownload: (id) => ipcRenderer.invoke('download-pause', id),
+    resumeDownload: (id) => ipcRenderer.invoke('download-resume', id),
     verifyDownloadFile: (filePath) => ipcRenderer.invoke('verify-download-file', filePath),
     compareDownloadChecksum: (data) => ipcRenderer.invoke('compare-download-checksum', data),
     getFileChecksum: (data) => ipcRenderer.invoke('get-file-checksum', data),
     deleteDownloadFile: (filePath) => ipcRenderer.invoke('delete-download-file', filePath),
+
+    // Built-in Torrent Downloader
+    torrentList: () => ipcRenderer.invoke('torrent-list'),
+    torrentAddMagnet: (uri, outputDir, onlyFiles, paused, extraOpts) => ipcRenderer.invoke('torrent-add-magnet', { uri, outputDir, onlyFiles, paused, extraOpts }),
+    torrentAddFile: (filePath, outputDir, onlyFiles, paused, extraOpts) => ipcRenderer.invoke('torrent-add-file', { filePath, outputDir, onlyFiles, paused, extraOpts }),
+    torrentPickFile: () => ipcRenderer.invoke('torrent-pick-file'),
+    torrentPickFilePath: () => ipcRenderer.invoke('torrent-pick-file-path'),
+    torrentPause: (id) => ipcRenderer.invoke('torrent-pause', { id }),
+    torrentResume: (id) => ipcRenderer.invoke('torrent-resume', { id }),
+    torrentPauseAll: () => ipcRenderer.invoke('torrent-pause-all'),
+    torrentResumeAll: () => ipcRenderer.invoke('torrent-resume-all'),
+    torrentRemove: (id, deleteFiles) => ipcRenderer.invoke('torrent-remove', { id, deleteFiles }),
+    torrentSetFiles: (id, fileIndices) => ipcRenderer.invoke('torrent-set-files', { id, fileIndices }),
+    torrentApplyConfig: () => ipcRenderer.invoke('torrent-apply-config'),
+    torrentSessionStats: () => ipcRenderer.invoke('torrent-session-stats'),
+    torrentPeerStats: (id, includeAll) => ipcRenderer.invoke('torrent-peer-stats', { id, includeAll }),
+    onTorrentListUpdated: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-list-updated', handler);
+        return () => ipcRenderer.removeListener('torrent-list-updated', handler);
+    },
+    onTorrentSessionStatsUpdated: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-session-stats-updated', handler);
+        return () => ipcRenderer.removeListener('torrent-session-stats-updated', handler);
+    },
+    onTorrentIncoming: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-incoming', handler);
+        return () => ipcRenderer.removeListener('torrent-incoming', handler);
+    },
+    onTorrentIncomingPrompt: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-incoming-prompt', handler);
+        return () => ipcRenderer.removeListener('torrent-incoming-prompt', handler);
+    },
+    onTorrentCompleted: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-completed', handler);
+        return () => ipcRenderer.removeListener('torrent-completed', handler);
+    },
+    onTorrentTorBlocked: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('torrent-tor-blocked', handler);
+        return () => ipcRenderer.removeListener('torrent-tor-blocked', handler);
+    },
 
     // Navigation Shortcuts / Mouse 4 and 5
     onGlobalNavigateBack: (callback) => {
@@ -282,6 +336,35 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('qbrowse-site-permissions-changed', handler);
         return () => ipcRenderer.removeListener('qbrowse-site-permissions-changed', handler);
     },
+    onDeviceChooserOpen: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-device-chooser-open', handler);
+        return () => ipcRenderer.removeListener('qbrowse-device-chooser-open', handler);
+    },
+    onDeviceChooserUpdate: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-device-chooser-update', handler);
+        return () => ipcRenderer.removeListener('qbrowse-device-chooser-update', handler);
+    },
+    onDeviceChooserClose: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-device-chooser-close', handler);
+        return () => ipcRenderer.removeListener('qbrowse-device-chooser-close', handler);
+    },
+    respondDeviceChooser: (requestId, selectedId, remember = false) => {
+        ipcRenderer.send('qbrowse-device-chooser-response', { requestId, selectedId, remember });
+    },
+    onBluetoothPairingRequest: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-bluetooth-pairing-request', handler);
+        return () => ipcRenderer.removeListener('qbrowse-bluetooth-pairing-request', handler);
+    },
+    respondBluetoothPairing: (requestId, confirmed, pin = '') => {
+        ipcRenderer.send('qbrowse-bluetooth-pairing-response', { requestId, confirmed, pin });
+    },
+    getSiteDevices: (originOrDomain, options) => ipcRenderer.invoke('get-site-devices', originOrDomain, options),
+    revokeSiteDevice: (originOrDomain, deviceType, deviceKey, options) => ipcRenderer.invoke('revoke-site-device', originOrDomain, deviceType, deviceKey, options),
+    qsyncWipeAllLocalData: () => ipcRenderer.invoke('qsync-wipe-all-local-data'),
     selectFolder: () => ipcRenderer.invoke('select-folder'),
     setDoh: (config) => ipcRenderer.invoke('set-doh', config),
     testDns: (endpoint) => ipcRenderer.invoke('test-dns', endpoint),
@@ -332,7 +415,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Default Browser & External URLs
     checkDefaultBrowser: (options) => ipcRenderer.invoke('system-check-default-browser', options),
     setDefaultBrowser: () => ipcRenderer.invoke('system-set-default-browser'),
+    checkDefaultPdfViewer: (options) => ipcRenderer.invoke('system-check-default-pdf', options),
+    setDefaultPdfViewer: () => ipcRenderer.invoke('system-set-default-pdf'),
     openDefaultAppsSettings: () => ipcRenderer.invoke('system-open-default-apps-settings'),
+    inspectSiteSecurity: (url) => ipcRenderer.invoke('site-security-inspect', url),
     getInitialLaunchUrl: () => ipcRenderer.invoke('get-initial-launch-url'),
     onOpenUrl: (callback) => {
         const handler = (event, data) => callback(data);
@@ -448,6 +534,106 @@ contextBridge.exposeInMainWorld('electronAPI', {
     rustMergeHistory: (localHistory, remoteHistory) => ipcRenderer.sendSync('rust-merge-history', { localHistory, remoteHistory }),
     rustParseGifInfo: (buffer) => ipcRenderer.sendSync('rust-parse-gif-info', buffer),
     rustExtractArticle: (html, url) => ipcRenderer.sendSync('rust-extract-article', { html, url }),
-    rustParseVault: (text, filename) => ipcRenderer.sendSync('rust-parse-vault', { text, filename })
+    rustParseVault: (text, filename) => ipcRenderer.sendSync('rust-parse-vault', { text, filename }),
+
+    // Extensions Engine
+    extList: (profileId) => ipcRenderer.invoke('ext-list', { profileId }),
+    extPreviewCws: (extId, profileId) => ipcRenderer.invoke('ext-preview-cws', { extId, profileId }),
+    extConfirmInstallCws: (extId, stagedPath, profileId) => ipcRenderer.invoke('ext-confirm-install-cws', { extId, stagedPath, profileId }),
+    extInstallCwsDirect: (extId, opts, profileId) => ipcRenderer.invoke('ext-install-cws-direct', { extId, opts, profileId }),
+    extPickUnpackedFolder: () => ipcRenderer.invoke('ext-pick-unpacked-folder'),
+    extInstallUnpacked: (dirPath, profileId) => ipcRenderer.invoke('ext-install-unpacked', { dirPath, profileId }),
+    extSetEnabled: (extId, enabled, profileId) => ipcRenderer.invoke('ext-set-enabled', { extId, enabled, profileId }),
+    extSetPinned: (extId, pinned, profileId) => ipcRenderer.invoke('ext-set-pinned', { extId, pinned, profileId }),
+    extReload: (extId, profileId) => ipcRenderer.invoke('ext-reload', { extId, profileId }),
+    extRemove: (extId, profileId) => ipcRenderer.invoke('ext-remove', { extId, profileId }),
+    extTriggerActionClick: (extId, tabInfo, profileId) => ipcRenderer.invoke('ext-trigger-action-click', { extId, tabInfo, profileId }),
+    extTriggerContextMenu: (extId, menuItemId, info, profileId) => ipcRenderer.invoke('ext-trigger-context-menu', { extId, menuItemId, info, profileId }),
+    extOpenOptions: (extId, profileId) => ipcRenderer.invoke('ext-open-options', { extId, profileId }),
+    extSyncTabs: (windowId, tabs) => ipcRenderer.invoke('ext-sync-tabs', { windowId, tabs }),
+    onExtListChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-list-changed', handler);
+        return () => ipcRenderer.removeListener('ext-list-changed', handler);
+    },
+    onExtActionStateChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-action-state-changed', handler);
+        return () => ipcRenderer.removeListener('ext-action-state-changed', handler);
+    },
+    onExtContextMenusChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-context-menus-changed', handler);
+        return () => ipcRenderer.removeListener('ext-context-menus-changed', handler);
+    },
+    onExtTabCommand: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-tab-command', handler);
+        return () => ipcRenderer.removeListener('ext-tab-command', handler);
+    },
+    extPopoutReady: (winId, webContentsId) => ipcRenderer.invoke('ext-popout-ready', { winId, webContentsId }),
+    extPopoutClosed: (winId) => ipcRenderer.invoke('ext-popout-closed', { winId }),
+    onExtPopoutOpen: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-popout-open', handler);
+        return () => ipcRenderer.removeListener('ext-popout-open', handler);
+    },
+    onExtPopoutClose: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-popout-close', handler);
+        return () => ipcRenderer.removeListener('ext-popout-close', handler);
+    },
+    onExtPopoutUpdate: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-popout-update', handler);
+        return () => ipcRenderer.removeListener('ext-popout-update', handler);
+    },
+    onExtWebviewEscape: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-webview-escape', handler);
+        return () => ipcRenderer.removeListener('ext-webview-escape', handler);
+    },
+    extGetDevMode: () => ipcRenderer.invoke('ext-get-dev-mode'),
+    extSetDevMode: (enabled) => ipcRenderer.invoke('ext-set-dev-mode', { enabled }),
+    extSetAllowUserScripts: (extId, allow, profileId) => ipcRenderer.invoke('ext-set-allow-userscripts', { extId, allow, profileId }),
+    extInspectSw: (extId, profileId) => ipcRenderer.invoke('ext-inspect-sw', { extId, profileId }),
+    onExtDevModeChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('ext-dev-mode-changed', handler);
+        return () => ipcRenderer.removeListener('ext-dev-mode-changed', handler);
+    },
+
+    // Built-in Userscripts Engine
+    userscriptsList: () => ipcRenderer.invoke('userscripts-list'),
+    userscriptsGetForUrl: (url) => ipcRenderer.invoke('userscripts-get-for-url', url),
+    userscriptsGetConfig: () => ipcRenderer.invoke('userscripts-get-config'),
+    userscriptsSetConfig: (patch) => ipcRenderer.invoke('userscripts-set-config', patch),
+    userscriptsFetchUrl: (url) => ipcRenderer.invoke('userscripts-fetch-url', url),
+    userscriptsSave: (payload) => ipcRenderer.invoke('userscripts-save', payload),
+    userscriptsUpdateScript: (id) => ipcRenderer.invoke('userscripts-update-script', id),
+    userscriptsUpdateSettings: (payload) => ipcRenderer.invoke('userscripts-update-settings', payload),
+    userscriptsGetStorage: (id) => ipcRenderer.invoke('userscripts-get-storage', id),
+    userscriptsClearStorage: (id) => ipcRenderer.invoke('userscripts-clear-storage', id),
+    userscriptsToggle: (id, enabled) => ipcRenderer.invoke('userscripts-toggle', { id, enabled }),
+    userscriptsDelete: (id) => ipcRenderer.invoke('userscripts-delete', id),
+    userscriptsImportFile: () => ipcRenderer.invoke('userscripts-import-file'),
+    userscriptsExportFile: (id) => ipcRenderer.invoke('userscripts-export-file', id),
+    userscriptsDownloadRaw: (url) => ipcRenderer.invoke('userscripts-download-raw', url),
+    userscriptsOpenInTab: (url) => ipcRenderer.invoke('userscripts-open-in-tab', url),
+    onUserscriptsChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('userscripts-changed', handler);
+        return () => ipcRenderer.removeListener('userscripts-changed', handler);
+    },
+    onUserscriptsConfigChanged: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('userscripts-config-changed', handler);
+        return () => ipcRenderer.removeListener('userscripts-config-changed', handler);
+    },
+    onUserscriptInstallPrompt: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('userscript-install-prompt', handler);
+        return () => ipcRenderer.removeListener('userscript-install-prompt', handler);
+    }
 });
 

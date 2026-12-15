@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses, getLiquidGlassCardClasses } from './ContextMenuProvider';
 import { useTranslation } from '../../i18n/index';
+import GhostHopGame from './GhostHopGame';
 
 const CATEGORY_KEY_MAP = {
     'SECURITY WARNING': 'errCat_securityWarning',
@@ -597,6 +598,11 @@ export default function WebviewErrorOverlay({
                             )}
                         </button>
                     </div>
+                )}
+
+                {/* Offline / Network Error Arcade: Ghost Hop */}
+                {!isInsecure && (
+                    <GhostHopGame isBright={isBright} />
                 )}
 
                 {/* Divider (Matches ContextMenuProvider MenuDivider) */}

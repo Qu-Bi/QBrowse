@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Frosted silver-white translucent glass Q ring -->
+    <path
+        android:pathData="M54,28 A26,26 0 1,0 54,80 A26,26 0 1,0 54,28 Z M54,37.5 A16.5,16.5 0 1,1 54,70.5 A16.5,16.5 0 1,1 54,37.5 Z"
+        android:fillType="evenOdd">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="32"
+                android:startY="28"
+                android:endX="78"
+                android:endY="80"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#F2FFFFFF" />
+                <item android:offset="0.55" android:color="#B8C4D4E4" />
+                <item android:offset="1.0" android:color="#7A8D9EB0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Frosted glass Q tail -->
+    <path
+        android:pathData="M60,59.5 L77.5,77 A3.8,3.8 0 0,1 72.1,82.4 L54.6,64.9 A3.8,3.8 0 0,1 60,59.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="55"
+                android:startY="60"
+                android:endX="79"
+                android:endY="82"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#EBFFFFFF" />
+                <item android:offset="1.0" android:color="#99AEBECD" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle dark glass inner reflection -->
+    <path
+        android:pathData="M54,37.5 A16.5,16.5 0 1,1 54,70.5 A16.5,16.5 0 1,1 54,37.5 Z"
+        android:fillColor="#16FFFFFF" />
+</vector>

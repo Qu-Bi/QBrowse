@@ -236,6 +236,40 @@ export const EXPERIENCE_PRESETS = [
             { id: 'research', name: 'Research', icon: 'Compass', showGitHub: false, isBuiltIn: false }
         ],
         highlights: ['Top Bar · Left Sidebar', 'Right ToolHub', 'Tor Ready']
+    },
+    {
+        id: 'horizon',
+        name: 'Horizon',
+        tagline: 'Single-row top tab bar with adaptive omnibox, pinned icons, and full-width canvas.',
+        spacesSummary: 'Personal · Work',
+        badge: 'Top Tabs',
+        icon: Layout,
+        theme: 'dark',
+        accentColor: '#38bdf8',
+        accentRgb: '56, 189, 248',
+        accentName: 'Sky Cyan',
+        searchEngine: 'google',
+        searchEngineName: 'Google',
+        uiScale: 'comfortable',
+        sidebarPosition: 'left',
+        sidebarStyle: 'hidden',
+        tabLayout: 'top',
+        topBarPosition: 'top',
+        toolHubPosition: 'right',
+        omniboxStyle: 'capsule',
+        frameCurvature: 'cohesive',
+        tabPresentation: 'pills',
+        windowControlsStyle: 'mac',
+        layoutTag: 'Top Tabs · Single Row',
+        layoutSummary: 'Single-Row Top Bar · Right ToolHub',
+        isAdblockActive: true,
+        adblockLevel: 'standard',
+        isBuiltIn: true,
+        customSpaces: [
+            { id: 'personal', name: 'Personal', icon: 'User', showGitHub: false, isBuiltIn: true },
+            { id: 'work', name: 'Work', icon: 'Layers', showGitHub: true, isBuiltIn: false }
+        ],
+        highlights: ['Top Tabs · Single Row', 'Full-Width Canvas', 'Sky Cyan']
     }
 ];
 
@@ -297,6 +331,9 @@ export const applyExperiencePreset = (preset, { uiStore, tabStore, showToast } =
 
     const batchUpdates = {};
     if (preset.sidebarPosition) batchUpdates.sidebarPosition = preset.sidebarPosition;
+    if (preset.sidebarStyle) batchUpdates.sidebarStyle = preset.sidebarStyle === 'compact' ? 'classic' : preset.sidebarStyle;
+    if (preset.tabLayout) batchUpdates.tabLayout = preset.tabLayout;
+    else if (preset.isBuiltIn && preset.id !== 'horizon') batchUpdates.tabLayout = 'sidebar';
     if (preset.topBarPosition) batchUpdates.topBarPosition = preset.topBarPosition;
     if (preset.toolHubPosition) batchUpdates.toolHubPosition = preset.toolHubPosition;
     if (preset.omniboxStyle) batchUpdates.omniboxStyle = preset.omniboxStyle;
