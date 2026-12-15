@@ -33,6 +33,7 @@ jobs:
     name: Build Windows (x64)
     if: github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -61,6 +62,7 @@ jobs:
         run: npm install
 
       - name: Build & Test Rust Core + Parity Suite
+        timeout-minutes: 25
         shell: bash
         run: |
           npm run build:rust
@@ -112,6 +114,7 @@ jobs:
     name: Build Linux (x64)
     if: github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -147,6 +150,7 @@ jobs:
           chmod +x node_modules/.bin/electron-builder || true
 
       - name: Build & Test Rust Core + Parity & Updater Suites
+        timeout-minutes: 25
         run: |
           npm run build:rust
           test -f electron/native/qbrowse-core.linux-x64-gnu.node

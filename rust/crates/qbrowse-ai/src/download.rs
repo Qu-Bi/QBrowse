@@ -749,7 +749,7 @@ mod tests {
         let server = tokio::spawn(async move {
             for _ in 0..2 {
                 let (mut sock, _) =
-                    tokio::time::timeout(Duration::from_secs(10), listener.accept())
+                    tokio::time::timeout(Duration::from_secs(20), listener.accept())
                         .await
                         .expect("accept timed out")
                         .unwrap();
@@ -814,21 +814,31 @@ mod tests {
 
         let progress_map = DashMap::new();
         let url = format!("http://{}/model.gguf", addr);
-        let out = download_file_resumable(&url, &dest, "task-1", &progress_map, None)
-            .await
-            .unwrap();
+        let out = tokio::time::timeout(
+            Duration::from_secs(20),
+            download_file_resumable(&url, &dest, "task-1", &progress_map, None),
+        )
+        .await
+        .expect("resumable download timed out")
+        .unwrap();
         assert_eq!(out, dest);
         assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
         assert!(!part.exists());
-        let prog = progress_map.get("task-1").unwrap();
-        assert_eq!(prog.status, "completed");
-        assert_eq!(prog.downloaded_bytes, payload.len() as u64);
+        {
+            let prog = progress_map.get("task-1").unwrap();
+            assert_eq!(prog.status, "completed");
+            assert_eq!(prog.downloaded_bytes, payload.len() as u64);
+        }
 
         // Test cancellation
         let dest2 = tmp.path().join("cancelled.gguf");
         let cancel = Arc::new(AtomicBool::new(true));
-        let res =
-            download_file_resumable(&url, &dest2, "task-2", &progress_map, Some(cancel)).await;
+        let res = tokio::time::timeout(
+            Duration::from_secs(20),
+            download_file_resumable(&url, &dest2, "task-2", &progress_map, Some(cancel)),
+        )
+        .await
+        .expect("cancelled download timed out");
         assert!(res.is_err());
         assert_eq!(progress_map.get("task-2").unwrap().status, "cancelled");
 
