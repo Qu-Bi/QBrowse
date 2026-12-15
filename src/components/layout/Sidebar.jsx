@@ -13,7 +13,7 @@ import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import useSyncStore from '../../store/useSyncStore';
 import useProfileStore from '../../store/useProfileStore';
-import { renderProfileAvatar } from '../popovers/UserProfilePopover';
+import { renderProfileAvatar } from '../common/profileAvatarRenderer';
 import useTorStore from '../../store/useTorStore';
 import { checkIsArticle, CHECK_ARTICLE_DOM_SCRIPT } from '../../utils/readerExtractor';
 import PinnedStackPopup from './PinnedStackPopup';

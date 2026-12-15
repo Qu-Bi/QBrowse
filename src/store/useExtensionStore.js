@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerStore, getStore } from './storeRegistry';
 import useTabStore from './useTabStore';
 import useProfileStore from './useProfileStore';
 
@@ -34,13 +35,10 @@ const isCwsExtensionEntry = (ext, fallbackId) => {
 };
 
 const triggerExtensionsSyncPush = (delayMs = 5000) => {
-    import('./useSyncStore')
-        .then((m) => {
-            const syncState = m?.default?.getState?.();
-            if (!syncState || syncState.syncCategories?.extensions === false) return;
-            syncState.triggerDebouncedSync?.(delayMs);
-        })
-        .catch(() => {});
+    const syncStoreRef = getStore('sync');
+    const syncState = syncStoreRef?.getState?.();
+    if (!syncState || syncState.syncCategories?.extensions === false) return;
+    syncState.triggerDebouncedSync?.(delayMs);
 };
 
 let listenersInitialized = false;
@@ -538,5 +536,7 @@ const useExtensionStore = create((set, get) => ({
         } catch (_) {}
     }
 }));
+
+registerStore('extension', useExtensionStore);
 
 export default useExtensionStore;

@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import useUIStore from '../store/useUIStore';
 import useTabStore from '../store/useTabStore';
 import useTorStore from '../store/useTorStore';
-import { isTabForPin, getFocusedSplitTab } from '../utils/pinnedAppHelpers';
+import { getFocusedSplitTab } from '../utils/pinnedAppHelpers';
+import { shouldCloseWindowOnLastTab, requestCloseCurrentWindow } from '../utils/tabCloseHelpers';
 import { t } from '../i18n/index';
 import { resolveActionForEvent } from '../utils/shortcutRegistry';
 
@@ -211,12 +212,13 @@ function closeActiveTabOrWindow(uiStore, tabStore) {
     uiStore.setIsReaderAvailable(false);
 
     const activeList = tabStore.getActiveList() || [];
-    const pinnedTabs = tabStore.getPinnedTabsForSpace ? tabStore.getPinnedTabsForSpace(tabStore.activeSpace) : (tabStore.pinnedTabs || []);
-    const allPersistedPins = tabStore.pinnedTabs || [];
-    const shouldCloseWindowOnEmpty = uiStore.settings?.closeWindowOnLastTab !== false;
+    const aliveTabs = activeList.filter(t => t && !t.isClosing);
+    const spacePinnedTabs = tabStore.getPinnedTabsForSpace
+        ? tabStore.getPinnedTabsForSpace(tabStore.activeSpace)
+        : (tabStore.pinnedTabs || []);
 
     const focusedTab = getFocusedSplitTab({
-        spaceTabs: activeList,
+        spaceTabs: aliveTabs,
         isSplitView: uiStore.isSplitView,
         splitOrientation: uiStore.splitOrientation,
         splitPaneTabIds: uiStore.splitPaneTabIds,
@@ -224,44 +226,13 @@ function closeActiveTabOrWindow(uiStore, tabStore) {
         focusedPane: uiStore.focusedPane
     });
 
-    const isTabWithContent = (tab) => {
-        if (!tab || tab.isClosing) return false;
-        const url = typeof tab.url === 'string' ? tab.url.trim() : '';
-        if (!url || url === 'about:blank' || url.startsWith('about:') || url.startsWith('qbrowse://newtab')) {
-            return false;
-        }
-        return true;
-    };
-
-    const isAnyPinnedTabOpen = (tabs, pins) => {
-        if (!Array.isArray(pins) || pins.length === 0 || !Array.isArray(tabs) || tabs.length === 0) return false;
-        return tabs.some(t => isTabWithContent(t) && pins.some(p => isTabForPin(t, p)));
-    };
-
-    const isAnyRegularTabOpen = (tabs, pins) => {
-        if (!Array.isArray(tabs) || tabs.length === 0) return false;
-        return tabs.some(t => isTabWithContent(t) && !(Array.isArray(pins) && pins.some(p => isTabForPin(t, p))));
-    };
-
-    const allTabs = [
-        ...(tabStore.privateTabs || []),
-        ...(tabStore.workTabs || []),
-        ...(tabStore.ghostTabs || []),
-        ...(tabStore.torTabs || [])
-    ];
-
-    const hasRegularTabOpen = isAnyRegularTabOpen(allTabs, allPersistedPins);
-    const hasPinnedTabOpen = isAnyPinnedTabOpen(allTabs, allPersistedPins);
-    const hasMultipleTabs = activeList.length > 1;
-
-    if (!focusedTab?.pinnedId && shouldCloseWindowOnEmpty && !hasRegularTabOpen && !hasPinnedTabOpen && !hasMultipleTabs) {
-        if (window.electronAPI && typeof window.electronAPI.close === 'function') {
-            window.electronAPI.close();
-        } else if (window.electronAPI && typeof window.electronAPI.closeCurrentWindow === 'function') {
-            window.electronAPI.closeCurrentWindow();
-        } else {
-            window.close();
-        }
+    if (shouldCloseWindowOnLastTab({
+        spaceTabs: aliveTabs,
+        spacePinnedTabs,
+        focusedTab,
+        closeWindowOnLastTab: uiStore.settings?.closeWindowOnLastTab !== false
+    })) {
+        requestCloseCurrentWindow();
         return;
     }
 
@@ -645,14 +616,6 @@ export const executeShortcut = (key, shift = false, alt = false) => {
                     window.close();
                 }
             } else {
-                if (uiStore.isFindOpen) {
-                    uiStore.setIsFindOpen(false);
-                }
-                if (uiStore.isReaderOpen || uiStore.isReaderClosing) {
-                    uiStore.closeReaderMode(true);
-                }
-                uiStore.setIsReaderAvailable(false);
-
                 closeActiveTabOrWindow(uiStore, tabStore);
             }
             break;
@@ -1069,7 +1032,7 @@ export default function useGlobalShortcuts() {
 
             // Do not trigger global shortcuts if the user is typing in an input or textarea,
             // EXCEPT for global browser shortcuts (only let the input consume non-modifier keys and native text-editing shortcuts)
-            const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
+            const isInput = e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA' || e.target?.isContentEditable;
             if (isInput) {
                 if (!cmdOrCtrl && !e.altKey && !/^f\d{1,2}$/i.test(e.key || '')) {
                     return;
@@ -1078,7 +1041,7 @@ export default function useGlobalShortcuts() {
                 if (cmdOrCtrl && !e.altKey) {
                     const isBasicEditShortcut = !e.shiftKey && (k === 'a' || k === 'c' || k === 'v' || k === 'x' || k === 'z');
                     const isShiftEditShortcut = e.shiftKey && (k === 'v' || k === 'z');
-                    const isRedoY = !e.shiftKey && k === 'y' && (e.target.value || e.target.textContent || '').length > 0;
+                    const isRedoY = !e.shiftKey && k === 'y' && (e.target?.value || e.target?.textContent || '').length > 0;
                     const isTextNavOrDelete = (
                         k === 'arrowleft' ||
                         k === 'arrowright' ||

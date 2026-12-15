@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { registerStore, getStore } from './storeRegistry';
 
 let listenersInit = false;
 const recentlyDeletedScriptIds = new Map();
@@ -21,13 +22,10 @@ const isScriptRecentlyDeleted = (id) => {
 };
 
 const triggerUserscriptsSyncPush = (delayMs = 1500) => {
-    import('./useSyncStore')
-        .then((m) => {
-            const syncState = m?.default?.getState?.();
-            if (!syncState || syncState.syncCategories?.userscripts === false) return;
-            syncState.triggerDebouncedSync?.(delayMs);
-        })
-        .catch(() => {});
+    const syncStoreRef = getStore('sync');
+    const syncState = syncStoreRef?.getState?.();
+    if (!syncState || syncState.syncCategories?.userscripts === false) return;
+    syncState.triggerDebouncedSync?.(delayMs);
 };
 
 const useUserscriptStore = create((set, get) => ({
@@ -281,5 +279,7 @@ const useUserscriptStore = create((set, get) => ({
         return await api.userscriptsOpenInTab(url);
     }
 }));
+
+registerStore('userscript', useUserscriptStore);
 
 export default useUserscriptStore;

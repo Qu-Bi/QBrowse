@@ -5,8 +5,6 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   base: './',
   plugins: [react()],
-  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-  // 1. tauri expects a fixed port, fail if that port is not available
   clearScreen: false,
   server: {
     port: 1420,
@@ -20,15 +18,12 @@ export default defineConfig({
       'lucide-react'
     ]
   },
-  // 2. tauri uses the VITE_ prefixed variables
-  envPrefix: ['VITE_', 'TAURI_'],
+  envPrefix: ['VITE_'],
   build: {
     // Target modern engines to support BigInt (used by transformers.js)
     target: 'esnext',
-    // don't minify for debug builds
-    minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
-    // produce sourcemaps for debug builds
-    sourcemap: !!process.env.TAURI_DEBUG,
+    minify: 'esbuild',
+    sourcemap: false,
     chunkSizeWarningLimit: 2500,
     rollupOptions: {
       output: {

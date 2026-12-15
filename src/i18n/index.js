@@ -4,7 +4,7 @@ import useUIStore from '../store/useUIStore';
 import { playLanguageSwitchChime } from '../utils/languageAudio';
 import en from './bundles/en.json';
 
-const LOCALE_LOADERS = import.meta.glob('./bundles/*.json');
+const LOCALE_LOADERS = import.meta.glob(['./bundles/*.json', '!./bundles/en.json']);
 
 export const DICTIONARIES = { en };
 const IN_FLIGHT_LOADS = new Map();

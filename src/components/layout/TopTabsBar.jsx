@@ -14,7 +14,7 @@ import useTorStore from '../../store/useTorStore';
 import useProfileStore from '../../store/useProfileStore';
 import useExtensionStore from '../../store/useExtensionStore';
 import { useGitHubStore } from '../../store/useGitHubStore';
-import { renderProfileAvatar } from '../popovers/UserProfilePopover';
+import { renderProfileAvatar } from '../common/profileAvatarRenderer';
 import WindowControls from '../common/WindowControls';
 import TopBarMiniOmnibox from '../features/TopBarMiniOmnibox';
 import { getLiquidGlassInlineStyle, getLiquidGlassMenuClasses } from '../common/ContextMenuProvider';
