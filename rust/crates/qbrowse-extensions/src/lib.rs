@@ -262,13 +262,17 @@ pub fn extract_zip_safely(zip_bytes: &[u8], dest_dir: &Path) -> Result<()> {
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
+        let entry_name = entry
+            .name()
+            .map(|name| name.into_owned())
+            .unwrap_or_else(|error| format!("<invalid entry name: {error}>"));
         if entry.is_symlink() {
-            bail!("Refusing to extract symlink entry: {}", entry.name());
+            bail!("Refusing to extract symlink entry: {}", entry_name);
         }
 
         let enclosed = entry
             .enclosed_name()
-            .ok_or_else(|| anyhow!("Unsafe ZIP entry path (Zip-Slip rejected): {}", entry.name()))?;
+            .ok_or_else(|| anyhow!("Unsafe ZIP entry path (Zip-Slip rejected): {}", entry_name))?;
 
         let out_path = canonical_dest.join(enclosed);
 
@@ -278,7 +282,7 @@ pub fn extract_zip_safely(zip_bytes: &[u8], dest_dir: &Path) -> Result<()> {
             ensure!(
                 canonical_out.starts_with(&canonical_dest),
                 "Directory entry escaped destination: {}",
-                entry.name()
+                entry_name
             );
         } else {
             if let Some(parent) = out_path.parent() {
@@ -287,7 +291,7 @@ pub fn extract_zip_safely(zip_bytes: &[u8], dest_dir: &Path) -> Result<()> {
                 ensure!(
                     canonical_parent.starts_with(&canonical_dest),
                     "File parent escaped destination: {}",
-                    entry.name()
+                    entry_name
                 );
             }
             let mut out_file = fs::File::create(&out_path)
