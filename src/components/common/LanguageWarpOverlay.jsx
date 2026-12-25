@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Languages, Sparkles, Check, Globe } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import LanguageFlag from './LanguageFlag';
@@ -19,46 +20,59 @@ const GLYPH_BURST = [
 export default function LanguageWarpOverlay() {
     const [warpData, setWarpData] = useState(null);
     const [isExiting, setIsExiting] = useState(false);
+    const exitTimerRef = useRef(null);
+    const removeTimerRef = useRef(null);
 
     const isReducedMotion = useUIStore(state => 
         Boolean(state.settings?.a11yReducedMotion || state.isSystemReducedMotion)
     );
 
     useEffect(() => {
+        const clearTimers = () => {
+            if (exitTimerRef.current) {
+                clearTimeout(exitTimerRef.current);
+                exitTimerRef.current = null;
+            }
+            if (removeTimerRef.current) {
+                clearTimeout(removeTimerRef.current);
+                removeTimerRef.current = null;
+            }
+        };
+
         const handleWarp = (e) => {
             const data = e.detail;
             if (!data) return;
 
+            clearTimers();
             setWarpData(data);
             setIsExiting(false);
 
             // Extended duration to match the full swell and cathedral reverberation of the pipe organ chord
             const displayDuration = isReducedMotion ? 400 : 2400;
-            const exitTimer = setTimeout(() => {
+            exitTimerRef.current = setTimeout(() => {
                 setIsExiting(true);
             }, displayDuration);
 
-            const removeTimer = setTimeout(() => {
+            removeTimerRef.current = setTimeout(() => {
                 setWarpData(null);
                 setIsExiting(false);
             }, displayDuration + 400);
-
-            return () => {
-                clearTimeout(exitTimer);
-                clearTimeout(removeTimer);
-            };
         };
 
         window.addEventListener('qbrowse-language-warp', handleWarp);
-        return () => window.removeEventListener('qbrowse-language-warp', handleWarp);
+        return () => {
+            clearTimers();
+            window.removeEventListener('qbrowse-language-warp', handleWarp);
+        };
     }, [isReducedMotion]);
 
-    if (!warpData) return null;
+    if (!warpData || typeof document === 'undefined') return null;
 
     const meta = warpData.meta || {};
 
-    return (
+    return createPortal(
         <div 
+            key={warpData.timestamp || meta.id || 'lang-warp'}
             className={`fixed inset-0 z-[999999] pointer-events-none flex items-center justify-center overflow-hidden transition-all duration-350 ${
                 isExiting ? 'opacity-0 scale-105' : 'opacity-100 scale-100'
             }`}
@@ -169,6 +183,7 @@ export default function LanguageWarpOverlay() {
                     </div>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 }

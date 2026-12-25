@@ -361,6 +361,22 @@ fn extract_zip_safe(archive_path: &Path, canonical_dest: &Path) -> Result<Vec<Pa
     Ok(extracted)
 }
 
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(c) => out.push(c),
+        }
+    }
+    out
+}
+
 fn extract_tar_gz_safe(archive_path: &Path, canonical_dest: &Path) -> Result<Vec<PathBuf>> {
     let file = File::open(archive_path)
         .with_context(|| format!("Failed to open tar.gz {}", archive_path.display()))?;
@@ -374,11 +390,60 @@ fn extract_tar_gz_safe(archive_path: &Path, canonical_dest: &Path) -> Result<Vec
         let entry_path = entry.path()?.into_owned();
         let out_path = sanitize_archive_entry_path(canonical_dest, &entry_path)?;
 
-        if entry_type.is_symlink() || entry_type.is_hard_link() {
+        if entry_type.is_hard_link() {
             return Err(anyhow!(
-                "Unsafe link entry in tar archive: {}",
+                "Unsafe hard link entry in tar archive: {}",
                 entry_path.display()
             ));
+        }
+
+        if entry_type.is_symlink() {
+            let link_target = entry
+                .link_name()?
+                .ok_or_else(|| anyhow!("Missing symlink target for {}", entry_path.display()))?
+                .into_owned();
+
+            if link_target.as_os_str().is_empty()
+                || link_target.is_absolute()
+                || link_target
+                    .components()
+                    .any(|c| matches!(c, Component::RootDir | Component::Prefix(_)))
+            {
+                return Err(anyhow!(
+                    "Unsafe absolute symlink in tar archive: {} -> {}",
+                    entry_path.display(),
+                    link_target.display()
+                ));
+            }
+
+            let parent = out_path.parent().ok_or_else(|| {
+                anyhow!("Invalid symlink path in tar archive: {}", entry_path.display())
+            })?;
+            fs::create_dir_all(parent)?;
+            let canonical_parent = fs::canonicalize(parent)?;
+            if !canonical_parent.starts_with(canonical_dest) {
+                return Err(anyhow!("Tar symlink parent escapes destination directory"));
+            }
+
+            let resolved_target = normalize_lexical(&canonical_parent.join(&link_target));
+            if !resolved_target.starts_with(canonical_dest) || resolved_target == canonical_dest {
+                return Err(anyhow!(
+                    "Unsafe escaping symlink in tar archive: {} -> {}",
+                    entry_path.display(),
+                    link_target.display()
+                ));
+            }
+
+            if fs::symlink_metadata(&out_path).is_ok() {
+                let _ = fs::remove_file(&out_path);
+            }
+
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(&link_target, &out_path)?;
+                extracted.push(out_path);
+            }
+            continue;
         }
 
         if entry_type.is_dir() {
@@ -846,5 +911,75 @@ mod tests {
             .await
             .expect("mock server timed out")
             .unwrap();
+    }
+
+    #[test]
+    fn test_extract_tar_gz_safe_symlinks() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+
+        let base = std::env::temp_dir().join(format!("qbrowse_ai_symlink_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let dest = base.join("dest");
+        fs::create_dir_all(&dest).unwrap();
+        let canonical_dest = fs::canonicalize(&dest).unwrap();
+
+        // Safe relative intra-directory symlink (like llama.cpp macOS dylibs)
+        let safe_tgz = base.join("safe.tar.gz");
+        {
+            let gz = GzEncoder::new(File::create(&safe_tgz).unwrap(), Compression::default());
+            let mut builder = tar::Builder::new(gz);
+            let payload = b"dylib-bytes";
+            let mut hdr = tar::Header::new_gnu();
+            hdr.set_size(payload.len() as u64);
+            hdr.set_mode(0o755);
+            hdr.set_cksum();
+            builder
+                .append_data(&mut hdr, "llama-b1/libggml-rpc.0.1.0.dylib", &payload[..])
+                .unwrap();
+
+            let mut link_hdr = tar::Header::new_gnu();
+            link_hdr.set_entry_type(tar::EntryType::Symlink);
+            link_hdr.set_size(0);
+            link_hdr.set_mode(0o777);
+            link_hdr.set_cksum();
+            builder
+                .append_link(
+                    &mut link_hdr,
+                    "llama-b1/libggml-rpc.0.dylib",
+                    "libggml-rpc.0.1.0.dylib",
+                )
+                .unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        extract_tar_gz_safe(&safe_tgz, &canonical_dest).unwrap();
+        assert!(dest.join("llama-b1/libggml-rpc.0.1.0.dylib").is_file());
+        #[cfg(unix)]
+        {
+            let link_path = dest.join("llama-b1/libggml-rpc.0.dylib");
+            assert!(fs::symlink_metadata(&link_path).unwrap().file_type().is_symlink());
+            assert_eq!(
+                fs::read_link(&link_path).unwrap(),
+                PathBuf::from("libggml-rpc.0.1.0.dylib")
+            );
+        }
+
+        // Escaping relative symlink must be rejected
+        let evil_tgz = base.join("evil.tar.gz");
+        {
+            let gz = GzEncoder::new(File::create(&evil_tgz).unwrap(), Compression::default());
+            let mut builder = tar::Builder::new(gz);
+            let mut link_hdr = tar::Header::new_gnu();
+            link_hdr.set_entry_type(tar::EntryType::Symlink);
+            link_hdr.set_size(0);
+            link_hdr.set_mode(0o777);
+            link_hdr.set_cksum();
+            builder
+                .append_link(&mut link_hdr, "llama-b1/bad.dylib", "../../etc/passwd")
+                .unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+        }
+        assert!(extract_tar_gz_safe(&evil_tgz, &canonical_dest).is_err());
+        let _ = fs::remove_dir_all(&base);
     }
 }

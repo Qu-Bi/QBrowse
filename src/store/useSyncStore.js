@@ -854,11 +854,22 @@ function buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, dele
             uiSettings._syncAppFontFileName = uiSettings.appFontFileName || '';
         }
     }
-    if (uiSettings.customWallpaperSource !== 'url') {
+    const origWpUrl = typeof uiSettings.customWallpaperOriginalUrl === 'string' && /^https?:\/\//i.test(uiSettings.customWallpaperOriginalUrl)
+        ? uiSettings.customWallpaperOriginalUrl
+        : '';
+    const directWpUrl = typeof uiSettings.customWallpaper === 'string' && /^https?:\/\//i.test(uiSettings.customWallpaper)
+        ? uiSettings.customWallpaper
+        : '';
+    const canonicalWpUrl = origWpUrl || directWpUrl;
+    if (uiSettings.customWallpaperSource === 'url' || canonicalWpUrl) {
+        if (canonicalWpUrl) {
+            uiSettings.customWallpaperSource = 'url';
+            uiSettings.customWallpaper = canonicalWpUrl;
+            uiSettings.customWallpaperOriginalUrl = canonicalWpUrl;
+        }
+    } else {
         delete uiSettings.customWallpaper;
         delete uiSettings.customWallpaperOriginalUrl;
-    } else if (uiSettings.customWallpaperOriginalUrl) {
-        uiSettings.customWallpaper = uiSettings.customWallpaperOriginalUrl;
     }
     uiSettings._syncActivePresetId = uiState?.activePresetId || uiState?.activePreset || 'default';
     uiSettings._syncActivePreset = uiSettings._syncActivePresetId;
@@ -1414,12 +1425,15 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0, 
                 }
             }
         });
+        if (decryptedSettings.customWallpaperSource === 'default' && currentSettings.customWallpaperSource === 'url') {
+            useUIStore.getState().setCustomWallpaper(null, 'default', null);
+        }
         if (typeof document !== 'undefined' && !document.documentElement.classList.contains('eco-mode')) {
             const blurMap = { subtle: '14px', balanced: '24px', frosted: '40px', off: '0px' };
-            if (decryptedSettings.glassBlur && blurMap[decryptedSettings.glassBlur]) {
+            if (typeof decryptedSettings.uiGlassBlur === 'number') {
+                document.documentElement.style.setProperty('--glass-blur', `${Math.round(decryptedSettings.uiGlassBlur)}px`);
+            } else if (decryptedSettings.glassBlur && blurMap[decryptedSettings.glassBlur]) {
                 document.documentElement.style.setProperty('--glass-blur', blurMap[decryptedSettings.glassBlur]);
-            } else if (typeof decryptedSettings.wallpaperBlur === 'number') {
-                document.documentElement.style.setProperty('--glass-blur', `${Math.round(decryptedSettings.wallpaperBlur)}px`);
             }
         }
         if (decryptedSettings.appLanguage) {

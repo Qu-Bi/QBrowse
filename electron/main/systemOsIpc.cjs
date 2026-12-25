@@ -458,6 +458,43 @@ module.exports = function registerSystemOsIpc(ctx) {
                         ctx._cachedDefaultBrowserTimestamp = Date.now();
                         resolve(isDefault);
                     })();
+                } else if (process.platform === 'darwin') {
+                    const { execFile } = require('child_process');
+                    const plistPath = path.join(
+                        process.env.HOME || os.homedir(),
+                        'Library',
+                        'Preferences',
+                        'com.apple.LaunchServices',
+                        'com.apple.launchservices.secure.plist'
+                    );
+                    execFile('plutil', ['-convert', 'json', '-o', '-', plistPath], { encoding: 'utf8', timeout: 2500 }, (err, stdout) => {
+                        let isDefault = null;
+                        if (!err && stdout) {
+                            try {
+                                const parsed = JSON.parse(stdout);
+                                const handlers = Array.isArray(parsed?.LSHandlers) ? parsed.LSHandlers : [];
+                                const httpHandler = handlers.find(h => String(h?.LSHandlerURLScheme || '').toLowerCase() === 'http');
+                                const httpsHandler = handlers.find(h => String(h?.LSHandlerURLScheme || '').toLowerCase() === 'https');
+                                if (httpHandler || httpsHandler) {
+                                    const httpRole = String(httpHandler?.LSHandlerRoleAll || '').toLowerCase();
+                                    const httpsRole = String(httpsHandler?.LSHandlerRoleAll || '').toLowerCase();
+                                    const matchesQBrowse = (r) => r === 'com.qbrowse.app' || r.includes('qbrowse');
+                                    isDefault = Boolean(
+                                        (httpHandler ? matchesQBrowse(httpRole) : true) &&
+                                        (httpsHandler ? matchesQBrowse(httpsRole) : true)
+                                    );
+                                }
+                            } catch (_) {}
+                        }
+                        if (isDefault === null) {
+                            const isHttp = typeof app.isDefaultProtocolClient === 'function' && app.isDefaultProtocolClient('http');
+                            const isHttps = typeof app.isDefaultProtocolClient === 'function' && app.isDefaultProtocolClient('https');
+                            isDefault = Boolean(isHttp && isHttps);
+                        }
+                        ctx._cachedDefaultBrowserStatus = isDefault;
+                        ctx._cachedDefaultBrowserTimestamp = Date.now();
+                        resolve(isDefault);
+                    });
                 } else {
                     const isHttp = typeof app.isDefaultProtocolClient === 'function' && app.isDefaultProtocolClient('http');
                     const isHttps = typeof app.isDefaultProtocolClient === 'function' && app.isDefaultProtocolClient('https');
@@ -627,14 +664,15 @@ module.exports = function registerSystemOsIpc(ctx) {
                 const isDefault = await checkIsDefaultBrowserAsync(true);
                 return { success: true, isDefault, openedSystemSettings: false, platform: process.platform };
             } else if (process.platform === 'darwin') {
+                let setHttpOk = false;
                 if (typeof app.setAsDefaultProtocolClient === 'function') {
-                    try { app.setAsDefaultProtocolClient('http'); } catch (_) {}
+                    try { setHttpOk = Boolean(app.setAsDefaultProtocolClient('http')); } catch (_) {}
                     try { app.setAsDefaultProtocolClient('https'); } catch (_) {}
                     try { app.setAsDefaultProtocolClient('qbrowse'); } catch (_) {}
                 }
                 const isDefault = await checkIsDefaultBrowserAsync(true);
                 let openedSystemSettings = false;
-                if (!isDefault) {
+                if (!isDefault && !setHttpOk) {
                     openedSystemSettings = await openMacDefaultBrowserSettings(false);
                 }
                 return { success: true, isDefault, openedSystemSettings, platform: process.platform };

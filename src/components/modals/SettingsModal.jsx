@@ -198,6 +198,7 @@ const SettingsModalContent = () => {
         setCustomWallpaper,
         setWallpaperDimming,
         setWallpaperBlur,
+        setUiGlassBlur,
         setWallpaperVideoLoopMode,
         setWallpaperVideoCrossfadeDuration,
         resetCustomWallpaper,
@@ -762,6 +763,7 @@ const SettingsModalContent = () => {
     const customWallpaperOriginalUrl = settings?.customWallpaperOriginalUrl;
     const wallpaperDimming = settings?.wallpaperDimming ?? 25;
     const wallpaperBlur = settings?.wallpaperBlur ?? 24;
+    const uiGlassBlur = settings?.uiGlassBlur ?? 24;
     const blurWallpaper = settings?.blurWallpaper ?? false;
     const wallpaperVideoLoopMode = settings?.wallpaperVideoLoopMode || 'crossfade';
     const wallpaperVideoCrossfadeDuration = settings?.wallpaperVideoCrossfadeDuration ?? 1.2;
@@ -1858,6 +1860,7 @@ const SettingsModalContent = () => {
                                     setTheme,
                                     setUpdateData,
                                     setWallpaperBlur,
+                                    setUiGlassBlur,
                                     setWallpaperDimming,
                                     setWallpaperUrlInput,
                                     setWallpaperVideoCrossfadeDuration,
@@ -1890,6 +1893,7 @@ const SettingsModalContent = () => {
                                     updateSpace,
                                     user,
                                     wallpaperBlur,
+                                    uiGlassBlur,
                                     wallpaperDimming,
                                     wallpaperUrlInput,
                                     wallpaperVideoCrossfadeDuration,

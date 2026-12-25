@@ -11,6 +11,23 @@ import React, { useEffect, useRef } from 'react';
 // Regex patterns to detect shortcuts: (Cmd+B), (Ctrl+Alt+R), (Esc), (Shift+Enter / Shift+F3), etc.
 const SHORTCUT_REGEX = /\((?:(?:Ctrl|Cmd|CMD|Alt|Shift|Option|Meta|Super|Win)\s*[\+\-]\s*)*[A-Za-z0-9\+\-\/\s\\]{1,20}\)|\((?:Esc|Escape|Enter|Return|Space|Backspace|Delete|Tab|F\d{1,2})\)/i;
 
+const isMacPlatform = () => {
+    try {
+        if (typeof window !== 'undefined' && window.electronAPI?.platform) {
+            return window.electronAPI.platform === 'darwin';
+        }
+        if (typeof navigator !== 'undefined') {
+            return /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '');
+        }
+    } catch (_) {}
+    return false;
+};
+
+const formatMacShortcutText = (str, isMac) => {
+    if (!isMac || !str || typeof str !== 'string') return str;
+    return str.replace(/\bCtrl\b/gi, 'Cmd');
+};
+
 export default function LiquidTooltip() {
     const tooltipRef = useRef(null);
     const labelRef = useRef(null);
@@ -142,18 +159,19 @@ export default function LiquidTooltip() {
         };
 
         const renderContent = (rawText, trigger) => {
+            const isMac = isMacPlatform();
             const { label, shortcut, subtext } = parseTooltipText(rawText, trigger);
-            labelEl.textContent = label;
+            labelEl.textContent = formatMacShortcutText(label, isMac);
 
             if (shortcut) {
-                kbdEl.textContent = shortcut;
+                kbdEl.textContent = formatMacShortcutText(shortcut, isMac);
                 kbdEl.style.display = 'inline-flex';
             } else {
                 kbdEl.style.display = 'none';
             }
 
             if (subtext) {
-                subtextEl.textContent = `• ${subtext}`;
+                subtextEl.textContent = `• ${formatMacShortcutText(subtext, isMac)}`;
                 subtextEl.style.display = 'inline';
             } else {
                 subtextEl.style.display = 'none';

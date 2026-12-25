@@ -1354,13 +1354,14 @@ if (isFlagOn('enable-webgpu', false)) app.commandLine.appendSwitch('enable-unsaf
 if (isFlagOn('strict-origin-isolation', false)) app.commandLine.appendSwitch('site-per-process');
 if (isFlagOn('disable-hyperlink-auditing', true)) app.commandLine.appendSwitch('no-pings');
 
-// Discrete High-Performance GPU: enabled by default (disable in Eco mode or qbrowse://flags)
-if (perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', true)) {
+// Discrete High-Performance GPU: enabled by default on Win/Linux (skip on macOS unified memory Metal)
+if (process.platform !== 'darwin' && perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', true)) {
     app.commandLine.appendSwitch('force_high_performance_gpu');
 }
 
-// Bound GPU shader/program cache and working-set memory when not in Ultra mode
-if (perfMode !== 'ultra') {
+// Bound GPU shader/program cache and working-set memory on Win/Linux when not in Ultra mode.
+// On macOS Apple Silicon (unified memory + Metal), capping at 256MB evicts live compositor tiles and flickers.
+if (process.platform !== 'darwin' && perfMode !== 'ultra') {
     app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384');
     app.commandLine.appendSwitch('force-gpu-mem-available-mb', perfMode === 'eco' ? '128' : '256');
 }

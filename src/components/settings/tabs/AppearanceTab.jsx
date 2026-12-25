@@ -66,6 +66,7 @@ export default function AppearanceTab(props) {
         setTextHighlightStyle,
         setTheme,
         setWallpaperBlur,
+        setUiGlassBlur,
         setWallpaperDimming,
         setWallpaperUrlInput,
         setWallpaperVideoCrossfadeDuration,
@@ -80,6 +81,7 @@ export default function AppearanceTab(props) {
         theme,
         toggleSetting,
         wallpaperBlur,
+        uiGlassBlur,
         wallpaperDimming,
         wallpaperUrlInput,
         wallpaperVideoCrossfadeDuration,
@@ -823,6 +825,27 @@ export default function AppearanceTab(props) {
                             />
                         </SettingCard>
 
+                        {blurWallpaper && (
+                            <SettingCard
+                                icon={SlidersHorizontal}
+                                title={t('cfg.appearance.wallpaperBlurAmountTitle', null, 'Wallpaper Blur Intensity')}
+                                description={t('cfg.appearance.wallpaperBlurAmountDesc', null, 'Adjust background wallpaper blur without affecting UI panel frosted glass blur.')}
+                            >
+                                <div className="flex items-center gap-3 flex-shrink-0">
+                                    <input
+                                        type="range"
+                                        min={0}
+                                        max={48}
+                                        step={2}
+                                        value={wallpaperBlur}
+                                        onChange={(e) => setWallpaperBlur(Number(e.target.value))}
+                                        className={`w-32 sm:w-44 h-1.5 ${isBright ? 'bg-black/10' : 'bg-white/10'} rounded-lg appearance-none cursor-pointer accent-accent`}
+                                    />
+                                    <span className="text-xs font-mono font-semibold text-accent w-10 text-right select-none">{wallpaperBlur}px</span>
+                                </div>
+                            </SettingCard>
+                        )}
+
                         {isCurrentLive && (
                             <>
                                 <SettingCard
@@ -947,11 +970,11 @@ export default function AppearanceTab(props) {
                                 min={0}
                                 max={48}
                                 step={2}
-                                value={wallpaperBlur}
-                                onChange={(e) => setWallpaperBlur(Number(e.target.value))}
+                                value={uiGlassBlur}
+                                onChange={(e) => setUiGlassBlur(Number(e.target.value))}
                                 className={`w-32 sm:w-44 h-1.5 ${isBright ? 'bg-black/10' : 'bg-white/10'} rounded-lg appearance-none cursor-pointer accent-accent`}
                             />
-                            <span className="text-xs font-mono font-semibold text-accent w-10 text-right select-none">{wallpaperBlur}px</span>
+                            <span className="text-xs font-mono font-semibold text-accent w-10 text-right select-none">{uiGlassBlur}px</span>
                         </div>
                     </SettingCard>
 

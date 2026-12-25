@@ -39,6 +39,12 @@ function getTorMirrorUrls() {
             'https://archive.torproject.org/tor-package-archive/torbrowser/14.0.6/tor-expert-bundle-windows-x86_64-14.0.6.tar.gz'
         ];
     } else if (process.platform === 'darwin') {
+        if (process.arch === 'arm64') {
+            return [
+                'https://archive.torproject.org/tor-package-archive/torbrowser/14.5/tor-expert-bundle-macos-aarch64-14.5.tar.gz',
+                'https://archive.torproject.org/tor-package-archive/torbrowser/14.0.7/tor-expert-bundle-macos-aarch64-14.0.7.tar.gz'
+            ];
+        }
         return [
             'https://archive.torproject.org/tor-package-archive/torbrowser/14.0.7/tor-expert-bundle-macos-x86_64-14.0.7.tar.gz',
             'https://archive.torproject.org/tor-package-archive/torbrowser/14.0.6/tor-expert-bundle-macos-x86_64-14.0.6.tar.gz'
@@ -363,6 +369,12 @@ async function downloadAndInstallTor(onProgress) {
             } catch (e) {
                 console.warn('[TorEngine] Failed to chmod extracted bundle:', e.message);
             }
+            if (process.platform === 'darwin') {
+                try {
+                    const { execFileSync } = require('child_process');
+                    execFileSync('xattr', ['-cr', binDir], { stdio: 'ignore', timeout: 5000 });
+                } catch (_) {}
+            }
         }
 
         const torExe = findTorExecutable();
@@ -564,10 +576,24 @@ async function startTor(onStatusChange, onBootstrap, onLog) {
         return { success: true, mode: 'running', socksPort: activeSocksPort };
     }
 
-    // 3. Locate tor.exe
+    // 3. Locate tor executable (and replace stale x86_64 cached bundle on Apple Silicon)
     let torExe = findTorExecutable();
+    if (torExe && process.platform === 'darwin' && process.arch === 'arm64') {
+        const binDir = getTorBinDir();
+        if (torExe.startsWith(binDir)) {
+            try {
+                const { execFileSync } = require('child_process');
+                const archInfo = execFileSync('file', [torExe], { encoding: 'utf8', timeout: 3000 });
+                if (archInfo.includes('x86_64') && !archInfo.includes('arm64')) {
+                    debugLog('[TorEngine] Removing stale x86_64 Tor bundle on Apple Silicon to download aarch64...');
+                    try { fs.rmSync(binDir, { recursive: true, force: true }); } catch (_) {}
+                    torExe = null;
+                }
+            } catch (_) {}
+        }
+    }
     if (!torExe) {
-        debugLog('[TorEngine] tor.exe not found locally. Initiating download...');
+        debugLog('[TorEngine] tor executable not found locally. Initiating download...');
         if (typeof onStatusChange === 'function') onStatusChange('downloading');
         torExe = await downloadAndInstallTor((pct) => {
             if (typeof onBootstrap === 'function') onBootstrap(pct);
@@ -635,6 +661,8 @@ async function startTor(onStatusChange, onBootstrap, onLog) {
             const env = { ...process.env };
             if (process.platform === 'linux') {
                 env.LD_LIBRARY_PATH = [torDir, path.join(torDir, 'lib'), getTorBinDir(), path.join(getTorBinDir(), 'tor'), env.LD_LIBRARY_PATH].filter(Boolean).join(':');
+            } else if (process.platform === 'darwin') {
+                env.DYLD_LIBRARY_PATH = [torDir, path.join(torDir, 'lib'), getTorBinDir(), path.join(getTorBinDir(), 'tor'), env.DYLD_LIBRARY_PATH].filter(Boolean).join(':');
             }
 
             torProcess = spawn(torExe, args, {

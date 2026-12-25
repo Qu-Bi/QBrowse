@@ -84,6 +84,7 @@ export default function App() {
     const customWallpaper = useUIStore(state => state.settings?.customWallpaper);
     const wallpaperDimming = useUIStore(state => state.settings?.wallpaperDimming ?? 25);
     const wallpaperBlur = useUIStore(state => state.settings?.wallpaperBlur ?? 24);
+    const uiGlassBlur = useUIStore(state => state.settings?.uiGlassBlur ?? 24);
     const blurWallpaper = useUIStore(state => state.settings?.blurWallpaper ?? false);
     const loadStoredWallpaper = useUIStore(state => state.loadStoredWallpaper);
     const isBooting = useUIStore(state => state.isBooting);
@@ -127,9 +128,9 @@ export default function App() {
     useEffect(() => {
         const root = document.documentElement;
         if (!root.classList.contains('eco-mode')) {
-            root.style.setProperty('--glass-blur', `${wallpaperBlur}px`);
+            root.style.setProperty('--glass-blur', `${uiGlassBlur}px`);
         }
-    }, [wallpaperBlur]);
+    }, [uiGlassBlur]);
 
 
     const { onDragOver, onDragLeave, onDropRoot } = useDragAndDrop();

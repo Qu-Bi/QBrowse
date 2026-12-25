@@ -57,7 +57,7 @@ let unsubscribePerformanceProfile = null;
 export const shouldOptimizeEcoVisuals = (tier, reduceVisualsOnEco) =>
     tier === 'eco' && reduceVisualsOnEco !== false;
 
-const applyPerformanceDom = (tier, reduceVisualsOnEco, wallpaperBlur) => {
+const applyPerformanceDom = (tier, reduceVisualsOnEco, uiGlassBlur) => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     const resolvedTier = tier || 'balanced';
@@ -73,13 +73,13 @@ const applyPerformanceDom = (tier, reduceVisualsOnEco, wallpaperBlur) => {
     } else if (resolvedTier === 'ultra') {
         root.classList.remove('eco-mode');
         root.classList.add('ultra-mode');
-        root.style.setProperty('--glass-blur', `${wallpaperBlur ?? 24}px`);
+        root.style.setProperty('--glass-blur', `${uiGlassBlur ?? 24}px`);
         root.style.setProperty('--animation-speed', '0.32s');
     } else {
         // balanced, or eco with visual optimization turned off
         root.classList.remove('eco-mode');
         root.classList.remove('ultra-mode');
-        root.style.setProperty('--glass-blur', `${wallpaperBlur ?? 24}px`);
+        root.style.setProperty('--glass-blur', `${uiGlassBlur ?? 24}px`);
         root.style.setProperty('--animation-speed', '0.24s');
     }
 };
@@ -326,6 +326,7 @@ const defaultSettings = {
     customWallpaperOriginalUrl: null,
     wallpaperDimming: 25,
     wallpaperBlur: 24,
+    uiGlassBlur: 24,
     blurWallpaper: false,
     pauseWallpaperInBackground: true,
     pauseWallpaperInEcoMode: true,
@@ -427,6 +428,9 @@ const loadSettings = () => {
             }
             if (parsed.wallpaperBlur === undefined) {
                 parsed.wallpaperBlur = 24;
+            }
+            if (parsed.uiGlassBlur === undefined) {
+                parsed.uiGlassBlur = 24;
             }
             if (parsed.blurWallpaper === undefined) {
                 parsed.blurWallpaper = false;
@@ -4119,6 +4123,11 @@ const useUIStore = create((set, get) => ({
       const raw = Math.max(0, Math.min(48, Number(blur) ?? 24));
       const val = Math.round(raw);
       get().setSettingValue('wallpaperBlur', val);
+  },
+  setUiGlassBlur: (blur) => {
+      const raw = Math.max(0, Math.min(48, Number(blur) ?? 24));
+      const val = Math.round(raw);
+      get().setSettingValue('uiGlassBlur', val);
       if (typeof document !== 'undefined') {
           const root = document.documentElement;
           if (!root.classList.contains('eco-mode')) {
@@ -4813,7 +4822,7 @@ const useUIStore = create((set, get) => ({
           reduceVisualsOnEco: reducePref,
           bfcacheEnabled: profile.bfcacheEnabled !== false
         });
-        applyPerformanceDom(activeTier, reducePref, get().settings?.wallpaperBlur);
+        applyPerformanceDom(activeTier, reducePref, get().settings?.uiGlassBlur);
       };
 
       const profile = await window.electronAPI.getHardwareProfile();
@@ -4855,7 +4864,7 @@ const useUIStore = create((set, get) => ({
         hardwareProfile: updatedProfile || get().hardwareProfile
       });
 
-      applyPerformanceDom(activeTier, reduceVisualsOnEco, get().settings?.wallpaperBlur);
+      applyPerformanceDom(activeTier, reduceVisualsOnEco, get().settings?.uiGlassBlur);
       return activeTier;
     } catch (e) {
       console.warn('[PerformanceProfile] Mode change error:', e);
@@ -4911,7 +4920,7 @@ const useUIStore = create((set, get) => ({
     const nextEnabled = Boolean(enabled);
     // Apply optimistically so toggling visuals responds instantaneously
     set({ reduceVisualsOnEco: nextEnabled });
-    applyPerformanceDom(get().activePerformanceTier, nextEnabled, get().settings?.wallpaperBlur);
+    applyPerformanceDom(get().activePerformanceTier, nextEnabled, get().settings?.uiGlassBlur);
     try {
       if (window.electronAPI?.setPerformanceSettings) {
         const updated = await window.electronAPI.setPerformanceSettings({ reduceVisualsOnEco: nextEnabled });
@@ -4922,7 +4931,7 @@ const useUIStore = create((set, get) => ({
           activePerformanceTier: resolvedTier,
           hardwareProfile: updated || get().hardwareProfile
         });
-        applyPerformanceDom(resolvedTier, resolvedPref, get().settings?.wallpaperBlur);
+        applyPerformanceDom(resolvedTier, resolvedPref, get().settings?.uiGlassBlur);
       }
     } catch (e) {
       console.warn('[PerformanceProfile] Visual setting error:', e);

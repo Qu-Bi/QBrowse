@@ -127,24 +127,63 @@ function getBundledBinDir() {
     return dir;
 }
 
+function findBinaryInDir(rootDir, exeName, maxDepth = 3) {
+    if (!rootDir || !fs.existsSync(rootDir)) return null;
+    const direct = path.join(rootDir, exeName);
+    try {
+        if (fs.existsSync(direct) && fs.statSync(direct).isFile()) return direct;
+    } catch (_) {}
+    const walk = (dir, depth) => {
+        if (depth > maxDepth) return null;
+        let entries;
+        try {
+            entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch (_) {
+            return null;
+        }
+        for (const entry of entries) {
+            const full = path.join(dir, entry.name);
+            if (entry.name === exeName) {
+                try {
+                    if (fs.statSync(full).isFile()) return full;
+                } catch (_) {}
+            }
+            if (entry.isDirectory()) {
+                const nested = walk(full, depth + 1);
+                if (nested) return nested;
+            }
+        }
+        return null;
+    };
+    return walk(rootDir, 1);
+}
+
+function clearMacQuarantine(dir) {
+    if (process.platform !== 'darwin' || !dir) return;
+    try {
+        const { execFileSync } = require('child_process');
+        execFileSync('xattr', ['-cr', dir], { stdio: 'ignore', timeout: 5000 });
+    } catch (_) {}
+}
+
 function resolveBinaryPath() {
     const exeName = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
-    const bundledPath = path.join(getBundledBinDir(), exeName);
-    const userPath = path.join(getBinDir(), exeName);
+    const bundledPath = findBinaryInDir(getBundledBinDir(), exeName);
+    const userPath = findBinaryInDir(getBinDir(), exeName);
 
     // 1. If bundled binary exists, ensure user AppData bin has modern binaries and runtime DLLs
-    if (fs.existsSync(bundledPath)) {
+    if (bundledPath && fs.existsSync(bundledPath)) {
         try {
             ensureMsvcRuntime(getBundledBinDir());
             ensureMsvcRuntime(getBinDir());
             const bundledStats = fs.statSync(bundledPath);
-            const userStats = fs.existsSync(userPath) ? fs.statSync(userPath) : null;
+            const userStats = userPath && fs.existsSync(userPath) ? fs.statSync(userPath) : null;
             const bundledBuild = getBinaryBuildNumber(bundledPath);
             const userBuild = userStats ? getBinaryBuildNumber(userPath) : 0;
 
             if (!userStats || userBuild < bundledBuild || userBuild < MIN_SUPPORTED_ENGINE_BUILD || bundledStats.mtimeMs > userStats.mtimeMs || bundledStats.size !== userStats.size) {
                 appendLog(`[AI ENGINE] Synchronizing modern llama.cpp binaries (build ${bundledBuild || TARGET_ENGINE_TAG}) to AppData...`);
-                const bundledDir = getBundledBinDir();
+                const bundledDir = path.dirname(bundledPath);
                 const userDir = getBinDir();
                 const files = fs.readdirSync(bundledDir);
                 for (const f of files) {
@@ -170,18 +209,19 @@ function resolveBinaryPath() {
         } catch (e) {
             appendLog(`[AI ENGINE] Error during binary synchronization: ${e.message}`);
         }
-        if (fs.existsSync(userPath)) return userPath;
+        const resolvedUser = findBinaryInDir(getBinDir(), exeName);
+        if (resolvedUser && fs.existsSync(resolvedUser)) return resolvedUser;
         return bundledPath;
     }
 
-    // 2. Fall back to user AppData bin dir
-    if (fs.existsSync(userPath)) {
+    // 2. Fall back to user AppData bin dir (supports nested extracted dirs like llama-b11796/llama-server)
+    if (userPath && fs.existsSync(userPath)) {
         const userBuild = getBinaryBuildNumber(userPath);
         if (userBuild > 0 && userBuild < MIN_SUPPORTED_ENGINE_BUILD) {
             appendLog(`[WARN] Installed llama-server build (${userBuild}) is older than required minimum (${MIN_SUPPORTED_ENGINE_BUILD}) for Gemma 4. Auto-update required.`);
             return null; // Forces ensureEngineExists to download the modern build
         }
-        ensureMsvcRuntime(getBinDir());
+        ensureMsvcRuntime(path.dirname(userPath));
         return userPath;
     }
 
@@ -560,10 +600,11 @@ async function startLlamaServer(options = {}, onLog, onStatusChange) {
                             try { fs.unlinkSync(zipPath); } catch (_) {}
                             
                             const finalExeName = isWin ? 'llama-server.exe' : 'llama-server';
-                            const finalBinPath = path.join(targetBinDir, finalExeName);
+                            const finalBinPath = findBinaryInDir(targetBinDir, finalExeName) || path.join(targetBinDir, finalExeName);
                             if (!isWin && fs.existsSync(finalBinPath)) {
                                 fs.chmodSync(finalBinPath, 0o755);
                             }
+                            clearMacQuarantine(targetBinDir);
 
                             try {
                                 fs.writeFileSync(path.join(targetBinDir, ENGINE_VERSION_FILE), JSON.stringify({
@@ -670,6 +711,11 @@ async function startLlamaServer(options = {}, onLog, onStatusChange) {
                 ...process.env,
                 PATH: `${binDir}${path.delimiter}${getBinDir()}${path.delimiter}${process.env.PATH || ''}`
             };
+            if (process.platform === 'darwin') {
+                spawnEnv.DYLD_LIBRARY_PATH = [binDir, getBinDir(), process.env.DYLD_LIBRARY_PATH].filter(Boolean).join(':');
+            } else if (process.platform === 'linux') {
+                spawnEnv.LD_LIBRARY_PATH = [binDir, getBinDir(), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':');
+            }
 
             const proc = spawn(binaryPath, args, { cwd: binDir, env: spawnEnv });
             serverProcess = proc;
@@ -913,8 +959,10 @@ async function updateEngine(onStatusChange = null) {
                         await rustBridge.aiExtractArchiveSafe(zipPath, targetBinDir);
                         try { fs.unlinkSync(zipPath); } catch (_) {}
                         
-                        const finalExe = path.join(targetBinDir, isWin ? 'llama-server.exe' : 'llama-server');
+                        const finalExeName = isWin ? 'llama-server.exe' : 'llama-server';
+                        const finalExe = findBinaryInDir(targetBinDir, finalExeName) || path.join(targetBinDir, finalExeName);
                         if (!isWin && fs.existsSync(finalExe)) fs.chmodSync(finalExe, 0o755);
+                        clearMacQuarantine(targetBinDir);
                         ensureMsvcRuntime(targetBinDir);
                         try {
                             fs.writeFileSync(path.join(targetBinDir, ENGINE_VERSION_FILE), JSON.stringify({

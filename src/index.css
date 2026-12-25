@@ -1317,16 +1317,13 @@ aside#qbrowse-sidebar.is-hidden {
   0% {
     transform: scale(0.05);
     opacity: 1;
-    filter: blur(0px);
   }
   50% {
     opacity: 0.65;
-    filter: blur(2px);
   }
   100% {
     transform: scale(2.8);
     opacity: 0;
-    filter: blur(6px);
   }
 }
 
@@ -1345,15 +1342,12 @@ aside#qbrowse-sidebar.is-hidden {
   0% {
     transform: perspective(1200px) translateZ(120px) rotateX(16deg) scale(0.72);
     opacity: 0;
-    filter: blur(10px) brightness(1.8);
   }
   25% {
     opacity: 1;
-    filter: blur(0px) brightness(1.2);
   }
   75% {
     transform: perspective(1200px) translateZ(0px) rotateX(0deg) scale(1.0);
-    filter: brightness(1);
     opacity: 1;
   }
   100% {
@@ -1366,16 +1360,13 @@ aside#qbrowse-sidebar.is-hidden {
   0% {
     transform: translate(0, 0) scale(0.4) rotate(0deg);
     opacity: 0;
-    filter: blur(4px);
   }
   25% {
     opacity: 0.9;
-    filter: blur(0px);
   }
   100% {
     transform: var(--flight-vector) scale(1.6) rotate(var(--flight-rot, 25deg));
     opacity: 0;
-    filter: blur(3px);
   }
 }
 
@@ -1412,7 +1403,7 @@ aside#qbrowse-sidebar.is-hidden {
 
 .animate-lang-portal {
   animation: langSuperPortal 1.1s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity, filter;
+  will-change: transform, opacity;
 }
 
 .animate-lang-glyph {

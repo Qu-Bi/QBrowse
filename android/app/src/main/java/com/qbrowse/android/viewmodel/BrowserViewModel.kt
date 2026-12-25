@@ -2158,6 +2158,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     blurRadiusDp = synced.wallpaperBlur ?: currentWp.blurRadiusDp,
                     pcUsesLocalFileWallpaper = true,
                 )
+                wpSrc == "default" && currentWp.source == WallpaperSource.QSYNC_URL -> currentWp.copy(
+                    source = WallpaperSource.PRESET,
+                    customUri = null,
+                    isVideo = false,
+                    dimming = synced.wallpaperDimming ?: currentWp.dimming,
+                    blurEnabled = synced.blurWallpaper ?: currentWp.blurEnabled,
+                    blurRadiusDp = synced.wallpaperBlur ?: currentWp.blurRadiusDp,
+                    pcUsesLocalFileWallpaper = false,
+                )
                 else -> currentWp.copy(
                     dimming = synced.wallpaperDimming ?: currentWp.dimming,
                     blurEnabled = synced.blurWallpaper ?: currentWp.blurEnabled,

@@ -217,8 +217,17 @@ export function useTranslation() {
         const store = useUIStore.getState();
         const resolved = resolveActiveLanguage(newCode);
         await loadLocale(resolved);
-        triggerLanguageWarp(resolved);
         store.setSettingValue('appLanguage', newCode);
+        // Wait for the locale re-render to settle so frame 0 of the warp animation runs smoothly
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    triggerLanguageWarp(resolved);
+                });
+            });
+        } else {
+            triggerLanguageWarp(resolved);
+        }
     };
 
     return {
