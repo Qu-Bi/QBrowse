@@ -60,6 +60,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
@@ -81,6 +82,7 @@ import com.qbrowse.android.model.PillState
 import com.qbrowse.android.model.SpaceType
 import com.qbrowse.android.theme.LocalBackdropBlurAvailable
 import com.qbrowse.android.theme.LocalQBrowseColors
+import com.qbrowse.android.theme.LocalWebBackdropState
 import com.qbrowse.android.theme.LocalWebScrollYState
 import com.qbrowse.android.theme.QBrowseMotion
 import com.qbrowse.android.theme.bounceClick
@@ -198,48 +200,15 @@ fun MorphingBottomPill(
         val safeMinW = animatedMinW.coerceIn(0.dp, containerMaxW)
         val safeMaxW = animatedMaxW.coerceIn(safeMinW, containerMaxW)
         val canHazeBlur = LocalBackdropBlurAvailable.current
-        val useWebBackdrop = webBackdrop != null && qColors.isLiquidGlass && !canHazeBlur
         var lastPulseMs by remember { mutableLongStateOf(0L) }
-        val glassAlpha = (qColors.glassTintOpacity + 0.26f).coerceIn(0.62f, 0.86f)
         val baseContainerModifier = Modifier
             .widthIn(min = safeMinW, max = safeMaxW)
             .animateContentSize(
                 animationSpec = QBrowseMotion.PillSizeSpring,
             )
-        val outerSurfaceModifier = if (useWebBackdrop) {
+        val useLiveBackdrop = qColors.isLiquidGlass && !canHazeBlur
+        val outerSurfaceModifier = if (useLiveBackdrop) {
             baseContainerModifier.clip(shape)
-        } else if (qColors.isLiquidGlass && !canHazeBlur) {
-            baseContainerModifier
-                .clip(shape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF141822).copy(alpha = glassAlpha),
-                            Color(0xFF0C0E15).copy(alpha = (glassAlpha + 0.05f).coerceAtMost(0.92f)),
-                        ),
-                    ),
-                    shape,
-                )
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.11f),
-                            Color.Transparent,
-                        ),
-                    ),
-                    shape,
-                )
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.20f),
-                            Color.White.copy(alpha = 0.06f),
-                            Color.White.copy(alpha = 0.10f),
-                        ),
-                    ),
-                    shape = shape,
-                )
         } else {
             baseContainerModifier.liquidGlassSurface(
                 shape = shape,
@@ -254,44 +223,13 @@ fun MorphingBottomPill(
             modifier = outerSurfaceModifier,
             contentAlignment = Alignment.Center,
         ) {
-            if (useWebBackdrop && webBackdrop != null) {
-                WebBackdropBlurLayer(
-                    webBackdrop = webBackdrop,
+            if (useLiveBackdrop) {
+                LiveWebBackdropLayer(
+                    shape = shape,
                     blurRadiusDp = (qColors.glassBlurDp * 0.85f).coerceIn(14f, 26f),
+                    borderColor = null,
+                    explicitBackdrop = webBackdrop,
                     modifier = Modifier.matchParentSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFF12151E).copy(alpha = (qColors.glassTintOpacity * 0.78f).coerceIn(0.36f, 0.60f)),
-                                    Color(0xFF0A0C13).copy(alpha = (qColors.glassTintOpacity * 0.86f).coerceIn(0.42f, 0.66f)),
-                                ),
-                            ),
-                            shape,
-                        )
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.13f),
-                                    Color.Transparent,
-                                ),
-                            ),
-                            shape,
-                        )
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.24f),
-                                    Color.White.copy(alpha = 0.08f),
-                                    Color.White.copy(alpha = 0.12f),
-                                ),
-                            ),
-                            shape = shape,
-                        ),
                 )
             }
             Column(
@@ -513,13 +451,31 @@ fun MorphingBottomPill(
                             }
                         }
 
-                        // Subtle loading progress bar integrated inside the pill
-                        if (tab?.isLoading == true && tab.progress > 0f && tab.progress < 1f) {
+                        // Smooth luminous loading progress bar integrated inside the pill
+                        val showProgressBar = tab?.isLoading == true && tab.progress > 0f && tab.progress < 1f
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = if (showProgressBar) tab?.progress?.coerceIn(0.06f, 1f) ?: 1f else 1f,
+                            animationSpec = tween(durationMillis = 180, easing = QBrowseMotion.EaseOutExpo),
+                            label = "pillLoadProgress",
+                        )
+                        AnimatedVisibility(
+                            visible = showProgressBar,
+                            enter = fadeIn(tween(120)),
+                            exit = fadeOut(tween(240)),
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(tab.progress.coerceIn(0.05f, 1f))
+                                    .fillMaxWidth(animatedProgress.coerceIn(0.06f, 1f))
                                     .height(2.dp)
-                                    .background(qColors.spaceAccent),
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                qColors.spaceAccent.copy(alpha = 0.45f),
+                                                qColors.spaceAccent,
+                                                Color.White.copy(alpha = 0.72f),
+                                            ),
+                                        ),
+                                    ),
                             )
                         }
 
@@ -744,28 +700,35 @@ fun WebBackdropBlurLayer(
 }
 
 @Composable
-fun WebBackdropGlassContainer(
+private fun LiveWebBackdropLayer(
     shape: androidx.compose.ui.graphics.Shape,
-    webBackdrop: BackdropSnapshot?,
+    blurRadiusDp: Float,
+    borderColor: Color?,
     modifier: Modifier = Modifier,
-    borderColor: Color? = null,
-    tintAlphaMultiplier: Float = 0.44f,
-    content: @Composable () -> Unit,
+    explicitBackdrop: BackdropSnapshot? = null,
 ) {
     val qColors = LocalQBrowseColors.current
-    val canHazeBlur = LocalBackdropBlurAvailable.current
-    val useWebBackdrop = webBackdrop != null && qColors.isLiquidGlass && !canHazeBlur
+    val snap = explicitBackdrop ?: LocalWebBackdropState.current.value
     val glassAlpha = (qColors.glassTintOpacity + 0.26f).coerceIn(0.62f, 0.86f)
+    val blurAlpha by animateFloatAsState(
+        targetValue = if (snap != null) 1f else 0f,
+        animationSpec = tween(220),
+        label = "liveWebBackdropAlpha",
+    )
 
-    Box(
-        modifier = modifier.clip(shape),
-    ) {
-        if (useWebBackdrop && webBackdrop != null) {
-            WebBackdropBlurLayer(
-                webBackdrop = webBackdrop,
-                blurRadiusDp = (qColors.glassBlurDp * 0.85f).coerceIn(14f, 26f),
-                modifier = Modifier.matchParentSize(),
-            )
+    Box(modifier = modifier) {
+        if (snap != null && blurAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = blurAlpha },
+            ) {
+                WebBackdropBlurLayer(
+                    webBackdrop = snap,
+                    blurRadiusDp = blurRadiusDp,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -800,7 +763,7 @@ fun WebBackdropGlassContainer(
                         shape,
                     ),
             )
-        } else if (qColors.isLiquidGlass && !canHazeBlur) {
+        } else {
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -834,6 +797,33 @@ fun WebBackdropGlassContainer(
                             ),
                         shape,
                     ),
+            )
+        }
+    }
+}
+
+@Composable
+fun WebBackdropGlassContainer(
+    shape: androidx.compose.ui.graphics.Shape,
+    webBackdrop: BackdropSnapshot?,
+    modifier: Modifier = Modifier,
+    borderColor: Color? = null,
+    tintAlphaMultiplier: Float = 0.44f,
+    content: @Composable () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    val canHazeBlur = LocalBackdropBlurAvailable.current
+
+    Box(
+        modifier = modifier.clip(shape),
+    ) {
+        if (qColors.isLiquidGlass && !canHazeBlur) {
+            LiveWebBackdropLayer(
+                shape = shape,
+                blurRadiusDp = (qColors.glassBlurDp * 0.85f).coerceIn(14f, 26f),
+                borderColor = borderColor,
+                explicitBackdrop = webBackdrop,
+                modifier = Modifier.matchParentSize(),
             )
         } else {
             Box(

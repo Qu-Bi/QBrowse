@@ -93,6 +93,9 @@ val LocalHideStatusBar = staticCompositionLocalOf { false }
 val LocalWebScrollYState = staticCompositionLocalOf<androidx.compose.runtime.IntState> {
     androidx.compose.runtime.mutableIntStateOf(0)
 }
+val LocalWebBackdropState = staticCompositionLocalOf<androidx.compose.runtime.State<com.qbrowse.android.model.BackdropSnapshot?>> {
+    androidx.compose.runtime.mutableStateOf(null)
+}
 
 object QBrowseMotion {
     val EaseOutExpo = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)

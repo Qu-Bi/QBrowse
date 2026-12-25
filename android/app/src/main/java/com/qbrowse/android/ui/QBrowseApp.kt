@@ -81,6 +81,7 @@ import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Crop
@@ -160,13 +161,17 @@ import com.qbrowse.android.model.PasskeyPromptDecision
 import com.qbrowse.android.model.PasskeyPromptRequest
 import com.qbrowse.android.model.PillState
 import com.qbrowse.android.model.SpaceType
+import com.qbrowse.android.model.WebContextMenuRequest
 import com.qbrowse.android.model.extractHost
 import com.qbrowse.android.ui.sheets.GlassModalDialog
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import org.json.JSONObject
 import com.qbrowse.android.theme.LocalBackdropBlurAvailable
 import com.qbrowse.android.theme.LocalHazeState
 import com.qbrowse.android.theme.LocalHideStatusBar
 import com.qbrowse.android.theme.LocalQBrowseColors
+import com.qbrowse.android.theme.LocalWebBackdropState
 import com.qbrowse.android.theme.LocalWebScrollYState
 import com.qbrowse.android.theme.LocalWebViewBlurred
 import com.qbrowse.android.theme.QBrowseMotion
@@ -175,6 +180,7 @@ import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.glassCard
 import com.qbrowse.android.theme.liquidGlassSurface
 import com.qbrowse.android.theme.qStatusBarsPadding
+import com.qbrowse.android.ui.components.FaviconImage
 import com.qbrowse.android.ui.components.GhostHopArcadePage
 import com.qbrowse.android.ui.components.MorphingBottomPill
 import com.qbrowse.android.ui.components.NewTabPage
@@ -189,6 +195,7 @@ import com.qbrowse.android.ui.components.WebBackdropBlurLayer
 import com.qbrowse.android.ui.components.WebBackdropGlassContainer
 import com.qbrowse.android.ui.components.WebErrorOverlay
 import com.qbrowse.android.ui.components.WebViewPane
+import com.qbrowse.android.ui.components.rememberGifImageLoader
 import com.qbrowse.android.ui.sheets.BookmarksSheet
 import com.qbrowse.android.ui.sheets.CookiesSheet
 import com.qbrowse.android.ui.sheets.DownloadsSheet
@@ -355,8 +362,7 @@ fun QBrowseApp(
         val hasAnyWebTab = remember(state.tabs) { state.tabs.any { !it.isNewTab && !it.isGhostGamePage } }
         val allOpenTabIds = remember(state.tabs) { state.tabs.map { it.id }.toSet() }
         val hibernatedTabIds = remember(state.tabs) { state.tabs.filter { it.isHibernated }.map { it.id }.toSet() }
-        var webBackdrop by remember { mutableStateOf<BackdropSnapshot?>(null) }
-        var backdropPulse by remember { mutableIntStateOf(0) }
+        val webBackdropState = remember { mutableStateOf<BackdropSnapshot?>(null) }
         val activeWebScrollYState = remember(activeTab?.id, activeTab?.url) { mutableIntStateOf(0) }
         val pullRefreshProgress = remember { mutableFloatStateOf(0f) }
         var pullRefreshTriggered by remember { mutableStateOf(false) }
@@ -377,7 +383,7 @@ fun QBrowseApp(
         var isPillHiddenByGesture by remember { mutableStateOf(false) }
         LaunchedEffect(isInternalComposePage, activeTab?.id) {
             if (isInternalComposePage) {
-                webBackdrop = null
+                webBackdropState.value = null
                 isPillHiddenByGesture = false
             }
         }
@@ -403,7 +409,8 @@ fun QBrowseApp(
         }
         CompositionLocalProvider(
             LocalHazeState provides hazeState,
-            LocalBackdropBlurAvailable provides (isInternalComposePage || useLiveWebHaze || (isOverlayOverWeb && webBackdrop != null)),
+            LocalBackdropBlurAvailable provides (isInternalComposePage || useLiveWebHaze || isOverlayOverWeb),
+            LocalWebBackdropState provides webBackdropState,
             LocalWebViewBlurred provides isOverlayOverWeb,
             LocalHapticsEnabled provides state.hapticsEnabled,
             LocalHideStatusBar provides state.hideStatusBar,
@@ -551,27 +558,12 @@ fun QBrowseApp(
                             useTextureViewBackend = true,
                             textHighlightHex = resolvedHighlightHex,
                             javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
-                            backdropRefreshKey = listOf(
-                                state.pillState,
-                                state.addressBarPosition,
-                                state.activeSheet,
-                                state.isOmniboxOpen,
-                                state.webContextMenu != null,
-                                state.isFindInPageOpen,
-                                state.statusBanner,
-                                state.isElementEraserActive,
-                                state.isScreenshotBarOpen,
-                                state.isTranslateBarOpen,
-                                activeTab?.id,
-                                activeTab?.url,
-                                activeTab?.isLoading,
-                                backdropPulse,
-                            ),
+                            backdropRefreshKey = Unit,
                             erasedSelectors = state.erasedSelectorsByHost[activeHost.lowercase()].orEmpty(),
                             isElementEraserActive = state.isElementEraserActive && !isNewTab,
                             onElementErased = { h, sel -> viewModel.addErasedSelector(h, sel) },
                             onScreenshotCaptured = { uri -> viewModel.onScreenshotCaptured(uri) },
-                            onWebBackdropCaptured = { webBackdrop = it },
+                            onWebBackdropCaptured = { webBackdropState.value = it },
                             commands = viewModel.webCommands,
                             onScrollDelta = { dy, scrollY ->
                                 activeWebScrollYState.intValue = scrollY
@@ -582,7 +574,10 @@ fun QBrowseApp(
                             },
                             onAdBlocked = { viewModel.incrementBlockedCount(it) },
                             onTlsInfoReady = { viewModel.updateActiveTlsInfo(it) },
-                            onLongPressContext = { viewModel.showWebContextMenu(it) },
+                            onLongPressContext = {
+                                haptics.longPress()
+                                viewModel.showWebContextMenu(it)
+                            },
                             onMagnetLink = { magnet ->
                                 viewModel.addMagnetTorrent(magnet)
                                 viewModel.openSheet(ActiveSheet.DOWNLOADS, DownloadsTab.TORRENTS)
@@ -785,7 +780,7 @@ fun QBrowseApp(
                             .hazeSource(state = hazeState)
                             .background(if (qColors.isAmoled) Color.Black else Color(0xFF090B12)),
                     ) {
-                        val snap = webBackdrop
+                        val snap = webBackdropState.value
                         if (snap != null && qColors.isLiquidGlass) {
                             Image(
                                 bitmap = snap.bitmap,
@@ -808,7 +803,7 @@ fun QBrowseApp(
                     statusTopDp = statusTopDp,
                     statusTopPx = statusTopPx,
                     scrollYState = activeWebScrollYState,
-                    webBackdrop = webBackdrop,
+                    webBackdrop = null,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
 
@@ -839,7 +834,7 @@ fun QBrowseApp(
                     val hasMatches = state.findMatchCount > 0
                     WebBackdropGlassContainer(
                         shape = RoundedCornerShape(999.dp),
-                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        webBackdrop = null,
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                     ) {
                         Row(
@@ -945,7 +940,7 @@ fun QBrowseApp(
                         pillState = state.pillState,
                         dockActions = state.dockActions,
                         tabCountInSpace = spaceTabs.size,
-                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        webBackdrop = null,
                         swipeTabsEnabled = state.swipePillTabs,
                         addressBarPosition = state.addressBarPosition,
                         prevTabPreview = prevTab,
@@ -963,7 +958,7 @@ fun QBrowseApp(
                         onDockAction = { action ->
                             if (action == DockAction.SHARE) shareCurrentPage() else viewModel.onDockAction(action)
                         },
-                        onGesturePulse = { backdropPulse++ },
+                        onGesturePulse = {},
                     )
                 }
 
@@ -977,7 +972,7 @@ fun QBrowseApp(
                     TopModeBottomNavBar(
                         tab = activeTab,
                         tabCountInSpace = state.activeTabsInSpace.size,
-                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        webBackdrop = null,
                         onBack = { viewModel.onDockAction(DockAction.BACK) },
                         onForward = { viewModel.onDockAction(DockAction.FORWARD) },
                         onOpenTabs = { viewModel.openTabSwitcher() },
@@ -1000,7 +995,7 @@ fun QBrowseApp(
                     val erasedCount = state.erasedSelectorsByHost[activeHost.lowercase()].orEmpty().size
                     WebBackdropGlassContainer(
                         shape = RoundedCornerShape(999.dp),
-                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        webBackdrop = null,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1068,7 +1063,7 @@ fun QBrowseApp(
                 ) {
                     WebBackdropGlassContainer(
                         shape = RoundedCornerShape(999.dp),
-                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        webBackdrop = null,
                     ) {
                         Row(
                             modifier = Modifier
@@ -1158,7 +1153,7 @@ fun QBrowseApp(
                     val isTranslatedTab = activeTab != null && state.translatedOriginalUrls.containsKey(activeTab.id)
                     WebBackdropGlassContainer(
                         shape = RoundedCornerShape(22.dp),
-                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        webBackdrop = null,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -1248,7 +1243,7 @@ fun QBrowseApp(
                     val shotUri = state.lastScreenshotUri
                     WebBackdropGlassContainer(
                         shape = RoundedCornerShape(999.dp),
-                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        webBackdrop = null,
                         borderColor = qColors.spaceAccent.copy(alpha = 0.55f),
                     ) {
                         Row(
@@ -1813,59 +1808,155 @@ fun QBrowseApp(
                     }
                 }
 
-                // WebView Long-Press Link / Image Context Menu
-                state.webContextMenu?.let { req ->
-                    GlassSheetContainer(
-                        title = if (req.isImage) "Image Options" else "Link Options",
-                        onDismiss = { viewModel.dismissWebContextMenu() },
-                    ) {
-                        Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = req.url,
-                                color = qColors.textSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 2,
-                            )
-                            ContextActionRow("Open in New Tab", Icons.AutoMirrored.Rounded.OpenInNew) {
-                                viewModel.newTab(space = state.activeSpace, url = req.url)
-                                viewModel.dismissWebContextMenu()
-                            }
-                            if (req.isImage && !req.imageUrl.isNullOrBlank() && req.imageUrl != req.url) {
-                                ContextActionRow("Open Image in New Tab", Icons.Rounded.Image) {
-                                    viewModel.newTab(space = state.activeSpace, url = req.imageUrl)
+                // WebView Long-Press Link / Image Context Menu (animated scrim + spring sheet + preview card + staggered rows)
+                var displayedContextMenu by remember { mutableStateOf<WebContextMenuRequest?>(null) }
+                LaunchedEffect(state.webContextMenu) {
+                    if (state.webContextMenu != null) displayedContextMenu = state.webContextMenu
+                }
+                AnimatedVisibility(
+                    visible = state.webContextMenu != null,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(140)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.34f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { viewModel.dismissWebContextMenu() },
+                            ),
+                    )
+                }
+                AnimatedVisibility(
+                    visible = state.webContextMenu != null,
+                    enter = slideInVertically(
+                        initialOffsetY = { it / 2 },
+                        animationSpec = QBrowseMotion.SheetEnterSpring,
+                    ) + fadeIn(tween(180)),
+                    exit = slideOutVertically(
+                        targetOffsetY = { it / 2 },
+                        animationSpec = tween(180, easing = QBrowseMotion.EaseOutExpo),
+                    ) + fadeOut(tween(140)),
+                ) {
+                    displayedContextMenu?.let { req ->
+                        val imageLoader = rememberGifImageLoader()
+                        val previewHost = remember(req.url) { extractHost(req.url).ifBlank { "Web Link" } }
+                        GlassSheetContainer(
+                            title = if (req.isImage) "Image Options" else "Link Options",
+                            onDismiss = { viewModel.dismissWebContextMenu() },
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // Preview Header Card
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .glassCard(
+                                            shape = RoundedCornerShape(16.dp),
+                                            backgroundColor = qColors.surfaceCard,
+                                            borderColor = qColors.uniformBorder,
+                                        )
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (req.isImage && !req.imageUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(req.imageUrl)
+                                                .setHeader(
+                                                    "User-Agent",
+                                                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                                                )
+                                                .setHeader("Accept", "image/*,*/*;q=0.8")
+                                                .size(160)
+                                                .crossfade(true)
+                                                .build(),
+                                            imageLoader = imageLoader,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(56.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.06f)),
+                                        )
+                                    } else {
+                                        FaviconImage(
+                                            url = req.url,
+                                            title = previewHost,
+                                            size = 34.dp,
+                                            cornerRadius = 10.dp,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = previewHost,
+                                            color = qColors.textPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = req.url,
+                                            color = qColors.textSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 2,
+                                        )
+                                    }
+                                }
+
+                                var rowIdx = 0
+                                ContextActionRow("Open in New Tab", Icons.AutoMirrored.Rounded.OpenInNew, index = rowIdx++) {
+                                    haptics.tap()
+                                    viewModel.newTab(space = state.activeSpace, url = req.url)
                                     viewModel.dismissWebContextMenu()
                                 }
-                            }
-                            ContextActionRow("Open in Ghost Space", QBrowseIcons.Ghost, iconTint = qColors.torPurple) {
-                                viewModel.newTab(space = SpaceType.GHOST, url = req.url)
-                                viewModel.dismissWebContextMenu()
-                            }
-                            ContextActionRow("Copy Link Address", Icons.Rounded.Link) {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Link", req.url))
-                                viewModel.showToast("Link copied")
-                                viewModel.dismissWebContextMenu()
-                            }
-                            if (req.isImage && !req.imageUrl.isNullOrBlank() && req.imageUrl != req.url) {
-                                ContextActionRow("Copy Image Address", Icons.Rounded.ContentCopy) {
+                                if (req.isImage && !req.imageUrl.isNullOrBlank() && req.imageUrl != req.url) {
+                                    ContextActionRow("Open Image in New Tab", Icons.Rounded.Image, index = rowIdx++) {
+                                        haptics.tap()
+                                        viewModel.newTab(space = state.activeSpace, url = req.imageUrl)
+                                        viewModel.dismissWebContextMenu()
+                                    }
+                                }
+                                ContextActionRow("Open in Ghost Space", QBrowseIcons.Ghost, iconTint = qColors.torPurple, index = rowIdx++) {
+                                    haptics.tap()
+                                    viewModel.newTab(space = SpaceType.GHOST, url = req.url)
+                                    viewModel.dismissWebContextMenu()
+                                }
+                                ContextActionRow("Copy Link Address", Icons.Rounded.Link, index = rowIdx++) {
+                                    haptics.confirm()
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Image URL", req.imageUrl))
-                                    viewModel.showToast("Image URL copied")
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Link", req.url))
+                                    viewModel.showToast("Link copied")
                                     viewModel.dismissWebContextMenu()
                                 }
-                            }
-                            ContextActionRow(
-                                label = if (req.isImage) "Share Image" else "Share Link",
-                                icon = QBrowseIcons.Share2,
-                            ) {
-                                shareUrl(req.imageUrl?.takeIf { req.isImage } ?: req.url, if (req.isImage) "Image" else "Link")
-                                viewModel.dismissWebContextMenu()
-                            }
-                            if (req.isImage && !req.imageUrl.isNullOrBlank()) {
-                                ContextActionRow("Download Image", QBrowseIcons.Download, iconTint = qColors.shieldGreen) {
-                                    val fname = Uri.parse(req.imageUrl).lastPathSegment?.takeIf { it.isNotBlank() } ?: "image.jpg"
-                                    viewModel.enqueueStandardDownload(fname, req.imageUrl, "", "image/*")
+                                if (req.isImage && !req.imageUrl.isNullOrBlank() && req.imageUrl != req.url) {
+                                    ContextActionRow("Copy Image Address", Icons.Rounded.ContentCopy, index = rowIdx++) {
+                                        haptics.confirm()
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Image URL", req.imageUrl))
+                                        viewModel.showToast("Image URL copied")
+                                        viewModel.dismissWebContextMenu()
+                                    }
+                                }
+                                ContextActionRow(
+                                    label = if (req.isImage) "Share Image" else "Share Link",
+                                    icon = QBrowseIcons.Share2,
+                                    index = rowIdx++,
+                                ) {
+                                    haptics.tap()
+                                    shareUrl(req.imageUrl?.takeIf { req.isImage } ?: req.url, if (req.isImage) "Image" else "Link")
                                     viewModel.dismissWebContextMenu()
+                                }
+                                if (req.isImage && !req.imageUrl.isNullOrBlank()) {
+                                    ContextActionRow("Download Image", QBrowseIcons.Download, iconTint = qColors.shieldGreen, index = rowIdx) {
+                                        haptics.confirm()
+                                        val fname = Uri.parse(req.imageUrl).lastPathSegment?.takeIf { it.isNotBlank() } ?: "image.jpg"
+                                        viewModel.enqueueStandardDownload(fname, req.imageUrl, "", "image/*")
+                                        viewModel.dismissWebContextMenu()
+                                    }
                                 }
                             }
                         }
@@ -1893,7 +1984,7 @@ fun QBrowseApp(
                 PullToRefreshPill(
                     progressState = pullRefreshProgress,
                     isRefreshing = pullRefreshTriggered && !isInternalComposePage && !isInPipMode,
-                    webBackdrop = if (isNewTab) null else webBackdrop,
+                    webBackdrop = null,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .qStatusBarsPadding()
@@ -1969,7 +2060,7 @@ fun QBrowseApp(
                 ) {
                     WebBackdropGlassContainer(
                         shape = RoundedCornerShape(999.dp),
-                        webBackdrop = if (isNewTab) null else webBackdrop,
+                        webBackdrop = null,
                         borderColor = qColors.spaceAccent.copy(alpha = 0.55f),
                     ) {
                         Row(
@@ -2134,13 +2225,33 @@ private fun ContextActionRow(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     iconTint: Color? = null,
+    index: Int = 0,
     onClick: () -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
     val resolvedTint = iconTint ?: qColors.spaceAccent
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (index > 0) delay(index * 22L)
+        appeared = true
+    }
+    val rowAlpha by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = tween(160, easing = QBrowseMotion.EaseOutExpo),
+        label = "ctxRowAlpha",
+    )
+    val rowOffsetY by animateFloatAsState(
+        targetValue = if (appeared) 0f else 12f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f),
+        label = "ctxRowOffset",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                alpha = rowAlpha
+                translationY = rowOffsetY
+            }
             .glassCard(shape = RoundedCornerShape(14.dp), backgroundColor = qColors.surfaceCard)
             .bounceClick { onClick() }
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2159,7 +2270,19 @@ private fun ContextActionRow(
             Icon(icon, contentDescription = null, tint = resolvedTint, modifier = Modifier.size(17.dp))
         }
         Spacer(Modifier.width(12.dp))
-        Text(label, color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(
+            text = label,
+            color = qColors.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = qColors.textSecondary.copy(alpha = 0.5f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

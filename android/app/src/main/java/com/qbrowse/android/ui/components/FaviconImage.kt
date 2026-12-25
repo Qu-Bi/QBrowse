@@ -30,13 +30,26 @@ import com.qbrowse.android.model.faviconUrlFor
 import com.qbrowse.android.theme.LocalQBrowseColors
 
 object TabThumbnailCache {
+    private const val MAX_ENTRIES = 12
     private val map = mutableStateMapOf<Long, Bitmap>()
+    private val lruOrder = mutableListOf<Long>()
 
     fun put(tabId: Long, bitmap: Bitmap) {
+        lruOrder.remove(tabId)
+        lruOrder.add(tabId)
         map[tabId] = bitmap
+        while (lruOrder.size > MAX_ENTRIES) {
+            val oldest = lruOrder.removeAt(0)
+            map.remove(oldest)
+        }
     }
 
     fun get(tabId: Long): Bitmap? = map[tabId]
+
+    fun remove(tabId: Long) {
+        lruOrder.remove(tabId)
+        map.remove(tabId)
+    }
 }
 
 @Composable
@@ -48,7 +61,18 @@ fun FaviconImage(
     modifier: Modifier = Modifier,
 ) {
     val qColors = LocalQBrowseColors.current
+    val context = LocalContext.current
+    val imageLoader = rememberGifImageLoader()
     val faviconUrl = remember(url) { faviconUrlFor(url) }
+    val request = remember(faviconUrl) {
+        faviconUrl?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(96)
+                .crossfade(120)
+                .build()
+        }
+    }
     var failed by remember(url) { mutableStateOf(false) }
     var loaded by remember(url) { mutableStateOf(false) }
     val letter = remember(url, title) {
@@ -62,12 +86,10 @@ fun FaviconImage(
             .background(if (!loaded) qColors.spaceAccent.copy(alpha = 0.14f) else Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
-        if (faviconUrl != null && !failed) {
+        if (request != null && !failed) {
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(faviconUrl)
-                    .crossfade(true)
-                    .build(),
+                model = request,
+                imageLoader = imageLoader,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onSuccess = { loaded = true },

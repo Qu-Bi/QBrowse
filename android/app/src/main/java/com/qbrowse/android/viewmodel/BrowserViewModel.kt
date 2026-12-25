@@ -154,6 +154,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var downloadPollJob: Job? = null
     private var suggestJob: Job? = null
     private var blockedPersistJob: Job? = null
+    private var blockedFlushJob: Job? = null
+    private var pendingBlockedDelta = 0L
     private var aiDownloadJob: Job? = null
     private var scrollAccumY = 0
     private var lastScrollEventMs = 0L
@@ -994,6 +996,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val targetTab = _uiState.value.tabs.firstOrNull { it.id == tabId }
         val cleanTitle = title.ifBlank { extractHost(url).ifBlank { "Page" } }
+        val urlChanged = targetTab == null || targetTab.url != url
+        val titleChanged = targetTab == null || targetTab.title != cleanTitle
+        val finishedLoading = targetTab != null && targetTab.isLoading && !isLoading
+        val progressTinyStep = targetTab != null &&
+            targetTab.url == url &&
+            targetTab.title == cleanTitle &&
+            targetTab.isLoading == isLoading &&
+            targetTab.canGoBack == canGoBack &&
+            targetTab.canGoForward == canGoForward &&
+            kotlin.math.abs(progress - targetTab.progress) < 0.08f &&
+            progress > 0.14f && progress < 0.99f
+        if (progressTinyStep) return
+
+        val now = System.currentTimeMillis()
         _uiState.update { state ->
             state.copy(
                 tabs = state.tabs.map { tab ->
@@ -1005,33 +1021,48 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             progress = progress,
                             canGoBack = canGoBack,
                             canGoForward = canGoForward,
-                            lastVisitedMs = System.currentTimeMillis(),
+                            lastVisitedMs = if (tab.url != url) now else tab.lastVisitedMs,
                         )
                     } else tab
                 },
             )
         }
-        if (!isLoading && url.startsWith("http") && targetTab != null && targetTab.space != SpaceType.GHOST) {
+        if (!isLoading && url.startsWith("http") && targetTab != null && targetTab.space != SpaceType.GHOST &&
+            (finishedLoading || urlChanged || titleChanged)
+        ) {
             recordHistoryEntry(url, cleanTitle, targetTab.space, targetTab.effectiveSpaceId)
             persistTabsAsync()
         }
     }
 
-    fun incrementBlockedCount(tabId: Long) {
-        var newTotal = 0L
-        _uiState.update { state ->
-            newTotal = state.totalBlockedCount + 1L
-            state.copy(
-                totalBlockedCount = newTotal,
-                tabs = state.tabs.map { tab ->
-                    if (tab.id == tabId) tab.copy(blockedCount = tab.blockedCount + 1) else tab
-                },
-            )
-        }
-        blockedPersistJob?.cancel()
-        blockedPersistJob = viewModelScope.launch {
-            delay(1_200L)
-            prefsRepo.setTotalBlockedCount(newTotal)
+    fun incrementBlockedCount(count: Long) {
+        pendingBlockedDelta += count.coerceAtLeast(1L)
+        if (blockedFlushJob?.isActive == true) return
+        blockedFlushJob = viewModelScope.launch {
+            delay(400L)
+            val delta = pendingBlockedDelta
+            pendingBlockedDelta = 0L
+            if (delta <= 0L) return@launch
+            var newTotal = 0L
+            _uiState.update { state ->
+                val activeId = state.activeTab?.id
+                newTotal = state.totalBlockedCount + delta
+                state.copy(
+                    totalBlockedCount = newTotal,
+                    tabs = if (activeId != null) {
+                        state.tabs.map { tab ->
+                            if (tab.id == activeId) tab.copy(blockedCount = tab.blockedCount + delta.toInt()) else tab
+                        }
+                    } else {
+                        state.tabs
+                    },
+                )
+            }
+            blockedPersistJob?.cancel()
+            blockedPersistJob = viewModelScope.launch {
+                delay(1_200L)
+                prefsRepo.setTotalBlockedCount(newTotal)
+            }
         }
     }
 

@@ -477,13 +477,7 @@ fun WebViewPane(
                             if (latestCaptureBackdropEnabled && isVisible) {
                                 backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
                             }
-                        }, 160L)
-                        gv.postDelayed({
-                            captureGeckoThumbnail(holder.tabId, gv)
-                            if (latestCaptureBackdropEnabled && isVisible) {
-                                backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
-                            }
-                        }, 550L)
+                        }, 280L)
                     }
                 }
             }
@@ -595,10 +589,9 @@ fun WebViewPane(
                 if (latestCaptureBackdropEnabled && isVisible) {
                     geckoViewRef?.let { gv ->
                         if (gv.session === session) {
-                            backdropCapturer.captureFast(gv, scrollY = scrollY, minIntervalMs = 80L) { latestOnWebBackdrop(it) }
                             backdropCapturer.scheduleSettleCaptureFast(
                                 gv,
-                                delayMs = 120L,
+                                delayMs = 240L,
                                 scrollYProvider = { holder.lastScrollY },
                             ) { latestOnWebBackdrop(it) }
                         }
@@ -911,6 +904,7 @@ fun WebViewPane(
         if (allOpenTabIds.isNotEmpty()) {
             val closedIds = sessionCache.keys.filter { it !in allOpenTabIds }
             closedIds.forEach { cid ->
+                TabThumbnailCache.remove(cid)
                 sessionCache.remove(cid)?.let { h ->
                     runCatching {
                         if (geckoViewRef?.session === h.session) {
@@ -972,7 +966,7 @@ fun WebViewPane(
         javaScriptEnabled,
     ) {
         val holder = activeHolder ?: return@LaunchedEffect
-        val tab = activeTab ?: return@LaunchedEffect
+        val tab = activeTab
         runtime.settings.javaScriptEnabled = javaScriptEnabled
         runtime.settings.contentBlocking.setEnhancedTrackingProtectionLevel(
             if (shieldSettings.enabled) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.NONE,
@@ -1272,6 +1266,20 @@ fun WebViewPane(
 
 private fun captureGeckoThumbnail(tabId: Long, gv: GeckoView) {
     if (gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow) return
+    val tv = findTextureView(gv)
+    if (tv != null && tv.isAvailable) {
+        val maxW = 540f
+        val scale = (maxW / gv.width.toFloat().coerceAtLeast(1f)).coerceAtMost(1f)
+        val targetW = (gv.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (gv.height * scale).toInt().coerceAtLeast(1)
+        val ok = runCatching {
+            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+            tv.getBitmap(bmp)
+            TabThumbnailCache.put(tabId, bmp)
+            true
+        }.getOrDefault(false)
+        if (ok) return
+    }
     gv.capturePixels().accept(
         { full ->
             if (full != null) {

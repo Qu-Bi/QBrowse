@@ -91,9 +91,14 @@ fun GlassSheetContainer(
 ) {
     val qColors = LocalQBrowseColors.current
     val haptics = rememberQBrowseHaptics()
-    val sheetScope = rememberCoroutineScope()
     var isExpanded by remember { mutableStateOf(false) }
-    val dragOffsetY = remember { Animatable(0f) }
+    var rawDragY by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    val animatedDragY by animateFloatAsState(
+        targetValue = rawDragY,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f),
+        label = "sheetDragSettle",
+    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -108,32 +113,35 @@ fun GlassSheetContainer(
         val collapsedHeight = (maxHeight * maxHeightFraction).coerceAtMost(660.dp)
         val animatedSheetHeight by animateDpAsState(
             targetValue = if (isExpanded) maxHeight else collapsedHeight,
-            animationSpec = spring(dampingRatio = 0.88f, stiffness = 440f),
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
             label = "sheetExpandHeight",
         )
         val animatedTopCorner by animateDpAsState(
             targetValue = if (expandable && isExpanded) 10.dp else 28.dp,
-            animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f),
             label = "sheetTopCorner",
         )
-        val sheetShape = RoundedCornerShape(topStart = animatedTopCorner, topEnd = animatedTopCorner)
+        val sheetShape = RoundedCornerShape(
+            topStart = animatedTopCorner.coerceAtLeast(0.dp),
+            topEnd = animatedTopCorner.coerceAtLeast(0.dp),
+        )
         val sizeModifier = if (expandable) {
-            Modifier.height(animatedSheetHeight)
+            Modifier.height(animatedSheetHeight.coerceAtLeast(0.dp))
         } else {
             Modifier.heightIn(max = 720.dp)
         }
         val dragModifier = Modifier.pointerInput(expandable, isExpanded) {
             detectVerticalDragGestures(
                 onDragStart = {
-                    sheetScope.launch { dragOffsetY.snapTo(0f) }
+                    isDragging = true
+                    rawDragY = 0f
                 },
                 onDragCancel = {
-                    sheetScope.launch {
-                        dragOffsetY.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 480f))
-                    }
+                    isDragging = false
+                    rawDragY = 0f
                 },
                 onDragEnd = {
-                    val cur = dragOffsetY.value
+                    val cur = rawDragY
                     when {
                         expandable && !isExpanded && cur < -52f -> {
                             isExpanded = true
@@ -148,15 +156,12 @@ fun GlassSheetContainer(
                             onDismiss()
                         }
                     }
-                    sheetScope.launch {
-                        dragOffsetY.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 480f))
-                    }
+                    isDragging = false
+                    rawDragY = 0f
                 },
                 onVerticalDrag = { _, dy ->
                     val minDrag = if (expandable && !isExpanded) -200f else 0f
-                    sheetScope.launch {
-                        dragOffsetY.snapTo((dragOffsetY.value + dy).coerceIn(minDrag, 500f))
-                    }
+                    rawDragY = (rawDragY + dy).coerceIn(minDrag, 500f)
                 },
             )
         }
@@ -166,7 +171,8 @@ fun GlassSheetContainer(
                 .fillMaxWidth()
                 .then(sizeModifier)
                 .graphicsLayer {
-                    translationY = dragOffsetY.value.coerceAtLeast(if (expandable && !isExpanded) -48f else 0f)
+                    val offsetY = if (isDragging) rawDragY else animatedDragY
+                    translationY = offsetY.coerceAtLeast(if (expandable && !isExpanded) -48f else 0f)
                 }
                 .liquidGlassSurface(
                     shape = sheetShape,

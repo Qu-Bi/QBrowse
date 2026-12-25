@@ -61,10 +61,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,6 +82,7 @@ import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.liquidGlassSurface
 import com.qbrowse.android.theme.qStatusBarsPadding
+import com.qbrowse.android.ui.rememberQBrowseHaptics
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -104,6 +107,7 @@ fun OmniboxOverlay(
 ) {
     val qColors = LocalQBrowseColors.current
     val s = LocalQStrings.current
+    val haptics = rememberQBrowseHaptics()
     var tfv by remember(initialQuery) {
         mutableStateOf(
             TextFieldValue(
@@ -246,9 +250,15 @@ fun OmniboxOverlay(
                         textStyle = TextStyle(
                             color = qColors.textPrimary,
                             fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                         cursorBrush = SolidColor(qColors.spaceAccent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Go,
+                        ),
                         keyboardActions = KeyboardActions(onGo = { onSubmit(query) }),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -340,6 +350,7 @@ fun OmniboxOverlay(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
+                                        haptics.tap()
                                         val target = if (legacyClipboardUrl.isNotEmpty()) {
                                             legacyClipboardUrl
                                         } else {
@@ -399,7 +410,10 @@ fun OmniboxOverlay(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSubmit(domain) }
+                                .clickable {
+                                    haptics.tap()
+                                    onSubmit(domain)
+                                }
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -416,7 +430,10 @@ fun OmniboxOverlay(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectTab(tab.id) }
+                                .clickable {
+                                    haptics.tap()
+                                    onSelectTab(tab.id)
+                                }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -434,7 +451,10 @@ fun OmniboxOverlay(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSubmit(suggestion) }
+                                .clickable {
+                                    haptics.tap()
+                                    onSubmit(suggestion)
+                                }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
