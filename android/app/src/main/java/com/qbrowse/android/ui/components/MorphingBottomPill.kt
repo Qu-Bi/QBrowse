@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -140,7 +141,7 @@ fun MorphingBottomPill(
 
     val cornerRadius by animateDpAsState(
         targetValue = when (pillState) {
-            PillState.COLLAPSED -> 999.dp
+            PillState.COLLAPSED -> 18.dp
             PillState.MINIMAL -> 26.dp
             PillState.DOCK_EXPANDED -> 24.dp
         },
@@ -175,24 +176,34 @@ fun MorphingBottomPill(
             )
             Spacer(Modifier.height(8.dp))
         }
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .offset { IntOffset(animatedOffsetX.roundToInt(), animatedOffsetY.roundToInt()) },
         contentAlignment = if (isTop) Alignment.TopCenter else Alignment.BottomCenter,
     ) {
-        val shape = RoundedCornerShape(cornerRadius)
-        val widthModifier = if (pillState == PillState.COLLAPSED) {
-            Modifier.wrapContentWidth().widthIn(min = 112.dp, max = 196.dp)
-        } else {
-            Modifier.fillMaxWidth()
-        }
+        val shape = RoundedCornerShape(cornerRadius.coerceAtLeast(0.dp))
+        val containerMaxW = maxWidth.coerceAtLeast(112.dp)
+        val animatedMinW by animateDpAsState(
+            targetValue = if (pillState == PillState.COLLAPSED) 112.dp else containerMaxW,
+            animationSpec = QBrowseMotion.PillMorphSpring,
+            label = "pillMinW",
+        )
+        val animatedMaxW by animateDpAsState(
+            targetValue = if (pillState == PillState.COLLAPSED) minOf(196.dp, containerMaxW) else containerMaxW,
+            animationSpec = QBrowseMotion.PillMorphSpring,
+            label = "pillMaxW",
+        )
+        val safeMinW = animatedMinW.coerceIn(0.dp, containerMaxW)
+        val safeMaxW = animatedMaxW.coerceIn(safeMinW, containerMaxW)
         val canHazeBlur = LocalBackdropBlurAvailable.current
         var lastPulseMs by remember { mutableLongStateOf(0L) }
         val glassAlpha = (qColors.glassTintOpacity + 0.26f).coerceIn(0.62f, 0.86f)
-        val baseContainerModifier = widthModifier.animateContentSize(
-            animationSpec = QBrowseMotion.PillSizeSpring,
-        )
+        val baseContainerModifier = Modifier
+            .widthIn(min = safeMinW, max = safeMaxW)
+            .animateContentSize(
+                animationSpec = QBrowseMotion.PillSizeSpring,
+            )
         val outerSurfaceModifier = if (qColors.isLiquidGlass && !canHazeBlur) {
             baseContainerModifier
                 .clip(shape)
@@ -300,7 +311,7 @@ fun MorphingBottomPill(
                     (fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo)) + scaleIn(
                         initialScale = 0.94f,
                         animationSpec = QBrowseMotion.CardSpring,
-                    )) togetherWith (fadeOut(tween(130)) + scaleOut(targetScale = 0.94f))
+                    )) togetherWith (fadeOut(tween(130)) + scaleOut(targetScale = 0.94f)) using null
                 },
                 label = "pillCollapsedMorph",
             ) { isCollapsed ->

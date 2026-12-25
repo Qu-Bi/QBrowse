@@ -97,8 +97,8 @@ val LocalWebScrollYState = staticCompositionLocalOf<androidx.compose.runtime.Int
 object QBrowseMotion {
     val EaseOutExpo = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     val SheetEnterSpring = spring<IntOffset>(dampingRatio = 0.88f, stiffness = 430f)
-    val PillMorphSpring = spring<Dp>(dampingRatio = 0.86f, stiffness = 480f)
-    val PillSizeSpring = spring<IntSize>(dampingRatio = 0.86f, stiffness = 460f)
+    val PillMorphSpring = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 480f)
+    val PillSizeSpring = spring<IntSize>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 460f)
     val CardSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 440f)
     const val FastMs = 190
     const val StandardMs = 240

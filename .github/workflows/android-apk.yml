@@ -70,10 +70,37 @@ jobs:
             build --profile release-mobile -p qbrowse-mobile-ffi
           ls -la ../android/app/src/main/jniLibs/arm64-v8a/
 
+      - name: Cache testing debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-testing-debug-keystore-v1
+
+      - name: Ensure testing debug keystore exists
+        shell: bash
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=QBrowse Testing,O=QBrowse,C=US"
+          fi
+
       - name: Run Unit Tests & Build Release APK (arm64-v8a)
+        shell: bash
         run: |
           chmod +x android/gradlew
-          ./android/gradlew -p android testDebugUnitTest assembleRelease -PtargetAbi=arm64-v8a --no-daemon
+          ./android/gradlew -p android testDebugUnitTest assembleRelease \
+            -PtargetAbi=arm64-v8a \
+            -PappVersionCode=$((100 + ${{ github.run_number }})) \
+            -PappVersionName="1.6.0-test.${{ github.run_number }}" \
+            --no-daemon
         env:
           VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
@@ -99,6 +126,6 @@ jobs:
           make_latest: "false"
           files: dist-android/QBrowse-Android-arm64-v8a.apk
           body: |
-            Automated R8-minified `arm64-v8a` release APK built from commit `${{ github.sha }}` for remote phone testing.
+            Automated R8-minified `arm64-v8a` release APK **v1.6.0-test.${{ github.run_number }}** built from commit `${{ github.sha }}` for remote phone testing.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

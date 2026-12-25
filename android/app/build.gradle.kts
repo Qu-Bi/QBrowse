@@ -28,8 +28,10 @@ android {
     applicationId = "com.qbrowse.android"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.6.0"
+    val ciVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull() ?: 1
+    val ciVersionName = project.findProperty("appVersionName")?.toString()?.takeIf { it.isNotBlank() } ?: "1.6.0"
+    versionCode = ciVersionCode
+    versionName = ciVersionName
     resourceConfigurations += listOf("en", "pl", "fr", "de", "es", "pt", "zh", "ja", "ru", "it", "uk", "ko")
     buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
     buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
