@@ -480,13 +480,7 @@ fun QBrowseApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        if (isInternalComposePage || state.isTabSwitcherOpen || activePageError != null) {
-                            if (qColors.isAmoled) Color.Black else Color(0xFF080B10)
-                        } else {
-                            Color.Transparent
-                        },
-                    ),
+                    .background(if (qColors.isAmoled) Color.Black else Color(0xFF080B10)),
             ) {
                 val density = LocalDensity.current
                 val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -571,7 +565,7 @@ fun QBrowseApp(
                             blurBackdrop = isOverlayOverWeb,
                             blurRadiusDp = state.glassBlurDp,
                             captureBackdropEnabled = qColors.isLiquidGlass,
-                            useTextureViewBackend = false,
+                            useTextureViewBackend = true,
                             textHighlightHex = resolvedHighlightHex,
                             javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
                             backdropRefreshKey = Unit,

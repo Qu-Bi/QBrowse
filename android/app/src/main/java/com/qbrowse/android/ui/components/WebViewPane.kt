@@ -1266,7 +1266,7 @@ fun WebViewPane(
                 gv.setViewBackend(targetBackend)
                 gv.tag = targetBackend
             }
-            gv.visibility = if (shouldShow) View.VISIBLE else View.GONE
+            gv.visibility = if (shouldShow) View.VISIBLE else View.INVISIBLE
             if (activeHolder != null && gv.session !== activeHolder.session) {
                 gv.releaseSession()
                 gv.setSession(activeHolder.session)
