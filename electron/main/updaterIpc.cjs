@@ -296,7 +296,24 @@ module.exports = function registerUpdaterIpc(ctx) {
             return selectLinuxReleaseAsset(validAssets, installInfo.installType, process.arch, ymlData);
         }
 
-        // Fallback for macOS / other platforms
+        // macOS / other platforms: prefer arch-matching .dmg (best for unsigned ad-hoc installs)
+        if (process.platform === 'darwin') {
+            const archToken = process.arch === 'arm64' ? 'arm64' : 'x64';
+            const pick =
+                validAssets.find(a => new RegExp(`${archToken}.*\\.dmg$`, 'i').test(a.name)) ||
+                validAssets.find(a => /\.dmg$/i.test(a.name)) ||
+                validAssets.find(a => new RegExp(`${archToken}.*\\.zip$`, 'i').test(a.name)) ||
+                validAssets.find(a => /\.(dmg|zip|pkg)$/i.test(a.name));
+            if (pick) {
+                return {
+                    name: pick.name,
+                    url: pick.browser_download_url,
+                    size: pick.size || 0,
+                    sha512: ymlData?.sha512 || null
+                };
+            }
+            return null;
+        }
         const dmgOrZip = validAssets.find(a => /\.(dmg|zip|pkg)$/i.test(a.name));
         if (dmgOrZip) {
             return {
@@ -313,7 +330,7 @@ module.exports = function registerUpdaterIpc(ctx) {
         const defaultLinuxYml = 'latest-linux.yml';
         const ymlFileName = process.platform === 'linux'
             ? getLinuxMetadataFileName(process.arch)
-            : 'latest.yml';
+            : (process.platform === 'darwin' ? 'latest-mac.yml' : 'latest.yml');
         let releaseObj = null;
 
         // 1. Primary: Query GitHub Releases REST API
@@ -442,6 +459,12 @@ module.exports = function registerUpdaterIpc(ctx) {
                     `QBrowse-${latestVersion}.AppImage`
                 );
             }
+        } else if (process.platform === 'darwin') {
+            candidateNames.push(
+                `QBrowse-${latestVersion}-${process.arch}.dmg`,
+                `QBrowse-${latestVersion}-arm64.dmg`
+            );
+            if (ymlData.path && !candidateNames.includes(ymlData.path)) candidateNames.push(ymlData.path);
         } else if (ymlData.path) {
             candidateNames.push(ymlData.path);
             const dotted = ymlData.path.replace(/-Setup-/g, '.Setup.').replace(/\s+/g, '.');
@@ -1035,9 +1058,11 @@ module.exports = function registerUpdaterIpc(ctx) {
             }
         }
 
-        // Only invoke electron-updater.quitAndInstall on Linux when actually running as an AppImage
-        // (otherwise electron-updater throws "APPIMAGE env is not defined").
-        const canFallbackToElectronUpdater = ctx.autoUpdater && app.isPackaged && (process.platform !== 'linux' || Boolean(process.env.APPIMAGE));
+        // Only invoke electron-updater.quitAndInstall on Linux when actually running as an AppImage,
+        // and never on unsigned macOS builds (Squirrel.Mac refuses unsigned apps).
+        const canFallbackToElectronUpdater = ctx.autoUpdater && app.isPackaged
+            && (process.platform !== 'linux' || Boolean(process.env.APPIMAGE))
+            && (process.platform !== 'darwin' || Boolean(getPlatformInstallInfo().canAutoInstall));
         if (canFallbackToElectronUpdater) {
             try {
                 ctx.autoUpdater.quitAndInstall(false, true);

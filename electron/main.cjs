@@ -1651,8 +1651,9 @@ function createWindow(options = {}) {
     show: false,
     backgroundColor: '#0a0a0c',
     icon: resolveAppIconPath(),
-    titleBarStyle: 'hidden',
-    titleBarOverlay: false,
+    ...(process.platform === 'darwin'
+      ? { frame: false }
+      : { titleBarStyle: 'hidden', titleBarOverlay: false }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -4277,6 +4278,52 @@ app.whenReady().then(async () => {
       }
   } catch (_) {}
 
+  if (process.platform === 'darwin') {
+      try {
+          const macMenu = Menu.buildFromTemplate([
+              {
+                  label: app.name || 'QBrowse',
+                  submenu: [
+                      { role: 'about' },
+                      { type: 'separator' },
+                      { role: 'services' },
+                      { type: 'separator' },
+                      { role: 'hide' },
+                      { role: 'hideOthers' },
+                      { role: 'unhide' },
+                      { type: 'separator' },
+                      { role: 'quit' }
+                  ]
+              },
+              {
+                  label: 'Edit',
+                  submenu: [
+                      { role: 'undo' },
+                      { role: 'redo' },
+                      { type: 'separator' },
+                      { role: 'cut' },
+                      { role: 'copy' },
+                      { role: 'paste' },
+                      { role: 'pasteAndMatchStyle' },
+                      { role: 'delete' },
+                      { role: 'selectAll' }
+                  ]
+              },
+              {
+                  label: 'Window',
+                  submenu: [
+                      { role: 'minimize' },
+                      { role: 'zoom' },
+                      { role: 'close' }
+                  ]
+              }
+          ]);
+          Menu.setApplicationMenu(macMenu);
+      } catch (e) {
+          console.warn('[Menu] Failed to set macOS application menu:', e.message);
+      }
+  }
+
   // 3. Handle screen resolution / DPI changes to keep compositor and window geometry synchronized
   try {
       screen.on('display-metrics-changed', (event, display, changedMetrics) => {
@@ -4415,7 +4462,7 @@ async function handleIncomingTorrentFile(filePath, fileName, sourceWebContents) 
 
 const mainIpcCtx = {
     app, BrowserWindow, ipcMain, session, shell, clipboard, dialog, webContents,
-    nativeImage, powerMonitor, net, nativeTheme, safeStorage, path, crypto, fs, fsSync, os,
+    nativeImage, powerMonitor, net, nativeTheme, safeStorage, systemPreferences, path, crypto, fs, fsSync, os,
     http, tls, fileURLToPath, performanceEngine, rustBridge, githubEngine, extensionEngine,
     normalizeWhitelist, isUrlExcludedFromDarkMode, normalizeSemver, compareSemver,
     normalizeLinuxArch, getLinuxMetadataFileName, sanitizeUpdateFileName, detectLinuxInstallType,

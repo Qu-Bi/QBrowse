@@ -26,6 +26,7 @@
     "build:win": "npm run build && electron-builder build --win --x64 --publish never",
     "build:linux": "npm run build && electron-builder build --linux --x64 --publish never",
     "build:linux:arm64": "npm run build && electron-builder build --linux --arm64 --publish never",
+    "build:mac": "npm run build && electron-builder build --mac --arm64 --publish never",
     "build:all": "npm run build && electron-builder build -w -l --x64 --publish never",
     "build:installer": "node scripts/build-installer.cjs"
   },
@@ -91,6 +92,7 @@
     "executableName": "QBrowse",
     "copyright": "Copyright © 2026 QuBI",
     "compression": "maximum",
+    "afterSign": "scripts/macos-adhoc-sign.cjs",
     "files": [
       "dist/**/*",
       "electron/**/*",
@@ -222,6 +224,35 @@
     "pacman": {
       "artifactName": "${name}-${version}-${arch}.${ext}",
       "compression": "xz"
+    },
+    "mac": {
+      "icon": "icon.png",
+      "category": "public.app-category.productivity",
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSCameraUsageDescription": "QBrowse needs camera access when websites request it.",
+        "NSMicrophoneUsageDescription": "QBrowse needs microphone access when websites or local speech-to-text request it."
+      },
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "dmg": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
+      "title": "QBrowse ${version}"
     }
   }
 }

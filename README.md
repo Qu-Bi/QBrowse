@@ -4,7 +4,7 @@
   <p>Chromium/Electron desktop browser with an in-process Rust (<code>napi-rs</code>) native core, plus an Android companion app sharing Rust crates via JNI.</p>
 
   [![Release](https://img.shields.io/badge/Release-v1.6.5-blue.svg)](https://github.com/Qu-Bi/QBrowse/releases/tag/v1.6.5)
-  [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux-lightgrey.svg)](#downloads)
+  [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](#downloads)
   [![WinGet](https://img.shields.io/badge/WinGet-QuBI.QBrowse-0078D4.svg)](#windows)
   [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -135,6 +135,13 @@ Prebuilt installers and packages are published on [GitHub Releases](https://gith
 - **`.pacman`**: Arch Linux, Manjaro, EndeavourOS.
 - **`.tar.gz`**: Portable archive.
 
+### macOS (Apple Silicon)
+- **`.dmg` / `.zip` (`QBrowse-*-arm64.dmg`)**: Apple Silicon (`arm64`) desktop build with Touch ID support for QVault.
+- Builds are currently **ad-hoc signed** (no Apple Developer ID notarization). After dragging `QBrowse.app` into `/Applications`, run this once in Terminal if macOS Gatekeeper reports it as damaged or unverified:
+  ```bash
+  xattr -cr /Applications/QBrowse.app
+  ```
+
 ---
 
 ## Building from Source and Tests
@@ -166,6 +173,7 @@ npm run build:rust       # Compile Rust N-API library into electron/native/
 npm run build:win        # Package Windows NSIS offline installer
 npm run build:installer  # Compile custom Rust Web Installer (Windows)
 npm run build:linux      # Package Linux .AppImage, .deb, .rpm, .pacman, and .tar.gz
+npm run build:mac        # Package macOS Apple Silicon (arm64) .dmg and .zip
 ```
 
 ### Tests

@@ -22,6 +22,7 @@ module.exports = function registerVaultIpc(ctx) {
         rustBridge,
         safeDecrypt,
         safeStorage,
+        systemPreferences,
         writeVaultSync
     } = ctx;
 
@@ -273,6 +274,22 @@ module.exports = function registerVaultIpc(ctx) {
     });
 
     async function requestWindowsHelloVerification(message = "Verify your identity for QBrowse Passkey", targetWin = null) {
+        if (process.platform === 'darwin') {
+            if (!systemPreferences || typeof systemPreferences.canPromptTouchID !== 'function' || !systemPreferences.canPromptTouchID()) {
+                return { verified: false, success: false, status: 'NotAvailable' };
+            }
+            try {
+                await systemPreferences.promptTouchID(message || 'Unlock QBrowse Password Vault');
+                return { verified: true, success: true, status: 'Verified' };
+            } catch (err) {
+                return {
+                    verified: false,
+                    success: false,
+                    status: 'Canceled',
+                    error: err?.message || undefined
+                };
+            }
+        }
         if (process.platform !== 'win32') {
             return { verified: false, status: 'NotSupported' };
         }

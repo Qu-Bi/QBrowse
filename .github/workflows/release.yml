@@ -202,9 +202,79 @@ jobs:
             dist_electron/*.blockmap
             dist_electron/latest-linux*.yml
 
+  build-macos:
+    name: Build macOS (Apple Silicon)
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Sync version with Git tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          npm version "$TAG_VER" --no-git-tag-version --allow-same-version
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build & Test Rust Core + Parity Suite
+        timeout-minutes: 25
+        run: |
+          npm run build:rust
+          test -f electron/native/qbrowse-core.darwin-arm64.node
+          cargo test --workspace --release --manifest-path rust/Cargo.toml
+          node tests/verify_rust_parity.cjs
+
+      - name: Build macOS Packages
+        run: npm run build:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET || secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID || secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+
+      - name: Verify macOS Artifacts
+        run: |
+          ls -la dist_electron
+          test -f dist_electron/latest-mac.yml
+          ls dist_electron/QBrowse-*-arm64.dmg
+          ls dist_electron/QBrowse-*-arm64.zip
+          codesign --verify --deep --strict dist_electron/mac-arm64/QBrowse.app
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbrowse-macos
+          path: |
+            dist_electron/*.dmg
+            dist_electron/*.zip
+            dist_electron/*.blockmap
+            dist_electron/latest-mac.yml
+
   publish-release:
     name: Publish Unified Release
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
     steps:
@@ -236,6 +306,7 @@ jobs:
             - **Windows Web Installer (`QBrowse-Web-Setup-*.exe`)**: Native Rust web installer with SHA-512 verification.
             - **Windows Offline Installer (`QBrowse-Setup-*-x64.exe`)**: Standalone NSIS installer with `.blockmap` differential updates (also published to WinGet).
             - **Linux Packages**: `.AppImage`, `.deb`, `.rpm`, `.pacman`, and `.tar.gz`.
+            - **macOS (Apple Silicon `arm64`)**: `QBrowse-*-arm64.dmg` (and `.zip`). Builds are ad-hoc signed; after dragging QBrowse to `/Applications`, run `xattr -cr /Applications/QBrowse.app` once in Terminal if Gatekeeper blocks launch.
           draft: false
           prerelease: false
         env:
