@@ -1658,6 +1658,7 @@ function createWindow(options = {}) {
   win.on('focus', () => {
     _cachedDefaultBrowserStatus = null;
     _cachedDefaultBrowserTimestamp = 0;
+    try { win.webContents.setBackgroundThrottling(false); } catch (_) {}
     try {
       const isReduced = checkWindowsReducedMotion();
       win.webContents.send('system-reduced-motion-changed', isReduced);
@@ -1670,15 +1671,23 @@ function createWindow(options = {}) {
   });
 
   win.on('minimize', () => {
+    try { win.webContents.setBackgroundThrottling(true); } catch (_) {}
     emitWindowFocusState(win, { isFocused: false, isMinimized: true, isVisible: false });
   });
 
   win.on('hide', () => {
+    try { win.webContents.setBackgroundThrottling(true); } catch (_) {}
     emitWindowFocusState(win, { isFocused: false, isVisible: false });
   });
 
   win.on('show', () => {
+    try { win.webContents.setBackgroundThrottling(false); } catch (_) {}
     emitWindowFocusState(win, { isVisible: true });
+  });
+
+  win.on('restore', () => {
+    try { win.webContents.setBackgroundThrottling(false); } catch (_) {}
+    emitWindowFocusState(win, { isMinimized: false, isVisible: true });
   });
 
   win.webContents.on('did-finish-load', () => {
@@ -1980,8 +1989,10 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
             webPreferences.webSecurity = true;
             webPreferences.allowRunningInsecureContent = false;
             webPreferences.enableRemoteModule = false;
-            if (perfMode !== 'eco') {
+            if (perfMode === 'ultra') {
                 webPreferences.backgroundThrottling = false;
+            } else {
+                webPreferences.backgroundThrottling = true;
             }
         });
         
@@ -2471,8 +2482,18 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
                 contents.setBackgroundColor(effectiveScheme === 'dark' ? '#121212' : '#ffffff');
             } catch (_) {}
 
-            // Never throttle active guest webviews on media-paused so YouTube ad -> main video transitions never stall
-            contents.setBackgroundThrottling(false);
+            // Throttle hidden/background webviews aggressively unless actively playing media or in Ultra mode
+            contents.setBackgroundThrottling(perfMode !== 'ultra');
+            contents.on('media-started-playing', () => {
+                try { if (!contents.isDestroyed()) contents.setBackgroundThrottling(false); } catch (_) {}
+            });
+            contents.on('media-paused', () => {
+                try {
+                    if (!contents.isDestroyed() && lastAppliedPerformanceTier !== 'ultra' && perfMode !== 'ultra') {
+                        contents.setBackgroundThrottling(true);
+                    }
+                } catch (_) {}
+            });
         } else {
             // Main application window stays unthrottled for UI responsiveness
             contents.setBackgroundThrottling(false);
@@ -4433,6 +4454,9 @@ var pwaEngine = createPwaEngine({
     shell,
     net,
     nativeImage,
+    session,
+    Menu,
+    clipboard,
     getMainWindow: () => mainWindow,
     getCleanChromeUA: () => cleanChromeUA,
     getEffectiveColorScheme

@@ -692,7 +692,19 @@ export default function ToolHub() {
                                 <AppWindow size={11} className="text-accent" />
                                 {t('pwa.installedAppsTitle', null, 'Installed Apps (PWAs)')}
                             </span>
-                            <span className="font-mono">{installedPwas.length}</span>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setIsRightPanelOpen(false);
+                                        useUIStore.getState().openSettingsTab?.('apps');
+                                    }}
+                                    className="text-[10px] font-semibold text-accent hover:underline cursor-pointer normal-case tracking-normal"
+                                >
+                                    {t('pwa.manageBtn', null, 'Manage')}
+                                </button>
+                                <span className="font-mono">{installedPwas.length}</span>
+                            </div>
                         </div>
                         <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
                             {installedPwas.map((pwa) => (

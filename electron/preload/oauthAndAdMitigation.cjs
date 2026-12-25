@@ -1860,6 +1860,15 @@ module.exports = function initOAuthAndAdMitigation(ctx) {
                 }
             }
 
+            let playerAdDebounceTimer = null;
+            function schedulePlayerAdCheck() {
+                if (!active || playerAdDebounceTimer) return;
+                playerAdDebounceTimer = setTimeout(() => {
+                    playerAdDebounceTimer = null;
+                    if (active) processPlayerAdState();
+                }, 120);
+            }
+
             function ensurePlayerObserver() {
                 if (!active) return;
                 const player = document.querySelector('#movie_player') || document.querySelector('.html5-video-player');
@@ -1870,14 +1879,29 @@ module.exports = function initOAuthAndAdMitigation(ctx) {
                 }
                 observedPlayer = player;
                 playerObserver = new MutationObserver(() => {
-                    processPlayerAdState();
+                    schedulePlayerAdCheck();
                 });
                 playerObserver.observe(player, {
                     attributes: true,
                     attributeFilter: ['class'],
                     childList: true,
-                    subtree: true
+                    subtree: false
                 });
+                // Once the player is attached, disconnect the expensive full-document rootObserver
+                if (rootObserver) {
+                    rootObserver.disconnect();
+                    rootObserver = null;
+                }
+                processPlayerAdState();
+            }
+
+            function runWatchTick() {
+                if (!active) return;
+                if (typeof document !== 'undefined' && document.hidden) return;
+                if (observedPlayer && !observedPlayer.isConnected) {
+                    observedPlayer = null;
+                    ensurePlayerObserver();
+                }
                 processPlayerAdState();
             }
 
@@ -1886,7 +1910,7 @@ module.exports = function initOAuthAndAdMitigation(ctx) {
                     attachMediaGuardListeners();
                     ensurePlayerObserver();
                     if (!watchTimer) {
-                        watchTimer = setInterval(processPlayerAdState, 250);
+                        watchTimer = setInterval(runWatchTick, 1000);
                     }
                     processPlayerAdState();
                     return;
@@ -1895,11 +1919,11 @@ module.exports = function initOAuthAndAdMitigation(ctx) {
                 attachMediaGuardListeners();
                 ensurePlayerObserver();
                 if (!watchTimer) {
-                    watchTimer = setInterval(processPlayerAdState, 250);
+                    watchTimer = setInterval(runWatchTick, 1000);
                 }
                 processPlayerAdState();
 
-                if (!rootObserver) {
+                if (!observedPlayer && !rootObserver) {
                     rootObserver = new MutationObserver(() => {
                         if (!active) return;
                         ensurePlayerObserver();

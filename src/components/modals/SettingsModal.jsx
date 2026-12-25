@@ -3,7 +3,7 @@ import {
     Palette, Shield, Cpu, Search, Download, X,
     Cookie, Lock, RotateCcw, Info, Layers, Sparkles,
     Eye, Type, Keyboard, GitPullRequest, AlertTriangle,
-    Layout, Languages, FileCode2
+    Layout, Languages, FileCode2, AppWindow
 } from 'lucide-react';
 import { getSavedPresetId } from '../../utils/experiencePresets';
 import {
@@ -39,6 +39,7 @@ const AIEngineSettings = lazy(() => import('../settings/AIEngineSettings'));
 
 const AppearanceTab = lazy(() => import('../settings/tabs/AppearanceTab'));
 const LayoutTab = lazy(() => import('../settings/tabs/LayoutTab'));
+const AppsTab = lazy(() => import('../settings/tabs/AppsTab'));
 const SpacesTab = lazy(() => import('../settings/tabs/SpacesTab'));
 const AccessibilityTab = lazy(() => import('../settings/tabs/AccessibilityTab'));
 const PrivacyTab = lazy(() => import('../settings/tabs/PrivacyTab'));
@@ -1231,6 +1232,17 @@ const SettingsModalContent = () => {
             keywords: ['sidebar', 'top bar', 'bottom bar', 'omnibox', 'window controls', 'close minimize maximize', 'tabs', 'tab layout', 'density', 'pills', 'cards', 'ui scale', 'compact', 'toolhub', 'touchpad', 'gesture', 'swipe', 'back', 'forward']
         },
         {
+            id: 'apps',
+            label: t('settings.tabs.apps', null, 'Web Apps (PWAs)'),
+            englishLabel: 'Web Apps (PWAs)',
+            icon: AppWindow,
+            color: 'text-sky-400',
+            category: 'Preferences',
+            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
+            localizedKeywords: t('cfg.navKeywords.apps', null, ''),
+            keywords: ['pwa', 'apps', 'web apps', 'install', 'standalone', 'desktop shortcut', 'shortcuts', 'launch', 'uninstall']
+        },
+        {
             id: 'typography',
             label: t('settings.tabs.typography', null, 'Typography & Fonts'),
             englishLabel: 'Typography & Fonts',
@@ -1887,6 +1899,7 @@ const SettingsModalContent = () => {
                                     <Suspense fallback={null}>
                                         {settingsTab === 'appearance' && <AppearanceTab {...tabProps} />}
                                         {settingsTab === 'layout' && <LayoutTab {...tabProps} />}
+                                        {settingsTab === 'apps' && <AppsTab {...tabProps} />}
                                         {settingsTab === 'typography' && (
                                             <div className="animate-tab-fade space-y-6">
                                                 <div>

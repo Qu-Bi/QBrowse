@@ -640,6 +640,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Desktop PWA Engine
     pwaList: () => ipcRenderer.invoke('pwa-list'),
     pwaInstall: (payload) => ipcRenderer.invoke('pwa-install', payload),
+    pwaUpdate: (pwaId, patch) => ipcRenderer.invoke('pwa-update', { pwaId, patch }),
+    pwaClearData: (pwaId) => ipcRenderer.invoke('pwa-clear-data', pwaId),
     pwaUninstall: (pwaId) => ipcRenderer.invoke('pwa-uninstall', pwaId),
     pwaLaunch: (pwaId) => ipcRenderer.invoke('pwa-launch', pwaId),
     onPwaListChanged: (callback) => {

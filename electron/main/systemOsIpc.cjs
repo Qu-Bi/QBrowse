@@ -748,9 +748,7 @@ module.exports = function registerSystemOsIpc(ctx) {
         } catch (_) {}
     }
 
-    if (process.platform === 'win32') {
-        setInterval(broadcastReducedMotionIfChanged, 1500);
-    }
+    // Reduced motion preference is refreshed on window focus and nativeTheme 'updated' (no 1.5s busy poll)
 
     try {
         nativeTheme.on('updated', () => {

@@ -42,7 +42,7 @@ function sanitizeFileName(name) {
         .slice(0, 64) || 'App';
 }
 
-function createPwaEngine({ app, BrowserWindow, shell, net, nativeImage, getMainWindow, getCleanChromeUA, getEffectiveColorScheme }) {
+function createPwaEngine({ app, BrowserWindow, shell, net, nativeImage, session, Menu, clipboard, getMainWindow, getCleanChromeUA, getEffectiveColorScheme }) {
     const pwasFilePath = path.join(app.getPath('userData'), 'pwas.json');
     const iconsDir = path.join(app.getPath('userData'), 'pwa-icons');
     const activePwaWindows = new Map(); // pwaId -> BrowserWindow
@@ -251,6 +251,76 @@ function createPwaEngine({ app, BrowserWindow, shell, net, nativeImage, getMainW
         return { ok: true, pwa: record };
     }
 
+    async function updatePwa(pwaId, patch = {}) {
+        const idx = registry.findIndex((p) => p.id === pwaId);
+        if (idx === -1) return { ok: false, error: 'App not found' };
+        const existing = registry[idx];
+        const nextName = patch.name !== undefined ? String(patch.name || '').trim().slice(0, 80) : existing.name;
+        if (!nextName) return { ok: false, error: 'App name cannot be empty' };
+
+        let nextStartUrl = existing.startUrl;
+        let nextOrigin = existing.origin;
+        let nextScope = existing.scope;
+        if (patch.startUrl !== undefined) {
+            const raw = String(patch.startUrl || '').trim();
+            if (!/^https?:\/\//i.test(raw)) {
+                return { ok: false, error: 'Start URL must start with http:// or https://' };
+            }
+            try {
+                const parsed = new URL(raw);
+                nextStartUrl = parsed.href;
+                nextOrigin = parsed.origin;
+                nextScope = patch.scope || `${parsed.origin}/`;
+            } catch {
+                return { ok: false, error: 'Malformed Start URL' };
+            }
+        }
+
+        const renamed = nextName !== existing.name;
+        if (renamed) {
+            await removeOsShortcuts(existing);
+        }
+
+        const updated = {
+            ...existing,
+            name: nextName,
+            shortName: nextName,
+            startUrl: nextStartUrl,
+            origin: nextOrigin,
+            scope: nextScope,
+            updatedAt: Date.now()
+        };
+        registry[idx] = updated;
+        await saveRegistry();
+
+        if (renamed || patch.recreateShortcuts) {
+            await createOsShortcuts(updated, { createDesktop: patch.createDesktop !== false });
+        }
+
+        const runningWin = activePwaWindows.get(pwaId);
+        if (runningWin && !runningWin.isDestroyed()) {
+            try { runningWin.setTitle(updated.name); } catch (_) {}
+        }
+
+        broadcastListChanged();
+        return { ok: true, pwa: updated };
+    }
+
+    async function clearPwaData(pwaId) {
+        const pwa = registry.find((p) => p.id === pwaId);
+        if (!pwa) return { ok: false, error: 'App not found' };
+        if (!session || typeof session.fromPartition !== 'function') {
+            return { ok: false, error: 'Session API unavailable' };
+        }
+        try {
+            const ses = session.fromPartition(`persist:profile_${pwa.profileId || 'default'}`);
+            await ses.clearStorageData({ origin: pwa.origin });
+            return { ok: true, id: pwaId };
+        } catch (err) {
+            return { ok: false, error: err?.message || 'Failed to clear app data' };
+        }
+    }
+
     async function uninstallPwa(pwaId) {
         const idx = registry.findIndex((p) => p.id === pwaId);
         if (idx === -1) return { ok: false, error: 'App not found' };
@@ -287,10 +357,11 @@ function createPwaEngine({ app, BrowserWindow, shell, net, nativeImage, getMainW
         const scheme = typeof getEffectiveColorScheme === 'function' ? getEffectiveColorScheme() : 'dark';
         const fallbackBg = scheme === 'dark' ? '#0c0d14' : '#ffffff';
 
-        const pwaWin = new BrowserWindow({
+        const savedBounds = pwa.windowBounds && typeof pwa.windowBounds === 'object' ? pwa.windowBounds : null;
+        const winOpts = {
             title: pwa.name,
-            width: 1200,
-            height: 820,
+            width: savedBounds?.width >= 420 ? savedBounds.width : 1200,
+            height: savedBounds?.height >= 360 ? savedBounds.height : 820,
             minWidth: 420,
             minHeight: 360,
             autoHideMenuBar: true,
@@ -302,7 +373,68 @@ function createPwaEngine({ app, BrowserWindow, shell, net, nativeImage, getMainW
                 nodeIntegration: false,
                 sandbox: true
             }
-        });
+        };
+        if (typeof savedBounds?.x === 'number' && typeof savedBounds?.y === 'number') {
+            winOpts.x = savedBounds.x;
+            winOpts.y = savedBounds.y;
+        }
+        const pwaWin = new BrowserWindow(winOpts);
+
+        let boundsSaveTimer = null;
+        const persistBounds = () => {
+            if (!pwaWin || pwaWin.isDestroyed() || pwaWin.isMaximized() || pwaWin.isMinimized()) return;
+            try {
+                const b = pwaWin.getBounds();
+                const target = registry.find((p) => p.id === pwaId);
+                if (target) {
+                    target.windowBounds = b;
+                    saveRegistry().catch(() => {});
+                }
+            } catch (_) {}
+        };
+        const scheduleBoundsSave = () => {
+            if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+            boundsSaveTimer = setTimeout(persistBounds, 500);
+        };
+        pwaWin.on('resize', scheduleBoundsSave);
+        pwaWin.on('move', scheduleBoundsSave);
+
+        if (Menu && typeof Menu.buildFromTemplate === 'function') {
+            pwaWin.webContents.on('context-menu', (_ev, params) => {
+                const wc = pwaWin.webContents;
+                const template = [
+                    { label: 'Back', enabled: wc.canGoBack?.() || false, click: () => wc.goBack() },
+                    { label: 'Forward', enabled: wc.canGoForward?.() || false, click: () => wc.goForward() },
+                    { label: 'Reload', click: () => wc.reload() },
+                    { type: 'separator' },
+                    {
+                        label: 'Copy Page URL',
+                        click: () => {
+                            try { clipboard?.writeText(wc.getURL() || pwa.startUrl); } catch (_) {}
+                        }
+                    },
+                    {
+                        label: 'Open in QBrowse',
+                        click: () => {
+                            const url = wc.getURL() || pwa.startUrl;
+                            const mainWin = typeof getMainWindow === 'function' ? getMainWindow() : null;
+                            if (mainWin && !mainWin.isDestroyed()) {
+                                mainWin.show();
+                                mainWin.focus();
+                                mainWin.webContents.send('open-new-tab-url', { url });
+                            }
+                        }
+                    },
+                    { type: 'separator' },
+                    { label: 'Zoom In', click: () => wc.setZoomFactor(Math.min(3, (wc.getZoomFactor() || 1) + 0.1)) },
+                    { label: 'Zoom Out', click: () => wc.setZoomFactor(Math.max(0.5, (wc.getZoomFactor() || 1) - 0.1)) },
+                    { label: 'Reset Zoom', click: () => wc.setZoomFactor(1) },
+                    { type: 'separator' },
+                    { label: 'Inspect Element', click: () => wc.inspectElement(params.x || 0, params.y || 0) }
+                ];
+                try { Menu.buildFromTemplate(template).popup({ window: pwaWin }); } catch (_) {}
+            });
+        }
 
         try {
             if (typeof getCleanChromeUA === 'function') {
@@ -327,6 +459,7 @@ function createPwaEngine({ app, BrowserWindow, shell, net, nativeImage, getMainW
         });
 
         pwaWin.on('closed', () => {
+            if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
             activePwaWindows.delete(pwaId);
             broadcastListChanged();
         });
@@ -352,6 +485,8 @@ function createPwaEngine({ app, BrowserWindow, shell, net, nativeImage, getMainW
     return {
         listPwas,
         installPwa,
+        updatePwa,
+        clearPwaData,
         uninstallPwa,
         launchPwaWindow,
         extractPwaArg,

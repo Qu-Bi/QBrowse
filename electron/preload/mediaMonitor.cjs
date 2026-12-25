@@ -315,7 +315,10 @@ module.exports = function initMediaMonitor(ctx) {
         sendMediaState(false);
         const anyGenuinePlaying = Array.from(document.querySelectorAll('video, audio')).some(isGenuineActiveMediaElement);
         if (anyGenuinePlaying && !mediaPollTimer) {
-            mediaPollTimer = setInterval(() => sendMediaState(false), 800);
+            mediaPollTimer = setInterval(() => {
+                if (typeof document !== 'undefined' && document.hidden) return;
+                sendMediaState(false);
+            }, 1500);
         } else if (!anyGenuinePlaying && mediaPollTimer) {
             clearInterval(mediaPollTimer);
             mediaPollTimer = null;

@@ -421,12 +421,12 @@ if (!isExtensionPage && !isOAuthPopup && !isGoogleAuth) {
                     }
                 }, true);
 
-                // Low-frequency idle safety net (paused when document is hidden)
+                // Low-frequency idle safety net (paused when document is hidden or no iframes exist)
                 setInterval(() => {
-                    if (typeof document !== 'undefined' && !document.hidden) {
+                    if (typeof document !== 'undefined' && !document.hidden && document.getElementsByTagName('iframe').length > 0) {
                         scanIframes();
                     }
-                }, 2500);
+                }, 15000);
 
                 let lastInteractionScan = 0;
                 const throttledScanIframes = () => {

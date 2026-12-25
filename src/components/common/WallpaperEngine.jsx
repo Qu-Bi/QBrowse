@@ -171,7 +171,7 @@ function WallpaperEngine() {
         isWindowMinimized ||
         !isWindowVisible ||
         (!isWindowFocused && pauseWallpaperInBackground) ||
-        (isWebviewFocused && pauseWallpaperOnWebview) ||
+        ((isWebviewFocused || hasWebUrl) && pauseWallpaperOnWebview) ||
         (isEcoMode && pauseWallpaperInEcoMode) ||
         Boolean(isFullscreen) ||
         Boolean(htmlFullscreenTabId) ||

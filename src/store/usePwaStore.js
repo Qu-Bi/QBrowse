@@ -55,6 +55,24 @@ const usePwaStore = create((set, get) => ({
         return res;
     },
 
+    updatePwa: async (pwaId, patch) => {
+        const api = typeof window !== 'undefined' ? window.electronAPI : null;
+        if (!api?.pwaUpdate) return { ok: false, error: 'PWA engine unavailable' };
+        const res = await api.pwaUpdate(pwaId, patch);
+        if (res?.ok && res.pwa) {
+            set((state) => ({
+                installedPwas: (state.installedPwas || []).map((p) => (p.id === pwaId ? { ...p, ...res.pwa } : p))
+            }));
+        }
+        return res;
+    },
+
+    clearPwaData: async (pwaId) => {
+        const api = typeof window !== 'undefined' ? window.electronAPI : null;
+        if (!api?.pwaClearData) return { ok: false, error: 'PWA engine unavailable' };
+        return await api.pwaClearData(pwaId);
+    },
+
     uninstallPwa: async (pwaId) => {
         const api = typeof window !== 'undefined' ? window.electronAPI : null;
         if (!api?.pwaUninstall) return { ok: false, error: 'PWA engine unavailable' };

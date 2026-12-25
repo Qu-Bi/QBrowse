@@ -120,13 +120,8 @@ export default function QVaultPopover({ isClosing }) {
     const biometricLabel = getBiometricLabel(t);
     const supportsBiometrics = !isLinuxPlatform();
 
-    // Live clock for TOTP updates
+    // Live clock for TOTP updates (only ticks when unlocked and viewing 2FA or an expanded item)
     const [now, setNow] = useState(Date.now());
-    useEffect(() => {
-        const interval = setInterval(() => setNow(Date.now()), 1000);
-        return () => clearInterval(interval);
-    }, []);
-
     const totpRemaining = getTotpRemainingSeconds(now);
 
     // Sync vault status on mount
@@ -145,6 +140,14 @@ export default function QVaultPopover({ isClosing }) {
     const [loginSubFilter, setLoginSubFilter] = useState('all'); // 'all' | 'passwords' | 'passkeys'
     const [hoveredSubFilter, setHoveredSubFilter] = useState(null);
     const [expandedItemIds, setExpandedItemIds] = useState(new Set());
+    useEffect(() => {
+        if (!isUnlocked) return undefined;
+        const needsTick = activePage === '2fa' || expandedItemIds.size > 0;
+        if (!needsTick) return undefined;
+        setNow(Date.now());
+        const interval = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(interval);
+    }, [isUnlocked, activePage, expandedItemIds.size]);
     const [unlockMode, setUnlockMode] = useState(pinEnabled ? 'pin' : 'password');
     const [editingItemId, setEditingItemId] = useState(null);
 
@@ -2595,7 +2598,8 @@ export default function QVaultPopover({ isClosing }) {
                                                                                 const targetUrl = item.url.startsWith('http://') || item.url.startsWith('https://')
                                                                                     ? item.url
                                                                                     : `https://${item.url}`;
-                                                                                useTabStore.getState().addTab(targetUrl);
+                                                                                useTabStore.getState().handleNewTab(targetUrl);
+                                                                                useUIStore.getState().closePopover?.();
                                                                             }}
                                                                             className="flex items-center gap-1.5 text-[11px] font-mono text-sky-400 hover:text-sky-300 hover:underline truncate max-w-[230px] text-left cursor-pointer"
                                                                             title={t('pop.vault.openUrlNewTab', { url: item.url }, 'Open {url} in new tab')}
