@@ -1459,7 +1459,6 @@ aside#qbrowse-sidebar.is-hidden {
   border: 1px solid rgba(255, 255, 255, 0.06) !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28) !important;
   transform: translateZ(0);
-  will-change: transform;
   transition: background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
               border-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
               box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1472,9 +1471,25 @@ aside#qbrowse-sidebar.is-hidden {
   border: 1px solid rgba(255, 255, 255, 0.75) !important;
   box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08) !important;
   transform: translateZ(0);
-  will-change: transform;
   transition: background-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
               border-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Lightweight viewport frame when covered by an opaque <webview> — skips fullscreen backdrop-filter GPU pass */
+.liquid-frame-opaque-dark {
+  background-color: #0c0d14 !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28) !important;
+  transition: border-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.liquid-frame-opaque-bright {
+  background-color: #f8fafc !important;
+  border: 1px solid rgba(255, 255, 255, 0.75) !important;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08) !important;
+  transition: border-color 0.3s cubic-bezier(0.16, 1, 0.3, 1),
               box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

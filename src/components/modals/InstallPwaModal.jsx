@@ -113,8 +113,8 @@ export default function InstallPwaModal() {
                 </div>
 
                 <div className="p-5 space-y-4">
-                    <div className={`p-3.5 rounded-2xl border flex items-center gap-3.5 ${cardClass}`}>
-                        <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 overflow-hidden ${
+                    <div className={`p-3.5 rounded-2xl border flex items-center gap-3.5 animate-tile-in ${cardClass}`}>
+                        <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 overflow-hidden transition-transform duration-300 hover:scale-105 ${
                             isBright ? 'bg-white/80 border-black/10' : 'bg-black/30 border-white/10'
                         }`}>
                             <WebsiteFavicon
@@ -148,29 +148,29 @@ export default function InstallPwaModal() {
                         <button
                             type="button"
                             onClick={() => setCreateDesktopShortcut((v) => !v)}
-                            className={`w-full px-3.5 py-2.5 rounded-2xl border flex items-center justify-between text-xs font-medium transition cursor-pointer ${cardClass}`}
+                            className={`w-full px-3.5 py-2.5 rounded-2xl border flex items-center justify-between text-xs font-medium transition-all duration-200 active:scale-[0.98] cursor-pointer ${cardClass}`}
                         >
                             <span className={isBright ? 'text-zinc-800' : 'text-white/85'}>
                                 {t('pwa.createShortcut', null, 'Create Desktop shortcut')}
                             </span>
-                            <span className={`w-4 h-4 rounded-md border flex items-center justify-center transition ${
-                                createDesktopShortcut ? 'bg-accent border-accent text-zinc-950' : (isBright ? 'border-black/20' : 'border-white/25')
+                            <span className={`w-4 h-4 rounded-md border flex items-center justify-center transition-all duration-200 ${
+                                createDesktopShortcut ? 'bg-accent border-accent text-zinc-950 scale-105' : (isBright ? 'border-black/20' : 'border-white/25')
                             }`}>
-                                {createDesktopShortcut && <Check size={10} strokeWidth={3} />}
+                                {createDesktopShortcut && <Check size={10} strokeWidth={3} className="animate-pop-in" />}
                             </span>
                         </button>
                         <button
                             type="button"
                             onClick={() => setLaunchAfterInstall((v) => !v)}
-                            className={`w-full px-3.5 py-2.5 rounded-2xl border flex items-center justify-between text-xs font-medium transition cursor-pointer ${cardClass}`}
+                            className={`w-full px-3.5 py-2.5 rounded-2xl border flex items-center justify-between text-xs font-medium transition-all duration-200 active:scale-[0.98] cursor-pointer ${cardClass}`}
                         >
                             <span className={isBright ? 'text-zinc-800' : 'text-white/85'}>
                                 {t('pwa.launchAfter', null, 'Open app window after installing')}
                             </span>
-                            <span className={`w-4 h-4 rounded-md border flex items-center justify-center transition ${
-                                launchAfterInstall ? 'bg-accent border-accent text-zinc-950' : (isBright ? 'border-black/20' : 'border-white/25')
+                            <span className={`w-4 h-4 rounded-md border flex items-center justify-center transition-all duration-200 ${
+                                launchAfterInstall ? 'bg-accent border-accent text-zinc-950 scale-105' : (isBright ? 'border-black/20' : 'border-white/25')
                             }`}>
-                                {launchAfterInstall && <Check size={10} strokeWidth={3} />}
+                                {launchAfterInstall && <Check size={10} strokeWidth={3} className="animate-pop-in" />}
                             </span>
                         </button>
                     </div>

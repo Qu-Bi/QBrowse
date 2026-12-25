@@ -2118,13 +2118,16 @@ export default function MainFrame() {
                             }}
                             className={`relative w-full h-full overflow-hidden ${isChromeHidden
                                     ? 'is-fullscreen-frame rounded-none border-transparent shadow-none !border-0 !shadow-none'
-                                    : frameCurvature === 'square'
-                                        ? `rounded-none !rounded-none ${isBright ? 'liquid-glass-bright' : 'liquid-glass-dark'}`
-                                        : frameCurvature === 'cohesive'
-                                            ? `rounded-2xl ${isBright ? 'liquid-glass-bright' : 'liquid-glass-dark'}`
-                                            : uiScale === 'compact'
-                                                ? `rounded-[1.25rem] ${isBright ? 'liquid-glass-bright' : 'liquid-glass-dark'}`
-                                                : `rounded-[2rem] ${isBright ? 'liquid-glass-bright' : 'liquid-glass-dark'}`
+                                    : (() => {
+                                        const hasWebContent = !isSpaceEmpty(activeSpace);
+                                        const frameGlass = hasWebContent
+                                            ? (isBright ? 'liquid-frame-opaque-bright' : 'liquid-frame-opaque-dark')
+                                            : (isBright ? 'liquid-glass-bright' : 'liquid-glass-dark');
+                                        if (frameCurvature === 'square') return `rounded-none !rounded-none ${frameGlass}`;
+                                        if (frameCurvature === 'cohesive') return `rounded-2xl ${frameGlass}`;
+                                        if (uiScale === 'compact') return `rounded-[1.25rem] ${frameGlass}`;
+                                        return `rounded-[2rem] ${frameGlass}`;
+                                    })()
                                 }`}
                         >
                             <DownloadPopup />

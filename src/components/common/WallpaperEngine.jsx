@@ -602,7 +602,7 @@ function WallpaperEngine() {
             {/* Exiting Wallpaper Layer (only present momentarily during static image crossfades) */}
             {exitingUrl && (
                 <div
-                    className="absolute inset-0 bg-cover bg-center will-change-transform"
+                    className="absolute inset-0 bg-cover bg-center"
                     style={{
                         backgroundImage: `url('${exitingUrl}')`,
                         filter: visualFilter,
@@ -802,7 +802,7 @@ function WallpaperEngine() {
                 /* Static Image Wallpaper */
                 <div
                     key={currentUrl}
-                    className={`absolute inset-0 bg-cover bg-center will-change-transform ${
+                    className={`absolute inset-0 bg-cover bg-center ${
                         isReducedMotion ? '' : 'animate-wallpaper-fade'
                     }`}
                     style={{

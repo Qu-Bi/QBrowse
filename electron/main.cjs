@@ -1249,7 +1249,6 @@ if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY && !process.argv
     app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
 }
 app.commandLine.appendSwitch('enable-gpu-rasterization');
-app.commandLine.appendSwitch('enable-zero-copy');
 app.commandLine.appendSwitch('canvas-oop-rasterization');
 app.commandLine.appendSwitch('enable-blink-features', 'MiddleClickAutoscroll');
 app.commandLine.appendSwitch('enable-picture-in-picture');
@@ -1270,9 +1269,9 @@ const disabledChromiumFeatures = new Set([
 ]);
 app.commandLine.appendSwitch('disable-features', Array.from(disabledChromiumFeatures).join(','));
 
-// Hardware parallel raster threads tuned to host CPU topology
+// Hardware parallel raster threads tuned to host CPU topology (capped to avoid excess GPU tile pool RAM)
 const cpuCount = Array.isArray(os.cpus()) && os.cpus().length ? os.cpus().length : 4;
-app.commandLine.appendSwitch('num-raster-threads', String(Math.max(2, Math.min(cpuCount, 8))));
+app.commandLine.appendSwitch('num-raster-threads', String(Math.max(2, Math.min(4, Math.floor(cpuCount / 2)))));
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'default_public_interface_only');
 
@@ -1340,9 +1339,15 @@ if (isFlagOn('enable-webgpu', false)) app.commandLine.appendSwitch('enable-unsaf
 if (isFlagOn('strict-origin-isolation', false)) app.commandLine.appendSwitch('site-per-process');
 if (isFlagOn('disable-hyperlink-auditing', true)) app.commandLine.appendSwitch('no-pings');
 
-// Discrete High-Performance GPU: Directs WebGL/3D to dedicated GPU on hybrid graphics laptops (disabled in Eco mode)
-if (perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', true)) {
+// Discrete High-Performance GPU: off by default so hybrid laptops/desktops avoid mapping ~250-350MB extra GPU driver RAM unless opted in via qbrowse://flags
+if (perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', false)) {
     app.commandLine.appendSwitch('force_high_performance_gpu');
+}
+
+// Bound GPU shader/program cache and working-set memory when not in Ultra mode
+if (perfMode !== 'ultra') {
+    app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384');
+    app.commandLine.appendSwitch('force-gpu-mem-available-mb', perfMode === 'eco' ? '128' : '256');
 }
 
 // Allow Chromium background throttling for occluded/hidden background tabs (mainWindow stays unthrottled)

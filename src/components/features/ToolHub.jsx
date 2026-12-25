@@ -637,18 +637,20 @@ export default function ToolHub() {
 
     return (
         <>
-            {/* Click-outside backdrop with smooth depth animation */}
-            <div 
-                className={`fixed inset-0 z-[44999] bg-black/35 backdrop-blur-[3px] transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isPanelVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-                }`}
-                onClick={() => setIsRightPanelOpen(false)}
-                onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setIsRightPanelOpen(false);
-                }}
-            />
+            {/* Click-outside backdrop — only mount/blur when panel is open to free GPU RAM when idle */}
+            {isRightPanelOpen && (
+                <div 
+                    className={`fixed inset-0 z-[44999] bg-black/35 backdrop-blur-[3px] transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        isPanelVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                    }`}
+                    onClick={() => setIsRightPanelOpen(false)}
+                    onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsRightPanelOpen(false);
+                    }}
+                />
+            )}
 
             <div 
                 id="toolhub-container"
@@ -658,14 +660,14 @@ export default function ToolHub() {
                         : (toolHubPosition === 'left'
                             ? 'translate3d(-108%, 0, 0) scale(0.97)'
                             : 'translate3d(108%, 0, 0) scale(0.97)'),
-                    willChange: 'transform, opacity'
+                    willChange: isPanelVisible ? 'transform, opacity' : 'auto'
                 }}
                 className={`fixed top-2 bottom-2 md:top-2 md:bottom-2 ${
                     toolHubPosition === 'left' ? 'left-2 md:left-3' : 'right-2 md:right-3'
                 } w-96 md:w-[460px] ${
                 isBright 
-                    ? 'bg-white/92 backdrop-blur-3xl border border-black/[0.08] text-zinc-900 shadow-[0_20px_60px_-10px_rgba(0,0,0,0.12),0_8px_25px_-5px_rgba(0,0,0,0.06)]' 
-                    : 'bg-[#0c0d14]/94 backdrop-blur-3xl border border-white/[0.08] text-white shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85),0_10px_35px_-5px_rgba(0,0,0,0.6)]'
+                    ? `bg-white/92 ${isPanelVisible ? 'backdrop-blur-3xl' : ''} border border-black/[0.08] text-zinc-900 shadow-[0_20px_60px_-10px_rgba(0,0,0,0.12),0_8px_25px_-5px_rgba(0,0,0,0.06)]` 
+                    : `bg-[#0c0d14]/94 ${isPanelVisible ? 'backdrop-blur-3xl' : ''} border border-white/[0.08] text-white shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85),0_10px_35px_-5px_rgba(0,0,0,0.6)]`
             } rounded-3xl flex flex-col overflow-hidden z-[45000] transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 isPanelVisible 
                     ? 'opacity-100 pointer-events-auto' 
@@ -707,10 +709,11 @@ export default function ToolHub() {
                             </div>
                         </div>
                         <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
-                            {installedPwas.map((pwa) => (
+                            {installedPwas.map((pwa, idx) => (
                                 <div
                                     key={pwa.id}
-                                    className={`group flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-full border shrink-0 transition ${
+                                    style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
+                                    className={`group flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-full border shrink-0 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md animate-tile-in ${
                                         isBright
                                             ? 'bg-black/[0.03] hover:bg-black/[0.06] border-black/[0.08] text-zinc-900'
                                             : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-white/90'
@@ -719,7 +722,7 @@ export default function ToolHub() {
                                     <button
                                         type="button"
                                         onClick={() => launchPwa(pwa.id)}
-                                        className="flex items-center gap-1.5 cursor-pointer"
+                                        className="flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform"
                                         title={t('pwa.openInAppTooltip', { name: pwa.name }, `Open ${pwa.name}`)}
                                     >
                                         <WebsiteFavicon
@@ -729,6 +732,12 @@ export default function ToolHub() {
                                             fallback={<AppWindow size={13} className="text-accent" />}
                                         />
                                         <span className="text-[11px] font-semibold max-w-[110px] truncate">{pwa.name}</span>
+                                        {pwa.isRunning && (
+                                            <span className="relative flex h-1.5 w-1.5 shrink-0">
+                                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
+                                            </span>
+                                        )}
                                     </button>
                                     <button
                                         type="button"
