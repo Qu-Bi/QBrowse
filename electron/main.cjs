@@ -1255,9 +1255,12 @@ app.commandLine.appendSwitch('enable-picture-in-picture');
 app.commandLine.appendSwitch('enable-fast-unload');
 app.commandLine.appendSwitch('enable-tcp-fastopen');
 // Prevent Windows 10/11 EcoQoS downclocking and occlusion throttling on child renderers
+// (fixes choppy/lagging background video playback when borderless-fullscreen games take focus)
 const disabledChromiumFeatures = new Set([
     'BlockInsecurePrivateNetworkRequests',
     'HardwareMediaKeyHandling',
+    'CalculateNativeWinOcclusion',
+    'UseEcoQoSForBackgroundProcess',
     // Strictly disable FedCM: Google Identity Services (GSI) checks "IdentityCredential" in window.
     // In desktop Electron, FedCM has no native account-chooser UI dialog and fails with NetworkError.
     // Disabling FedCM forces GSI on Pinterest and other OAuth sites to fall back to standard popup window.open!
@@ -1339,8 +1342,8 @@ if (isFlagOn('enable-webgpu', false)) app.commandLine.appendSwitch('enable-unsaf
 if (isFlagOn('strict-origin-isolation', false)) app.commandLine.appendSwitch('site-per-process');
 if (isFlagOn('disable-hyperlink-auditing', true)) app.commandLine.appendSwitch('no-pings');
 
-// Discrete High-Performance GPU: off by default so hybrid laptops/desktops avoid mapping ~250-350MB extra GPU driver RAM unless opted in via qbrowse://flags
-if (perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', false)) {
+// Discrete High-Performance GPU: enabled by default (disable in Eco mode or qbrowse://flags)
+if (perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', true)) {
     app.commandLine.appendSwitch('force_high_performance_gpu');
 }
 
@@ -1675,13 +1678,27 @@ function createWindow(options = {}) {
     emitWindowFocusState(win, { isFocused: false });
   });
 
+  const hasActiveMediaPlayback = () => {
+    try {
+      return webContents.getAllWebContents().some(
+        (wc) => !wc.isDestroyed() && wc.getType() === 'webview' && wc.isCurrentlyAudible()
+      );
+    } catch (_) {
+      return false;
+    }
+  };
+
   win.on('minimize', () => {
-    try { win.webContents.setBackgroundThrottling(true); } catch (_) {}
+    if (!hasActiveMediaPlayback()) {
+      try { win.webContents.setBackgroundThrottling(true); } catch (_) {}
+    }
     emitWindowFocusState(win, { isFocused: false, isMinimized: true, isVisible: false });
   });
 
   win.on('hide', () => {
-    try { win.webContents.setBackgroundThrottling(true); } catch (_) {}
+    if (!hasActiveMediaPlayback()) {
+      try { win.webContents.setBackgroundThrottling(true); } catch (_) {}
+    }
     emitWindowFocusState(win, { isFocused: false, isVisible: false });
   });
 
@@ -3944,7 +3961,7 @@ function applyPerformanceTierToContents(activeTier) {
         const allWc = webContents.getAllWebContents();
         for (const wc of allWc) {
             if (wc.getType() === 'webview') {
-                if (activeTier === 'ultra') {
+                if (activeTier === 'ultra' || wc.isCurrentlyAudible()) {
                     wc.setBackgroundThrottling(false);
                 } else {
                     wc.setBackgroundThrottling(true);
