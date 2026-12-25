@@ -1877,7 +1877,8 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
 
         // Spatial scale spring animation: momentarily counter-scale to previous visual size,
         // then smoothly spring to 1.0 over 180ms (cubic-bezier(0.22, 1, 0.36, 1))
-        const isReduced = Boolean(a11ySettings?.a11yReducedMotion || isSystemReducedMotion);
+        const uiState = useUIStore.getState();
+        const isReduced = Boolean(isReducedMotion || uiState.settings?.a11yReducedMotion || uiState.isSystemReducedMotion);
         if (isReduced) {
             if (zoomAnimTimerRef.current) clearTimeout(zoomAnimTimerRef.current);
             wv.style.transition = 'none';
