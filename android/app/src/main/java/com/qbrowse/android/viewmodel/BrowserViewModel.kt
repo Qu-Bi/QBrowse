@@ -1638,7 +1638,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         val total = c.getLong(totalIdx).coerceAtLeast(0L)
                         val localUri = if (uriIdx >= 0) c.getString(uriIdx) else null
                         val prevBytes = downloadLastBytes[id] ?: soFar
-                        val deltaBps = ((soFar - prevBytes).coerceAtLeast(0L) * 4L) // 250ms tick -> B/s
+                        val deltaBps = (soFar - prevBytes).coerceAtLeast(0L) // 1000ms tick -> B/s
                         downloadLastBytes[id] = soFar
                         val hist = downloadSpeedHistory.getOrPut(id) { mutableListOf() }
                         hist.add(deltaBps)
@@ -1666,7 +1666,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         state.copy(downloads = state.downloads.map { updatedMap[it.id] ?: it })
                     }
                 }
-                delay(250L)
+                delay(1000L)
             }
         }
     }
@@ -1759,7 +1759,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val items = refreshTorrentsOnce()
                 val hasActive = items.any { !it.paused && (it.state == "downloading" || it.state == "initializing" || it.state == "seeding") }
                 if (!hasActive) break
-                delay(250L)
+                delay(1000L)
             }
         }
     }

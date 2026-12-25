@@ -1,0 +1,103 @@
+name: Build Android APK (Testing)
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "android/**"
+      - "rust/crates/qbrowse-mobile-ffi/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 & Gradle Cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Cache cargo-ndk binary
+        uses: actions/cache@v4
+        id: cargo-ndk-cache
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-v1
+
+      - name: Install cargo-ndk
+        if: steps.cargo-ndk-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Rust Mobile FFI (arm64-v8a)
+        shell: bash
+        run: |
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_HOME" ] && [ -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" ]; then
+            NDK_HOME="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/"* | sort -V | tail -n 1)"
+          fi
+          echo "Using NDK: $NDK_HOME"
+          mkdir -p android/app/src/main/jniLibs
+          ANDROID_NDK_HOME="$NDK_HOME" ANDROID_NDK_ROOT="$NDK_HOME" cargo ndk \
+            -t arm64-v8a \
+            -P 26 \
+            -o android/app/src/main/jniLibs \
+            build --manifest-path rust/Cargo.toml --profile release-mobile -p qbrowse-mobile-ffi
+          ls -la android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Run Unit Tests & Build Release APK (arm64-v8a)
+        run: |
+          chmod +x android/gradlew
+          ./android/gradlew -p android testDebugUnitTest assembleRelease -PtargetAbi=arm64-v8a --no-daemon
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+
+      - name: Stage APK for download
+        run: |
+          mkdir -p dist-android
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk dist-android/QBrowse-Android-arm64-v8a.apk
+          ls -lh dist-android/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qbrowse-android-arm64-apk
+          path: dist-android/QBrowse-Android-arm64-v8a.apk
+
+      - name: Publish Rolling Android Testing Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-testing
+          name: Android Testing Build (arm64-v8a)
+          prerelease: true
+          make_latest: "false"
+          files: dist-android/QBrowse-Android-arm64-v8a.apk
+          body: |
+            Automated R8-minified `arm64-v8a` release APK built from commit `${{ github.sha }}` for remote phone testing.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

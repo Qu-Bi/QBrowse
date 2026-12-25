@@ -48,22 +48,6 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFormat(PixelFormat.RGBA_8888)
-        window.decorView.post {
-            if (isDestroyed) return@post
-            runCatching {
-                val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
-                val curMode = disp?.mode
-                val bestMode = disp?.supportedModes
-                    ?.filter { curMode == null || (it.physicalWidth == curMode.physicalWidth && it.physicalHeight == curMode.physicalHeight) }
-                    ?.maxByOrNull { it.refreshRate }
-                if (bestMode != null) {
-                    window.attributes = window.attributes.apply {
-                        preferredDisplayModeId = bestMode.modeId
-                        preferredRefreshRate = bestMode.refreshRate
-                    }
-                }
-            }
-        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),

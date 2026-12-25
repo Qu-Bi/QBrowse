@@ -188,13 +188,43 @@ fun MorphingBottomPill(
             Modifier.fillMaxWidth()
         }
         val canHazeBlur = LocalBackdropBlurAvailable.current
-        val useWebBackdrop = webBackdrop != null && qColors.isLiquidGlass && !canHazeBlur
         var lastPulseMs by remember { mutableLongStateOf(0L) }
+        val glassAlpha = (qColors.glassTintOpacity + 0.26f).coerceIn(0.62f, 0.86f)
         val baseContainerModifier = widthModifier.animateContentSize(
             animationSpec = QBrowseMotion.PillSizeSpring,
         )
-        val outerSurfaceModifier = if (useWebBackdrop) {
-            baseContainerModifier.clip(shape)
+        val outerSurfaceModifier = if (qColors.isLiquidGlass && !canHazeBlur) {
+            baseContainerModifier
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF141822).copy(alpha = glassAlpha),
+                            Color(0xFF0C0E15).copy(alpha = (glassAlpha + 0.05f).coerceAtMost(0.92f)),
+                        ),
+                    ),
+                    shape,
+                )
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.11f),
+                            Color.Transparent,
+                        ),
+                    ),
+                    shape,
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.20f),
+                            Color.White.copy(alpha = 0.06f),
+                            Color.White.copy(alpha = 0.10f),
+                        ),
+                    ),
+                    shape = shape,
+                )
         } else {
             baseContainerModifier.liquidGlassSurface(
                 shape = shape,
@@ -209,41 +239,6 @@ fun MorphingBottomPill(
             modifier = outerSurfaceModifier,
             contentAlignment = Alignment.Center,
         ) {
-            if (useWebBackdrop && webBackdrop != null) {
-                WebBackdropBlurLayer(
-                    webBackdrop = webBackdrop,
-                    blurRadiusDp = (qColors.glassBlurDp * 0.65f).coerceIn(10f, 22f),
-                    modifier = Modifier.matchParentSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Color(0xFF0E1016).copy(alpha = (qColors.glassTintOpacity * 0.44f).coerceIn(0.14f, 0.42f)),
-                            shape,
-                        )
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.08f),
-                                    Color.Transparent,
-                                ),
-                            ),
-                            shape,
-                        )
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.24f),
-                                    Color.White.copy(alpha = 0.09f),
-                                    Color.White.copy(alpha = 0.06f),
-                                ),
-                            ),
-                            shape = shape,
-                        ),
-                )
-            }
             Column(
                 modifier = Modifier
                     .then(if (pillState == PillState.COLLAPSED) Modifier.wrapContentWidth() else Modifier.fillMaxWidth())
@@ -707,28 +702,28 @@ fun WebBackdropGlassContainer(
 ) {
     val qColors = LocalQBrowseColors.current
     val canHazeBlur = LocalBackdropBlurAvailable.current
-    val useWebBackdrop = webBackdrop != null && qColors.isLiquidGlass && !canHazeBlur
+    val glassAlpha = (qColors.glassTintOpacity + 0.26f).coerceIn(0.62f, 0.86f)
 
     Box(
         modifier = modifier.clip(shape),
     ) {
-        if (useWebBackdrop && webBackdrop != null) {
-            WebBackdropBlurLayer(
-                webBackdrop = webBackdrop,
-                blurRadiusDp = (qColors.glassBlurDp * 0.65f).coerceIn(10f, 22f),
-                modifier = Modifier.matchParentSize(),
-            )
+        if (qColors.isLiquidGlass && !canHazeBlur) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .background(
-                        Color(0xFF0E1016).copy(alpha = (qColors.glassTintOpacity * tintAlphaMultiplier).coerceIn(0.14f, 0.42f)),
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF141822).copy(alpha = glassAlpha),
+                                Color(0xFF0C0E15).copy(alpha = (glassAlpha + 0.05f).coerceAtMost(0.92f)),
+                            ),
+                        ),
                         shape,
                     )
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.08f),
+                                Color.White.copy(alpha = 0.11f),
                                 Color.Transparent,
                             ),
                         ),
@@ -737,11 +732,11 @@ fun WebBackdropGlassContainer(
                     .border(
                         1.dp,
                         borderColor?.let { Brush.linearGradient(listOf(it, it.copy(alpha = 0.55f))) }
-                            ?: Brush.linearGradient(
+                            ?: Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.24f),
-                                    Color.White.copy(alpha = 0.09f),
-                                    Color.White.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.20f),
+                                    Color.White.copy(alpha = 0.06f),
+                                    Color.White.copy(alpha = 0.10f),
                                 ),
                             ),
                         shape,

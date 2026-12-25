@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -75,6 +76,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -85,9 +87,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -391,7 +395,8 @@ fun QBrowseApp(
             )
         val activePageError = activeTab?.id?.let { state.pageErrorsByTabId[it] }
         val qColorsPre = LocalQBrowseColors.current
-        val useLiveWebHaze = qColorsPre.isLiquidGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        // Avoid TextureView + Haze re-blurring on every frame (eliminates flicker & power drain)
+        val useLiveWebHaze = false
         val resolvedHighlightHex = if (state.textHighlightHex.equals("accent", ignoreCase = true)) {
             state.userAccentHex
         } else {
@@ -483,7 +488,7 @@ fun QBrowseApp(
                                 while (true) {
                                     val first = awaitPointerEvent(PointerEventPass.Initial)
                                     val downChanges = first.changes.filter { it.pressed }
-                                    if (downChanges.isEmpty()) continue
+                                    if (downChanges.size < 2) continue
                                     val startTime = System.currentTimeMillis()
                                     val startPos = downChanges.associate { it.id.value to it.position }.toMutableMap()
                                     var maxPointers = downChanges.size
@@ -531,11 +536,7 @@ fun QBrowseApp(
                         }
                     }
                     if (hasAnyWebTab || !isInternalComposePage) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(if (useLiveWebHaze) Modifier.hazeSource(state = hazeState) else Modifier),
-                        ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                         WebViewPane(
                             activeTab = if (!isInternalComposePage) activeTab else null,
                             allOpenTabIds = allOpenTabIds,
@@ -547,8 +548,8 @@ fun QBrowseApp(
                             pageZoomPercent = state.pageZoomPercent,
                             blurBackdrop = isOverlayOverWeb,
                             blurRadiusDp = state.glassBlurDp,
-                            captureBackdropEnabled = qColors.isLiquidGlass && !useLiveWebHaze,
-                            useTextureViewBackend = useLiveWebHaze,
+                            captureBackdropEnabled = qColors.isLiquidGlass,
+                            useTextureViewBackend = false,
                             textHighlightHex = resolvedHighlightHex,
                             javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
                             backdropRefreshKey = listOf(
@@ -714,14 +715,11 @@ fun QBrowseApp(
                             },
                             modifier = Modifier
                                 .fillMaxSize()
-                                .offset {
-                                    val yOff = if (!state.hideStatusBar && !isInternalComposePage) {
-                                        (statusTopPx - activeWebScrollYState.intValue.toFloat()).coerceIn(0f, statusTopPx)
-                                    } else {
-                                        0f
-                                    }
-                                    IntOffset(0, yOff.roundToInt())
-                                },
+                                .then(
+                                    if (!state.hideStatusBar && !isInternalComposePage) Modifier.qStatusBarsPadding()
+                                    else Modifier,
+                                )
+                                .imePadding(),
                         )
                         }
                     }
@@ -775,11 +773,11 @@ fun QBrowseApp(
                     )
                 }
 
-                // Blurred Backdrop Veil over GeckoView SurfaceView (fallback only when TextureView Haze is unavailable)
+                // Blurred Backdrop Veil over GeckoView (single crisp ARGB_8888 snapshot blurred smoothly)
                 AnimatedVisibility(
-                    visible = !useLiveWebHaze && isOverlayOverWeb && !isInternalComposePage && activePageError == null,
-                    enter = fadeIn(tween(150)),
-                    exit = fadeOut(tween(140)),
+                    visible = isOverlayOverWeb && !isInternalComposePage && activePageError == null,
+                    enter = fadeIn(tween(200)),
+                    exit = fadeOut(tween(160)),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     Box(
@@ -1829,26 +1827,43 @@ fun QBrowseApp(
                                 fontSize = 11.sp,
                                 maxLines = 2,
                             )
-                            ContextActionRow("Open in New Tab", Icons.Rounded.Add) {
+                            ContextActionRow("Open in New Tab", Icons.AutoMirrored.Rounded.OpenInNew) {
                                 viewModel.newTab(space = state.activeSpace, url = req.url)
                                 viewModel.dismissWebContextMenu()
                             }
-                            ContextActionRow("Open in Ghost Space", QBrowseIcons.Ghost) {
+                            if (req.isImage && !req.imageUrl.isNullOrBlank() && req.imageUrl != req.url) {
+                                ContextActionRow("Open Image in New Tab", Icons.Rounded.Image) {
+                                    viewModel.newTab(space = state.activeSpace, url = req.imageUrl)
+                                    viewModel.dismissWebContextMenu()
+                                }
+                            }
+                            ContextActionRow("Open in Ghost Space", QBrowseIcons.Ghost, iconTint = qColors.torPurple) {
                                 viewModel.newTab(space = SpaceType.GHOST, url = req.url)
                                 viewModel.dismissWebContextMenu()
                             }
-                            ContextActionRow("Copy Link Address", Icons.Rounded.ContentCopy) {
+                            ContextActionRow("Copy Link Address", Icons.Rounded.Link) {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                 cm?.setPrimaryClip(android.content.ClipData.newPlainText("Link", req.url))
                                 viewModel.showToast("Link copied")
                                 viewModel.dismissWebContextMenu()
                             }
-                            ContextActionRow("Share Link", Icons.Rounded.Share) {
-                                shareUrl(req.url, "Link")
+                            if (req.isImage && !req.imageUrl.isNullOrBlank() && req.imageUrl != req.url) {
+                                ContextActionRow("Copy Image Address", Icons.Rounded.ContentCopy) {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Image URL", req.imageUrl))
+                                    viewModel.showToast("Image URL copied")
+                                    viewModel.dismissWebContextMenu()
+                                }
+                            }
+                            ContextActionRow(
+                                label = if (req.isImage) "Share Image" else "Share Link",
+                                icon = QBrowseIcons.Share2,
+                            ) {
+                                shareUrl(req.imageUrl?.takeIf { req.isImage } ?: req.url, if (req.isImage) "Image" else "Link")
                                 viewModel.dismissWebContextMenu()
                             }
                             if (req.isImage && !req.imageUrl.isNullOrBlank()) {
-                                ContextActionRow("Download Image", Icons.Rounded.Download) {
+                                ContextActionRow("Download Image", QBrowseIcons.Download, iconTint = qColors.shieldGreen) {
                                     val fname = Uri.parse(req.imageUrl).lastPathSegment?.takeIf { it.isNotBlank() } ?: "image.jpg"
                                     viewModel.enqueueStandardDownload(fname, req.imageUrl, "", "image/*")
                                     viewModel.dismissWebContextMenu()
@@ -2119,19 +2134,32 @@ fun QBrowseApp(
 private fun ContextActionRow(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color? = null,
     onClick: () -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
+    val resolvedTint = iconTint ?: qColors.spaceAccent
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .glassCard(shape = RoundedCornerShape(14.dp), backgroundColor = qColors.surfaceCard)
             .bounceClick { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(10.dp))
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .glassCard(
+                    shape = RoundedCornerShape(10.dp),
+                    backgroundColor = resolvedTint.copy(alpha = 0.12f),
+                    borderColor = resolvedTint.copy(alpha = 0.26f),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = resolvedTint, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(12.dp))
         Text(label, color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
@@ -2551,9 +2579,6 @@ private fun ProgressiveStatusBarBlur(
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
-    val qColors = LocalQBrowseColors.current
-    val hazeState = LocalHazeState.current
-    val canHazeBlur = LocalBackdropBlurAvailable.current
     val targetAlpha by remember(statusTopPx) {
         androidx.compose.runtime.derivedStateOf {
             if (statusTopPx > 0f) ((scrollYState.intValue.toFloat() - 4f) / (statusTopPx * 1.15f)).coerceIn(0f, 1f) else 0f
@@ -2561,66 +2586,25 @@ private fun ProgressiveStatusBarBlur(
     }
     val statusScrimAlpha by animateFloatAsState(
         targetValue = targetAlpha,
-        animationSpec = tween(110),
+        animationSpec = tween(220),
         label = "statusBarScrollScrimAlpha",
     )
     if (statusScrimAlpha <= 0.01f) return
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(statusTopDp + 4.dp)
-            .graphicsLayer {
-                alpha = statusScrimAlpha
-                compositingStrategy = CompositingStrategy.Offscreen
-            }
-            .drawWithContent {
-                drawContent()
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.00f to Color.Black,
-                        0.35f to Color.Black.copy(alpha = 0.94f),
-                        0.58f to Color.Black.copy(alpha = 0.70f),
-                        0.78f to Color.Black.copy(alpha = 0.34f),
-                        0.92f to Color.Black.copy(alpha = 0.10f),
-                        1.00f to Color.Transparent,
-                    ),
-                    blendMode = BlendMode.DstIn,
-                )
-            },
-    ) {
-        if (canHazeBlur && hazeState != null && qColors.isLiquidGlass) {
-            val statusHazeStyle = remember {
-                HazeStyle(
-                    backgroundColor = Color(0xFF0A0C12),
-                    tints = listOf(HazeTint(Color(0xFF080B10).copy(alpha = 0.28f))),
-                    blurRadius = 14.dp,
-                    noiseFactor = 0f,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .hazeEffect(state = hazeState, style = statusHazeStyle),
-            )
-        } else if (webBackdrop != null && qColors.isLiquidGlass) {
-            WebBackdropBlurLayer(
-                webBackdrop = webBackdrop,
-                blurRadiusDp = 12f,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color(0x52080B10),
-                        0.60f to Color(0x24080B10),
-                        1.0f to Color.Transparent,
-                    ),
+            .height(statusTopDp + 10.dp)
+            .graphicsLayer { alpha = statusScrimAlpha }
+            .background(
+                Brush.verticalGradient(
+                    0.00f to Color(0xCC080B10),
+                    0.35f to Color(0x99080B10),
+                    0.65f to Color(0x52080B10),
+                    0.85f to Color(0x1E080B10),
+                    1.00f to Color.Transparent,
                 ),
-        )
-    }
+            ),
+    )
 }
 
 @Composable

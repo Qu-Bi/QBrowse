@@ -33,6 +33,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qbrowse.android.engine.GeckoEngine
 import com.qbrowse.android.media.MediaPlaybackController
 import com.qbrowse.android.model.BackdropSnapshot
@@ -163,6 +166,7 @@ fun WebViewPane(
     val scope = rememberCoroutineScope()
     val runtime = remember(context) { GeckoEngine.getRuntime(context) }
     val sessionCache = remember { mutableStateMapOf<Long, GeckoTabHolder>() }
+    val sessionLruOrder = remember { mutableListOf<Long>() }
     var geckoViewRef by remember { mutableStateOf<GeckoView?>(null) }
 
     val latestShieldSettings by rememberUpdatedState(shieldSettings)
@@ -559,12 +563,7 @@ fun WebViewPane(
             }
 
             override fun onFirstComposite(session: GeckoSession) {
-                if (!latestCaptureBackdropEnabled) return
-                geckoViewRef?.let { gv ->
-                    if (gv.session === session) {
-                        backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
-                    }
-                }
+                // Skip eager pixel readback on every page paint; capture only when an overlay opens
             }
 
             override fun onCrash(session: GeckoSession) {
@@ -589,18 +588,6 @@ fun WebViewPane(
                 val dy = scrollY - holder.lastScrollY
                 holder.lastScrollY = scrollY
                 latestOnScroll(dy, scrollY)
-                if (!latestCaptureBackdropEnabled) return
-                geckoViewRef?.let { gv ->
-                    if (gv.session === session) {
-                        backdropCapturer.captureNow(gv, scrollY = scrollY, force = false) { latestOnWebBackdrop(it) }
-                        backdropCapturer.scheduleSettleCapture(
-                            gv = gv,
-                            delayMs = 110L,
-                            scrollYProvider = { holder.lastScrollY },
-                            onCaptured = { latestOnWebBackdrop(it) },
-                        )
-                    }
-                }
             }
         }
 
@@ -843,10 +830,65 @@ fun WebViewPane(
             session.loadUri(tab.url)
         }
         sessionCache[tab.id] = holder
+        sessionLruOrder.remove(tab.id)
+        sessionLruOrder.add(tab.id)
+        // Cap warm GeckoSessions to 4 to keep memory & CPU usage low
+        while (sessionLruOrder.size > 4) {
+            val evictId = sessionLruOrder.firstOrNull { cid ->
+                if (cid == tab.id) return@firstOrNull false
+                val h = sessionCache[cid] ?: return@firstOrNull true
+                !MediaPlaybackController.isSessionPlaying(h.session)
+            } ?: break
+            sessionLruOrder.remove(evictId)
+            sessionCache.remove(evictId)?.let { old ->
+                runCatching {
+                    if (geckoViewRef?.session === old.session) {
+                        geckoViewRef?.releaseSession()
+                    }
+                    old.port?.disconnect()
+                    old.session.close()
+                }
+            }
+        }
         return holder
     }
 
     val activeHolder = activeTab?.takeIf { !it.isNewTab }?.let { getOrCreateHolder(it) }
+
+    LaunchedEffect(activeTab?.id) {
+        val id = activeTab?.id ?: return@LaunchedEffect
+        if (sessionCache.containsKey(id)) {
+            sessionLruOrder.remove(id)
+            sessionLruOrder.add(id)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    sessionCache.values.forEach { h ->
+                        if (!MediaPlaybackController.isSessionPlaying(h.session)) {
+                            runCatching {
+                                h.session.setActive(false)
+                                h.session.setFocused(false)
+                            }
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    val cur = activeHolder
+                    if (isVisible && cur != null) {
+                        runCatching { cur.session.setActive(true) }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(allOpenTabIds) {
         if (allOpenTabIds.isNotEmpty()) {
@@ -944,14 +986,12 @@ fun WebViewPane(
         }
     }
 
-    LaunchedEffect(geckoViewRef, activeTab?.id, backdropRefreshKey, blurBackdrop, isVisible, captureBackdropEnabled) {
-        if (!captureBackdropEnabled) return@LaunchedEffect
+    // Capture a single crisp ARGB_8888 backdrop snapshot only when an overlay/sheet opens over the webpage
+    LaunchedEffect(blurBackdrop) {
+        if (!captureBackdropEnabled || !blurBackdrop) return@LaunchedEffect
         val gv = geckoViewRef ?: return@LaunchedEffect
-        val holder = activeHolder
-        if (isVisible && holder != null && !blurBackdrop) {
-            delay(40L)
-            backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
-        }
+        val holder = activeHolder ?: return@LaunchedEffect
+        backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
     }
 
     LaunchedEffect(commands) {
@@ -1167,16 +1207,6 @@ fun WebViewPane(
                                 ptrTracking = false
                                 ptrActive = false
                                 ptrProgress = 0f
-                                if (latestCaptureBackdropEnabled) {
-                                    (view as? GeckoView)?.let { g ->
-                                        backdropCapturer.scheduleSettleCapture(
-                                            gv = g,
-                                            delayMs = 130L,
-                                            scrollYProvider = { latestActiveHolder?.lastScrollY ?: 0 },
-                                            onCaptured = { latestOnWebBackdrop(it) },
-                                        )
-                                    }
-                                }
                             }
                         }
                         false
@@ -1406,9 +1436,9 @@ private class GeckoBackdropCapturer(
                     }
                     scope.launch(Dispatchers.Default) {
                         val snap = runCatching {
-                            val bmpW = (viewW * 0.12f).toInt().coerceIn(32, 192)
-                            val bmpH = (viewH * 0.12f).toInt().coerceIn(48, 384)
-                            val small = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                            val bmpW = (viewW * 0.25f).toInt().coerceIn(64, 360)
+                            val bmpH = (viewH * 0.25f).toInt().coerceIn(96, 720)
+                            val small = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                             val canvas = Canvas(small)
                             canvas.drawBitmap(full, null, Rect(0, 0, bmpW, bmpH), null)
                             full.recycle()

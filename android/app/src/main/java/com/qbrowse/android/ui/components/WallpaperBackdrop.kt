@@ -135,7 +135,7 @@ fun WallpaperBackdrop(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12_000, easing = LinearEasing),
+                animation = tween(durationMillis = 24_000, easing = LinearEasing),
                 repeatMode = RepeatMode.Reverse,
             ),
             label = "auroraPhase",

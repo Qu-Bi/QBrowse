@@ -21,8 +21,8 @@ android {
       }
     }
   }
-  val firebaseApiKey = envMap["VITE_FIREBASE_API_KEY"] ?: ""
-  val firebaseProjectId = envMap["VITE_FIREBASE_PROJECT_ID"] ?: ""
+  val firebaseApiKey = envMap["VITE_FIREBASE_API_KEY"]?.takeIf { it.isNotBlank() } ?: System.getenv("VITE_FIREBASE_API_KEY") ?: ""
+  val firebaseProjectId = envMap["VITE_FIREBASE_PROJECT_ID"]?.takeIf { it.isNotBlank() } ?: System.getenv("VITE_FIREBASE_PROJECT_ID") ?: ""
 
   defaultConfig {
     applicationId = "com.qbrowse.android"
@@ -67,7 +67,12 @@ android {
     abi {
       isEnable = true
       reset()
-      include("arm64-v8a", "x86_64")
+      val requestedAbi = project.findProperty("targetAbi")?.toString()?.trim()
+      if (!requestedAbi.isNullOrEmpty()) {
+        include(*requestedAbi.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray())
+      } else {
+        include("arm64-v8a", "x86_64")
+      }
       isUniversalApk = false
     }
   }

@@ -56,6 +56,7 @@ object GeckoEngine {
             .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_DARK)
             .webFontsEnabled(true)
             .automaticFontSizeAdjustment(true)
+            .extensionsWebAPIEnabled(true)
             .contentBlocking(
                 ContentBlocking.Settings.Builder()
                     .antiTracking(ContentBlocking.AntiTracking.STRICT)
