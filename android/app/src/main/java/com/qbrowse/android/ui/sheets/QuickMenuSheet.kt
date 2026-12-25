@@ -551,7 +551,7 @@ fun QuickMenuSheet(
                 }
             }
 
-            // 4. Compact 4x2 Page & Space Tools Grid
+            // 4. Compact Page (3-col) & Space Tools (4-col) Grid
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -577,14 +577,6 @@ fun QuickMenuSheet(
                             active = false,
                             activeColor = qColors.spaceAccent,
                             onClick = onOpenFindInPage,
-                            modifier = Modifier.weight(1f),
-                        )
-                        QuickStripPill(
-                            label = s.translate,
-                            icon = Icons.Rounded.Translate,
-                            active = false,
-                            activeColor = qColors.spaceAccent,
-                            onClick = onTranslatePage,
                             modifier = Modifier.weight(1f),
                         )
                         QuickStripPill(
@@ -760,7 +752,7 @@ private fun QuickStripPill(
                 borderColor = if (active) activeColor.copy(alpha = 0.48f) else qColors.uniformBorder,
             )
             .bounceClick { onClick() }
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = 6.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -768,15 +760,17 @@ private fun QuickStripPill(
             imageVector = icon,
             contentDescription = label,
             tint = if (active) activeColor else qColors.textSecondary,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(14.5.dp),
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
             text = label,
             color = if (active) activeColor else qColors.textPrimary,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

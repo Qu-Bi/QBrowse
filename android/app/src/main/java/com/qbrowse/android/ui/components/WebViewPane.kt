@@ -1431,6 +1431,9 @@ private class GeckoBackdropCapturer(
     private var bufA: Bitmap? = null
     private var bufB: Bitmap? = null
     private var useBufA = true
+    private var sheetBufA: Bitmap? = null
+    private var sheetBufB: Bitmap? = null
+    private var useSheetBufA = true
     @Volatile
     private var disposed = false
 
@@ -1444,8 +1447,26 @@ private class GeckoBackdropCapturer(
         cancelPending()
         bufA?.let { runCatching { if (!it.isRecycled) it.recycle() } }
         bufB?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+        sheetBufA?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+        sheetBufB?.let { runCatching { if (!it.isRecycled) it.recycle() } }
         bufA = null
         bufB = null
+        sheetBufA = null
+        sheetBufB = null
+    }
+
+    private fun obtainSheetBuffer(width: Int, height: Int): Bitmap {
+        val current = if (useSheetBufA) sheetBufA else sheetBufB
+        val reusable = if (current != null && !current.isRecycled && current.width == width && current.height == height) {
+            current
+        } else {
+            current?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { created ->
+                if (useSheetBufA) sheetBufA = created else sheetBufB = created
+            }
+        }
+        useSheetBufA = !useSheetBufA
+        return reusable
     }
 
     private fun obtainReusableBuffer(width: Int, height: Int): Bitmap {
@@ -1537,7 +1558,7 @@ private class GeckoBackdropCapturer(
             val bmpW = (viewW * 0.25f).toInt().coerceIn(64, 360)
             val bmpH = (viewH * 0.25f).toInt().coerceIn(96, 720)
             val captured = runCatching {
-                val small = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                val small = obtainSheetBuffer(bmpW, bmpH)
                 tv.getBitmap(small)
                 small
             }.getOrNull()

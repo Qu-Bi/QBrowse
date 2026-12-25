@@ -67,6 +67,7 @@ import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.glassCard
 import com.qbrowse.android.theme.liquidGlassSurface
 import com.qbrowse.android.theme.qStatusBarsPadding
+import com.qbrowse.android.ui.components.LiveWebBackdropLayer
 import com.qbrowse.android.ui.rememberQBrowseHaptics
 import dev.chrisbanes.haze.HazeState
 import kotlin.math.roundToInt
@@ -166,7 +167,10 @@ fun GlassSheetContainer(
             )
         }
 
-        Column(
+        val canHazeBlur = LocalBackdropBlurAvailable.current
+        val sheetUseLiveWebBackdrop = qColors.isLiquidGlass && !canHazeBlur
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(sizeModifier)
@@ -174,23 +178,42 @@ fun GlassSheetContainer(
                     val offsetY = if (isDragging) rawDragY else animatedDragY
                     translationY = offsetY.coerceAtLeast(if (expandable && !isExpanded) -48f else 0f)
                 }
-                .liquidGlassSurface(
-                    shape = sheetShape,
-                    backgroundColor = qColors.surfaceElevated,
-                    borderColor = null,
-                    blurRadius = qColors.glassBlurDp.dp,
-                    elevation = 0.dp,
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .then(if (expandable && isExpanded) Modifier.qStatusBarsPadding() else Modifier)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .clip(sheetShape),
         ) {
+            if (sheetUseLiveWebBackdrop) {
+                LiveWebBackdropLayer(
+                    shape = sheetShape,
+                    blurRadiusDp = (qColors.glassBlurDp * 0.90f).coerceIn(14f, 26f),
+                    borderColor = null,
+                    modifier = Modifier.matchParentSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .liquidGlassSurface(
+                            shape = sheetShape,
+                            backgroundColor = qColors.surfaceElevated,
+                            borderColor = null,
+                            blurRadius = qColors.glassBlurDp.dp,
+                            elevation = 0.dp,
+                        ),
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .then(if (expandable) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .then(if (expandable && isExpanded) Modifier.qStatusBarsPadding() else Modifier)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
             // Drag handle
             Box(
                 modifier = Modifier
@@ -259,6 +282,7 @@ fun GlassSheetContainer(
             }
             content()
             Spacer(Modifier.height(8.dp))
+            }
         }
     }
 }
@@ -310,8 +334,12 @@ fun GlassModalDialog(
             .padding(horizontal = 20.dp, vertical = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
+        val dialogShape = RoundedCornerShape(26.dp)
+        val canHazeBlur = LocalBackdropBlurAvailable.current
+        val dialogUseLiveWebBackdrop = hazeState == null && qColors.isLiquidGlass && !canHazeBlur
+
         val renderCard: @Composable () -> Unit = {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 420.dp)
@@ -320,20 +348,39 @@ fun GlassModalDialog(
                         scaleX = dialogScale
                         scaleY = dialogScale
                     }
-                    .liquidGlassSurface(
-                        shape = RoundedCornerShape(26.dp),
-                        backgroundColor = qColors.surfaceElevated,
-                        borderColor = null,
-                        blurRadius = qColors.glassBlurDp.dp,
-                        elevation = 0.dp,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(20.dp),
+                    .clip(dialogShape),
             ) {
+                if (dialogUseLiveWebBackdrop) {
+                    LiveWebBackdropLayer(
+                        shape = dialogShape,
+                        blurRadiusDp = (qColors.glassBlurDp * 0.90f).coerceIn(14f, 26f),
+                        borderColor = null,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .liquidGlassSurface(
+                                shape = dialogShape,
+                                backgroundColor = qColors.surfaceElevated,
+                                borderColor = null,
+                                blurRadius = qColors.glassBlurDp.dp,
+                                elevation = 0.dp,
+                            ),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
+                        .padding(20.dp),
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -424,6 +471,7 @@ fun GlassModalDialog(
                         }
                     }
                 }
+            }
             }
         }
 

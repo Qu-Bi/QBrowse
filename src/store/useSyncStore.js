@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { registerStore } from './storeRegistry';
-import { t } from '../i18n/index';
+import { t, loadLocale, resolveActiveLanguage } from '../i18n/index';
 import useUIStore from './useUIStore';
 import { isBackgroundServiceAllowed } from '../utils/networkPrivacy';
 import useVaultStore from './useVaultStore';
@@ -1364,8 +1364,9 @@ function restoreTimestampKey(storageKey, prevValue, remoteMs, { adoptRemote = fa
     } catch (_) {}
 }
 
-function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) {
+function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0, options = {}) {
     if (!decryptedSettings || typeof decryptedSettings !== 'object') return;
+    const forceApply = Boolean(options?.forceApply);
     const prevSettingsTs = (() => {
         try { return localStorage.getItem(SETTINGS_UPDATED_AT_KEY); } catch (_) { return null; }
     })();
@@ -1413,6 +1414,23 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
                 }
             }
         });
+        if (typeof document !== 'undefined' && !document.documentElement.classList.contains('eco-mode')) {
+            const blurMap = { subtle: '14px', balanced: '24px', frosted: '40px', off: '0px' };
+            if (decryptedSettings.glassBlur && blurMap[decryptedSettings.glassBlur]) {
+                document.documentElement.style.setProperty('--glass-blur', blurMap[decryptedSettings.glassBlur]);
+            } else if (typeof decryptedSettings.wallpaperBlur === 'number') {
+                document.documentElement.style.setProperty('--glass-blur', `${Math.round(decryptedSettings.wallpaperBlur)}px`);
+            }
+        }
+        if (decryptedSettings.appLanguage) {
+            try {
+                const resolvedLang = resolveActiveLanguage(decryptedSettings.appLanguage);
+                loadLocale(resolvedLang).catch(() => {});
+                if (typeof document !== 'undefined') {
+                    document.documentElement.lang = resolvedLang;
+                }
+            } catch (_) {}
+        }
         if (Array.isArray(decryptedSettings.customSpaces) && decryptedSettings.customSpaces.length > 0) {
             useUIStore.setState(state => ({
                 customSpaces: decryptedSettings.customSpaces,
@@ -1432,35 +1450,36 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0) 
                 }
             }));
         }
+        const latestUI = useUIStore.getState();
         const localSettingsUpdatedAtMs = parseTimestampMs(prevSettingsTs);
-        const canApplyRemoteTheme = !localSettingsDirty && !(localSettingsUpdatedAtMs > remoteUpdatedAtMs);
-        if (canApplyRemoteTheme && decryptedSettings._syncTheme && decryptedSettings._syncTheme !== uiStore.theme && typeof uiStore.setTheme === 'function') {
+        const canApplyRemoteTheme = forceApply || (!localSettingsDirty && !(localSettingsUpdatedAtMs > remoteUpdatedAtMs));
+        if (canApplyRemoteTheme && decryptedSettings._syncTheme && decryptedSettings._syncTheme !== latestUI.theme && typeof latestUI.setTheme === 'function') {
             try {
-                uiStore.setTheme(decryptedSettings._syncTheme);
+                latestUI.setTheme(decryptedSettings._syncTheme);
             } catch (_) {}
         }
-        if (decryptedSettings._syncAccentColor && decryptedSettings._syncAccentColor !== uiStore.accentColor && typeof uiStore.setAccentColor === 'function') {
+        if (decryptedSettings._syncAccentColor && decryptedSettings._syncAccentColor !== latestUI.accentColor && typeof latestUI.setAccentColor === 'function') {
             try {
-                uiStore.setAccentColor(decryptedSettings._syncAccentColor);
+                latestUI.setAccentColor(decryptedSettings._syncAccentColor, { skipTimestamp: true });
             } catch (_) {}
         }
-        if (typeof decryptedSettings._syncIsForceDark === 'boolean' && decryptedSettings._syncIsForceDark !== uiStore.isForceDark && typeof uiStore.setIsForceDark === 'function') {
+        if (typeof decryptedSettings._syncIsForceDark === 'boolean' && decryptedSettings._syncIsForceDark !== latestUI.isForceDark && typeof latestUI.setIsForceDark === 'function') {
             try {
-                uiStore.setIsForceDark(decryptedSettings._syncIsForceDark);
+                latestUI.setIsForceDark(decryptedSettings._syncIsForceDark);
             } catch (_) {}
         }
-        if (Array.isArray(decryptedSettings._syncDarkExclusions) && typeof uiStore.setDarkExclusions === 'function') {
+        if (Array.isArray(decryptedSettings._syncDarkExclusions) && typeof latestUI.setDarkExclusions === 'function') {
             try {
-                const currentSig = JSON.stringify(uiStore.darkExclusions || []);
+                const currentSig = JSON.stringify(latestUI.darkExclusions || []);
                 const nextSig = JSON.stringify(decryptedSettings._syncDarkExclusions);
                 if (currentSig !== nextSig) {
-                    uiStore.setDarkExclusions(decryptedSettings._syncDarkExclusions);
+                    latestUI.setDarkExclusions(decryptedSettings._syncDarkExclusions);
                 }
             } catch (_) {}
         }
-        if (typeof decryptedSettings._syncDarkExcludeMedia === 'boolean' && decryptedSettings._syncDarkExcludeMedia !== uiStore.darkExcludeMedia && typeof uiStore.setDarkExcludeMedia === 'function') {
+        if (typeof decryptedSettings._syncDarkExcludeMedia === 'boolean' && decryptedSettings._syncDarkExcludeMedia !== latestUI.darkExcludeMedia && typeof latestUI.setDarkExcludeMedia === 'function') {
             try {
-                uiStore.setDarkExcludeMedia(decryptedSettings._syncDarkExcludeMedia);
+                latestUI.setDarkExcludeMedia(decryptedSettings._syncDarkExcludeMedia);
             } catch (_) {}
         }
         if (decryptedSettings._syncCustomShortcuts && typeof decryptedSettings._syncCustomShortcuts === 'object' && !Array.isArray(decryptedSettings._syncCustomShortcuts)) {
@@ -3013,11 +3032,11 @@ const useSyncStore = create((set, get) => ({
             localPresetsDirty = false;
             set({ user: userCred.user });
             await get().setMasterPassword(passToUse);
+            set({ isSyncing: false });
+            await get().syncNow({ isInitialLogin: true, silent: false });
             if (unsubscribeCloudListeners.length === 0) {
                 get().listenToCloudSync();
             }
-            set({ isSyncing: false });
-            await get().syncNow({ isInitialLogin: true, silent: false });
             await get().fetchCloudBackups();
             if (get().syncStatus !== 'offline' && get().syncStatus !== 'error') {
                 set({ syncStatus: 'synced' });
@@ -3266,6 +3285,7 @@ const useSyncStore = create((set, get) => ({
             const existingRootSnap = await getDoc(rootRef);
             const existingData = existingRootSnap && existingRootSnap.exists() ? existingRootSnap.data() : null;
             let pulledRemoteHistory = [];
+            let pulledRemoteSettings = false;
             let appliedRemoteChanges = false;
 
             if (existingData) {
@@ -3334,8 +3354,11 @@ const useSyncStore = create((set, get) => ({
                                 )
                             )
                         ) {
-                            applyRemoteSettingsToUIStore(remoteSettings, remoteSettingsUpdatedAt);
-                            lastSyncedSignatures.settings = JSON.stringify(remoteSettings);
+                            applyRemoteSettingsToUIStore(remoteSettings, remoteSettingsUpdatedAt, { forceApply: isInitialLogin });
+                            pulledRemoteSettings = true;
+                            lastSyncedSignatures.settings = JSON.stringify(
+                                buildSyncedSettingsPayload(useUIStore.getState(), useTabStore.getState(), useVaultStore.getState(), useAIStore.getState(), getLocalDeletedPresetIds())
+                            );
                         }
 
                         // 0b. Presets non-destructive union merge + activePresetId timestamp check (unconditional on initial login)
@@ -3538,7 +3561,8 @@ const useSyncStore = create((set, get) => ({
 
                 const settingsSig = JSON.stringify(uiSettings);
                 totalItems += Object.keys(uiSettings).length;
-                if (!silent || settingsSig !== lastSyncedSignatures.settings) {
+                const cloudHasSettings = Boolean(existingData?.settings?.encrypted);
+                if (!pulledRemoteSettings && (!cloudHasSettings || localSettingsDirty || (!silent && settingsSig !== lastSyncedSignatures.settings) || settingsSig !== lastSyncedSignatures.settings)) {
                     const encrypted = await encryptData(uiSettings, masterPassword);
                     rootBatchUpdate.settings = { encrypted, updatedAt: nowIso };
                     updatedSigs.settings = settingsSig;
@@ -4852,7 +4876,9 @@ const useSyncStore = create((set, get) => ({
                         if (remoteDecryptedSettings && typeof remoteDecryptedSettings === 'object') {
                             if (!localSettingsDirty && (remoteSettingsUpdatedAtMs > localSettingsUpdatedAt || localSettingsUpdatedAt === 0)) {
                                 applyRemoteSettingsToUIStore(remoteDecryptedSettings, remoteSettingsUpdatedAtMs);
-                                lastSyncedSignatures.settings = JSON.stringify(remoteDecryptedSettings);
+                                lastSyncedSignatures.settings = JSON.stringify(
+                                    buildSyncedSettingsPayload(useUIStore.getState(), useTabStore.getState(), useVaultStore.getState(), useAIStore.getState(), getLocalDeletedPresetIds())
+                                );
                             }
                         }
                     } catch(e) {}

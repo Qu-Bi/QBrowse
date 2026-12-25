@@ -246,9 +246,9 @@ if (typeof window !== 'undefined') {
         const storedAccent = localStorage.getItem('qbrowse_accent_color');
         const initialActive = useProfileStore.getState().getActiveProfile();
         if (storedAccent && storedAccent.startsWith('#')) {
-            useUIStore.getState().setAccentColor(storedAccent);
+            useUIStore.getState().setAccentColor(storedAccent, { skipTimestamp: true });
         } else if (initialActive && initialActive.color) {
-            useUIStore.getState().setAccentColor(initialActive.color);
+            useUIStore.getState().setAccentColor(initialActive.color, { skipTimestamp: true });
         }
     } catch (e) {}
 }

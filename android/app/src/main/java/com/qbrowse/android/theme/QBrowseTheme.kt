@@ -338,21 +338,23 @@ fun Modifier.liquidGlassSurface(
 
 /**
  * Crisp inner glass card for items INSIDE sheets, modals, or TabSwitcherScreen.
+ * Lightweight @Composable modifier — avoids composed{} overhead and unused Haze subscriptions.
  */
+@Composable
 fun Modifier.glassCard(
     shape: Shape = RoundedCornerShape(16.dp),
     backgroundColor: Color? = null,
     borderColor: Color? = null,
     borderWidth: Dp = 1.dp,
-): Modifier = liquidGlassSurface(
-    shape = shape,
-    backgroundColor = backgroundColor,
-    borderColor = borderColor,
-    borderWidth = borderWidth,
-    blurRadius = 0.dp,
-    elevation = 0.dp,
-    useBackdropBlur = false,
-)
+): Modifier {
+    val qColors = LocalQBrowseColors.current
+    val bg = backgroundColor ?: qColors.pillBackground
+    val border = borderColor ?: qColors.uniformBorder
+    return this
+        .clip(shape)
+        .background(bg, shape)
+        .border(width = borderWidth, color = border, shape = shape)
+}
 
 /**
  * Tactile spring bounce press modifier (Desktop active:scale-95 parity).
@@ -363,7 +365,9 @@ fun Modifier.bounceClick(
     pressedScale: Float = 0.94f,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
-): Modifier = composed {
+): Modifier {
+    if (!enabled) return this
+    return composed {
     val haptics = rememberQBrowseHaptics()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -403,5 +407,6 @@ fun Modifier.bounceClick(
                 onClick()
             },
         )
+    }
     }
 }

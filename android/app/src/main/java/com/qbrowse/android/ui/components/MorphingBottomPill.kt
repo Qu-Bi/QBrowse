@@ -700,7 +700,7 @@ fun WebBackdropBlurLayer(
 }
 
 @Composable
-private fun LiveWebBackdropLayer(
+internal fun LiveWebBackdropLayer(
     shape: androidx.compose.ui.graphics.Shape,
     blurRadiusDp: Float,
     borderColor: Color?,

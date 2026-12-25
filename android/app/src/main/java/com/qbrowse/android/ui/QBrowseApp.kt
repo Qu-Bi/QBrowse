@@ -409,7 +409,7 @@ fun QBrowseApp(
         }
         CompositionLocalProvider(
             LocalHazeState provides hazeState,
-            LocalBackdropBlurAvailable provides (isInternalComposePage || useLiveWebHaze || isOverlayOverWeb),
+            LocalBackdropBlurAvailable provides isInternalComposePage,
             LocalWebBackdropState provides webBackdropState,
             LocalWebViewBlurred provides isOverlayOverWeb,
             LocalHapticsEnabled provides state.hapticsEnabled,
@@ -767,34 +767,26 @@ fun QBrowseApp(
                     )
                 }
 
-                // Blurred Backdrop Veil over GeckoView (single crisp ARGB_8888 snapshot blurred smoothly)
+                // Crisp dimmed scrim over live GeckoView (no stretched low-res snapshot, no full-screen Haze GPU pass)
                 AnimatedVisibility(
                     visible = isOverlayOverWeb && !isInternalComposePage && activePageError == null,
-                    enter = fadeIn(tween(200)),
-                    exit = fadeOut(tween(160)),
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140)),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(state = hazeState)
-                            .background(if (qColors.isAmoled) Color.Black else Color(0xFF090B12)),
-                    ) {
-                        val snap = webBackdropState.value
-                        if (snap != null && qColors.isLiquidGlass) {
-                            Image(
-                                bitmap = snap.bitmap,
-                                contentDescription = null,
-                                contentScale = ContentScale.FillBounds,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF07090F).copy(alpha = if (qColors.isLiquidGlass) 0.36f else 0.78f)),
-                        )
-                    }
+                            .background(
+                                Color(0xFF06080E).copy(
+                                    alpha = when {
+                                        qColors.isAmoled -> 0.72f
+                                        qColors.isLiquidGlass -> 0.42f
+                                        else -> 0.60f
+                                    },
+                                ),
+                            ),
+                    )
                 }
 
                 // iOS-style Progressive Status Bar Blur when "Hide Status Bar" is OFF (isolated from root recomposition)

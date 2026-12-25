@@ -36,11 +36,32 @@
     "unsplash.com",
   ];
 
-  try {
-    if (typeof DarkReader !== "undefined" && typeof DarkReader.setFetchMethod === "function") {
-      DarkReader.setFetchMethod((url) => window.fetch(url));
+  let darkReaderLoadPromise = null;
+  function ensureDarkReaderLoaded() {
+    if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
+      try {
+        if (typeof DarkReader.setFetchMethod === "function") {
+          DarkReader.setFetchMethod((url) => window.fetch(url));
+        }
+      } catch (_) {}
+      return Promise.resolve(true);
     }
-  } catch (_) {}
+    if (!darkReaderLoadPromise) {
+      darkReaderLoadPromise = browser.runtime
+        .sendMessage({ type: "loadDarkReader" })
+        .then(() => {
+          if (typeof DarkReader !== "undefined" && typeof DarkReader.setFetchMethod === "function") {
+            try {
+              DarkReader.setFetchMethod((url) => window.fetch(url));
+            } catch (_) {}
+            return true;
+          }
+          return false;
+        })
+        .catch(() => false);
+    }
+    return darkReaderLoadPromise;
+  }
 
   const waToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
   if (location.protocol === "https:" || location.protocol === "http:") {
@@ -229,23 +250,33 @@
       ensureStyleTag("qbrowse-smart-dark", css);
     } else {
       ensureStyleTag("qbrowse-smart-dark", "");
-      try {
-        if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
-          DarkReader.enable({
-            brightness: Math.round(br * 100),
-            contrast: Math.round(ct * 100),
-            sepia: 0,
-            mode: 1,
-            darkSchemeBackgroundColor: bg,
-            darkSchemeTextColor: "#E5E7EB",
-            scrollbarColor: "auto",
-          });
+      const enableDynamic = () => {
+        try {
+          if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
+            DarkReader.enable({
+              brightness: Math.round(br * 100),
+              contrast: Math.round(ct * 100),
+              sepia: 0,
+              mode: 1,
+              darkSchemeBackgroundColor: bg,
+              darkSchemeTextColor: "#E5E7EB",
+              scrollbarColor: "auto",
+            });
+          }
+        } catch (_) {}
+        if (!msg.excludeMedia) {
+          ensureStyleTag("qbrowse-smart-dark-media", "img, video { filter: brightness(0.86) !important; }");
+        } else {
+          ensureStyleTag("qbrowse-smart-dark-media", "");
         }
-      } catch (_) {}
-      if (!msg.excludeMedia) {
-        ensureStyleTag("qbrowse-smart-dark-media", "img, video { filter: brightness(0.86) !important; }");
+      };
+      if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
+        enableDynamic();
       } else {
-        ensureStyleTag("qbrowse-smart-dark-media", "");
+        ensureDarkReaderLoaded().then((loaded) => {
+          if (!loaded || lastDarkMsg !== msg) return;
+          enableDynamic();
+        });
       }
     }
   }
@@ -529,8 +560,18 @@
   }
 
   let lastLoginFocusState = false;
+  let pageHasPasswordInput = false;
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      if (document.querySelector('input[type="password"]')) pageHasPasswordInput = true;
+    }, { once: true });
+  } else if (document.querySelector('input[type="password"]')) {
+    pageHasPasswordInput = true;
+  }
+
   document.addEventListener("focusin", (e) => {
     if (isLoginInputElement(e.target)) {
+      pageHasPasswordInput = true;
       lastLoginFocusState = true;
       try {
         port.postMessage({ type: "loginFormFocus", host: location.hostname, url: location.href, focused: true });
@@ -579,6 +620,7 @@
   }, true);
 
   document.addEventListener("click", (e) => {
+    if (!pageHasPasswordInput) return;
     const btn = e.target && e.target.closest ? e.target.closest('button[type="submit"], input[type="submit"], button:not([type])') : null;
     if (!btn) return;
     captureLoginCredentialsFromRoot(btn.form || btn.closest("form") || document);

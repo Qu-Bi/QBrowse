@@ -3321,6 +3321,9 @@ const useUIStore = create((set, get) => ({
   settings: loadSettings(),
   initSettingsFromDisk: async () => {
     if (typeof window !== 'undefined' && window.electronAPI && window.electronAPI.getSettings) {
+      const prevSettingsUpdatedAt = (() => {
+        try { return localStorage.getItem('qbrowse_settings_updated_at'); } catch (_) { return null; }
+      })();
       try {
         const diskSettings = await window.electronAPI.getSettings();
         if (diskSettings && typeof diskSettings === 'object' && Object.keys(diskSettings).length > 0) {
@@ -3414,6 +3417,14 @@ const useUIStore = create((set, get) => ({
         }
       } catch (e) {
         console.warn('[useUIStore] initSettingsFromDisk notice:', e);
+      } finally {
+        try {
+          if (prevSettingsUpdatedAt !== null && prevSettingsUpdatedAt !== undefined && prevSettingsUpdatedAt !== '') {
+            localStorage.setItem('qbrowse_settings_updated_at', prevSettingsUpdatedAt);
+          } else {
+            localStorage.removeItem('qbrowse_settings_updated_at');
+          }
+        } catch (_) {}
       }
     }
   },
@@ -4337,16 +4348,20 @@ const useUIStore = create((set, get) => ({
       } catch (_) {}
       return '212, 188, 148';
   })(),
-  setAccentColor: (color) => {
+  setAccentColor: (color, options = {}) => {
       if (!color || typeof color !== 'string') return;
       const validColor = color.startsWith('#') ? color : `#${color}`;
       const rgb = hexToRgbString(validColor);
+      const skipTimestamp = Boolean(options?.skipTimestamp);
       set((state) => {
+          const isUnchanged = state.accentColor === validColor && state.settings?.accentColor === validColor;
           const newSettings = { ...(state.settings || {}), accentColor: validColor };
           try {
               localStorage.setItem('qbrowse_accent_color', validColor);
               localStorage.setItem('qbrowse_settings', JSON.stringify(newSettings));
-              localStorage.setItem('qbrowse_settings_updated_at', String(Date.now()));
+              if (!skipTimestamp && !isUnchanged) {
+                  localStorage.setItem('qbrowse_settings_updated_at', String(Date.now()));
+              }
           } catch (_) {}
           return {
               accentColor: validColor,
