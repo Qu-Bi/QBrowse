@@ -66,3 +66,11 @@
 -dontwarn androidx.camera.**
 -keep class com.google.zxing.** { *; }
 -dontwarn com.google.zxing.**
+
+# Play Services FIDO2 / WebAuthn & SafeParcelables (used by GeckoView WebAuthnTokenManager)
+-keep class com.google.android.gms.fido.** { *; }
+-dontwarn com.google.android.gms.fido.**
+-keep class com.google.android.gms.common.internal.safeparcel.** { *; }
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}

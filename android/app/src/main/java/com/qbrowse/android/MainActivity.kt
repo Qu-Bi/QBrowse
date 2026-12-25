@@ -38,10 +38,12 @@ class MainActivity : FragmentActivity() {
     ) { res ->
         val pending = pendingGeckoResult
         pendingGeckoResult = null
-        if (res.resultCode == RESULT_OK) {
-            pending?.complete(res.data ?: Intent())
-        } else {
-            pending?.completeExceptionally(Exception("Cancelled"))
+        runCatching {
+            if (res.resultCode == RESULT_OK) {
+                pending?.complete(res.data ?: Intent())
+            } else {
+                pending?.completeExceptionally(Exception("Cancelled"))
+            }
         }
     }
 
@@ -56,14 +58,20 @@ class MainActivity : FragmentActivity() {
             object : GeckoRuntime.ActivityDelegate {
                 override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent> {
                     val result = GeckoResult<Intent>()
-                    pendingGeckoResult = result
-                    runCatching {
-                        geckoIntentSenderLauncher.launch(
-                            IntentSenderRequest.Builder(intent.intentSender).build(),
-                        )
-                    }.onFailure { err ->
-                        pendingGeckoResult = null
-                        result.completeExceptionally(err)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            result.completeExceptionally(IllegalStateException("Activity unavailable"))
+                            return@runOnUiThread
+                        }
+                        pendingGeckoResult = result
+                        try {
+                            geckoIntentSenderLauncher.launch(
+                                IntentSenderRequest.Builder(intent.intentSender).build(),
+                            )
+                        } catch (t: Throwable) {
+                            pendingGeckoResult = null
+                            result.completeExceptionally(t)
+                        }
                     }
                     return result
                 }

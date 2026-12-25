@@ -191,7 +191,7 @@ fun OmniboxOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xAD04060A))
+            .background(Color(0x7004060A))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -205,16 +205,17 @@ fun OmniboxOverlay(
         val isTop = addressBarPosition == AddressBarPosition.TOP
         val renderInputBar: @Composable () -> Unit = {
             // Frosted Glass Omnibox input bar
-            Row(
+            WebBackdropGlassContainer(
+                shape = RoundedCornerShape(26.dp),
+                webBackdrop = null,
+                borderColor = qColors.spaceAccent.copy(alpha = 0.55f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
-                    .liquidGlassSurface(
-                        shape = RoundedCornerShape(26.dp),
-                        backgroundColor = qColors.surfaceElevated,
-                        borderColor = qColors.spaceAccent.copy(alpha = 0.55f),
-                        blurRadius = 26.dp,
-                    )
+                    .height(54.dp),
+            ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -293,6 +294,7 @@ fun OmniboxOverlay(
                     )
                 }
             }
+            }
         }
         val renderBangsRow: @Composable () -> Unit = {
             // Sleek single-line horizontal Quick Search Bangs
@@ -301,42 +303,42 @@ fun OmniboxOverlay(
             ) {
                 items(listOf("!g Google", "!yt YouTube", "!gh GitHub", "!w Wiki", "!ddg DDG", "!t Torrents")) { chip ->
                     val prefix = chip.substringBefore(" ") + " "
-                    Box(
-                        modifier = Modifier
-                            .liquidGlassSurface(
-                                shape = RoundedCornerShape(999.dp),
-                                backgroundColor = qColors.surfaceElevated,
-                                borderColor = qColors.uniformBorder,
-                                blurRadius = 20.dp,
-                            )
-                            .bounceClick {
-                                val next = if (!query.startsWith(prefix)) prefix + query.trimStart() else query
-                                tfv = TextFieldValue(next, TextRange(next.length))
-                                onQueryChanged(next)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    WebBackdropGlassContainer(
+                        shape = RoundedCornerShape(999.dp),
+                        webBackdrop = null,
+                        borderColor = qColors.uniformBorder,
                     ) {
-                        Text(
-                            text = chip,
-                            color = qColors.spaceAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .bounceClick {
+                                    val next = if (!query.startsWith(prefix)) prefix + query.trimStart() else query
+                                    tfv = TextFieldValue(next, TextRange(next.length))
+                                    onQueryChanged(next)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = chip,
+                                color = qColors.spaceAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }
         }
         val renderSuggestionsList: @Composable () -> Unit = {
             if (hasAnyResults) {
+                WebBackdropGlassContainer(
+                    shape = RoundedCornerShape(24.dp),
+                    webBackdrop = null,
+                    borderColor = qColors.uniformBorder,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(24.dp),
-                            backgroundColor = qColors.surfaceElevated,
-                            borderColor = qColors.uniformBorder,
-                            blurRadius = 28.dp,
-                        )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -579,6 +581,7 @@ fun OmniboxOverlay(
                             Icon(Icons.Rounded.Public, contentDescription = null, tint = qColors.textSecondary.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
                         }
                     }
+                }
                 }
             }
         }

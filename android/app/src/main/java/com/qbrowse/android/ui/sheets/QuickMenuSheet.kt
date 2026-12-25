@@ -359,30 +359,6 @@ fun QuickMenuSheet(
                             modifier = Modifier
                                 .glassCard(
                                     shape = RoundedCornerShape(999.dp),
-                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.12f),
-                                    borderColor = qColors.spaceAccent.copy(alpha = 0.35f),
-                                )
-                                .bounceClick {
-                                    onSaveOffline()
-                                    onDismiss()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.DownloadForOffline, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(12.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = s.saveOffline,
-                                color = qColors.spaceAccent,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .glassCard(
-                                    shape = RoundedCornerShape(999.dp),
                                     backgroundColor = Color.White.copy(alpha = 0.04f),
                                     borderColor = qColors.uniformBorder,
                                 )
@@ -580,6 +556,17 @@ fun QuickMenuSheet(
                             modifier = Modifier.weight(1f),
                         )
                         QuickStripPill(
+                            label = "Offline",
+                            icon = Icons.Rounded.DownloadForOffline,
+                            active = false,
+                            activeColor = qColors.spaceAccent,
+                            onClick = {
+                                onSaveOffline()
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuickStripPill(
                             label = s.capture,
                             icon = Icons.Rounded.CameraAlt,
                             active = false,
@@ -752,7 +739,7 @@ private fun QuickStripPill(
                 borderColor = if (active) activeColor.copy(alpha = 0.48f) else qColors.uniformBorder,
             )
             .bounceClick { onClick() }
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -760,13 +747,13 @@ private fun QuickStripPill(
             imageVector = icon,
             contentDescription = label,
             tint = if (active) activeColor else qColors.textSecondary,
-            modifier = Modifier.size(14.5.dp),
+            modifier = Modifier.size(14.dp),
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(3.5.dp))
         Text(
             text = label,
             color = if (active) activeColor else qColors.textPrimary,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false,

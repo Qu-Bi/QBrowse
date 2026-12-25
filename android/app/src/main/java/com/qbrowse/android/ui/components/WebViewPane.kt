@@ -1200,98 +1200,86 @@ fun WebViewPane(
 
     AndroidView(
         factory = { ctx ->
-            FrameLayout(ctx).apply {
-                setBackgroundColor(android.graphics.Color.parseColor("#0B0D14"))
-                val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
-                val gv = GeckoView(ctx).apply {
-                    setViewBackend(targetBackend)
-                    setDynamicToolbarMaxHeight(0)
-                    setActivityContextDelegate { ctx.findActivity() }
-                    tag = targetBackend
-                    var ptrDownX = 0f
-                    var ptrDownY = 0f
-                    var ptrTracking = false
-                    var ptrActive = false
-                    var ptrProgress = 0f
-                    setOnTouchListener { view, ev ->
-                        when (ev.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> {
-                                isTouchingWebView.set(true)
-                                ptrDownX = ev.rawX
-                                ptrDownY = ev.rawY
-                                ptrTracking = (latestActiveHolder?.lastScrollY ?: 0) <= 2 && ev.pointerCount == 1
-                                ptrActive = false
-                                ptrProgress = 0f
-                            }
-                            MotionEvent.ACTION_MOVE -> {
-                                if (ptrTracking && ev.pointerCount == 1) {
-                                    val dx = ev.rawX - ptrDownX
-                                    val dy = ev.rawY - ptrDownY
-                                    if (!ptrActive && dy > 22f && dy > kotlin.math.abs(dx) * 1.4f && (latestActiveHolder?.lastScrollY ?: 0) <= 2) {
-                                        ptrActive = true
-                                    }
-                                    if (ptrActive) {
-                                        ptrProgress = ((dy - 22f) / 180f).coerceIn(0f, 1.15f)
-                                        latestOnPullToRefreshProgress(ptrProgress, false)
-                                    } else if (dy < -12f || kotlin.math.abs(dx) > 40f) {
-                                        ptrTracking = false
-                                    }
-                                } else if (ptrActive) {
-                                    ptrTracking = false
-                                    ptrActive = false
-                                    ptrProgress = 0f
-                                    latestOnPullToRefreshProgress(0f, false)
+            val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
+            GeckoView(ctx).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                setViewBackend(targetBackend)
+                setDynamicToolbarMaxHeight(0)
+                setActivityContextDelegate { ctx.findActivity()?.takeUnless { it.isFinishing || it.isDestroyed } }
+                tag = targetBackend
+                var ptrDownX = 0f
+                var ptrDownY = 0f
+                var ptrTracking = false
+                var ptrActive = false
+                var ptrProgress = 0f
+                setOnTouchListener { _, ev ->
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            isTouchingWebView.set(true)
+                            ptrDownX = ev.rawX
+                            ptrDownY = ev.rawY
+                            ptrTracking = (latestActiveHolder?.lastScrollY ?: 0) <= 2 && ev.pointerCount == 1
+                            ptrActive = false
+                            ptrProgress = 0f
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (ptrTracking && ev.pointerCount == 1) {
+                                val dx = ev.rawX - ptrDownX
+                                val dy = ev.rawY - ptrDownY
+                                if (!ptrActive && dy > 22f && dy > kotlin.math.abs(dx) * 1.4f && (latestActiveHolder?.lastScrollY ?: 0) <= 2) {
+                                    ptrActive = true
                                 }
-                            }
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                isTouchingWebView.set(false)
                                 if (ptrActive) {
-                                    val triggered = ev.actionMasked == MotionEvent.ACTION_UP && ptrProgress >= 1.0f
-                                    latestOnPullToRefreshProgress(0f, triggered)
+                                    ptrProgress = ((dy - 22f) / 180f).coerceIn(0f, 1.15f)
+                                    latestOnPullToRefreshProgress(ptrProgress, false)
+                                } else if (dy < -12f || kotlin.math.abs(dx) > 40f) {
+                                    ptrTracking = false
                                 }
+                            } else if (ptrActive) {
                                 ptrTracking = false
                                 ptrActive = false
                                 ptrProgress = 0f
+                                latestOnPullToRefreshProgress(0f, false)
                             }
                         }
-                        false
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            isTouchingWebView.set(false)
+                            if (ptrActive) {
+                                val triggered = ev.actionMasked == MotionEvent.ACTION_UP && ptrProgress >= 1.0f
+                                latestOnPullToRefreshProgress(0f, triggered)
+                            }
+                            ptrTracking = false
+                            ptrActive = false
+                            ptrProgress = 0f
+                        }
                     }
+                    false
                 }
-                geckoViewRef = gv
-                addView(
-                    gv,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    ),
-                )
+                geckoViewRef = this
             }
         },
-        update = { container ->
-            val gv = geckoViewRef ?: (container.getChildAt(0) as? GeckoView)?.also { geckoViewRef = it }
+        update = { gv ->
+            geckoViewRef = gv
             val shouldShow = isVisible && activeHolder != null
-            container.visibility = if (shouldShow) View.VISIBLE else View.INVISIBLE
-            if (gv != null) {
-                val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
-                if (gv.tag != targetBackend) {
-                    gv.setViewBackend(targetBackend)
-                    gv.tag = targetBackend
-                }
-                gv.visibility = if (shouldShow) View.VISIBLE else View.INVISIBLE
-                if (activeHolder != null && gv.session !== activeHolder.session) {
-                    gv.releaseSession()
-                    gv.setSession(activeHolder.session)
-                }
-                val targetSess = activeHolder?.session ?: gv.session
-                val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
-                if (activeHolder != null) {
-                    if (activeHolder.lastActiveSent != wantActive) {
-                        activeHolder.lastActiveSent = wantActive
-                        targetSess?.setActive(wantActive)
-                    }
-                } else {
+            val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
+            if (gv.tag != targetBackend) {
+                gv.setViewBackend(targetBackend)
+                gv.tag = targetBackend
+            }
+            gv.visibility = if (shouldShow) View.VISIBLE else View.GONE
+            if (activeHolder != null && gv.session !== activeHolder.session) {
+                gv.releaseSession()
+                gv.setSession(activeHolder.session)
+            }
+            val targetSess = activeHolder?.session ?: gv.session
+            val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
+            if (activeHolder != null) {
+                if (activeHolder.lastActiveSent != wantActive) {
+                    activeHolder.lastActiveSent = wantActive
                     targetSess?.setActive(wantActive)
                 }
+            } else {
+                targetSess?.setActive(wantActive)
             }
         },
         modifier = modifier,
@@ -1583,7 +1571,9 @@ private class GeckoBackdropCapturer(
         if (!force && now - lastFastCaptureMs < minIntervalMs) return
         val tv = findTextureView(gv)
         if (tv == null || !tv.isAvailable) {
-            captureNow(gv, scrollY = scrollY, force = force, onCaptured = onCaptured)
+            if (force || now - lastCaptureMs >= 450L) {
+                captureNow(gv, scrollY = scrollY, force = force, onCaptured = onCaptured)
+            }
             return
         }
         lastFastCaptureMs = now
@@ -1673,7 +1663,7 @@ private class GeckoBackdropCapturer(
                         val snap = runCatching {
                             val bmpW = (viewW * 0.25f).toInt().coerceIn(64, 360)
                             val bmpH = (viewH * 0.25f).toInt().coerceIn(96, 720)
-                            val small = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                            val small = obtainSheetBuffer(bmpW, bmpH)
                             val canvas = Canvas(small)
                             canvas.drawBitmap(full, null, Rect(0, 0, bmpW, bmpH), null)
                             full.recycle()
