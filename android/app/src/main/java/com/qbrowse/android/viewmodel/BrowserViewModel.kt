@@ -2057,6 +2057,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
 
         var syncedAccentApplied = false
+        var appliedWallpaper: WallpaperConfig? = null
         val synced = pull.syncedSettings
         if (synced != null) {
             if (syncPrefs.syncAppearance) {
@@ -2076,29 +2077,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
 
             val currentWp = _uiState.value.wallpaper
-            val nextWp = when (synced.customWallpaperSource) {
-                "url" -> {
-                    val remoteUrl = synced.customWallpaperUrl?.takeIf { it.isNotBlank() }
-                    if (remoteUrl != null) {
-                        currentWp.copy(
-                            source = WallpaperSource.QSYNC_URL,
-                            customUri = remoteUrl,
-                            isVideo = WallpaperConfig.isVideoUri(remoteUrl),
-                            dimming = synced.wallpaperDimming ?: currentWp.dimming,
-                            blurEnabled = synced.blurWallpaper ?: currentWp.blurEnabled,
-                            blurRadiusDp = synced.wallpaperBlur ?: currentWp.blurRadiusDp,
-                            pcUsesLocalFileWallpaper = false,
-                        )
-                    } else {
-                        currentWp.copy(
-                            dimming = synced.wallpaperDimming ?: currentWp.dimming,
-                            blurEnabled = synced.blurWallpaper ?: currentWp.blurEnabled,
-                            blurRadiusDp = synced.wallpaperBlur ?: currentWp.blurRadiusDp,
-                            pcUsesLocalFileWallpaper = false,
-                        )
-                    }
-                }
-                "file" -> currentWp.copy(
+            val wpSrc = synced.customWallpaperSource?.trim()?.lowercase()
+            val remoteUrl = synced.customWallpaperUrl?.trim()?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            }
+            val nextWp = when {
+                remoteUrl != null && (wpSrc == "url" || wpSrc.isNullOrBlank()) -> currentWp.copy(
+                    source = WallpaperSource.QSYNC_URL,
+                    customUri = remoteUrl,
+                    isVideo = WallpaperConfig.isVideoUri(remoteUrl),
+                    dimming = synced.wallpaperDimming ?: currentWp.dimming,
+                    blurEnabled = synced.blurWallpaper ?: currentWp.blurEnabled,
+                    blurRadiusDp = synced.wallpaperBlur ?: currentWp.blurRadiusDp,
+                    pcUsesLocalFileWallpaper = false,
+                )
+                wpSrc == "file" -> currentWp.copy(
                     dimming = synced.wallpaperDimming ?: currentWp.dimming,
                     blurEnabled = synced.blurWallpaper ?: currentWp.blurEnabled,
                     blurRadiusDp = synced.wallpaperBlur ?: currentWp.blurRadiusDp,
@@ -2111,7 +2104,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     pcUsesLocalFileWallpaper = false,
                 )
             }
-                prefsRepo.setWallpaperConfig(nextWp)
+            appliedWallpaper = nextWp
+            prefsRepo.setWallpaperConfig(nextWp)
             }
 
             if (syncPrefs.syncShieldAndDark) {
@@ -2232,6 +2226,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 bookmarks = mergedBookmarks,
                 siteNotes = mergedSiteNotes,
                 vaultItems = mergedVault,
+                wallpaper = appliedWallpaper ?: state.wallpaper,
                 qSyncProfile = resolvedProfile,
                 qSyncAccount = QSyncAccountState(
                     isSignedIn = true,

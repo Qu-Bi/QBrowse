@@ -548,7 +548,7 @@ fun QBrowseApp(
                             blurBackdrop = isOverlayOverWeb,
                             blurRadiusDp = state.glassBlurDp,
                             captureBackdropEnabled = qColors.isLiquidGlass,
-                            useTextureViewBackend = false,
+                            useTextureViewBackend = true,
                             textHighlightHex = resolvedHighlightHex,
                             javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
                             backdropRefreshKey = listOf(

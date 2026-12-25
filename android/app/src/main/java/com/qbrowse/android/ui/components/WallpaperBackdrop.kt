@@ -200,6 +200,10 @@ fun WallpaperBackdrop(
                 val request = remember(resolvedUri) {
                     ImageRequest.Builder(context)
                         .data(resolvedUri)
+                        .setHeader(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                        )
                         .size(1080, 2400)
                         .crossfade(160)
                         .build()
@@ -235,6 +239,9 @@ private fun VideoWallpaperPlayer(
 
     val exoPlayer = remember(context) {
         val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            )
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)

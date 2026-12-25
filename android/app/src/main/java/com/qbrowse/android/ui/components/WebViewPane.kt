@@ -107,7 +107,7 @@ fun WebViewPane(
     blurBackdrop: Boolean = false,
     blurRadiusDp: Float = 28f,
     captureBackdropEnabled: Boolean = true,
-    useTextureViewBackend: Boolean = false,
+    useTextureViewBackend: Boolean = true,
     textHighlightHex: String = "#D4BC94",
     javaScriptEnabled: Boolean = true,
     backdropRefreshKey: Any = Unit,
@@ -1164,7 +1164,6 @@ fun WebViewPane(
                 val gv = GeckoView(ctx).apply {
                     setViewBackend(targetBackend)
                     tag = targetBackend
-                    coverUntilFirstPaint(android.graphics.Color.parseColor("#0B0D14"))
                     var ptrDownX = 0f
                     var ptrDownY = 0f
                     var ptrTracking = false

@@ -436,15 +436,19 @@ object QSyncClient {
                 val settingsPlain = decryptEncryptedContainer(fields.optJSONObject("settings"), passphrase)
                 if (settingsPlain != null && settingsPlain.trimStart().startsWith("{")) {
                     val sObj = JSONObject(settingsPlain)
-                    val wpSource = sObj.optString("customWallpaperSource").takeIf { it.isNotBlank() }
-                    val wpUrl = sObj.optString("customWallpaperOriginalUrl").takeIf { it.isNotBlank() }
-                        ?: sObj.optString("customWallpaper").takeIf { it.isNotBlank() }
+                    val wpSource = sObj.optNonNullString("customWallpaperSource")
+                    val wpUrl = listOfNotNull(
+                        sObj.optNonNullString("customWallpaperOriginalUrl"),
+                        sObj.optNonNullString("customWallpaper"),
+                    ).firstOrNull { u ->
+                        u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)
+                    }
                     val dimPct = if (sObj.has("wallpaperDimming")) sObj.optDouble("wallpaperDimming", 25.0).toFloat() / 100f else null
                     val blurOn = if (sObj.has("blurWallpaper")) sObj.optBoolean("blurWallpaper", false) else null
                     val blurPx = if (sObj.has("wallpaperBlur")) sObj.optDouble("wallpaperBlur", 16.0).toFloat() else null
 
                     syncedSettings = SyncedDesktopSettings(
-                        accentColorHex = sObj.optString("_syncAccentColor").takeIf { it.isNotBlank() },
+                        accentColorHex = sObj.optNonNullString("_syncAccentColor"),
                         customWallpaperUrl = wpUrl,
                         customWallpaperSource = wpSource,
                         wallpaperDimming = dimPct?.coerceIn(0f, 0.85f),
@@ -454,7 +458,7 @@ object QSyncClient {
                         darkExcludeMedia = if (sObj.has("_syncDarkExcludeMedia")) sObj.optBoolean("_syncDarkExcludeMedia") else null,
                         darkExclusions = sObj.optJSONArray("_syncDarkExclusions")?.toStringList(),
                         isAdblockEnabled = if (sObj.has("_syncIsAdblockEnabled")) sObj.optBoolean("_syncIsAdblockEnabled") else null,
-                        adblockLevel = sObj.optString("adblockLevel").takeIf { it.isNotBlank() },
+                        adblockLevel = sObj.optNonNullString("adblockLevel"),
                         cosmetic = if (sObj.has("cosmetic")) sObj.optBoolean("cosmetic") else null,
                         adblockAnnoyances = if (sObj.has("adblockAnnoyances")) sObj.optBoolean("adblockAnnoyances") else null,
                         adblockTelemetry = if (sObj.has("adblockTelemetry")) sObj.optBoolean("adblockTelemetry") else null,
@@ -466,7 +470,7 @@ object QSyncClient {
                         blockPopups = if (sObj.has("blockPopups")) sObj.optBoolean("blockPopups") else null,
                         adblockAllowlist = sObj.optJSONArray("adblockAllowlist")?.toStringList(),
                         adblockCustomBlockedDomains = sObj.optJSONArray("adblockCustomBlockedDomains")?.toStringList(),
-                        searchEngine = sObj.optString("searchEngine").takeIf { it.isNotBlank() },
+                        searchEngine = sObj.optNonNullString("searchEngine"),
                         glassBlurDp = if (sObj.has("glassBlur")) sObj.optDouble("glassBlur", 22.0).toFloat().coerceIn(8f, 36f) else null,
                         glassTintOpacity = if (sObj.has("glassOpacity")) sObj.optDouble("glassOpacity", 0.46).toFloat().coerceIn(0.22f, 0.85f) else null,
                         textHighlightHex = sObj.optNonNullString("textHighlightColor"),
