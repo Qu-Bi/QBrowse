@@ -3562,7 +3562,7 @@ const useSyncStore = create((set, get) => ({
                 const settingsSig = JSON.stringify(uiSettings);
                 totalItems += Object.keys(uiSettings).length;
                 const cloudHasSettings = Boolean(existingData?.settings?.encrypted);
-                if (!pulledRemoteSettings && (!cloudHasSettings || localSettingsDirty || (!silent && settingsSig !== lastSyncedSignatures.settings) || settingsSig !== lastSyncedSignatures.settings)) {
+                if (!pulledRemoteSettings && (!cloudHasSettings || localSettingsDirty || settingsSig !== lastSyncedSignatures.settings)) {
                     const encrypted = await encryptData(uiSettings, masterPassword);
                     rootBatchUpdate.settings = { encrypted, updatedAt: nowIso };
                     updatedSigs.settings = settingsSig;
