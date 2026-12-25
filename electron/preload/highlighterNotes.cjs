@@ -596,15 +596,16 @@ module.exports = function initHighlighterNotes(ctx) {
         }
 
         window.addEventListener('mousedown', (e) => {
+            // Do not send webview-page-clicked on right-click — it races with context-menu and can freeze guest input
+            if (e.button === 2) return;
+
             // Send page clicked to dismiss any context menus, popovers, or active popups on host
             ipcRenderer.sendToHost('webview-page-clicked');
 
-            // If not right-click, hide selection pill immediately on mouse press
-            if (e.button !== 2) {
-                if (selectionPillVisible) {
-                    selectionPillVisible = false;
-                    ipcRenderer.sendToHost('qbrowse-hide-selection-pill');
-                }
+            // Hide selection pill immediately on mouse press
+            if (selectionPillVisible) {
+                selectionPillVisible = false;
+                ipcRenderer.sendToHost('qbrowse-hide-selection-pill');
             }
         }, true);
 

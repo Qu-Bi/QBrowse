@@ -98,18 +98,56 @@ try {
     }
 } catch (_) {}
 
+let _cachedOsDarkMode = null;
+let _lastOsDarkModeCheck = 0;
+
+function isOsDarkModeEnabled() {
+    if (process.platform === 'win32') {
+        const now = Date.now();
+        if (_cachedOsDarkMode !== null && now - _lastOsDarkModeCheck < 5000) {
+            return _cachedOsDarkMode;
+        }
+        try {
+            const { execFileSync } = require('child_process');
+            const out = execFileSync(
+                'reg.exe',
+                ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'AppsUseLightTheme'],
+                { encoding: 'utf8', timeout: 1000, windowsHide: true }
+            );
+            const match = out.match(/AppsUseLightTheme\s+REG_DWORD\s+0x([0-9a-fA-F]+)/i);
+            if (match) {
+                _cachedOsDarkMode = parseInt(match[1], 16) === 0;
+                _lastOsDarkModeCheck = now;
+                return _cachedOsDarkMode;
+            }
+        } catch (_) {}
+    }
+    try {
+        return Boolean(nativeTheme.shouldUseDarkColors);
+    } catch (_) {
+        return false;
+    }
+}
+
 function getEffectiveColorScheme() {
     if (currentAppTheme === 'dark') return 'dark';
+    // Always prompt websites to be dark when Windows/OS dark mode is enabled
+    if (isOsDarkModeEnabled()) return 'dark';
     if (currentAppTheme === 'light') return 'light';
-    if (currentAppTheme === 'system') {
-        return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
-    }
     return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
 }
 
-try {
-    nativeTheme.themeSource = (currentAppTheme === 'light' || currentAppTheme === 'dark') ? currentAppTheme : 'system';
-} catch (_) {}
+function syncNativeThemeSource() {
+    try {
+        // When Windows/OS dark mode is enabled while QBrowse is in Light mode, keep themeSource = 'system'
+        // so Chromium prompts websites with prefers-color-scheme: dark AND still fires nativeTheme 'updated'.
+        nativeTheme.themeSource = currentAppTheme === 'dark'
+            ? 'dark'
+            : (isOsDarkModeEnabled() ? 'system' : (currentAppTheme === 'light' ? 'light' : 'system'));
+    } catch (_) {}
+}
+
+syncNativeThemeSource();
 
 // In-Tab JavaScript Dialog state collections
 const activeWebviewDialogs = new Map();
@@ -305,11 +343,6 @@ function syncOAuthWindowSmartDark(childWindow) {
         const isExcluded = isUrlExcludedFromDarkMode(url, exclusions);
 
         debugLog('[Electron Main] syncOAuthWindowSmartDark -> url:', url, 'isForceDark:', isForceDark, 'isExcluded:', isExcluded);
-        if (childWindow.webContents && typeof childWindow.webContents.setEmulatedMedia === 'function') {
-            try {
-                childWindow.webContents.setEmulatedMedia({ colorScheme: isForceDark && !isExcluded ? 'dark' : getEffectiveColorScheme() });
-            } catch (_) {}
-        }
         childWindow.webContents.send('apply-smart-dark', { isForceDark, isExcluded, excludeMedia });
     } catch (e) {
         console.error('[Electron Main] syncOAuthWindowSmartDark error:', e);
@@ -326,9 +359,9 @@ function broadcastSmartDarkToAllWebviews() {
                 const url = wc.getURL() || '';
                 const isExcluded = isUrlExcludedFromDarkMode(url, exclusions);
                 const scheme = (isForceDark && !isExcluded) ? 'dark' : fallbackScheme;
-                if (typeof wc.setEmulatedMedia === 'function') {
-                    wc.setEmulatedMedia({ colorScheme: scheme });
-                }
+                try {
+                    wc.setBackgroundColor(scheme === 'dark' ? '#121212' : '#ffffff');
+                } catch (_) {}
                 wc.send('apply-smart-dark', { isForceDark, isExcluded, excludeMedia });
             } catch (_) {}
         }
@@ -1161,6 +1194,11 @@ if (!gotTheLock) {
     initialUrlToOpen = extractUrlFromArgs(process.argv);
 
     app.on('second-instance', (event, commandLine, workingDirectory) => {
+        const pwaArg = pwaEngine?.extractPwaArg?.(commandLine);
+        if (pwaArg) {
+            pwaEngine.launchPwaWindow(pwaArg);
+            return;
+        }
         const targetWin = (BrowserWindow.getFocusedWindow() && browserWindows.has(BrowserWindow.getFocusedWindow()))
             ? BrowserWindow.getFocusedWindow()
             : (mainWindow && !mainWindow.isDestroyed() ? mainWindow : Array.from(browserWindows)[0]);
@@ -1498,6 +1536,12 @@ let isSmoothMaximizing = false;
 
 async function toggleMaximizeSmooth(win) {
     if (!win || win.isDestroyed() || isSmoothMaximizing) return;
+    // Use native Windows DWM maximize/restore animation (now works cleanly without width caps)
+    if (process.platform === 'win32') {
+        if (win.isMaximized()) win.unmaximize();
+        else win.maximize();
+        return;
+    }
     const config = getAnimationConfig();
     if (!config.enabled) {
         if (win.isMaximized()) win.unmaximize();
@@ -2424,7 +2468,6 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
             });
             try {
                 const effectiveScheme = getEffectiveColorScheme();
-                contents.setEmulatedMedia({ colorScheme: effectiveScheme });
                 contents.setBackgroundColor(effectiveScheme === 'dark' ? '#121212' : '#ffffff');
             } catch (_) {}
 
@@ -2819,19 +2862,34 @@ const {
     isGoogleAuthUrl,
     CHROME_VERSION,
     CHROME_USER_AGENT,
-    extensionDnrEngine
+    extensionDnrEngine,
+    getEffectiveColorScheme,
+    isUrlExcludedFromDarkMode,
+    resolveSmartDarkConfig
 });
 app.setName('QBrowse');
 app.setAppUserModelId('com.qbrowse.app');
 
-// IPC handler to dynamically emulate colorScheme on webviews (e.g. for Smart Dark Mode)
+// IPC handler to safely recover guest webview input focus after host overlays/menus close
+ipcMain.on('webview-recover-focus', (event, webContentsId) => {
+    try {
+        if (!webContentsId) return;
+        const targetContents = webContents.fromId(webContentsId);
+        if (targetContents && !targetContents.isDestroyed()) {
+            targetContents.focus();
+        }
+    } catch (_) {}
+});
+
+// IPC handler to keep background color / nativeTheme color scheme synced on webviews
 ipcMain.on('set-webview-color-scheme', (event, { webContentsId, colorScheme }) => {
     try {
         if (!webContentsId) return;
         const targetContents = webContents.fromId(webContentsId);
-        if (targetContents && !targetContents.isDestroyed() && typeof targetContents.setEmulatedMedia === 'function') {
+        if (targetContents && !targetContents.isDestroyed()) {
+            const scheme = colorScheme || getEffectiveColorScheme();
             try {
-                targetContents.setEmulatedMedia({ colorScheme: colorScheme || getEffectiveColorScheme() });
+                targetContents.setBackgroundColor(scheme === 'dark' ? '#121212' : '#ffffff');
             } catch (_) {}
         }
     } catch (_) {}
@@ -2840,7 +2898,8 @@ ipcMain.on('set-webview-color-scheme', (event, { webContentsId, colorScheme }) =
 ipcMain.on('sync-theme-source', (event, theme) => {
     try {
         currentAppTheme = (theme === 'light' || theme === 'dark' || theme === 'system') ? theme : 'system';
-        nativeTheme.themeSource = (currentAppTheme === 'light' || currentAppTheme === 'dark') ? currentAppTheme : 'system';
+        _lastOsDarkModeCheck = 0; // force fresh OS check
+        syncNativeThemeSource();
         const effectiveScheme = getEffectiveColorScheme();
         const bgColor = effectiveScheme === 'dark' ? '#121212' : '#ffffff';
         const { isForceDark, exclusions } = resolveSmartDarkConfig();
@@ -2850,7 +2909,6 @@ ipcMain.on('sync-theme-source', (event, theme) => {
                     const url = wc.getURL() || '';
                     const isExcluded = isUrlExcludedFromDarkMode(url, exclusions);
                     const targetScheme = (isForceDark && !isExcluded) ? 'dark' : effectiveScheme;
-                    wc.setEmulatedMedia({ colorScheme: targetScheme });
                     wc.setBackgroundColor(targetScheme === 'dark' ? '#121212' : bgColor);
                 } catch (_) {}
             }
@@ -4365,6 +4423,27 @@ require('./main/mediaAndCaptureIpc.cjs')(mainIpcCtx);
 require('./main/rustWorkersIpc.cjs')(mainIpcCtx);
 require('./main/extensionsIpc.cjs')(mainIpcCtx);
 _torrentApi = require('./main/torrentIpc.cjs')(mainIpcCtx);
+
+// Desktop PWA Engine
+const { createPwaEngine } = require('./pwaEngine.cjs');
+const { registerPwaIpc } = require('./main/pwaIpc.cjs');
+var pwaEngine = createPwaEngine({
+    app,
+    BrowserWindow,
+    shell,
+    net,
+    nativeImage,
+    getMainWindow: () => mainWindow,
+    getCleanChromeUA: () => cleanChromeUA,
+    getEffectiveColorScheme
+});
+registerPwaIpc({ ipcMain, pwaEngine, assertTrustedAppShell });
+app.whenReady().then(() => {
+    const initialPwaId = pwaEngine.extractPwaArg(process.argv);
+    if (initialPwaId) {
+        setTimeout(() => pwaEngine.launchPwaWindow(initialPwaId), 200);
+    }
+});
 
 // AI IPC
 

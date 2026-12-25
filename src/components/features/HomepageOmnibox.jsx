@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Terminal, Search, X, Command } from 'lucide-react';
 import useOmniboxEngine, { getCompletedSuggestionText } from '../../hooks/useOmniboxEngine';
 import OmniboxSuggestionsDropdown from '../common/OmniboxSuggestionsDropdown';
+import OmniboxLeadingIcon from '../common/OmniboxLeadingIcon';
 import useUIStore from '../../store/useUIStore';
 import { useTranslation } from '../../i18n/index';
 
@@ -45,6 +46,7 @@ export default function HomepageOmnibox({
     const { t } = useTranslation();
     const isBlockedByOverlay = useUIStore(isOverlayBlockingHomepage);
     const isSidebarHidden = useUIStore(state => state.isSidebarHidden);
+    const searchEngineId = useUIStore(state => state.settings?.searchEngine || 'google');
     const isRightPanelOpen = useUIStore(state => state.isRightPanelOpen);
     const isSplitView = useUIStore(state => state.isSplitView);
     const zoomLevel = useUIStore(state => state.zoomLevel);
@@ -302,20 +304,17 @@ export default function HomepageOmnibox({
                                         : '0 20px 50px rgba(0, 0, 0, 0.4)'))
                 }}
             >
-                {isCommandMode ? (
-                    <Terminal size={20} className="text-yellow-500 drop-shadow-[0_0_8px_rgba(234,179,8,0.5)] animate-pulse flex-shrink-0" />
-                ) : activeBang ? (
-                    <div 
-                        className="w-5 h-5 flex items-center justify-center flex-shrink-0" 
-                        style={{ color: activeBang.color, filter: `drop-shadow(0 0 6px ${activeBang.color}70)` }}
-                    >
-                        {activeBang.icon ? <activeBang.icon size={20} /> : <Search size={20} />}
-                    </div>
-                ) : (
-                    <Search size={20} className={`transition-colors flex-shrink-0 ${
-                        isTor ? 'text-purple-400 group-hover:text-purple-300' : (isDark ? 'text-white/40 group-hover:text-accent' : 'text-zinc-600 group-hover:text-accent')
-                    }`} />
-                )}
+                <div className="w-6 h-6 flex items-center justify-center flex-shrink-0">
+                    <OmniboxLeadingIcon
+                        inputValue={selectedOptionText !== null ? selectedOptionText : inputValue}
+                        isCommandMode={isCommandMode}
+                        activeBang={activeBang}
+                        searchEngineId={searchEngineId}
+                        searchEngineName={searchEngineId}
+                        isTor={isTor}
+                        size={20}
+                    />
+                </div>
 
                 {/* Active Bang Badge Chip */}
                 {activeBang && (

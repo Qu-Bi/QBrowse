@@ -18,6 +18,7 @@ import {
     generateTotpCode, getTotpRemainingSeconds, formatTotpCode
 } from '../../utils/totp';
 import { useTranslation } from '../../i18n/index';
+import ColorCodedPassword from '../common/ColorCodedPassword';
 
 const ADD_TYPE_TABS = ['login', 'totp', 'card', 'address', 'passkey'];
 const MAIN_PAGE_TABS = ['logins', '2fa', 'wallet', 'generator'];
@@ -1592,6 +1593,13 @@ export default function QVaultPopover({ isClosing }) {
                                             {showNewItemPassword ? <EyeOff size={13} /> : <Eye size={13} />}
                                         </button>
                                     </div>
+                                    {showNewItemPassword && password && (
+                                        <div className={`px-2.5 py-1.5 rounded-lg border text-xs break-all ${
+                                            isBright ? 'bg-black/[0.03] border-black/10' : 'bg-white/[0.04] border-white/10'
+                                        }`}>
+                                            <ColorCodedPassword value={password} isBright={isBright} breakAll />
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="flex flex-col gap-1">
                                     <div className="flex justify-between items-center">
@@ -1973,8 +1981,8 @@ export default function QVaultPopover({ isClosing }) {
                         <div className="flex flex-col gap-3 py-1 animate-slide-down-fade">
                             <div className={`p-3 border rounded-2xl flex flex-col gap-1.5 relative ${cardClass}`}>
                                 <span className={`text-[10px] font-mono uppercase tracking-wider font-bold ${isBright ? 'text-emerald-700' : 'text-emerald-400'}`}>{t('pop.vault.generatedPasswordTitle', null, 'Generated Password')}</span>
-                                <div className={`flex items-center justify-between font-mono text-sm font-bold break-all select-all tracking-wider ${isBright ? 'text-zinc-900' : 'text-white'}`}>
-                                    <span>{generatedResult}</span>
+                                <div className="flex items-center justify-between text-sm font-bold break-all select-all">
+                                    <ColorCodedPassword value={generatedResult} isBright={isBright} breakAll />
                                     <button onClick={() => copyToClipboard(generatedResult, 'generated password', 'gen', t('pop.vault.labelGeneratedPass', null, 'generated password'))} className={`w-7 h-7 rounded-full flex items-center justify-center transition shrink-0 ml-2 border cursor-pointer active:scale-95 ${
                                         isBright
                                             ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-700 border-emerald-500/30'
@@ -2388,8 +2396,8 @@ export default function QVaultPopover({ isClosing }) {
                                                     isExpanded
                                                         ? (isBright ? 'bg-black/[0.05] border-accent/60 shadow-md ring-1 ring-accent/20' : 'bg-black/45 border-accent/50 shadow-lg ring-1 ring-accent/30')
                                                         : (isBright
-                                                            ? 'bg-black/[0.035] hover:bg-black/[0.06] border-black/[0.08] hover:border-black/[0.14] shadow-xs hover:-translate-y-0.5'
-                                                            : 'bg-black/25 hover:bg-black/35 border-white/[0.08] hover:border-white/[0.14] hover:-translate-y-0.5 hover:shadow-md')
+                                                            ? 'bg-black/[0.035] hover:bg-black/[0.06] border-black/[0.08] hover:border-black/[0.14] shadow-xs'
+                                                            : 'bg-black/25 hover:bg-black/35 border-white/[0.08] hover:border-white/[0.14] hover:shadow-md')
                                                 }`}
                                             >
                                                 {/* Compact Row Header (~52px) */}
@@ -2433,25 +2441,8 @@ export default function QVaultPopover({ isClosing }) {
                                                         </div>
                                                     </div>
 
-                                                    {/* Right: Actions & Expand Chevron */}
+                                                    {/* Right: Actions & Expand Chevron (Quick actions expand to the LEFT so Site-Match Autofill never jumps away from cursor) */}
                                                     <div className="flex items-center gap-1.5 shrink-0" onClick={e => e.stopPropagation()}>
-                                                        {/* Site-Match Autofill Pill (only shown for matching sites) */}
-                                                        {isSiteMatch && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleAutofillPage(item)}
-                                                                className={`px-2 py-0.5 rounded-full border text-[10px] font-bold flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 ${
-                                                                    isBright
-                                                                        ? 'bg-accent/20 hover:bg-accent/30 text-zinc-900 border-accent/40'
-                                                                        : 'bg-accent hover:brightness-110 text-zinc-950 border border-accent/40 shadow-xs'
-                                                                }`}
-                                                                title={t('pop.vault.autofillPageTitle', null, 'Autofill on active page')}
-                                                            >
-                                                                <Zap size={10} strokeWidth={2.5} />
-                                                                <span>{t('pop.vault.autofill', null, 'Autofill')}</span>
-                                                            </button>
-                                                        )}
-
                                                         {/* Hover Quick Actions */}
                                                         <div className={`${isExpanded ? 'max-w-[130px] opacity-100' : 'max-w-0 opacity-0 group-hover:max-w-[130px] group-hover:opacity-100'} transition-all duration-200 ease-out overflow-hidden flex items-center gap-1 shrink-0`}>
                                                             {!isSiteMatch && (
@@ -2508,6 +2499,23 @@ export default function QVaultPopover({ isClosing }) {
                                                             </button>
                                                         </div>
 
+                                                        {/* Site-Match Autofill Pill (anchored right next to chevron so it never shifts) */}
+                                                        {isSiteMatch && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleAutofillPage(item)}
+                                                                className={`px-2 py-0.5 rounded-full border text-[10px] font-bold flex items-center gap-1 transition active:scale-95 cursor-pointer shrink-0 ${
+                                                                    isBright
+                                                                        ? 'bg-accent/20 hover:bg-accent/30 text-zinc-900 border-accent/40'
+                                                                        : 'bg-accent hover:brightness-110 text-zinc-950 border border-accent/40 shadow-xs'
+                                                                }`}
+                                                                title={t('pop.vault.autofillPageTitle', null, 'Autofill on active page')}
+                                                            >
+                                                                <Zap size={10} strokeWidth={2.5} />
+                                                                <span>{t('pop.vault.autofill', null, 'Autofill')}</span>
+                                                            </button>
+                                                        )}
+
                                                         {/* Chevron Toggle */}
                                                         <button
                                                             type="button"
@@ -2543,9 +2551,13 @@ export default function QVaultPopover({ isClosing }) {
                                                                     }`}>
                                                                         <div className="flex items-center gap-2 truncate flex-1 min-w-0">
                                                                             <span className={`text-[10px] font-semibold opacity-60 shrink-0 ${isBright ? 'text-zinc-600' : 'text-white/60'}`}>{t('pop.vault.passwordColon', null, 'Password:')}</span>
-                                                                            <span className={`truncate select-all font-mono font-medium ${isBright ? 'text-zinc-900' : 'text-white'}`}>
-                                                                                {isRevealed ? item.password : '••••••••••••'}
-                                                                            </span>
+                                                                            {isRevealed ? (
+                                                                                <ColorCodedPassword value={item.password} isBright={isBright} className="truncate font-medium" />
+                                                                            ) : (
+                                                                                <span className={`truncate select-all font-mono font-medium ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                                                                                    ••••••••••••
+                                                                                </span>
+                                                                            )}
                                                                         </div>
                                                                         <div className="flex items-center gap-1 shrink-0 ml-2">
                                                                             <button

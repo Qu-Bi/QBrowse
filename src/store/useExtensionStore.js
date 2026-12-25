@@ -41,22 +41,89 @@ const triggerExtensionsSyncPush = (delayMs = 5000) => {
     syncState.triggerDebouncedSync?.(delayMs);
 };
 
+const TOMBSTONE_STORAGE_KEY = 'qbrowse_removed_extensions_v1';
+const EXTENSIONS_UPDATED_AT_KEY = 'qbrowse_extensions_updated_at';
+const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
 let listenersInitialized = false;
 let cleanupListeners = [];
-const recentlyRemovedExtIds = new Map();
+
+function readExtensionTombstones() {
+    const out = {};
+    try {
+        if (typeof localStorage === 'undefined') return out;
+        const raw = localStorage.getItem(TOMBSTONE_STORAGE_KEY);
+        if (!raw) return out;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return out;
+        const now = Date.now();
+        for (const [id, ts] of Object.entries(parsed)) {
+            const num = Number(ts);
+            if (id && Number.isFinite(num) && now - num < TOMBSTONE_TTL_MS) {
+                out[String(id).toLowerCase()] = num;
+            }
+        }
+    } catch (_) {}
+    return out;
+}
+
+function writeExtensionTombstones(map) {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.setItem(TOMBSTONE_STORAGE_KEY, JSON.stringify(map || {}));
+    } catch (_) {}
+}
+
+export function getExtensionTombstones() {
+    return readExtensionTombstones();
+}
+
+export function getLocalExtensionsUpdatedAt() {
+    try {
+        if (typeof localStorage === 'undefined') return 0;
+        return Number(localStorage.getItem(EXTENSIONS_UPDATED_AT_KEY)) || 0;
+    } catch (_) {
+        return 0;
+    }
+}
+
+export function touchLocalExtensionsUpdatedAt(ts = Date.now()) {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.setItem(EXTENSIONS_UPDATED_AT_KEY, String(ts));
+    } catch (_) {}
+}
 
 const markExtRecentlyRemoved = (extId) => {
-    if (!extId) return;
-    recentlyRemovedExtIds.set(String(extId).toLowerCase(), Date.now() + 30000);
+    const key = extractCwsExtensionId(extId) || (extId ? String(extId).toLowerCase() : null);
+    if (!key) return;
+    const map = readExtensionTombstones();
+    const now = Date.now();
+    map[key] = now;
+    writeExtensionTombstones(map);
+    touchLocalExtensionsUpdatedAt(now);
 };
 
-const isExtRecentlyRemoved = (extId) => {
-    if (!extId) return false;
-    const key = String(extId).toLowerCase();
-    const exp = recentlyRemovedExtIds.get(key);
-    if (!exp) return false;
-    if (Date.now() > exp) {
-        recentlyRemovedExtIds.delete(key);
+const clearExtTombstone = (extId) => {
+    const key = extractCwsExtensionId(extId) || (extId ? String(extId).toLowerCase() : null);
+    if (!key) return;
+    const map = readExtensionTombstones();
+    if (key in map) {
+        delete map[key];
+        writeExtensionTombstones(map);
+    }
+};
+
+const isExtRecentlyRemoved = (extId, remoteUpdatedAtMs = 0) => {
+    const key = extractCwsExtensionId(extId) || (extId ? String(extId).toLowerCase() : null);
+    if (!key) return false;
+    const map = readExtensionTombstones();
+    const deletedAt = map[key];
+    if (!deletedAt) return false;
+    if (remoteUpdatedAtMs && remoteUpdatedAtMs > deletedAt) {
+        // Remote explicitly updated/re-added AFTER our local deletion
+        delete map[key];
+        writeExtensionTombstones(map);
         return false;
     }
     return true;
@@ -358,7 +425,9 @@ const useExtensionStore = create((set, get) => ({
     removeExtension: async (extId, profileId) => {
         const pid = getActiveProfileId(profileId);
         const targetExt = get().extensions.find((ext) => ext.id === extId);
+        const cwsId = extractCwsExtensionId(targetExt?.id || targetExt?.cwsId || extId);
         markExtRecentlyRemoved(extId);
+        if (cwsId) markExtRecentlyRemoved(cwsId);
         set((state) => ({
             extensions: state.extensions.filter((ext) => ext.id !== extId),
             activePopupExtId: state.activePopupExtId === extId ? null : state.activePopupExtId
@@ -370,8 +439,9 @@ const useExtensionStore = create((set, get) => ({
                 res = await api.extRemove(extId, pid);
                 await get().refreshExtensions(pid);
             }
-            if (!get().isReconcilingSync && isCwsExtensionEntry(targetExt, extId)) {
-                triggerExtensionsSyncPush(600);
+            if (!get().isReconcilingSync && (cwsId || isCwsExtensionEntry(targetExt, extId))) {
+                touchLocalExtensionsUpdatedAt(Date.now());
+                triggerExtensionsSyncPush(400);
             }
             return { ok: Boolean(res?.removed !== false), removed: Boolean(res?.removed) };
         } catch (err) {
@@ -381,28 +451,34 @@ const useExtensionStore = create((set, get) => ({
         }
     },
 
-    reconcileSyncedExtensions: async (syncedList, profileId) => {
-        if (!Array.isArray(syncedList) || syncedList.length === 0) return;
+    reconcileSyncedExtensions: async (syncedList, profileId, remoteUpdatedAtMs = 0) => {
+        if (!Array.isArray(syncedList)) return;
         const pid = getActiveProfileId(profileId);
         const api = typeof window !== 'undefined' ? window.electronAPI : null;
+        const localUpdatedAtMs = getLocalExtensionsUpdatedAt();
+        const remoteIsNewer = !remoteUpdatedAtMs || remoteUpdatedAtMs >= localUpdatedAtMs;
         set({ isReconcilingSync: true });
         try {
+            const localList = get().extensions || [];
             const localMap = new Map(
-                (get().extensions || []).map((ext) => [String(ext?.id || '').toLowerCase(), ext])
+                localList.map((ext) => [String(ext?.id || '').toLowerCase(), ext])
             );
-            let installedAny = false;
+            const remoteIds = new Set();
+            let changedAny = false;
             for (const item of syncedList) {
                 const cwsId = extractCwsExtensionId(item?.id);
                 if (!cwsId) continue;
+                remoteIds.add(cwsId);
                 const desiredEnabled = item.enabled !== false;
                 const desiredPinned = Boolean(item.pinned);
                 const local = localMap.get(cwsId);
                 if (!local) {
-                    if (isExtRecentlyRemoved(cwsId)) continue;
+                    if (isExtRecentlyRemoved(cwsId, remoteUpdatedAtMs)) continue;
                     if (api?.extInstallCwsDirect) {
                         try {
                             await api.extInstallCwsDirect(cwsId, { enabled: desiredEnabled, pinned: desiredPinned }, pid);
-                            installedAny = true;
+                            clearExtTombstone(cwsId);
+                            changedAny = true;
                         } catch (err) {
                             console.error(`[useExtensionStore] reconcileSyncedExtensions install failed for ${cwsId}:`, err);
                         }
@@ -416,8 +492,27 @@ const useExtensionStore = create((set, get) => ({
                     }
                 }
             }
-            if (installedAny) {
+            // If remote snapshot is newer than our last local mutation, remove local CWS extensions deleted remotely
+            if (remoteIsNewer && remoteUpdatedAtMs > 0 && api?.extRemove) {
+                for (const local of localList) {
+                    const localCwsId = extractCwsExtensionId(local?.id);
+                    if (!localCwsId) continue;
+                    if (!remoteIds.has(localCwsId)) {
+                        try {
+                            await api.extRemove(local.id, pid);
+                            markExtRecentlyRemoved(localCwsId);
+                            changedAny = true;
+                        } catch (err) {
+                            console.error(`[useExtensionStore] reconcileSyncedExtensions remove failed for ${localCwsId}:`, err);
+                        }
+                    }
+                }
+            }
+            if (changedAny) {
                 await get().refreshExtensions(pid);
+                if (remoteUpdatedAtMs > 0) {
+                    touchLocalExtensionsUpdatedAt(remoteUpdatedAtMs);
+                }
             }
         } finally {
             set({ isReconcilingSync: false });

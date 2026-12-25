@@ -1,12 +1,14 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { 
-    Search, Lock, Unlock, X, RefreshCw, BookOpen, Terminal
+    Search, Lock, Unlock, X, RefreshCw, BookOpen, Terminal, MonitorDown, AppWindow
 } from 'lucide-react';
 import useOmniboxEngine, { getCompletedSuggestionText } from '../../hooks/useOmniboxEngine';
 import OmniboxSuggestionsDropdown from '../common/OmniboxSuggestionsDropdown';
+import OmniboxLeadingIcon from '../common/OmniboxLeadingIcon';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
+import usePwaStore from '../../store/usePwaStore';
 import { useTranslation, t as tStatic } from '../../i18n/index';
 
 const isBlockedByOtherOverlaySelector = (state) => Boolean(
@@ -46,6 +48,20 @@ export default function TopBarMiniOmnibox({
     const { t } = useTranslation();
     const isTopBarOmniboxActive = useUIStore(state => state.isTopBarOmniboxActive);
     const setIsTopBarOmniboxActive = useUIStore(state => state.setIsTopBarOmniboxActive);
+    const searchEngineId = useUIStore(state => state.settings?.searchEngine || 'google');
+    const installedPwas = usePwaStore(state => state.installedPwas);
+    const openInstallModal = usePwaStore(state => state.openInstallModal);
+    const launchPwa = usePwaStore(state => state.launchPwa);
+    const installedPwaForUrl = React.useMemo(() => {
+        if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
+        try {
+            const origin = new URL(rawUrl).origin;
+            return (installedPwas || []).find((p) => p && (rawUrl.startsWith(p.scope || p.origin) || p.origin === origin)) || null;
+        } catch {
+            return null;
+        }
+    }, [rawUrl, installedPwas]);
+    const availablePwaManifest = focusedTab?.pwaManifest || null;
     const isBlockedByOtherOverlay = useUIStore(isBlockedByOtherOverlaySelector);
     const isSidebarHidden = useUIStore(state => state.isSidebarHidden);
     const isRightPanelOpen = useUIStore(state => state.isRightPanelOpen);
@@ -112,14 +128,26 @@ export default function TopBarMiniOmnibox({
                 skipInitialResetRef.current = false;
                 return;
             }
-            const initial = rawUrl && rawUrl !== 'about:blank' ? rawUrl : '';
+            const seedText = useUIStore.getState().topBarOmniboxSeedText;
+            const hasSeed = seedText !== null && seedText !== undefined;
+            const initial = hasSeed ? seedText : (rawUrl && rawUrl !== 'about:blank' ? rawUrl : '');
+            if (hasSeed) {
+                useUIStore.getState().consumeTopBarOmniboxSeed?.();
+            }
             setInputValue(initial);
             originalQueryRef.current = initial;
             setSelectedOptionText(null);
             clearActiveBang();
             setTimeout(() => {
-                inputRef.current?.focus();
-                inputRef.current?.select();
+                const inp = inputRef.current;
+                if (!inp) return;
+                inp.focus();
+                if (hasSeed) {
+                    const len = inp.value.length;
+                    inp.setSelectionRange(len, len);
+                } else {
+                    inp.select();
+                }
             }, 30);
         }
     }, [isTopBarOmniboxActive, rawUrl, setInputValue, setSelectedOptionText, clearActiveBang, originalQueryRef, inputRef]);
@@ -365,8 +393,20 @@ export default function TopBarMiniOmnibox({
                     <div className={`absolute bottom-0 left-0 h-[2px] bg-accent transition-all ease-out ${isRefreshing ? 'w-full duration-1000 opacity-100' : 'w-0 duration-0 opacity-0'}`} />
                 </div>
 
-                {/* Left Security Icon / Tor Indicator / Command Mode Icon */}
-                {isCommandMode ? (
+                {/* Left Security Icon / Tor Indicator / Smart Search Engine or Website Favicon */}
+                {isTopBarOmniboxActive ? (
+                    <div className="flex items-center justify-center flex-shrink-0 w-4 h-4">
+                        <OmniboxLeadingIcon
+                            inputValue={selectedOptionText !== null ? selectedOptionText : inputValue}
+                            isCommandMode={isCommandMode}
+                            activeBang={activeBang}
+                            searchEngineId={searchEngineId}
+                            searchEngineName={searchEngineId}
+                            isTor={isTor}
+                            size={15}
+                        />
+                    </div>
+                ) : isCommandMode ? (
                     <Terminal size={15} className="text-yellow-500 animate-pulse flex-shrink-0" />
                 ) : isTor ? (
                     <div
@@ -548,6 +588,32 @@ export default function TopBarMiniOmnibox({
                         </div>
                     ) : (
                         <>
+                            {/* PWA Install / Open in App Button */}
+                            {Boolean(rawUrl && /^https?:\/\//i.test(rawUrl) && (installedPwaForUrl || availablePwaManifest)) && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (installedPwaForUrl) {
+                                            launchPwa(installedPwaForUrl.id);
+                                        } else if (availablePwaManifest) {
+                                            openInstallModal(availablePwaManifest);
+                                        }
+                                    }}
+                                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer animate-pop-in hover:scale-105 active:scale-95 ${
+                                        installedPwaForUrl
+                                            ? (isBright ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 border border-emerald-500/30' : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30')
+                                            : (isBright ? 'bg-black/[0.06] hover:bg-black/[0.10] text-zinc-800 border border-black/10' : 'bg-white/10 hover:bg-white/20 text-white/90 border border-white/15')
+                                    }`}
+                                    title={installedPwaForUrl
+                                        ? t('pwa.openInAppTooltip', { name: installedPwaForUrl.name }, `Open in ${installedPwaForUrl.name}`)
+                                        : t('pwa.installTooltip', null, 'Install this site as a desktop app (PWA)')}
+                                >
+                                    {installedPwaForUrl ? <AppWindow size={12} /> : <MonitorDown size={12} />}
+                                    <span className="hidden md:inline">{installedPwaForUrl ? t('pwa.openAppShort', null, 'App') : t('pwa.installShort', null, 'Install')}</span>
+                                </button>
+                            )}
+
                             {/* Reader Mode Toggle Button */}
                             {Boolean(rawUrl && !rawUrl.startsWith('qbrowse://') && (isReaderAvailable || isReaderOpen)) && (
                                 <div

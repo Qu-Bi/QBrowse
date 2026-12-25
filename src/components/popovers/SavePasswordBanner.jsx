@@ -10,6 +10,7 @@ import { isLinuxPlatform } from '../../utils/platform';
 import { getLiquidGlassInlineStyle, getLiquidGlassSurfaceClasses, getLiquidGlassCardClasses } from '../common/ContextMenuProvider';
 import { SlidingPillSwitcher } from '../common/SlidingPillSwitcher';
 import { useTranslation } from '../../i18n/index';
+import ColorCodedPassword from '../common/ColorCodedPassword';
 
 const getBiometricLabel = (t) => {
     const p = (typeof window !== 'undefined' && (window.electronAPI?.platform || window.process?.platform))
@@ -305,6 +306,13 @@ export default function SavePasswordBanner() {
                                 {showPassword ? <EyeOff size={13} /> : <Eye size={13} />}
                             </button>
                         </div>
+                        {showPassword && passwordInput && (
+                            <div className={`px-3 py-1.5 rounded-xl border text-[11px] break-all ${
+                                isBright ? 'bg-black/[0.03] border-black/10' : 'bg-white/[0.04] border-white/10'
+                            }`}>
+                                <ColorCodedPassword value={passwordInput} isBright={isBright} breakAll />
+                            </div>
+                        )}
                     </div>
 
                     {/* Actions */}

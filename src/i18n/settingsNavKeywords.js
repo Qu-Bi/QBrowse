@@ -2,7 +2,7 @@
 export default {
   "en": {
     "appearance": "theme dark mode smart dark light wallpaper live wallpaper gif video loop presets preset studio accent color glass blur translucency colors curvature",
-    "layout": "sidebar top bar bottom bar omnibox window controls close minimize maximize tabs tab layout density pills cards ui scale compact toolhub",
+    "layout": "sidebar top bar bottom bar omnibox window controls close minimize maximize tabs tab layout density pills cards ui scale compact toolhub behavior behaviour ctrl+w close window last tab",
     "typography": "font typography custom font google font system font font scale letter spacing text size typeface weight ttf otf woff",
     "spaces": "workspace spaces personal work swipe switch reorder custom spaces space tabs",
     "language": "language translation locale region polish french german spanish portuguese chinese japanese russian italian ukrainian korean",
@@ -20,7 +20,7 @@ export default {
   },
   "pl": {
     "appearance": "wygląd motyw tryb ciemny jasny tapeta animowana gif wideo presety studio motywów kolor akcentu szkło rozmycie przezroczystość zaokrąglenie",
-    "layout": "układ pasek boczny górny dolny omnibox pasek adresu przyciski okna karty zagęszczenie pigułki kompaktowy skala",
+    "layout": "układ pasek boczny górny dolny omnibox pasek adresu przyciski okna karty zagęszczenie pigułki kompaktowy skala zachowanie ctrl+w zamknij okno ostatnia karta",
     "typography": "czcionka typografia google fonts własna czcionka rozmiar tekstu odstępy między literami grubość",
     "spaces": "obszary robocze przestrzenie osobiste praca przesuwanie kolejność karty przestrzeni",
     "language": "język tłumaczenie region polski angielski niemiecki francuski hiszpański ukraiński",

@@ -1091,16 +1091,43 @@ class ExtensionEngine {
     this.userScripts.delete(key);
     this.userScriptWorlds.delete(key);
     const runtimeId = this.extKeyToRuntimeId.get(key) || entry.runtimeId;
-    if (runtimeId) {
+    const removeFromSession = (rid) => {
+      if (!rid) return;
       try {
         if (ses.extensions && typeof ses.extensions.removeExtension === 'function') {
-          ses.extensions.removeExtension(runtimeId);
+          ses.extensions.removeExtension(rid);
         } else if (typeof ses.removeExtension === 'function') {
-          ses.removeExtension(runtimeId);
+          ses.removeExtension(rid);
         }
       } catch (err) {
-        console.warn(`[ExtensionEngine] removeExtension warning (${runtimeId}):`, err.message);
+        console.warn(`[ExtensionEngine] removeExtension warning (${rid}):`, err.message);
       }
+    };
+    removeFromSession(runtimeId);
+    // Also catch any loaded session extension whose path or name/id matches entry.id
+    try {
+      const getAll = (ses.extensions && typeof ses.extensions.getAllExtensions === 'function')
+        ? () => ses.extensions.getAllExtensions()
+        : (typeof ses.getAllExtensions === 'function' ? () => ses.getAllExtensions() : null);
+      if (getAll) {
+        const entryIdLower = String(entry.id || '').toLowerCase();
+        const entryPath = entry.loadedInstallPath || entry.installPath || '';
+        const normalizedEntryPath = entryPath ? path.resolve(entryPath).toLowerCase() : '';
+        for (const loaded of getAll() || []) {
+          const loadedId = loaded?.id;
+          const loadedPath = loaded?.path ? path.resolve(loaded.path).toLowerCase() : '';
+          if (!loadedId || loadedId === runtimeId) continue;
+          if (
+            String(loadedId).toLowerCase() === entryIdLower ||
+            (normalizedEntryPath && loadedPath && (loadedPath === normalizedEntryPath || loadedPath.startsWith(normalizedEntryPath)))
+          ) {
+            removeFromSession(loadedId);
+            this.runtimeIdToEntry.delete(loadedId);
+          }
+        }
+      }
+    } catch (_) {}
+    if (runtimeId) {
       this.runtimeIdToEntry.delete(runtimeId);
       this.extKeyToRuntimeId.delete(key);
     }
@@ -1445,6 +1472,12 @@ class ExtensionEngine {
     this.closeExtensionPopouts(targetKey);
     await this.unloadSingleExtension(entry, targetPid);
     delete profileReg[targetKey];
+    const lowerTargetKey = String(targetKey || '').toLowerCase();
+    for (const k of Object.keys(profileReg)) {
+      if (String(k).toLowerCase() === lowerTargetKey) {
+        delete profileReg[k];
+      }
+    }
 
     if (runtimeIdToClear) {
       try {
@@ -1458,11 +1491,31 @@ class ExtensionEngine {
       } catch (_) {}
     }
 
-    if (entry.source === 'cws' && entry.installPath) {
-      const managedRoot = path.resolve(path.join(this.app.getPath('userData'), 'extensions', targetPid, targetKey));
+    const managedBase = path.resolve(path.join(this.app.getPath('userData'), 'extensions', targetPid));
+    const managedRoot = path.resolve(path.join(managedBase, targetKey));
+    const candidateDirs = new Set();
+    if (entry.installPath) {
       const resolvedInstall = path.resolve(entry.installPath);
-      if (resolvedInstall.startsWith(managedRoot)) {
-        await fs.rm(managedRoot, { recursive: true, force: true }).catch(() => {});
+      if (resolvedInstall.startsWith(managedBase)) {
+        candidateDirs.add(resolvedInstall.startsWith(managedRoot) ? managedRoot : resolvedInstall);
+      }
+    }
+    if (entry.source === 'cws') {
+      candidateDirs.add(managedRoot);
+    }
+    for (const dirToRemove of candidateDirs) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await fs.rm(dirToRemove, { recursive: true, force: true });
+          break;
+        } catch (err) {
+          if (attempt < 2 && (err?.code === 'EBUSY' || err?.code === 'EPERM' || err?.code === 'ENOTEMPTY')) {
+            await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+          } else {
+            console.warn(`[ExtensionEngine] rm warning (${dirToRemove}):`, err?.message || err);
+            break;
+          }
+        }
       }
     }
 

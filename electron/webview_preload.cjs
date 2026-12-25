@@ -1409,6 +1409,7 @@ const initVaultAutofill = require('./preload/vaultAutofill.cjs');
 const initOAuthAndAdMitigation = require('./preload/oauthAndAdMitigation.cjs');
 const initElementEraser = require('./preload/elementEraser.cjs');
 const initSiteRecolorEngine = require('./preload/siteRecolorEngine.cjs');
+const initPwaDetector = require('./preload/pwaDetector.cjs');
 
 let updateOAuthThemeGlobal = null;
 let checkSmartDarkRef = null;
@@ -1441,6 +1442,7 @@ initVaultAutofill(preloadCtx);
 initOAuthAndAdMitigation(preloadCtx);
 initElementEraser(preloadCtx);
 initSiteRecolorEngine(preloadCtx);
+initPwaDetector(preloadCtx);
 
 // Bridge GM_* actions and GM_xmlhttpRequest from QBrowse Userscripts to main process
 try {

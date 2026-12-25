@@ -764,22 +764,20 @@ module.exports = function registerSystemOsIpc(ctx) {
             } catch (_) {}
 
             try {
+                const effectiveScheme = getEffectiveColorScheme();
+                const bgColor = effectiveScheme === 'dark' ? '#121212' : '#ffffff';
                 if (ctx.currentAppTheme === 'system') {
-                    const isDark = nativeTheme.shouldUseDarkColors;
                     for (const win of browserWindows) {
                         if (win && !win.isDestroyed()) {
-                            win.webContents.send('system-theme-updated', { shouldUseDarkColors: isDark });
+                            win.webContents.send('system-theme-updated', { shouldUseDarkColors: nativeTheme.shouldUseDarkColors });
                         }
                     }
-                    const effectiveScheme = getEffectiveColorScheme();
-                    const bgColor = effectiveScheme === 'dark' ? '#121212' : '#ffffff';
-                    for (const wc of webContents.getAllWebContents()) {
-                        if (!wc.isDestroyed() && wc.getType() === 'webview') {
-                            try {
-                                wc.setEmulatedMedia({ colorScheme: effectiveScheme });
-                                wc.setBackgroundColor(bgColor);
-                            } catch (_) {}
-                        }
+                }
+                for (const wc of webContents.getAllWebContents()) {
+                    if (!wc.isDestroyed() && wc.getType() === 'webview') {
+                        try {
+                            wc.setBackgroundColor(bgColor);
+                        } catch (_) {}
                     }
                 }
             } catch (_) {}

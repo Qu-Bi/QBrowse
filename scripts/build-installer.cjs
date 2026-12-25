@@ -21,6 +21,18 @@ function main() {
     process.exit(1);
   }
 
+  // Enforce version parity between package.json and rust/Cargo.toml ([workspace.package])
+  const rustManifest = fs.readFileSync(RUST_MANIFEST_PATH, 'utf8');
+  const pkgSectionMatch = rustManifest.match(/\[workspace\.package\]([\s\S]*?)(?:\r?\n\[|$)/);
+  const rustVersionMatch = pkgSectionMatch && pkgSectionMatch[1].match(/^\s*version\s*=\s*"([^"]+)"/m);
+  const rustVersion = rustVersionMatch ? rustVersionMatch[1] : null;
+  if (!rustVersion || rustVersion !== version) {
+    console.error(
+      `[build-installer] Version mismatch! package.json is "${version}", but rust/Cargo.toml [workspace.package] is "${rustVersion || 'missing'}". Update rust/Cargo.toml to match before building the installer.`
+    );
+    process.exit(1);
+  }
+
   const cargoArgs = [
     'build',
     '--manifest-path',

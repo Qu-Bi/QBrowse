@@ -314,6 +314,20 @@ function createHeadersPrivacy(ctx) {
                 setHeaderCaseInsensitive(details.requestHeaders, 'DNT', '1');
             }
 
+            // Prompt SSR websites with the effective color scheme (including Windows OS dark mode)
+            if (isTrustworthyOrigin && (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame')) {
+                try {
+                    const scheme = typeof ctx.getEffectiveColorScheme === 'function'
+                        ? ctx.getEffectiveColorScheme()
+                        : 'dark';
+                    const isExcluded = typeof ctx.isUrlExcludedFromDarkMode === 'function' && typeof ctx.resolveSmartDarkConfig === 'function'
+                        ? ctx.isUrlExcludedFromDarkMode(reqUrl, ctx.resolveSmartDarkConfig().exclusions)
+                        : false;
+                    const headerScheme = (isExcluded && scheme === 'dark') ? 'light' : scheme;
+                    setHeaderCaseInsensitive(details.requestHeaders, 'Sec-CH-Prefers-Color-Scheme', headerScheme);
+                } catch (_) {}
+            }
+
             // Top-level document navigations, SSO redirects, and first-party/related families must NEVER have cookies stripped
             if (shouldStripThirdPartyCookies(details, cookieCtx)) {
                 deleteHeadersCaseInsensitive(details.requestHeaders, 'cookie');

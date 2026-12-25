@@ -30,6 +30,8 @@ import { resolveActiveLanguage } from './i18n/index';
 import WallpaperEngine from './components/common/WallpaperEngine';
 import ExtensionPopoutModal from './components/modals/ExtensionPopoutModal';
 import InstallUserscriptModal from './components/modals/InstallUserscriptModal';
+import InstallPwaModal from './components/modals/InstallPwaModal';
+import usePwaStore from './store/usePwaStore';
 import SignOutWipeConfirmModal from './components/modals/SignOutWipeConfirmModal';
 import useTorrentStore from './store/useTorrentStore';
 import useUserscriptStore from './store/useUserscriptStore';
@@ -240,6 +242,13 @@ export default function App() {
                 } catch (_) {}
             }
         } catch(e) {}
+
+        // Initialize PWA Store & sync initial theme source (for Windows dark mode website prompting)
+        try {
+            usePwaStore.getState().initPwaStore?.();
+            const currentTheme = useUIStore.getState().theme || 'system';
+            window.electronAPI?.syncThemeSource?.(currentTheme);
+        } catch (_) {}
 
         // Initialize Window ID for Cross-Window Drag & Drop
         if (window.electronAPI && window.electronAPI.getWindowId) {
@@ -1009,6 +1018,7 @@ export default function App() {
                 </LazyGate>
                 <ExtensionPopoutModal />
                 <InstallUserscriptModal />
+                <InstallPwaModal />
 
                 <Overlays />
                 <TabSwitcherOverlay />

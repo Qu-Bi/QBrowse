@@ -897,8 +897,17 @@ function buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, dele
 
 function buildSyncedExtensionsPayload() {
     const rawExtensions = useExtensionStore.getState()?.extensions || [];
+    const tombstones = useExtensionStore.getState()?.getExtensionTombstones?.() || (() => {
+        try { return JSON.parse(localStorage.getItem('qbrowse_removed_extensions_v1') || '{}'); } catch (_) { return {}; }
+    })();
     return rawExtensions
-        .filter((ext) => ext && (ext.source === 'cws' || /^[a-p]{32}$/i.test(String(ext.id || ''))))
+        .filter((ext) => {
+            if (!ext) return false;
+            const idLower = String(ext.id || '').toLowerCase();
+            if (!(ext.source === 'cws' || /^[a-p]{32}$/i.test(idLower))) return false;
+            if (tombstones && tombstones[idLower]) return false;
+            return true;
+        })
         .map((ext) => ({
             id: String(ext.id).toLowerCase(),
             enabled: ext.enabled !== false,
@@ -2075,9 +2084,9 @@ async function applySnapshotPayload(get, payloadRoot, passToUse) {
             useAnnotationStore.getState().mergeRemoteAnnotations?.(payloadRoot.annotations);
         }
 
-        // 8. Restore Extensions
-        if (Array.isArray(payloadRoot.extensions) && payloadRoot.extensions.length > 0) {
-            useExtensionStore.getState().reconcileSyncedExtensions?.(payloadRoot.extensions).catch(() => {});
+        // 8. Restore Extensions (allow empty array so remote deletions propagate)
+        if (Array.isArray(payloadRoot.extensions)) {
+            useExtensionStore.getState().reconcileSyncedExtensions?.(payloadRoot.extensions, undefined, Date.now()).catch(() => {});
         }
 
         // 9. Restore Userscripts
@@ -3478,12 +3487,17 @@ const useSyncStore = create((set, get) => ({
                             } catch (_) {}
                         }
 
-                        // 0f. Extensions sync pull
+                        // 0f. Extensions sync pull (skip if local extensions were modified/removed more recently)
                         if (syncCategories?.extensions !== false && existingData.extensions?.encrypted) {
                             try {
-                                const remoteExtensions = await decryptData(existingData.extensions.encrypted, masterPassword);
-                                if (Array.isArray(remoteExtensions)) {
-                                    await useExtensionStore.getState().reconcileSyncedExtensions?.(remoteExtensions);
+                                const localExtUpdatedAt = (() => {
+                                    try { return Number(localStorage.getItem('qbrowse_extensions_updated_at')) || 0; } catch (_) { return 0; }
+                                })();
+                                if (!remoteExtensionsUpdatedAt || remoteExtensionsUpdatedAt >= localExtUpdatedAt) {
+                                    const remoteExtensions = await decryptData(existingData.extensions.encrypted, masterPassword);
+                                    if (Array.isArray(remoteExtensions)) {
+                                        await useExtensionStore.getState().reconcileSyncedExtensions?.(remoteExtensions, undefined, remoteExtensionsUpdatedAt);
+                                    }
                                 }
                             } catch (_) {}
                         }
@@ -4990,9 +5004,15 @@ const useSyncStore = create((set, get) => ({
                 // Sync Extensions
                 if (syncCategories?.extensions !== false && data.extensions?.encrypted) {
                     try {
-                        const remoteExtensions = await decryptData(data.extensions.encrypted, masterPassword);
-                        if (Array.isArray(remoteExtensions)) {
-                            await useExtensionStore.getState().reconcileSyncedExtensions?.(remoteExtensions);
+                        const remoteExtUpdatedAt = parseTimestampMs(data.extensions?.updatedAt);
+                        const localExtUpdatedAt = (() => {
+                            try { return Number(localStorage.getItem('qbrowse_extensions_updated_at')) || 0; } catch (_) { return 0; }
+                        })();
+                        if (!remoteExtUpdatedAt || remoteExtUpdatedAt >= localExtUpdatedAt) {
+                            const remoteExtensions = await decryptData(data.extensions.encrypted, masterPassword);
+                            if (Array.isArray(remoteExtensions)) {
+                                await useExtensionStore.getState().reconcileSyncedExtensions?.(remoteExtensions, undefined, remoteExtUpdatedAt);
+                            }
                         }
                     } catch(e) {}
                 }

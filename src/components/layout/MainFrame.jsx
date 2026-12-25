@@ -961,6 +961,74 @@ export default function MainFrame() {
         return () => clearInterval(timer);
     }, [homeClockShowSeconds]);
 
+    // When the home screen search bar is hidden, typing directly redirects to the URL bar (or floating Omnibox)
+    useEffect(() => {
+        if (homeShowSearchBar) return undefined;
+
+        const handleHomeTypeToUrlBar = (e) => {
+            if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+            if (!e.key || e.key.length !== 1) return;
+
+            const ui = useUIStore.getState();
+            const isBlocked = Boolean(
+                ui.isOmniboxOpen ||
+                ui.isOmniboxClosing ||
+                ui.isTopBarOmniboxActive ||
+                ui.isTabMapOpen ||
+                ui.isTabMapClosing ||
+                ui.activeModal ||
+                ui.isModalClosing ||
+                ui.activePopover ||
+                ui.isPopoverClosing ||
+                ui.isRightPanelOpen ||
+                ui.isFindOpen ||
+                ui.isReaderOpen ||
+                ui.isScreenshotBarOpen ||
+                ui.isSnippingMode ||
+                ui.showSwitcher ||
+                ui.peekWindow ||
+                ui.passkeyPrompt ||
+                ui.activeDialog ||
+                ui.contextMenu ||
+                ui.tabContextMenu ||
+                ui.folderContextMenu ||
+                ui.pinnedContextMenu ||
+                ui.topBarContextMenu ||
+                ui.toolHubContextMenu ||
+                ui.activePinnedStack ||
+                isHomeCustomizeOpen ||
+                (ui.isSplitView && ui.focusedPane !== 'left')
+            );
+            if (isBlocked) return;
+
+            const targetTag = e.target?.tagName?.toLowerCase();
+            if (targetTag === 'input' || targetTag === 'textarea' || targetTag === 'select' || e.target?.isContentEditable) {
+                return;
+            }
+            if (e.target?.closest?.('#tab-map-overlay, [role="dialog"], #omnibox-overlay')) return;
+
+            // Only intercept when the active tab is the Home / Zen Dashboard (no web URL loaded)
+            const tabState = useTabStore.getState();
+            const activeTab = tabState.getActiveTab?.();
+            const tabUrl = (activeTab?.url || '').trim().toLowerCase();
+            const isOnHomeDashboard = !activeTab || !tabUrl || tabUrl === 'about:blank' || tabUrl.startsWith('qbrowse://newtab') || tabUrl.startsWith('qbrowse://home');
+            if (!isOnHomeDashboard) return;
+
+            e.preventDefault();
+            const topBarVisible = !ui.isFramelessMode && ui.settings?.topBarStyle !== 'hidden';
+            if (topBarVisible && typeof ui.openTopBarOmniboxWithSeed === 'function') {
+                ui.openTopBarOmniboxWithSeed(e.key);
+            } else if (typeof ui.openOmniboxWithSeed === 'function') {
+                ui.openOmniboxWithSeed(e.key);
+            } else {
+                ui.openOmnibox(e.key);
+            }
+        };
+
+        window.addEventListener('keydown', handleHomeTypeToUrlBar);
+        return () => window.removeEventListener('keydown', handleHomeTypeToUrlBar);
+    }, [homeShowSearchBar, isHomeCustomizeOpen]);
+
     const dateString = currentTime.toLocaleDateString(intlLocale, { weekday: 'long', month: 'long', day: 'numeric' });
     const timeString = currentTime.toLocaleTimeString(intlLocale, {
         hour: '2-digit',

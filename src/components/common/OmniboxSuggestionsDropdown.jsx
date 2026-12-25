@@ -4,6 +4,8 @@ import {
     Zap, Sparkles, Folder, FileText
 } from 'lucide-react';
 import { useTranslation } from '../../i18n/index';
+import useUIStore from '../../store/useUIStore';
+import { SearchEngineBrandIcon, WebsiteFavicon } from './OmniboxLeadingIcon';
 
 const BANG_CATEGORY_KEYS = new Set(['General', 'Media', 'Development', 'Reference', 'Social', 'Shopping', 'AI', 'Custom', 'Engine']);
 
@@ -76,6 +78,7 @@ export default function OmniboxSuggestionsDropdown({
     style = {}
 }) {
     const { t } = useTranslation();
+    const defaultSearchEngine = useUIStore((state) => state.settings?.searchEngine || 'google');
     const liquidGlassSurfaceStyle = {
         backgroundColor: isBright ? 'rgba(255, 255, 255, 0.72)' : 'rgba(18, 20, 32, 0.58)',
         backdropFilter: isBright
@@ -323,13 +326,25 @@ export default function OmniboxSuggestionsDropdown({
                                         {pred.isLocalFile ? (
                                             pred.isDirectory ? <Folder size={iconSize} /> : <FileText size={iconSize} />
                                         ) : pred.bang ? (
-                                            BangIcon ? <BangIcon size={iconSize} /> : <Search size={iconSize} />
+                                            BangIcon ? <BangIcon size={iconSize} /> : <SearchEngineBrandIcon engineId={pred.bang.id} engineName={pred.bang.name} size={iconSize} />
                                         ) : pred.isMath ? (
                                             <Calculator size={iconSize} />
+                                        ) : pred.isAI ? (
+                                            <Sparkles size={iconSize} className="text-accent" />
                                         ) : pred.isSearch ? (
-                                            <Search size={iconSize} />
+                                            <SearchEngineBrandIcon
+                                                engineId={isTor ? 'duckduckgo' : (pred.engineId || defaultSearchEngine)}
+                                                engineName={isTor ? 'DuckDuckGo' : (pred.engineName || defaultSearchEngine)}
+                                                size={iconSize}
+                                            />
                                         ) : (
-                                            <Globe size={iconSize} />
+                                            <WebsiteFavicon
+                                                url={pred.url}
+                                                src={pred.favicon || ''}
+                                                size={iconSize}
+                                                isTor={isTor}
+                                                fallback={<Globe size={iconSize} />}
+                                            />
                                         )}
                                     </div>
                                     <div className="flex flex-col flex-1 overflow-hidden min-w-0">

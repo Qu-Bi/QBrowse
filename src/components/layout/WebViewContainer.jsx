@@ -1211,6 +1211,11 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                         return { ...prev, rect: updateData.rect };
                     });
                 }
+            } else if (e.channel === 'pwa-manifest-detected') {
+                const manifest = e.args && e.args[0];
+                if (manifest && manifest.startUrl) {
+                    useTabStore.getState().updateTab?.(tab.id, { pwaManifest: manifest });
+                }
             } else if (e.channel === 'webview-pane-interact') {
                 focusThisSplitPane();
             } else if (e.channel === 'webview-page-clicked') {
@@ -1575,12 +1580,14 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         };
 
         const handleContextMenu = (e) => {
+            if (e && typeof e.preventDefault === 'function') {
+                e.preventDefault();
+            }
             const params = e.params || {};
             const rect = wv.getBoundingClientRect();
             const hasImage = params.mediaType === 'image' || params.mediaType === 'canvas';
             const hasSelection = !!(params.selectionText && params.selectionText.trim());
-
-            useUIStore.getState().setContextMenu({
+            const payload = {
                 type: 'webview',
                 openedAt: Date.now(),
                 x: params.x != null ? params.x : rect.left,
@@ -1603,6 +1610,12 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 title: tab.title,
                 canGoBack: typeof wv.canGoBack === 'function' ? wv.canGoBack() : false,
                 canGoForward: typeof wv.canGoForward === 'function' ? wv.canGoForward() : false
+            };
+            focusThisSplitPane();
+            // Defer one frame so the guest RenderWidgetHost finishes the right-click event sequence
+            // before ContextMenuProvider mounts its transparent backdrop over the <webview>.
+            requestAnimationFrame(() => {
+                useUIStore.getState().setContextMenu(payload);
             });
         };
 
@@ -1621,9 +1634,11 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 const nextOrigin = new URL(e.url).origin;
                 if (prevOrigin !== nextOrigin) {
                     useUIStore.getState().clearTabSmartDarkStatus?.(tab.id);
+                    useTabStore.getState().updateTab?.(tab.id, { pwaManifest: null });
                 }
             } catch (_) {
                 useUIStore.getState().clearTabSmartDarkStatus?.(tab.id);
+                useTabStore.getState().updateTab?.(tab.id, { pwaManifest: null });
             }
         };
 

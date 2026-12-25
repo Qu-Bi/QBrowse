@@ -12,6 +12,7 @@ import useHistoryStore from '../../store/useHistoryStore';
 import useAIStore from '../../store/useAIStore';
 import useTorStore from '../../store/useTorStore';
 import OmniboxSuggestionsDropdown from '../common/OmniboxSuggestionsDropdown';
+import OmniboxLeadingIcon from '../common/OmniboxLeadingIcon';
 import { topSites } from '../../utils/topSites';
 import { useTranslation } from '../../i18n/index';
 import { selectPluralForm } from '../../i18n/helpers.js';
@@ -394,13 +395,24 @@ export default function Omnibox() {
                 try { wv.blur(); } catch (err) {}
             });
             window.focus();
+            const seedText = useUIStore.getState().omniboxSeedText;
+            const placeCaretOrSelect = () => {
+                const inp = searchInputRef.current;
+                if (!inp) return;
+                inp.focus();
+                if (seedText !== null && seedText !== undefined) {
+                    const len = inp.value.length;
+                    inp.setSelectionRange(len, len);
+                } else {
+                    inp.select();
+                }
+            };
+            if (seedText !== null && seedText !== undefined) {
+                useUIStore.getState().consumeOmniboxSeed?.();
+            }
             if (searchInputRef.current) {
-                searchInputRef.current.focus();
-                searchInputRef.current.select();
-                setTimeout(() => {
-                    searchInputRef.current?.focus();
-                    searchInputRef.current?.select();
-                }, 50);
+                placeCaretOrSelect();
+                setTimeout(placeCaretOrSelect, 50);
             }
         }
     }, [isOmniboxOpen]);
@@ -1170,17 +1182,18 @@ export default function Omnibox() {
                                             : '0 0 35px -5px var(--accent-30), 0 25px 80px rgba(0,0,0,0.85), inset 0 1px 0 0 rgba(255, 255, 255, 0.06)'))
                     }}
                 >
-                    {isCommandMode ? (
-                        <Terminal size={20} className="text-yellow-500 drop-shadow-[0_0_8px_rgba(234,179,8,0.5)] animate-pulse flex-shrink-0" />
-                    ) : activeBang ? (
-                        <div className="w-5 h-5 flex items-center justify-center flex-shrink-0" style={{ color: activeBang.color, filter: `drop-shadow(0 0 6px ${activeBang.color}70)` }}>
-                            {activeBang.icon ? <activeBang.icon size={20} /> : <Search size={20} />}
-                        </div>
-                    ) : (
-                        <Search size={20} className={`flex-shrink-0 transition-colors ${
-                            isTor ? 'text-purple-400' : (isBright ? 'text-zinc-600 group-hover:text-accent' : 'text-white/40 group-hover:text-accent')
-                        }`} />
-                    )}
+                    <div className="w-6 h-6 flex items-center justify-center flex-shrink-0">
+                        <OmniboxLeadingIcon
+                            inputValue={selectedOptionText !== null ? selectedOptionText : searchQuery}
+                            isCommandMode={isCommandMode}
+                            activeBang={activeBang}
+                            detectedBang={effectiveBang}
+                            searchEngineId={searchEngine}
+                            searchEngineName={currentEngineName}
+                            isTor={isTor}
+                            size={20}
+                        />
+                    </div>
 
                     {/* Active Bang Badge Chip */}
                     {activeBang && (

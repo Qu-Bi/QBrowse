@@ -5,7 +5,7 @@ import {
     Trash2, RefreshCw, Paperclip, FileText, Image as ImageIcon, Play, Pause, Square, Sliders,
     Mic, Volume2, Loader2, Search, Camera, Crop, Maximize2,
     Highlighter, StickyNote, ChevronDown, ChevronUp, ChevronRight, FileDown, ArrowUpRight, Check,
-    ShieldCheck, AlertTriangle, XCircle, Magnet, FilePlus, ArrowUp, ArrowDown, Users, Plus
+    ShieldCheck, AlertTriangle, XCircle, Magnet, FilePlus, ArrowUp, ArrowDown, Users, Plus, AppWindow
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -13,6 +13,8 @@ import useUIStore from '../../store/useUIStore';
 import useAIStore, { MODEL_PRESETS } from '../../store/useAIStore';
 import useTabStore from '../../store/useTabStore';
 import useTorrentStore from '../../store/useTorrentStore';
+import usePwaStore from '../../store/usePwaStore';
+import { WebsiteFavicon } from '../common/OmniboxLeadingIcon';
 import SlidingPillSwitcher from '../common/SlidingPillSwitcher';
 import DownloadSpeedGraph from '../common/DownloadSpeedGraph';
 import { useAnnotationStore, normalizeAnnotationUrl, deduplicateAnnotationList, HIGHLIGHT_COLORS } from '../../store/useAnnotationStore';
@@ -28,6 +30,9 @@ function formatBytes(bytes) {
 
 export default function ToolHub() {
     const { t, intlLocale } = useTranslation();
+    const installedPwas = usePwaStore(state => state.installedPwas);
+    const launchPwa = usePwaStore(state => state.launchPwa);
+    const uninstallPwa = usePwaStore(state => state.uninstallPwa);
     const isRightPanelOpen = useUIStore(state => state.isRightPanelOpen);
     const setIsRightPanelOpen = useUIStore(state => state.setIsRightPanelOpen);
     const toolHubPosition = useUIStore(state => state.settings?.toolHubPosition || 'right');
@@ -673,6 +678,59 @@ export default function ToolHub() {
                 {hubToast && (
                     <div className={`absolute ${toolHubPosition === 'left' ? '-right-32' : '-left-32'} top-1/2 -translate-y-1/2 bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-bold animate-pop-in shadow-lg`}>
                         {hubToast}
+                    </div>
+                )}
+
+                {Array.isArray(installedPwas) && installedPwas.length > 0 && (
+                    <div className={`px-3 py-2 border-b ${
+                        isBright ? 'border-black/[0.06] bg-black/[0.015]' : 'border-white/[0.05] bg-white/[0.015]'
+                    }`}>
+                        <div className={`flex items-center justify-between mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider ${
+                            isBright ? 'text-zinc-500' : 'text-white/45'
+                        }`}>
+                            <span className="flex items-center gap-1.5">
+                                <AppWindow size={11} className="text-accent" />
+                                {t('pwa.installedAppsTitle', null, 'Installed Apps (PWAs)')}
+                            </span>
+                            <span className="font-mono">{installedPwas.length}</span>
+                        </div>
+                        <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-0.5">
+                            {installedPwas.map((pwa) => (
+                                <div
+                                    key={pwa.id}
+                                    className={`group flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-full border shrink-0 transition ${
+                                        isBright
+                                            ? 'bg-black/[0.03] hover:bg-black/[0.06] border-black/[0.08] text-zinc-900'
+                                            : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-white/90'
+                                    }`}
+                                >
+                                    <button
+                                        type="button"
+                                        onClick={() => launchPwa(pwa.id)}
+                                        className="flex items-center gap-1.5 cursor-pointer"
+                                        title={t('pwa.openInAppTooltip', { name: pwa.name }, `Open ${pwa.name}`)}
+                                    >
+                                        <WebsiteFavicon
+                                            url={pwa.startUrl}
+                                            src={pwa.iconUrl || ''}
+                                            size={14}
+                                            fallback={<AppWindow size={13} className="text-accent" />}
+                                        />
+                                        <span className="text-[11px] font-semibold max-w-[110px] truncate">{pwa.name}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => uninstallPwa(pwa.id)}
+                                        className={`w-5 h-5 rounded-full flex items-center justify-center transition cursor-pointer ${
+                                            isBright ? 'text-zinc-400 hover:text-red-600 hover:bg-red-500/10' : 'text-white/40 hover:text-red-400 hover:bg-red-500/20'
+                                        }`}
+                                        title={t('pwa.uninstallTooltip', null, 'Uninstall app')}
+                                    >
+                                        <Trash2 size={10} />
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
                     </div>
                 )}
 

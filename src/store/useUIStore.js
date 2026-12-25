@@ -538,9 +538,13 @@ const useUIStore = create((set, get) => ({
   isOmniboxOpen: false,
   isOmniboxClosing: false,
   isTopBarOmniboxActive: false,
-  setIsTopBarOmniboxActive: (val) => set({ isTopBarOmniboxActive: Boolean(val) }),
-  activateTopBarOmnibox: () => set({ isTopBarOmniboxActive: true }),
-  deactivateTopBarOmnibox: () => set({ isTopBarOmniboxActive: false }),
+  topBarOmniboxSeedText: null,
+  omniboxSeedText: null,
+  setIsTopBarOmniboxActive: (val) => set(val ? { isTopBarOmniboxActive: true } : { isTopBarOmniboxActive: false, topBarOmniboxSeedText: null }),
+  activateTopBarOmnibox: () => set({ isTopBarOmniboxActive: true, topBarOmniboxSeedText: null }),
+  openTopBarOmniboxWithSeed: (seedText = '') => set({ isTopBarOmniboxActive: true, topBarOmniboxSeedText: String(seedText || '') }),
+  consumeTopBarOmniboxSeed: () => set({ topBarOmniboxSeedText: null }),
+  deactivateTopBarOmnibox: () => set({ isTopBarOmniboxActive: false, topBarOmniboxSeedText: null }),
   searchQuery: '',
   historySearchQuery: '',
   activeBang: null,
@@ -548,11 +552,13 @@ const useUIStore = create((set, get) => ({
   clearActiveBang: () => set({ activeBang: null }),
   setSearchQuery: (query) => set({ searchQuery: query }),
   setHistorySearchQuery: (query) => set({ historySearchQuery: query }),
-  openOmnibox: (url = '') => set({ isOmniboxOpen: true, isOmniboxClosing: false, isTopBarOmniboxActive: false, activeBang: null, searchQuery: (!url || url === 'about:blank') ? '' : url }),
+  openOmnibox: (url = '') => set({ isOmniboxOpen: true, isOmniboxClosing: false, isTopBarOmniboxActive: false, activeBang: null, omniboxSeedText: null, searchQuery: (!url || url === 'about:blank') ? '' : url }),
+  openOmniboxWithSeed: (seedText = '') => set({ isOmniboxOpen: true, isOmniboxClosing: false, isTopBarOmniboxActive: false, activeBang: null, omniboxSeedText: String(seedText || ''), searchQuery: String(seedText || '') }),
+  consumeOmniboxSeed: () => set({ omniboxSeedText: null }),
   closeOmnibox: () => {
     set({ isOmniboxClosing: true });
     setTimeout(() => {
-      set({ isOmniboxOpen: false, isOmniboxClosing: false, activeBang: null, searchQuery: '' });
+      set({ isOmniboxOpen: false, isOmniboxClosing: false, activeBang: null, omniboxSeedText: null, searchQuery: '' });
     }, 200);
   },
 

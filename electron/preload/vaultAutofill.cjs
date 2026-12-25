@@ -221,8 +221,23 @@ module.exports = function initVaultAutofill(ctx) {
                     line-height: 1.3 !important;
                 }
                 .qvault-inline-key-btn {
+                    position: fixed !important;
+                    width: 22px !important;
+                    height: 22px !important;
+                    min-width: 22px !important;
+                    min-height: 22px !important;
+                    max-width: 22px !important;
+                    max-height: 22px !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    transform: none !important;
                     color: #d4bc94 !important;
                     color-scheme: dark !important;
+                }
+                .qvault-inline-key-btn:hover {
+                    transform: none !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
                 }
                 .qvault-inline-key-btn svg {
                     color: #d4bc94 !important;
@@ -369,7 +384,7 @@ module.exports = function initVaultAutofill(ctx) {
             btn.style.margin = '0';
             btn.style.outline = 'none';
             btn.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.35)';
-            btn.style.transition = 'transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease';
+            btn.style.transition = 'background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease';
 
             btn.innerHTML = `
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events: none;">
@@ -380,13 +395,11 @@ module.exports = function initVaultAutofill(ctx) {
             `;
 
             btn.onmouseenter = () => {
-                btn.style.transform = 'scale(1.1)';
-                btn.style.background = 'rgba(24, 26, 36, 0.96)';
-                btn.style.borderColor = 'rgba(212, 188, 148, 0.65)';
-                btn.style.boxShadow = '0 6px 16px rgba(0, 0, 0, 0.45)';
+                btn.style.background = 'rgba(28, 30, 42, 0.96)';
+                btn.style.borderColor = 'rgba(212, 188, 148, 0.75)';
+                btn.style.boxShadow = '0 0 0 2px rgba(212, 188, 148, 0.18), 0 6px 16px rgba(0, 0, 0, 0.45)';
             };
             btn.onmouseleave = () => {
-                btn.style.transform = 'scale(1)';
                 btn.style.background = 'rgba(18, 19, 26, 0.88)';
                 btn.style.borderColor = 'rgba(255, 255, 255, 0.12)';
                 btn.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.35)';

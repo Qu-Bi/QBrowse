@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { 
     ArrowLeft, ArrowRight, RefreshCw, Copy, MonitorPlay, Pin, Minus, 
     VolumeX, Volume2, Layers, X, Pencil, Trash2, Moon, Search,
-    Printer, FileDown, BookOpen, Highlighter, StickyNote, ExternalLink,
+    Printer, FileDown, BookOpen, Highlighter, StickyNote, ExternalLink, AppWindow,
     Download, Image as ImageIcon, Sparkles, Globe, FileText, MessageSquare,
     HelpCircle, RotateCcw, RotateCw, Scissors, Clipboard, CheckSquare,
     Code, Terminal, Briefcase, User, EyeOff, Shield, FolderOpen, Plus,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
+import usePwaStore from '../../store/usePwaStore';
 import useAIStore from '../../store/useAIStore';
 import useExtensionStore from '../../store/useExtensionStore';
 import { useAnnotationStore, HIGHLIGHT_COLORS } from '../../store/useAnnotationStore';
@@ -825,6 +826,28 @@ export default function ContextMenuProvider({ children }) {
         }
     };
 
+    // Wrapper to return focus cleanly to webview when closing a webview context menu
+    const closeWebviewContextMenu = (restoreFocus = false) => {
+        const targetTabId = contextMenu?.tabId;
+        closeContextMenu();
+        if (restoreFocus && targetTabId) {
+            requestAnimationFrame(() => {
+                const ui = useUIStore.getState();
+                if (ui.activeModal || ui.activePopover || ui.isOmniboxOpen || ui.isTopBarOmniboxActive) return;
+                const wv = getTargetWebview(targetTabId);
+                if (wv) {
+                    try {
+                        if (typeof wv.focus === 'function') wv.focus();
+                        const wcId = typeof wv.getWebContentsId === 'function' ? wv.getWebContentsId() : null;
+                        if (wcId && window.electronAPI?.recoverWebviewFocus) {
+                            window.electronAPI.recoverWebviewFocus(wcId);
+                        }
+                    } catch (_) {}
+                }
+            });
+        }
+    };
+
     // Global listener to close context menus when clicking outside
     useEffect(() => {
         const handleGlobalDismiss = (e) => {
@@ -915,7 +938,7 @@ export default function ContextMenuProvider({ children }) {
                         x={cm.x}
                         y={cm.y}
                         isClosing={isContextMenuClosing}
-                        onClose={closeContextMenu}
+                        onClose={() => closeWebviewContextMenu(true)}
                         className="w-64"
                     >
                         {/* Header Pill Row */}
@@ -1245,6 +1268,41 @@ export default function ContextMenuProvider({ children }) {
                         {/* GENERAL PAGE ACTIONS */}
                         {!linkURL && !hasImage && !hasSelection && !isEditable && (
                             <>
+                                {pageURL && /^https?:\/\//i.test(pageURL) && (() => {
+                                    const pwaStore = usePwaStore.getState();
+                                    const existingPwa = pwaStore.findInstalledForUrl?.(pageURL);
+                                    const manifest = activeTab?.pwaManifest;
+                                    return (
+                                        <MenuItem
+                                            icon={AppWindow}
+                                            label={existingPwa
+                                                ? t('pwa.openInAppMenu', { name: existingPwa.name }, `Open in ${existingPwa.name}`)
+                                                : t('pwa.installMenu', null, 'Install App (PWA)...')}
+                                            onClick={() => {
+                                                if (existingPwa) {
+                                                    pwaStore.launchPwa(existingPwa.id);
+                                                } else {
+                                                    let origin = '';
+                                                    let fallbackName = pageURL;
+                                                    try {
+                                                        const u = new URL(pageURL);
+                                                        origin = u.origin;
+                                                        fallbackName = activeTab?.title || u.hostname.replace(/^www\./i, '');
+                                                    } catch (_) {}
+                                                    pwaStore.openInstallModal(manifest || {
+                                                        name: fallbackName,
+                                                        shortName: fallbackName,
+                                                        startUrl: pageURL,
+                                                        origin,
+                                                        scope: origin ? `${origin}/` : pageURL,
+                                                        iconUrl: origin ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(new URL(origin).hostname)}&sz=128` : ''
+                                                    });
+                                                }
+                                                closeContextMenu();
+                                            }}
+                                        />
+                                    );
+                                })()}
                                 <MenuItem
                                     icon={Clipboard}
                                     label={t('pop.ctx.paste', null, 'Paste')}
