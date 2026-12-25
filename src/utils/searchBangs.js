@@ -1,6 +1,6 @@
 import {
     Search, Globe, Video, Code, BookOpen, MessageSquare,
-    Code2, ShoppingBag, Twitter, MapPin, Package, FileText,
+    Code2, ShoppingBag, AtSign, MapPin, Package, FileText,
     Bot, Sparkles, Terminal, Cloud, DollarSign, Newspaper,
     Gamepad2, Briefcase, Compass
 } from 'lucide-react';
@@ -159,7 +159,7 @@ export const DEFAULT_SEARCH_BANGS = [
         color: '#38BDF8',
         bg: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
         category: 'Social',
-        icon: Twitter
+        icon: AtSign
     },
     {
         id: 'maps',

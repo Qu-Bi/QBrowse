@@ -4,7 +4,7 @@ import {
     VolumeX, Volume2, Cpu, Zap, Moon, Sun, PanelLeft, Layers, Puzzle,
     Trash2, XCircle, Sparkles, SplitSquareHorizontal,
     RotateCw, Plus, Settings, History, Download, Maximize, Key, Activity, HardDrive, Users,
-    Printer, FileDown, Camera, Crop, X, Video, Code, BookOpen, MessageSquare, Code2, ShoppingBag, Twitter, MapPin, Package, FileText, Bot, Folder
+    Printer, FileDown, Camera, Crop, X, Video, Code, BookOpen, MessageSquare, Code2, ShoppingBag, MapPin, Package, FileText, Bot, Folder
 } from 'lucide-react';
 import useUIStore, { getAnimationTimeout } from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';

@@ -12,7 +12,7 @@ use p256::{
     pkcs8::LineEnding,
     SecretKey as P256SecretKey,
 };
-use rand::rngs::OsRng;
+use p256::elliptic_curve::rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

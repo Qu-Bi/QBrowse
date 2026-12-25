@@ -14,7 +14,6 @@ mod platform {
     use anyhow::Result;
     use windows::{
         core::HSTRING,
-        Foundation::IAsyncOperation,
         Security::Credentials::UI::{
             UserConsentVerifier, UserConsentVerifierAvailability, UserConsentVerificationResult,
         },
@@ -28,7 +27,7 @@ mod platform {
         let Ok(op) = UserConsentVerifier::CheckAvailabilityAsync() else {
             return false;
         };
-        matches!(op.get(), Ok(UserConsentVerifierAvailability::Available))
+        matches!(op.join(), Ok(UserConsentVerifierAvailability::Available))
     }
 
     pub async fn request_verification(message: &str, hwnd: Option<isize>) -> WindowsHelloResult {
@@ -45,7 +44,7 @@ mod platform {
         let op_res = if let Some(h) = hwnd.filter(|&v| v != 0) {
             if let Ok(interop) = windows::core::factory::<UserConsentVerifier, IUserConsentVerifierInterop>() {
                 unsafe {
-                    interop.RequestVerificationForWindowAsync::<_, IAsyncOperation<UserConsentVerificationResult>>(
+                    interop.RequestVerificationForWindowAsync(
                         HWND(h as *mut core::ffi::c_void),
                         &msg,
                     )
@@ -58,7 +57,7 @@ mod platform {
         };
 
         match op_res {
-            Ok(op) => match op.get() {
+            Ok(op) => match op.join() {
                 Ok(UserConsentVerificationResult::Verified) => WindowsHelloResult {
                     available: true,
                     verified: true,
@@ -101,14 +100,14 @@ mod platform {
         let descriptor = HSTRING::from("LOCAL=user");
         let provider = DataProtectionProvider::CreateOverloadExplicit(&descriptor)?;
         let input = bytes_to_ibuffer(data)?;
-        let protected = provider.ProtectAsync(&input)?.get()?;
+        let protected = provider.ProtectAsync(&input)?.join()?;
         ibuffer_to_bytes(&protected)
     }
 
     pub async fn dpapi_unprotect(protected: &[u8]) -> Result<Vec<u8>> {
         let provider = DataProtectionProvider::new()?;
         let input = bytes_to_ibuffer(protected)?;
-        let unprotected = provider.UnprotectAsync(&input)?.get()?;
+        let unprotected = provider.UnprotectAsync(&input)?.join()?;
         ibuffer_to_bytes(&unprotected)
     }
 }

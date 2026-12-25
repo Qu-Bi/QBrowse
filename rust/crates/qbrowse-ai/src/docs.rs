@@ -353,7 +353,7 @@ pub fn ocr_image_from_bytes(bytes: &[u8], _lang_hint: Option<&str>) -> Result<Oc
     let result = engine
         .RecognizeAsync(&bitmap)
         .context("Failed to start Windows OCR RecognizeAsync")?
-        .get()
+        .join()
         .context("Windows OCR RecognizeAsync failed")?;
 
     let text = result

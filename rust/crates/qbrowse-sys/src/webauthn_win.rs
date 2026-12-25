@@ -204,8 +204,8 @@ mod platform {
     use super::*;
     use core::ffi::c_void;
     use std::sync::OnceLock;
-    use windows::core::{HRESULT, PCSTR, PCWSTR};
-    use windows::Win32::Foundation::{BOOL, HWND};
+    use windows::core::{BOOL, HRESULT, PCSTR, PCWSTR};
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;

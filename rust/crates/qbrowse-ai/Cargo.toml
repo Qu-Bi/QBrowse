@@ -25,7 +25,7 @@ image.workspace = true
 [target.'cfg(windows)'.dependencies]
 image.workspace = true
 reqwest = { workspace = true, features = ["native-tls"] }
-windows = { version = "0.58", features = ["Foundation", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
+windows = { version = "0.62", features = ["Foundation", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
 
 [target.'cfg(not(windows))'.dependencies]
 reqwest = { workspace = true, features = ["rustls-tls"] }

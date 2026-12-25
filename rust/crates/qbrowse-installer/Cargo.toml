@@ -21,7 +21,7 @@ tokio.workspace = true
 [target.'cfg(windows)'.dependencies]
 image.workspace = true
 reqwest = { workspace = true, features = ["native-tls"] }
-windows = { version = "0.58", features = [
+windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",

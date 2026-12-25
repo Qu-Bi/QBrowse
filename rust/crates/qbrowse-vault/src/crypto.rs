@@ -3,7 +3,6 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
 };
 use anyhow::{anyhow, Result};
-use rand::RngCore;
 use scrypt::{scrypt, Params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -84,7 +83,7 @@ pub fn is_encrypted_payload(s: &str) -> bool {
 pub fn encrypt(plaintext: &str, key: &[u8; 32]) -> Result<String> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| anyhow!("AES key error: {e}"))?;
     let mut iv = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut iv);
+    rand::fill(&mut iv);
     let nonce = Nonce::from_slice(&iv);
     let mut ct_and_tag = cipher
         .encrypt(nonce, plaintext.as_bytes())
@@ -590,7 +589,7 @@ impl VaultSession {
             found.ok_or_else(|| anyhow!("Invalid master password"))?
         } else {
             let mut salt_bytes = [0u8; 32];
-            rand::thread_rng().fill_bytes(&mut salt_bytes);
+            rand::fill(&mut salt_bytes);
             let salt_hex = hex::encode(salt_bytes);
             let k = derive_key(master_password, Some(&salt_hex))?;
             vault.vault_salt = Some(salt_hex);
@@ -614,7 +613,7 @@ impl VaultSession {
             return Err(anyhow!("PIN must be at least 4 characters"));
         }
         let mut pin_salt_bytes = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut pin_salt_bytes);
+        rand::fill(&mut pin_salt_bytes);
         let pin_salt = hex::encode(pin_salt_bytes);
         let pin_key = derive_key(pin, Some(&pin_salt))?;
         let secret_json = serde_json::json!({

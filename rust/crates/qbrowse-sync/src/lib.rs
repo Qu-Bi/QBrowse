@@ -5,7 +5,6 @@ use aes_gcm::{
 use anyhow::{anyhow, bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
 use pbkdf2::pbkdf2_hmac;
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Sha256;
@@ -50,8 +49,8 @@ fn encrypt_raw(passphrase: &str, plaintext: &[u8]) -> Result<EncryptedEnvelope> 
     }
     let mut salt = [0u8; SALT_LEN];
     let mut iv = [0u8; IV_LEN];
-    rand::thread_rng().fill_bytes(&mut salt);
-    rand::thread_rng().fill_bytes(&mut iv);
+    rand::fill(&mut salt);
+    rand::fill(&mut iv);
 
     let key = derive_key(passphrase, &salt)?;
     let cipher = Aes256Gcm::new_from_slice(&key)

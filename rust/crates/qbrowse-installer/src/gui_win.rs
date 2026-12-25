@@ -273,7 +273,7 @@ pub fn run_gui(options: InstallOptions) -> Result<()> {
             init_h,
             None,
             None,
-            hinstance,
+            Some(hinstance.into()),
             Some(state_ptr as *const _),
         )?;
 
@@ -294,7 +294,7 @@ pub fn run_gui(options: InstallOptions) -> Result<()> {
         );
 
         let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetTimer(hwnd, TIMER_ANIM_ID, 16, None);
+        let _ = SetTimer(Some(hwnd), TIMER_ANIM_ID, 16, None);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -352,7 +352,7 @@ unsafe extern "system" fn wnd_proc(
                 );
                 let cursor_id = if is_hand { IDC_HAND } else { IDC_ARROW };
                 if let Ok(hcur) = LoadCursorW(None, cursor_id) {
-                    let _ = SetCursor(hcur);
+                    let _ = SetCursor(Some(hcur));
                 }
                 return LRESULT(1);
             }
@@ -370,7 +370,7 @@ unsafe extern "system" fn wnd_proc(
             let next_hover = hit_test(screen, lx, ly);
             if next_hover != state.hover {
                 state.hover = next_hover;
-                let _ = InvalidateRect(hwnd, None, false);
+                let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)
         }
@@ -386,11 +386,11 @@ unsafe extern "system" fn wnd_proc(
             let target = hit_test(screen, lx, ly);
             if target == HitTarget::DragHeader {
                 let _ = ReleaseCapture();
-                SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
+                SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
                 return LRESULT(0);
             }
             state.pressed = target;
-            let _ = InvalidateRect(hwnd, None, false);
+            let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
 
@@ -444,7 +444,7 @@ unsafe extern "system" fn wnd_proc(
                 _ => {}
             }
 
-            let _ = InvalidateRect(hwnd, None, false);
+            let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
 
@@ -456,7 +456,7 @@ unsafe extern "system" fn wnd_proc(
                         state.splash_progress = (state.splash_progress + 0.015).min(1.0);
                         if state.splash_progress >= 1.0 {
                             s.screen = Screen::PreInstall;
-                            let _ = KillTimer(hwnd, TIMER_ANIM_ID);
+                            let _ = KillTimer(Some(hwnd), TIMER_ANIM_ID);
                         }
                         true
                     } else {
@@ -469,9 +469,9 @@ unsafe extern "system" fn wnd_proc(
                         state.anim_tick -= 1.0;
                     }
                 }
-                let _ = InvalidateRect(hwnd, None, false);
+                let _ = InvalidateRect(Some(hwnd), None, false);
             } else if wparam.0 == TIMER_AUTOCLOSE_ID {
-                let _ = KillTimer(hwnd, TIMER_AUTOCLOSE_ID);
+                let _ = KillTimer(Some(hwnd), TIMER_AUTOCLOSE_ID);
                 let _ = DestroyWindow(hwnd);
             }
             LRESULT(0)
@@ -480,14 +480,14 @@ unsafe extern "system" fn wnd_proc(
         WM_APP_STATE_CHANGED => {
             let screen = state.shared.lock().unwrap().screen;
             if screen == Screen::Completed {
-                let _ = KillTimer(hwnd, TIMER_ANIM_ID);
+                let _ = KillTimer(Some(hwnd), TIMER_ANIM_ID);
                 if state.options.launch_after {
-                    let _ = SetTimer(hwnd, TIMER_AUTOCLOSE_ID, 900, None);
+                    let _ = SetTimer(Some(hwnd), TIMER_AUTOCLOSE_ID, 900, None);
                 }
             } else if screen == Screen::Error {
-                let _ = KillTimer(hwnd, TIMER_ANIM_ID);
+                let _ = KillTimer(Some(hwnd), TIMER_ANIM_ID);
             }
-            let _ = InvalidateRect(hwnd, None, false);
+            let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
 
@@ -507,8 +507,8 @@ unsafe extern "system" fn wnd_proc(
         }
 
         WM_DESTROY => {
-            let _ = KillTimer(hwnd, TIMER_ANIM_ID);
-            let _ = KillTimer(hwnd, TIMER_AUTOCLOSE_ID);
+            let _ = KillTimer(Some(hwnd), TIMER_ANIM_ID);
+            let _ = KillTimer(Some(hwnd), TIMER_AUTOCLOSE_ID);
             windows::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW(
                 hwnd,
                 windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
@@ -539,7 +539,7 @@ fn start_install_worker(hwnd: HWND, state: &mut AppState) {
     }
 
     unsafe {
-        let _ = SetTimer(hwnd, TIMER_ANIM_ID, 16, None);
+        let _ = SetTimer(Some(hwnd), TIMER_ANIM_ID, 16, None);
     }
 
     let options = state.options.clone();
@@ -553,7 +553,7 @@ fn start_install_worker(hwnd: HWND, state: &mut AppState) {
 
         let notify = || unsafe {
             let _ = PostMessageW(
-                HWND(hwnd_raw as *mut _),
+                Some(HWND(hwnd_raw as *mut _)),
                 WM_APP_STATE_CHANGED,
                 WPARAM(0),
                 LPARAM(0),
@@ -697,7 +697,7 @@ fn pick_folder(hwnd: HWND, _initial: &PathBuf) -> Option<PathBuf> {
 }
 
 unsafe fn render_frame(hdc: HDC, phys_w: i32, phys_h: i32, state: &mut AppState) {
-    let mem_dc = CreateCompatibleDC(hdc);
+    let mem_dc = CreateCompatibleDC(Some(hdc));
     if mem_dc.is_invalid() {
         return;
     }
@@ -716,7 +716,7 @@ unsafe fn render_frame(hdc: HDC, phys_w: i32, phys_h: i32, state: &mut AppState)
     };
 
     let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-    let hbm: HBITMAP = match CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) {
+    let hbm: HBITMAP = match CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) {
         Ok(b) => b,
         Err(_) => {
             let _ = DeleteDC(mem_dc);
@@ -725,12 +725,12 @@ unsafe fn render_frame(hdc: HDC, phys_w: i32, phys_h: i32, state: &mut AppState)
     };
 
     if bits_ptr.is_null() {
-        let _ = DeleteObject(hbm);
+        let _ = DeleteObject(hbm.into());
         let _ = DeleteDC(mem_dc);
         return;
     }
 
-    let old_obj = SelectObject(mem_dc, hbm);
+    let old_obj = SelectObject(mem_dc, hbm.into());
     let len = (phys_w as usize) * (phys_h as usize);
     let pixels = std::slice::from_raw_parts_mut(bits_ptr as *mut u32, len);
     let scale = state.scale;
@@ -1341,15 +1341,15 @@ unsafe fn render_frame(hdc: HDC, phys_w: i32, phys_h: i32, state: &mut AppState)
         }
     }
 
-    let _ = DeleteObject(font_title);
-    let _ = DeleteObject(font_sub);
-    let _ = DeleteObject(font_label);
-    let _ = DeleteObject(font_body);
-    let _ = DeleteObject(font_btn);
+    let _ = DeleteObject(font_title.into());
+    let _ = DeleteObject(font_sub.into());
+    let _ = DeleteObject(font_label.into());
+    let _ = DeleteObject(font_body.into());
+    let _ = DeleteObject(font_btn.into());
 
-    let _ = BitBlt(hdc, 0, 0, phys_w, phys_h, mem_dc, 0, 0, SRCCOPY);
+    let _ = BitBlt(hdc, 0, 0, phys_w, phys_h, Some(mem_dc), 0, 0, SRCCOPY);
     let _ = SelectObject(mem_dc, old_obj);
-    let _ = DeleteObject(hbm);
+    let _ = DeleteObject(hbm.into());
     let _ = DeleteDC(mem_dc);
 }
 
@@ -1764,10 +1764,10 @@ unsafe fn make_font(height: i32, weight: i32) -> HFONT {
         0,
         0,
         0,
-        DEFAULT_CHARSET.0 as u32,
-        OUT_DEFAULT_PRECIS.0 as u32,
-        CLIP_DEFAULT_PRECIS.0 as u32,
-        CLEARTYPE_QUALITY.0 as u32,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY,
         (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
         w!("Segoe UI"),
     )
@@ -1784,7 +1784,7 @@ unsafe fn draw_text_gdi(
     bottom: f32,
     flags: windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT,
 ) {
-    let old_font = SelectObject(hdc, font);
+    let old_font = SelectObject(hdc, font.into());
     let _ = SetTextColor(hdc, color);
     let mut wide: Vec<u16> = OsString::from(text).encode_wide().collect();
     let mut rc = RECT {
