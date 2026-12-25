@@ -485,6 +485,24 @@ fun QBrowseApp(
                 val density = LocalDensity.current
                 val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val statusTopPx = with(density) { statusTopDp.toPx() }
+                var measuredBottomPillPx by remember { mutableIntStateOf(0) }
+                var measuredTopModeBottomNavPx by remember { mutableIntStateOf(0) }
+                var maxBottomToolbarPx by remember(isTopAddressBar) { mutableIntStateOf(0) }
+                val isBottomBarShowingOnWeb = !isInternalComposePage &&
+                    !isInPipMode &&
+                    !isWebFullScreen &&
+                    !state.isTabSwitcherOpen &&
+                    !state.isReaderOpen &&
+                    !isPillHiddenByGesture &&
+                    activePageError == null
+                val activeBottomChromePx = when {
+                    !isBottomBarShowingOnWeb -> 0
+                    isTopAddressBar -> measuredTopModeBottomNavPx
+                    else -> measuredBottomPillPx
+                }
+                if (activeBottomChromePx > maxBottomToolbarPx) {
+                    maxBottomToolbarPx = activeBottomChromePx
+                }
                 // Layer 1: New Tab Wallpaper (hazeSource for GPU Liquid Glass blur) + Persistent WebViewPane (BFCache preserved)
                 Box(
                     modifier = Modifier
@@ -566,6 +584,8 @@ fun QBrowseApp(
                             blurRadiusDp = state.glassBlurDp,
                             captureBackdropEnabled = qColors.isLiquidGlass,
                             useTextureViewBackend = true,
+                            dynamicToolbarMaxHeightPx = maxBottomToolbarPx,
+                            bottomToolbarClippingPx = activeBottomChromePx,
                             textHighlightHex = resolvedHighlightHex,
                             javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
                             backdropRefreshKey = Unit,
@@ -968,6 +988,9 @@ fun QBrowseApp(
                             if (action == DockAction.SHARE) shareCurrentPage() else viewModel.onDockAction(action)
                         },
                         onGesturePulse = {},
+                        modifier = Modifier.onSizeChanged {
+                            if (!isTopAddressBar) measuredBottomPillPx = it.height
+                        },
                     )
                 }
 
@@ -988,6 +1011,9 @@ fun QBrowseApp(
                         onNewTab = { viewModel.newTab() },
                         onOpenAi = { viewModel.onDockAction(DockAction.AI) },
                         onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
+                        modifier = Modifier.onSizeChanged {
+                            measuredTopModeBottomNavPx = it.height
+                        },
                     )
                 }
 

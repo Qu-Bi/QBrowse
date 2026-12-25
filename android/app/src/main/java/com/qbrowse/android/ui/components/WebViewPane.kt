@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,6 +116,8 @@ fun WebViewPane(
     blurRadiusDp: Float = 28f,
     captureBackdropEnabled: Boolean = true,
     useTextureViewBackend: Boolean = true,
+    dynamicToolbarMaxHeightPx: Int = 0,
+    bottomToolbarClippingPx: Int = 0,
     textHighlightHex: String = "#D4BC94",
     javaScriptEnabled: Boolean = true,
     backdropRefreshKey: Any = Unit,
@@ -1197,6 +1200,8 @@ fun WebViewPane(
     }
 
     val latestActiveHolder by rememberUpdatedState(activeHolder)
+    var lastMaxToolbarPx by remember { mutableIntStateOf(-1) }
+    var lastBottomClippingPx by remember { mutableIntStateOf(-1) }
 
     AndroidView(
         factory = { ctx ->
@@ -1270,6 +1275,19 @@ fun WebViewPane(
             if (activeHolder != null && gv.session !== activeHolder.session) {
                 gv.releaseSession()
                 gv.setSession(activeHolder.session)
+                lastMaxToolbarPx = -1
+                lastBottomClippingPx = -1
+            }
+            val safeMaxPx = dynamicToolbarMaxHeightPx.coerceAtLeast(0)
+            val safeClipPx = bottomToolbarClippingPx.coerceIn(0, safeMaxPx)
+            val maxChanged = safeMaxPx != lastMaxToolbarPx
+            if (maxChanged) {
+                lastMaxToolbarPx = safeMaxPx
+                gv.setDynamicToolbarMaxHeight(safeMaxPx)
+            }
+            if (maxChanged || safeClipPx != lastBottomClippingPx) {
+                lastBottomClippingPx = safeClipPx
+                gv.setVerticalClipping(-safeClipPx)
             }
             val targetSess = activeHolder?.session ?: gv.session
             val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
