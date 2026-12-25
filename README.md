@@ -3,7 +3,7 @@
   <h1>QBrowse</h1>
   <p>Chromium/Electron desktop browser with an in-process Rust (<code>napi-rs</code>) native core, plus an Android companion app sharing Rust crates via JNI.</p>
 
-  [![Release](https://img.shields.io/badge/Release-v1.6.4-blue.svg)](https://github.com/Qu-Bi/QBrowse/releases/tag/v1.6.4)
+  [![Release](https://img.shields.io/badge/Release-v1.6.5-blue.svg)](https://github.com/Qu-Bi/QBrowse/releases/tag/v1.6.5)
   [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux-lightgrey.svg)](#downloads)
   [![WinGet](https://img.shields.io/badge/WinGet-QuBI.QBrowse-0078D4.svg)](#windows)
   [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -26,6 +26,7 @@
 - **Tab Management**: Tab Folders, drag-and-drop Pinned Apps with stacked popups, Split View (2-column, 2-row, 2x2 quad, and pane swapping), Tab Map (`Ctrl+E`), and a `Ctrl+Tab` switcher with space context.
 - **Configurable Chrome & Presets**: Sidebar modes (`Classic`, `Floating`, `Hidden`), Top Tabs strip, 7 layout presets (`Balanced`, `Developer`, `Modern Arc`, `Ergonomic Flow`, `Minimal Focus`, `Privacy Sentinel`, `Horizon`), and Preset Studio.
 - **Personalization & i18n**: Home page customization (clock style/format, greeting, quick links), custom wallpapers, custom fonts, and 12 UI languages (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `uk`, `zh`).
+- **Desktop Web Apps (PWAs)**: Install websites as standalone desktop apps with isolated windows, custom icons, saved per-app window bounds, and a dedicated Web Apps manager in Settings.
 
 ### Privacy, Shield, and Tor
 - **Rust Shield (`qbrowse-shield`)**: Network-level `adblock-rust` filtering with custom filter list imports, CNAME uncloaking, third-party tracking cookie stripping (with SSO/first-party allowlisting), HTTPS-Only upgrades, cosmetic rule injection, and per-site toggles.
