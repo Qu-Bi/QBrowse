@@ -472,18 +472,44 @@ window.addEventListener('mouseup', (e) => {
     }
 }, true);
 
+function isDiscreteMouseWheelEvent(e, pinchActive) {
+    if (e.deltaMode !== 0) return true;
+    if (pinchActive) return false;
+    const wdY = typeof e.wheelDeltaY === 'number' ? Math.abs(e.wheelDeltaY) : 0;
+    if (wdY >= 120 && wdY % 120 === 0) return true;
+    const absDy = Math.abs(e.deltaY);
+    if (absDy >= 50 && Number.isInteger(e.deltaY) && Math.abs(e.deltaX) === 0) return true;
+    return false;
+}
+
 // 2-finger horizontal touchpad overscroll swipe navigation & Visual Canvas Zoom (top frame + subframe forwarding)
 if (typeof window !== 'undefined' && window !== window.top && !globalThis.__qbrowseSubframeZoomSwipeInstalled) {
     globalThis.__qbrowseSubframeZoomSwipeInstalled = true;
     let subPhysicalCtrl = false;
+    let subPinchActive = false;
+    let subPinchTimer = null;
     window.addEventListener('keydown', (e) => {
-        if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') subPhysicalCtrl = true;
+        if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
+            subPhysicalCtrl = true;
+            subPinchActive = false;
+            clearTimeout(subPinchTimer);
+        }
     }, { capture: true, passive: true });
     window.addEventListener('keyup', (e) => {
         if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') subPhysicalCtrl = false;
     }, { capture: true, passive: true });
-    window.addEventListener('blur', () => { subPhysicalCtrl = false; }, { passive: true });
-    ipcRenderer.on('qbrowse-physical-ctrl', (_ev, pressed) => { subPhysicalCtrl = Boolean(pressed); });
+    window.addEventListener('blur', () => {
+        subPhysicalCtrl = false;
+        subPinchActive = false;
+        clearTimeout(subPinchTimer);
+    }, { passive: true });
+    ipcRenderer.on('qbrowse-physical-ctrl', (_ev, pressed) => {
+        subPhysicalCtrl = Boolean(pressed);
+        if (subPhysicalCtrl) {
+            subPinchActive = false;
+            clearTimeout(subPinchTimer);
+        }
+    });
 
     const canSubframeScrollHoriz = (target, deltaX) => {
         let el = target && target.nodeType === 1 ? target : (target && target.parentElement ? target.parentElement : null);
@@ -504,7 +530,24 @@ if (typeof window !== 'undefined' && window !== window.top && !globalThis.__qbro
 
     window.addEventListener('wheel', (e) => {
         if (!e.ctrlKey && subPhysicalCtrl) subPhysicalCtrl = false;
-        if (e.ctrlKey && !e.altKey && !subPhysicalCtrl && e.deltaMode === 0) {
+        const isCmdOrCtrl = e.ctrlKey || e.metaKey;
+        if (isCmdOrCtrl && e.altKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            try {
+                window.top.postMessage({
+                    __qbrowseSubframeWheel: true,
+                    kind: 'ctrl-alt-zoom',
+                    deltaY: e.deltaY,
+                    deltaMode: e.deltaMode
+                }, '*');
+            } catch (_) {}
+            return;
+        }
+        if (e.ctrlKey && !e.metaKey && !e.altKey && !subPhysicalCtrl && !isDiscreteMouseWheelEvent(e, subPinchActive)) {
+            subPinchActive = true;
+            clearTimeout(subPinchTimer);
+            subPinchTimer = setTimeout(() => { subPinchActive = false; }, 180);
             e.preventDefault();
             e.stopPropagation();
             try {
@@ -530,6 +573,24 @@ if (typeof window !== 'undefined' && window !== window.top && !globalThis.__qbro
             }
         }
     }, { passive: false, capture: true });
+
+    window.addEventListener('wheel', (e) => {
+        if (e.defaultPrevented) return;
+        if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+            const isPinch = e.ctrlKey && !e.metaKey && !subPhysicalCtrl && !isDiscreteMouseWheelEvent(e, subPinchActive);
+            if (isPinch) return;
+            e.preventDefault();
+            try {
+                window.top.postMessage({
+                    __qbrowseSubframeWheel: true,
+                    kind: 'page-zoom',
+                    deltaY: e.deltaY,
+                    deltaMode: e.deltaMode,
+                    wheelDeltaY: e.wheelDeltaY || 0
+                }, '*');
+            } catch (_) {}
+        }
+    }, { passive: false, capture: false });
 }
 
 if (typeof window !== 'undefined' && window === window.top && !globalThis.__qbrowseTopFrameZoomSwipeInstalled) {
@@ -1064,14 +1125,22 @@ function zoomVisualAtCursor(scaleDeltaFactor, anchorX, anchorY, isReset = false,
 
 // Track physical keyboard Ctrl state inside guest webview (plus host sync via main.cjs)
 let isPhysicalCtrlPressed = false;
+let isPinchGestureActive = false;
+let pinchGestureTimer = null;
 
 ipcRenderer.on('qbrowse-physical-ctrl', (_event, pressed) => {
     isPhysicalCtrlPressed = Boolean(pressed);
+    if (isPhysicalCtrlPressed) {
+        isPinchGestureActive = false;
+        clearTimeout(pinchGestureTimer);
+    }
 });
 
 window.addEventListener('keydown', (e) => {
     if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
         isPhysicalCtrlPressed = true;
+        isPinchGestureActive = false;
+        clearTimeout(pinchGestureTimer);
     }
 }, { capture: true, passive: true });
 
@@ -1083,18 +1152,16 @@ window.addEventListener('keyup', (e) => {
 
 window.addEventListener('blur', () => {
     isPhysicalCtrlPressed = false;
+    isPinchGestureActive = false;
+    clearTimeout(pinchGestureTimer);
 }, { passive: true });
 
-let isPinchGestureActive = false;
-let pinchGestureTimer = null;
-
 function isLikelyPinchGesture(e) {
-    if (!e.ctrlKey || e.altKey) return false;
+    if (!e.ctrlKey || e.metaKey || e.altKey) return false;
     // If the physical Ctrl key on the keyboard is held down, it is explicitly Ctrl+Scroll -> Normal Website Zoom!
     if (isPhysicalCtrlPressed) return false;
-    // Touchpad pinch in Chromium is always DOM_DELTA_PIXEL (0), never lines or pages
-    if (e.deltaMode !== 0) return false;
-    // When physical Ctrl is NOT held and deltaMode is pixel, treat all ctrl+wheel deltas (including fast pinches >= 40) as pinch!
+    // Discrete mouse wheel notches (including DOM_DELTA_PIXEL on Windows) are never touchpad pinch
+    if (isDiscreteMouseWheelEvent(e, isPinchGestureActive)) return false;
     return true;
 }
 
@@ -1111,6 +1178,18 @@ window.addEventListener('message', (ev) => {
             const stepFactor = Math.pow(1.0025, -clampedDy);
             zoomVisualAtCursor(stepFactor, cx, cy, false, true);
         }
+    } else if (d.kind === 'ctrl-alt-zoom') {
+        let dy = Number(d.deltaY) || 0;
+        if (d.deltaMode === 1) dy *= 33;
+        else if (d.deltaMode === 2) dy *= 100;
+        const clampedDy = Math.max(-80, Math.min(80, dy));
+        if (clampedDy !== 0) {
+            const { cx, cy } = getCursorPoint();
+            const stepFactor = Math.pow(1.0018, -clampedDy);
+            zoomVisualAtCursor(stepFactor, cx, cy, false, false);
+        }
+    } else if (d.kind === 'page-zoom') {
+        handlePageZoomWheel(Number(d.deltaY) || 0, Number(d.deltaMode) || 0, Number(d.wheelDeltaY) || 0);
     } else if (d.kind === 'swipe') {
         processSwipeDelta(Number(d.deltaX) || 0, Number(d.deltaY) || 0, document.body, true);
     }
@@ -1290,37 +1369,41 @@ let pageZoomWheelAccumulator = 0;
 let pageZoomWheelResetTimer = null;
 let lastPageZoomWheelTime = 0;
 
+function handlePageZoomWheel(rawDeltaY, deltaMode, wheelDeltaY) {
+    clearTimeout(pageZoomWheelResetTimer);
+    pageZoomWheelResetTimer = setTimeout(() => {
+        pageZoomWheelAccumulator = 0;
+    }, 180);
+
+    let dy = rawDeltaY;
+    if (deltaMode === 1) dy *= 33; // DOM_DELTA_LINE
+    else if (deltaMode === 2) dy *= 100; // DOM_DELTA_PAGE
+
+    pageZoomWheelAccumulator += dy;
+
+    const isWheelNotch = typeof wheelDeltaY === 'number' && Math.abs(wheelDeltaY) >= 120 && wheelDeltaY % 120 === 0;
+    const threshold = isWheelNotch ? 1 : 40;
+    const now = performance.now();
+    if (Math.abs(pageZoomWheelAccumulator) >= threshold && (now - lastPageZoomWheelTime >= 60)) {
+        lastPageZoomWheelTime = now;
+        const dir = pageZoomWheelAccumulator < 0 ? 1 : -1;
+        pageZoomWheelAccumulator = 0;
+
+        try {
+            if (typeof ipcRenderer?.sendToHost === 'function') {
+                ipcRenderer.sendToHost('webview-zoom-wheel', dir);
+            }
+        } catch (_) {}
+    }
+}
+
 window.addEventListener('wheel', (e) => {
     if (e.defaultPrevented || e.__qbrowseZoomHandled) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         if (isLikelyPinchGesture(e)) return; // Guarantee touchpad pinch never triggers page zoom
         e.__qbrowseZoomHandled = true;
         e.preventDefault();
-
-        clearTimeout(pageZoomWheelResetTimer);
-        pageZoomWheelResetTimer = setTimeout(() => {
-            pageZoomWheelAccumulator = 0;
-        }, 180);
-
-        let dy = e.deltaY;
-        if (e.deltaMode === 1) dy *= 33; // DOM_DELTA_LINE
-        else if (e.deltaMode === 2) dy *= 100; // DOM_DELTA_PAGE
-
-        pageZoomWheelAccumulator += dy;
-
-        const threshold = 40;
-        const now = performance.now();
-        if (Math.abs(pageZoomWheelAccumulator) >= threshold && (now - lastPageZoomWheelTime >= 60)) {
-            lastPageZoomWheelTime = now;
-            const dir = pageZoomWheelAccumulator < 0 ? 1 : -1;
-            pageZoomWheelAccumulator = 0;
-
-            try {
-                if (typeof ipcRenderer?.sendToHost === 'function') {
-                    ipcRenderer.sendToHost('webview-zoom-wheel', dir);
-                }
-            } catch (_) {}
-        }
+        handlePageZoomWheel(e.deltaY, e.deltaMode, e.wheelDeltaY || 0);
     }
 }, { passive: false, capture: false });
 

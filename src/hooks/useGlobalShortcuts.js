@@ -980,6 +980,8 @@ export default function useGlobalShortcuts() {
         const handleKeyDown = (e) => {
             if (e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight' || e.key === 'Meta') {
                 isHostPhysicalCtrl = true;
+                isHostPinchActive = false;
+                clearTimeout(hostPinchResetTimer);
             }
             if (e.key === 'Escape') {
                 if (e.shiftKey) {
@@ -1180,7 +1182,12 @@ export default function useGlobalShortcuts() {
             }
 
             // Touchpad Pinch on host UI -> Visual Canvas Zoom (only when physical Ctrl is NOT held on keyboard)
-            const isTouchpadPinch = !isHostPhysicalCtrl && !e.altKey && e.deltaMode === 0;
+            const wdY = typeof e.wheelDeltaY === 'number' ? Math.abs(e.wheelDeltaY) : 0;
+            const isWheelNotch = wdY >= 120 && wdY % 120 === 0;
+            const isDiscreteMouseWheel =
+                e.deltaMode !== 0 ||
+                (!isHostPinchActive && (isWheelNotch || (Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY) && Math.abs(e.deltaX) === 0)));
+            const isTouchpadPinch = e.ctrlKey && !e.metaKey && !isHostPhysicalCtrl && !e.altKey && !isDiscreteMouseWheel;
 
             if (isTouchpadPinch) {
                 isHostPinchActive = true;
@@ -1209,7 +1216,7 @@ export default function useGlobalShortcuts() {
 
                 pageWheelAccumulator += dy;
 
-                const threshold = 40;
+                const threshold = isWheelNotch ? 1 : 40;
                 const now = performance.now();
                 if (Math.abs(pageWheelAccumulator) >= threshold && (now - lastPageZoomTime >= 60)) {
                     lastPageZoomTime = now;
@@ -1308,6 +1315,16 @@ export default function useGlobalShortcuts() {
                     if (ui.showSwitcher) {
                         ui.confirmSwitcher();
                     }
+                }
+            });
+        }
+
+        if (window.electronAPI && window.electronAPI.onPhysicalCtrl) {
+            window.electronAPI.onPhysicalCtrl((pressed) => {
+                isHostPhysicalCtrl = Boolean(pressed);
+                if (isHostPhysicalCtrl) {
+                    isHostPinchActive = false;
+                    clearTimeout(hostPinchResetTimer);
                 }
             });
         }

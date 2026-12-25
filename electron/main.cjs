@@ -45,11 +45,23 @@ function resolveWebviewPreloadPath() {
 
 function syncPhysicalCtrlToWindowWebviews(targetWin, isPressed) {
     if (!targetWin || targetWin.isDestroyed()) return;
+    const pressed = Boolean(isPressed);
     try {
+        if (targetWin.webContents && !targetWin.webContents.isDestroyed()) {
+            targetWin.webContents.send('qbrowse-physical-ctrl', pressed);
+        }
         const hostId = targetWin.webContents.id;
         for (const wc of webContents.getAllWebContents()) {
             if (!wc.isDestroyed() && wc.getType() === 'webview' && wc.hostWebContents && wc.hostWebContents.id === hostId) {
-                wc.send('qbrowse-physical-ctrl', Boolean(isPressed));
+                wc.send('qbrowse-physical-ctrl', pressed);
+                const frames = wc.mainFrame && Array.isArray(wc.mainFrame.framesInSubtree)
+                    ? wc.mainFrame.framesInSubtree
+                    : [];
+                for (const frame of frames) {
+                    if (frame && frame !== wc.mainFrame) {
+                        try { frame.send('qbrowse-physical-ctrl', pressed); } catch (_) {}
+                    }
+                }
             }
         }
     } catch (_) {}
@@ -1675,6 +1687,7 @@ function createWindow(options = {}) {
   });
 
   win.on('blur', () => {
+    syncPhysicalCtrlToWindowWebviews(win, false);
     emitWindowFocusState(win, { isFocused: false });
   });
 
@@ -2701,6 +2714,18 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
             const targetWin = getTargetWindow();
             if (!targetWin || targetWin.isDestroyed()) return;
 
+            const ctrlKeyLower = String(input.key || '').toLowerCase();
+            const ctrlCodeLower = String(input.code || '').toLowerCase();
+            const isCtrlOrMetaInput = ctrlKeyLower === 'control' || ctrlKeyLower === 'meta' ||
+                                      ctrlCodeLower.startsWith('control') || ctrlCodeLower.startsWith('meta');
+            if (isCtrlOrMetaInput) {
+                if (input.type === 'keyUp') {
+                    syncPhysicalCtrlToWindowWebviews(targetWin, false);
+                } else if (input.type === 'keyDown' && !input.isAutoRepeat) {
+                    syncPhysicalCtrlToWindowWebviews(targetWin, true);
+                }
+            }
+
             // If event originates from mainWindow itself, mainWindow's React DOM listeners handle it.
             // Skipping here prevents double-dispatching shortcuts (such as double Tab cycling).
             if (targetWin && contents === targetWin.webContents) {
@@ -2708,10 +2733,7 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
             }
 
             if (input.type === 'keyUp') {
-                const keyLower = String(input.key || '').toLowerCase();
-                const codeLower = String(input.code || '').toLowerCase();
-                if (keyLower === 'control' || keyLower === 'meta' || codeLower.startsWith('control') || codeLower.startsWith('meta')) {
-                    syncPhysicalCtrlToWindowWebviews(targetWin, false);
+                if (isCtrlOrMetaInput) {
                     try {
                         targetWin.webContents.send('global-keyup', { key: input.key, code: input.code, control: input.control, meta: input.meta });
                     } catch(e) {}
@@ -2719,14 +2741,6 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
                 return;
             }
             if (input.type !== 'keyDown') return;
-
-            if (!input.isAutoRepeat) {
-                const downKeyLower = String(input.key || '').toLowerCase();
-                const downCodeLower = String(input.code || '').toLowerCase();
-                if (downKeyLower === 'control' || downKeyLower === 'meta' || downCodeLower.startsWith('control') || downCodeLower.startsWith('meta')) {
-                    syncPhysicalCtrlToWindowWebviews(targetWin, true);
-                }
-            }
 
             // Shift+Escape -> Task Manager
             if (input.shift && (input.key === 'Escape' || input.key === 'escape')) {
@@ -2884,6 +2898,7 @@ app.on('browser-window-created', (event, win) => {
             win.setIcon(resolveAppIconPath());
             win.on('blur', () => {
                 if (!win.isDestroyed()) {
+                    syncPhysicalCtrlToWindowWebviews(win, false);
                     try {
                         win.webContents.send('global-keyup', { key: 'Control', code: 'ControlLeft' });
                     } catch(e) {}

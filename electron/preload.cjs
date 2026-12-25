@@ -215,6 +215,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.removeAllListeners('global-keyup');
         ipcRenderer.on('global-keyup', (event, data) => callback(data));
     },
+    onPhysicalCtrl: (callback) => {
+        ipcRenderer.removeAllListeners('qbrowse-physical-ctrl');
+        ipcRenderer.on('qbrowse-physical-ctrl', (event, pressed) => callback(Boolean(pressed)));
+    },
 
     // Adblocker
     setAdblock: (active) => ipcRenderer.send('set-adblock', active),
