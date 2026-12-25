@@ -290,8 +290,8 @@ fun Modifier.liquidGlassSurface(
     val clipped = base.clip(shape)
     val baseGlass = if (useBackdropBlur && qColors.isLiquidGlass && bg != Color.Transparent) {
         if (canBlur && hazeState != null) {
-            val effectiveBlur = (qColors.glassBlurDp * 0.92f).coerceIn(10f, 24f).dp
-            val cleanBg = bg.copy(alpha = (bg.alpha * 0.78f).coerceIn(0.24f, 0.68f))
+            val effectiveBlur = qColors.glassBlurDp.coerceIn(6f, 34f).dp
+            val cleanBg = bg.copy(alpha = qColors.glassTintOpacity.coerceIn(0.20f, 0.84f))
             val style = remember(cleanBg, effectiveBlur) {
                 HazeStyle(
                     backgroundColor = Color(0xFF0A0C12),

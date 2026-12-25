@@ -183,7 +183,7 @@ fun GlassSheetContainer(
             if (sheetUseLiveWebBackdrop) {
                 LiveWebBackdropLayer(
                     shape = sheetShape,
-                    blurRadiusDp = (qColors.glassBlurDp * 0.90f).coerceIn(14f, 26f),
+                    blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                     borderColor = null,
                     modifier = Modifier.matchParentSize(),
                 )
@@ -353,7 +353,7 @@ fun GlassModalDialog(
                 if (dialogUseLiveWebBackdrop) {
                     LiveWebBackdropLayer(
                         shape = dialogShape,
-                        blurRadiusDp = (qColors.glassBlurDp * 0.90f).coerceIn(14f, 26f),
+                        blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                         borderColor = null,
                         modifier = Modifier.matchParentSize(),
                     )

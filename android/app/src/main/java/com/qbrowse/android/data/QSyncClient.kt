@@ -203,6 +203,7 @@ object QSyncClient {
 
                 val desktopTabs = mutableListOf<DesktopSyncedTab>()
                 val pinnedFromDevices = mutableListOf<PinnedSite>()
+                var newestDevicePinnedTs = -1L
                 var spacesFromDevices: List<CustomSpace>? = null
                 var pinnedSites: List<PinnedSite>? = null
                 val vaultItems = mutableListOf<VaultCredentialItem>()
@@ -231,8 +232,11 @@ object QSyncClient {
                             ?: decryptFirestoreField(devFields.optJSONObject("tabs"), passphrase)
                         if (encJson != null) {
                             parseTabsJson(encJson, devId, devName, fieldLastSyncedMs, desktopTabs)
-                            if (pinnedFromDevices.isEmpty()) {
-                                pinnedFromDevices.addAll(parsePinnedSitesJson(encJson, onlyFromObject = true))
+                            val devPins = parsePinnedSitesJson(encJson, onlyFromObject = true)
+                            if (devPins.isNotEmpty() && fieldLastSyncedMs >= newestDevicePinnedTs) {
+                                newestDevicePinnedTs = fieldLastSyncedMs
+                                pinnedFromDevices.clear()
+                                pinnedFromDevices.addAll(devPins)
                             }
                             if (spacesFromDevices == null) {
                                 spacesFromDevices = parseCustomSpacesFromJsonString(encJson)
@@ -242,27 +246,38 @@ object QSyncClient {
                 }
 
                 // 2. Fallback: root `tabs.encrypted`
-                val rootTabsPlain = decryptEncryptedContainer(fields.optJSONObject("tabs"), passphrase)
+                val rootTabsField = fields.optJSONObject("tabs")
+                val rootTabsTs = parseIsoToEpochMs(
+                    rootTabsField?.optJSONObject("mapValue")?.optJSONObject("fields")
+                        ?.optJSONObject("updatedAt")?.optString("stringValue"),
+                ) ?: 0L
+                val rootTabsPlain = decryptEncryptedContainer(rootTabsField, passphrase)
                 if (desktopTabs.isEmpty() && rootTabsPlain != null) {
-                    val rootTs = parseIsoToEpochMs(
-                        fields.optJSONObject("tabs")?.optJSONObject("mapValue")?.optJSONObject("fields")
-                            ?.optJSONObject("updatedAt")?.optString("stringValue"),
-                    ) ?: System.currentTimeMillis()
-                    parseTabsJson(rootTabsPlain, "desktop_root", "Desktop", rootTs, desktopTabs)
+                    parseTabsJson(rootTabsPlain, "desktop_root", "Desktop", if (rootTabsTs > 0L) rootTabsTs else System.currentTimeMillis(), desktopTabs)
                 }
 
-                // 3. Pinned tabs / shortcuts (root `pinnedTabs.encrypted` -> fallback `tabs.encrypted.pinnedTabs` -> device payload)
-                val pinnedPlain = decryptEncryptedContainer(fields.optJSONObject("pinnedTabs"), passphrase)
+                // 3. Pinned tabs / shortcuts (pick newest non-empty candidate across root `pinnedTabs`, `tabs.pinnedTabs`, and desktop devices)
+                val rootPinnedField = fields.optJSONObject("pinnedTabs")
+                val rootPinnedTs = parseIsoToEpochMs(
+                    rootPinnedField?.optJSONObject("mapValue")?.optJSONObject("fields")
+                        ?.optJSONObject("updatedAt")?.optString("stringValue"),
+                ) ?: 0L
+                val pinnedPlain = decryptEncryptedContainer(rootPinnedField, passphrase)
                 val parsedRootPinned = if (pinnedPlain != null) parsePinnedSitesJson(pinnedPlain, onlyFromObject = false) else emptyList()
-                val parsedTabsPinned = if (parsedRootPinned.isEmpty() && rootTabsPlain != null) parsePinnedSitesJson(rootTabsPlain, onlyFromObject = true) else emptyList()
-                val resolvedPinned = when {
-                    parsedRootPinned.isNotEmpty() -> parsedRootPinned
-                    parsedTabsPinned.isNotEmpty() -> parsedTabsPinned
-                    pinnedFromDevices.isNotEmpty() -> pinnedFromDevices
-                    else -> null
+                val parsedTabsPinned = if (rootTabsPlain != null) parsePinnedSitesJson(rootTabsPlain, onlyFromObject = true) else emptyList()
+                val pinCandidates = buildList {
+                    if (parsedRootPinned.isNotEmpty()) add(parsedRootPinned to rootPinnedTs)
+                    if (parsedTabsPinned.isNotEmpty()) add(parsedTabsPinned to rootTabsTs)
+                    if (pinnedFromDevices.isNotEmpty()) add(pinnedFromDevices.toList() to newestDevicePinnedTs.coerceAtLeast(0L))
                 }
+                val resolvedPinned = pinCandidates
+                    .maxWithOrNull(
+                        compareBy<Pair<List<PinnedSite>, Long>> { it.second }
+                            .thenBy { it.first.map { p -> p.effectiveSpaceId }.distinct().size },
+                    )
+                    ?.first
                 if (!resolvedPinned.isNullOrEmpty()) {
-                    pinnedSites = resolvedPinned.distinctBy { "${it.effectiveSpaceId}|${com.qbrowse.android.model.extractHost(it.url).lowercase()}" }
+                    pinnedSites = resolvedPinned.distinctBy { "${it.effectiveSpaceId}|${it.url.trim().trimEnd('/').lowercase()}" }
                 }
 
                 // 4. Vault items
@@ -711,41 +726,7 @@ object QSyncClient {
                 )
             }
         }
-        val env = QBrowseNativeBridge.syncEncrypt(passphrase, payloadArr.toString()) ?: return@withContext false
-        val body = JSONObject().put(
-            "fields",
-            JSONObject().put(
-                "pinnedTabs",
-                JSONObject().put(
-                    "mapValue",
-                    JSONObject().put(
-                        "fields",
-                        JSONObject().put(
-                            "encrypted",
-                            JSONObject().put(
-                                "mapValue",
-                                JSONObject().put(
-                                    "fields",
-                                    JSONObject()
-                                        .put("salt", JSONObject().put("stringValue", env.salt))
-                                        .put("iv", JSONObject().put("stringValue", env.iv))
-                                        .put("cipher", JSONObject().put("stringValue", env.cipher)),
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        )
-        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=pinnedTabs"
-        runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("Authorization", "Bearer $idToken")
-                .patch(body.toString().toRequestBody(jsonMedia))
-                .build()
-            http.newCall(req).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
+        patchEncryptedContainer(uid, idToken, passphrase, "pinnedTabs", payloadArr.toString())
     }
 
     suspend fun pushProfile(
@@ -1013,7 +994,8 @@ object QSyncClient {
             else -> null
         } ?: return emptyList()
 
-        return (0 until arr.length()).mapNotNull { i ->
+        var hasAnySpaceId = false
+        val parsed = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val rawUrl = o.optNonNullString("url")
                 ?: o.optNonNullString("domain")
@@ -1024,16 +1006,26 @@ object QSyncClient {
             val title = o.optNonNullString("title")
                 ?: o.optNonNullString("name")
                 ?: com.qbrowse.android.model.extractHost(normalizedUrl).ifBlank { normalizedUrl }
-            val rawSpaceId = o.optNonNullString("spaceId") ?: CustomSpace.PERSONAL_ID
-            val space = spaceTypeFromId(rawSpaceId)
+            val rawSpace = (o.optNonNullString("spaceId") ?: o.optNonNullString("space"))?.trim().orEmpty()
+            if (rawSpace.isNotBlank()) hasAnySpaceId = true
+            val normalizedSpaceId = when {
+                rawSpace.isBlank() || rawSpace.equals("private", ignoreCase = true) -> CustomSpace.PERSONAL_ID
+                else -> rawSpace
+            }
+            val space = spaceTypeFromId(normalizedSpaceId)
             PinnedSite(
                 id = o.optNonNullString("id") ?: "sync_pin_$i",
                 title = title,
                 url = normalizedUrl,
                 space = space,
-                spaceId = rawSpaceId,
+                spaceId = normalizedSpaceId,
             )
         }
+        if (parsed.isEmpty() || hasAnySpaceId) return parsed
+        val workPins = parsed.map { p ->
+            p.copy(id = "${p.id}__work", space = SpaceType.WORK, spaceId = CustomSpace.WORK_ID)
+        }
+        return parsed + workPins
     }
 
     private fun JSONObject.optNonNullString(key: String): String? {

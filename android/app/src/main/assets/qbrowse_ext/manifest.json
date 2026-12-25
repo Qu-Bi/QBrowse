@@ -12,7 +12,6 @@
     "nativeMessagingFromContent",
     "geckoViewAddons",
     "proxy",
-    "tabs",
     "webRequest",
     "webRequestBlocking",
     "<all_urls>"
@@ -26,6 +25,12 @@
       "matches": ["<all_urls>"],
       "js": ["content.js"],
       "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["darkreader.js"],
+      "run_at": "document_idle",
       "all_frames": false
     }
   ]

@@ -1410,6 +1410,37 @@ private suspend fun captureFullPageScrollshot(
     }
 }
 
+private fun sampleBackdropLuminance(bmp: Bitmap): Pair<Float, Float> {
+    val w = bmp.width
+    val h = bmp.height
+    if (w <= 0 || h <= 0 || bmp.isRecycled) return 0.25f to 0.25f
+    var avgSum = 0f
+    var avgCount = 0
+    for (gy in 0..3) {
+        val y = ((gy + 0.5f) * h / 4f).toInt().coerceIn(0, h - 1)
+        for (gx in 0..3) {
+            val x = ((gx + 0.5f) * w / 4f).toInt().coerceIn(0, w - 1)
+            val c = bmp.getPixel(x, y)
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            avgSum += (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+            avgCount += 1
+        }
+    }
+    var botSum = 0f
+    val botY = (h * 0.90f).toInt().coerceIn(0, h - 1)
+    for (gx in 0..5) {
+        val x = ((gx + 0.5f) * w / 6f).toInt().coerceIn(0, w - 1)
+        val c = bmp.getPixel(x, botY)
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
+        botSum += (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+    }
+    return (avgSum / avgCount.coerceAtLeast(1)) to (botSum / 6f)
+}
+
 private fun findTextureView(view: View): android.view.TextureView? {
     if (view is android.view.TextureView) return view
     if (view is ViewGroup) {
@@ -1524,6 +1555,7 @@ private class GeckoBackdropCapturer(
         runCatching {
             val targetBuf = obtainReusableBuffer(bmpW, bmpH)
             tv.getBitmap(targetBuf)
+            val (avgLuma, botLuma) = sampleBackdropLuminance(targetBuf)
             versionCounter += 1L
             onCaptured(
                 BackdropSnapshot(
@@ -1534,6 +1566,8 @@ private class GeckoBackdropCapturer(
                     webWidthPx = viewW,
                     webHeightPx = viewH,
                     capturedScrollY = scrollY,
+                    averageLuminance = avgLuma,
+                    bottomBarLuminance = botLuma,
                 ),
             )
         }
@@ -1563,6 +1597,7 @@ private class GeckoBackdropCapturer(
                 small
             }.getOrNull()
             if (captured != null) {
+                val (avgLuma, botLuma) = sampleBackdropLuminance(captured)
                 lastCaptureMs = now
                 versionCounter += 1L
                 onCaptured(
@@ -1574,6 +1609,8 @@ private class GeckoBackdropCapturer(
                         webWidthPx = viewW,
                         webHeightPx = viewH,
                         capturedScrollY = scrollY,
+                        averageLuminance = avgLuma,
+                        bottomBarLuminance = botLuma,
                     ),
                 )
                 return
@@ -1599,6 +1636,7 @@ private class GeckoBackdropCapturer(
                             val canvas = Canvas(small)
                             canvas.drawBitmap(full, null, Rect(0, 0, bmpW, bmpH), null)
                             full.recycle()
+                            val (avgLuma, botLuma) = sampleBackdropLuminance(small)
                             versionCounter += 1L
                             BackdropSnapshot(
                                 bitmap = small.asImageBitmap(),
@@ -1608,6 +1646,8 @@ private class GeckoBackdropCapturer(
                                 webWidthPx = viewW,
                                 webHeightPx = viewH,
                                 capturedScrollY = scrollY,
+                                averageLuminance = avgLuma,
+                                bottomBarLuminance = botLuma,
                             )
                         }.getOrNull()
                         inFlight.set(false)

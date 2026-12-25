@@ -725,7 +725,7 @@ fun QBrowseApp(
                         space = state.activeSpace,
                         torActive = state.isTorActive,
                         wallpaper = state.wallpaper,
-                        pinnedSites = pinnedSitesInSpace,
+                        pinnedSites = state.pinnedSites,
                         shieldEnabled = state.shieldEnabled,
                         totalBlockedCount = state.totalBlockedCount,
                         httpsOnly = state.shieldSettings.httpsOnly,

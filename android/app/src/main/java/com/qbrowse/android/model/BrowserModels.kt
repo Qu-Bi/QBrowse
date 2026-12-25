@@ -92,6 +92,8 @@ data class BackdropSnapshot(
     val webWidthPx: Int = 1,
     val webHeightPx: Int = 1,
     val capturedScrollY: Int = 0,
+    val averageLuminance: Float = 0.25f,
+    val bottomBarLuminance: Float = 0.25f,
 )
 
 enum class ExperiencePreset(

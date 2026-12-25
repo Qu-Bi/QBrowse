@@ -812,7 +812,7 @@ function computeTabsWatcherSignature(tabState) {
         .map(([sId, list]) => `${sId}:${(list || []).filter(isValidSyncTab).map(formatSigTab).join(',')}`)
         .join('|');
     const uiState = useUIStore.getState();
-    const pins = (tabState.pinnedTabs || []).map(p => `${p.id}|${p.domain || ''}|${p.url || ''}|${p.title || ''}`).join(';');
+    const pins = (tabState.pinnedTabs || []).map(p => `${p.id}|${p.domain || ''}|${p.url || ''}|${p.title || ''}|${p.spaceId || 'personal'}`).join(';');
     const folders = JSON.stringify(Array.isArray(tabState.folders) ? tabState.folders : []);
     const spaces = JSON.stringify(getEffectiveCustomSpaces(uiState, tabState));
     const spaceOrder = JSON.stringify(getEffectiveSpaceOrder(uiState, tabState));
@@ -820,7 +820,7 @@ function computeTabsWatcherSignature(tabState) {
 }
 
 function computeSharedTabsMetaSignature(uiState, tabState) {
-    const pins = ((tabState && tabState.pinnedTabs) || []).map(p => `${p.id}|${p.domain || ''}|${p.url || ''}|${p.title || ''}`).join(';');
+    const pins = ((tabState && tabState.pinnedTabs) || []).map(p => `${p.id}|${p.domain || ''}|${p.url || ''}|${p.title || ''}|${p.spaceId || 'personal'}`).join(';');
     const folders = JSON.stringify(Array.isArray(tabState?.folders) ? tabState.folders : []);
     const spaces = JSON.stringify(getEffectiveCustomSpaces(uiState, tabState));
     const spaceOrder = JSON.stringify(getEffectiveSpaceOrder(uiState, tabState));

@@ -226,9 +226,10 @@ fun MorphingBottomPill(
             if (useLiveBackdrop) {
                 LiveWebBackdropLayer(
                     shape = shape,
-                    blurRadiusDp = (qColors.glassBlurDp * 0.85f).coerceIn(14f, 26f),
+                    blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                     borderColor = null,
                     explicitBackdrop = webBackdrop,
+                    useBottomLuminance = true,
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -706,10 +707,17 @@ internal fun LiveWebBackdropLayer(
     borderColor: Color?,
     modifier: Modifier = Modifier,
     explicitBackdrop: BackdropSnapshot? = null,
+    useBottomLuminance: Boolean = false,
 ) {
     val qColors = LocalQBrowseColors.current
     val snap = explicitBackdrop ?: LocalWebBackdropState.current.value
-    val glassAlpha = (qColors.glassTintOpacity + 0.26f).coerceIn(0.62f, 0.86f)
+    val luma = if (snap == null) 0.25f else if (useBottomLuminance) snap.bottomBarLuminance else snap.averageLuminance
+    val brightPageBoost = ((luma - 0.35f).coerceIn(0f, 0.65f)) * 0.56f
+    val baseTint = qColors.glassTintOpacity.coerceIn(0.22f, 0.85f)
+    val topAlpha = (baseTint * 0.88f + brightPageBoost).coerceIn(0.24f, 0.88f)
+    val bottomAlpha = (baseTint * 0.96f + brightPageBoost).coerceIn(0.30f, 0.92f)
+    val glassAlpha = (baseTint + 0.24f + brightPageBoost * 0.4f).coerceIn(0.54f, 0.92f)
+    val rimTopAlpha = if (luma > 0.45f) 0.30f else 0.24f
     val blurAlpha by animateFloatAsState(
         targetValue = if (snap != null) 1f else 0f,
         animationSpec = tween(220),
@@ -735,8 +743,8 @@ internal fun LiveWebBackdropLayer(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF12151E).copy(alpha = (qColors.glassTintOpacity * 0.78f).coerceIn(0.36f, 0.60f)),
-                                Color(0xFF0A0C13).copy(alpha = (qColors.glassTintOpacity * 0.86f).coerceIn(0.42f, 0.66f)),
+                                Color(0xFF0E1118).copy(alpha = topAlpha),
+                                Color(0xFF080A10).copy(alpha = bottomAlpha),
                             ),
                         ),
                         shape,
@@ -744,7 +752,7 @@ internal fun LiveWebBackdropLayer(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.13f),
+                                Color.White.copy(alpha = if (luma > 0.45f) 0.10f else 0.13f),
                                 Color.Transparent,
                             ),
                         ),
@@ -755,9 +763,9 @@ internal fun LiveWebBackdropLayer(
                         borderColor?.let { Brush.linearGradient(listOf(it, it.copy(alpha = 0.55f))) }
                             ?: Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.24f),
-                                    Color.White.copy(alpha = 0.08f),
-                                    Color.White.copy(alpha = 0.12f),
+                                    Color.White.copy(alpha = rimTopAlpha),
+                                    Color.White.copy(alpha = 0.09f),
+                                    Color.White.copy(alpha = 0.14f),
                                 ),
                             ),
                         shape,
@@ -820,7 +828,7 @@ fun WebBackdropGlassContainer(
         if (qColors.isLiquidGlass && !canHazeBlur) {
             LiveWebBackdropLayer(
                 shape = shape,
-                blurRadiusDp = (qColors.glassBlurDp * 0.85f).coerceIn(14f, 26f),
+                blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                 borderColor = borderColor,
                 explicitBackdrop = webBackdrop,
                 modifier = Modifier.matchParentSize(),

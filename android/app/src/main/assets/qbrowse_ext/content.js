@@ -36,31 +36,39 @@
     "unsplash.com",
   ];
 
-  let darkReaderLoadPromise = null;
-  function ensureDarkReaderLoaded() {
+  let darkReaderWaitTimer = null;
+  function clearDarkReaderWait() {
+    if (darkReaderWaitTimer) {
+      clearInterval(darkReaderWaitTimer);
+      darkReaderWaitTimer = null;
+    }
+  }
+  function configureDarkReaderFetch() {
+    try {
+      if (typeof DarkReader !== "undefined" && typeof DarkReader.setFetchMethod === "function") {
+        DarkReader.setFetchMethod((url) => window.fetch(url));
+      }
+    } catch (_) {}
+  }
+  function waitForDarkReader(cb) {
+    clearDarkReaderWait();
     if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
-      try {
-        if (typeof DarkReader.setFetchMethod === "function") {
-          DarkReader.setFetchMethod((url) => window.fetch(url));
-        }
-      } catch (_) {}
-      return Promise.resolve(true);
+      configureDarkReaderFetch();
+      cb(true);
+      return;
     }
-    if (!darkReaderLoadPromise) {
-      darkReaderLoadPromise = browser.runtime
-        .sendMessage({ type: "loadDarkReader" })
-        .then(() => {
-          if (typeof DarkReader !== "undefined" && typeof DarkReader.setFetchMethod === "function") {
-            try {
-              DarkReader.setFetchMethod((url) => window.fetch(url));
-            } catch (_) {}
-            return true;
-          }
-          return false;
-        })
-        .catch(() => false);
-    }
-    return darkReaderLoadPromise;
+    let ticks = 0;
+    darkReaderWaitTimer = setInterval(() => {
+      ticks += 1;
+      if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
+        clearDarkReaderWait();
+        configureDarkReaderFetch();
+        cb(true);
+      } else if (ticks >= 30) {
+        clearDarkReaderWait();
+        cb(false);
+      }
+    }, 80);
   }
 
   const waToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -179,6 +187,7 @@
   }
 
   function disableSmartDark() {
+    clearDarkReaderWait();
     try {
       if (typeof DarkReader !== "undefined" && typeof DarkReader.disable === "function") {
         DarkReader.disable();
@@ -229,12 +238,7 @@
     const ct = typeof msg.contrast === "number" ? msg.contrast : 1.0;
     const useFilter = siteMode === "FILTER" || (siteMode === "AUTO" && msg.engine === "NATIVE");
 
-    if (useFilter) {
-      try {
-        if (typeof DarkReader !== "undefined" && typeof DarkReader.disable === "function") {
-          DarkReader.disable();
-        }
-      } catch (_) {}
+    const applyNativeFilterFallback = () => {
       ensureStyleTag("qbrowse-smart-dark-media", "");
       const mediaReset = msg.excludeMedia
         ? `img, video, canvas, iframe { filter: invert(1) hue-rotate(180deg) !important; }`
@@ -248,9 +252,19 @@
         ${mediaReset}
       `;
       ensureStyleTag("qbrowse-smart-dark", css);
+    };
+
+    if (useFilter) {
+      clearDarkReaderWait();
+      try {
+        if (typeof DarkReader !== "undefined" && typeof DarkReader.disable === "function") {
+          DarkReader.disable();
+        }
+      } catch (_) {}
+      applyNativeFilterFallback();
     } else {
-      ensureStyleTag("qbrowse-smart-dark", "");
       const enableDynamic = () => {
+        ensureStyleTag("qbrowse-smart-dark", "");
         try {
           if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
             DarkReader.enable({
@@ -271,9 +285,12 @@
         }
       };
       if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
+        clearDarkReaderWait();
+        configureDarkReaderFetch();
         enableDynamic();
       } else {
-        ensureDarkReaderLoaded().then((loaded) => {
+        applyNativeFilterFallback();
+        waitForDarkReader((loaded) => {
           if (!loaded || lastDarkMsg !== msg) return;
           enableDynamic();
         });
@@ -339,7 +356,16 @@
 
     if (msg.highlightHex) {
       const clean = /^#[0-9a-fA-F]{6}$/.test(msg.highlightHex) ? msg.highlightHex : "#D4BC94";
-      ensureStyleTag("qbrowse-text-highlight", `::selection { background-color: ${clean}73 !important; color: #ffffff !important; }`);
+      const r = parseInt(clean.slice(1, 3), 16);
+      const g = parseInt(clean.slice(3, 5), 16);
+      const b = parseInt(clean.slice(5, 7), 16);
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      const selCss = lum > 0.86
+        ? `::selection { background-color: rgba(59, 130, 246, 0.34) !important; color: inherit !important; }`
+        : lum > 0.58
+          ? `::selection { background-color: ${clean}CC !important; color: #0B0D14 !important; }`
+          : `::selection { background-color: ${clean}C8 !important; color: #FFFFFF !important; }`;
+      ensureStyleTag("qbrowse-text-highlight", selCss);
     }
 
     const erased = Array.isArray(msg.erasedSelectors) ? msg.erasedSelectors.filter(Boolean) : [];

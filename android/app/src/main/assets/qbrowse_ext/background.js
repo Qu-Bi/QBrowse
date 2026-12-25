@@ -134,18 +134,6 @@ try {
   });
 } catch (_) {}
 
-if (browser.runtime && browser.runtime.onMessage) {
-  browser.runtime.onMessage.addListener((msg, sender) => {
-    if (msg && msg.type === "loadDarkReader" && sender && sender.tab && typeof sender.tab.id === "number") {
-      return browser.tabs
-        .executeScript(sender.tab.id, { file: "darkreader.js", runAt: "document_start" })
-        .then(() => ({ ok: true }))
-        .catch(() => ({ ok: false }));
-    }
-    return undefined;
-  });
-}
-
 if (browser.proxy && browser.proxy.onRequest) {
   browser.proxy.onRequest.addListener(
     (details) => {

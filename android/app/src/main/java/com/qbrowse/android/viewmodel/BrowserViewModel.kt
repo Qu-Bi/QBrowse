@@ -1100,6 +1100,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Customizable Pinned Shortcuts ---
 
+    private fun syncPinnedSitesInBackground(sites: List<PinnedSite>) {
+        val session = qSyncSession
+        if (session.uid.isBlank() || session.refreshToken.isBlank() || session.passphrase.isBlank()) return
+        if (!_uiState.value.qSyncPrefs.syncPinnedApps) return
+        viewModelScope.launch {
+            val tok = QSyncClient.refreshIdToken(session.refreshToken)
+            if (tok.ok && tok.idToken.isNotBlank()) {
+                QSyncClient.pushPinnedSites(session.uid, tok.idToken, session.passphrase, sites)
+            }
+        }
+    }
+
     fun addPinnedSite(title: String, url: String) {
         val resolved = normalizeInputToUrl(url)
         val cleanTitle = title.trim().ifBlank { extractHost(resolved).ifBlank { "Shortcut" } }
@@ -1114,6 +1126,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val updated = _uiState.value.pinnedSites + item
         _uiState.update { it.copy(pinnedSites = updated) }
         viewModelScope.launch { prefsRepo.setPinnedSites(updated) }
+        syncPinnedSitesInBackground(updated)
     }
 
     fun updatePinnedSite(id: String, title: String, url: String) {
@@ -1124,24 +1137,32 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         _uiState.update { it.copy(pinnedSites = updated) }
         viewModelScope.launch { prefsRepo.setPinnedSites(updated) }
+        syncPinnedSitesInBackground(updated)
     }
 
     fun removePinnedSite(id: String) {
         val updated = _uiState.value.pinnedSites.filterNot { it.id == id }
         _uiState.update { it.copy(pinnedSites = updated) }
         viewModelScope.launch { prefsRepo.setPinnedSites(updated) }
+        syncPinnedSitesInBackground(updated)
     }
 
     fun movePinnedSite(id: String, delta: Int) {
-        val list = _uiState.value.pinnedSites.toMutableList()
-        val idx = list.indexOfFirst { it.id == id }
-        if (idx < 0) return
-        val target = (idx + delta).coerceIn(0, list.lastIndex)
-        if (target == idx) return
-        val item = list.removeAt(idx)
-        list.add(target, item)
-        _uiState.update { it.copy(pinnedSites = list) }
-        viewModelScope.launch { prefsRepo.setPinnedSites(list) }
+        val allPins = _uiState.value.pinnedSites.toMutableList()
+        val item = allPins.firstOrNull { it.id == id } ?: return
+        val spId = item.effectiveSpaceId
+        val spaceIndices = allPins.indices.filter { allPins[it].effectiveSpaceId == spId }
+        val localIdx = spaceIndices.indexOfFirst { allPins[it].id == id }
+        if (localIdx < 0) return
+        val localTarget = (localIdx + delta).coerceIn(0, spaceIndices.lastIndex)
+        if (localTarget == localIdx) return
+        val spaceItems = spaceIndices.map { allPins[it] }.toMutableList()
+        val moved = spaceItems.removeAt(localIdx)
+        spaceItems.add(localTarget, moved)
+        spaceIndices.forEachIndexed { i, origIdx -> allPins[origIdx] = spaceItems[i] }
+        _uiState.update { it.copy(pinnedSites = allPins) }
+        viewModelScope.launch { prefsRepo.setPinnedSites(allPins) }
+        syncPinnedSitesInBackground(allPins)
     }
 
     // --- History & Bookmarks (Workspace-Scoped) ---
@@ -1876,14 +1897,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setTextHighlightHex(hex: String) {
+        _uiState.update { it.copy(textHighlightHex = hex) }
         viewModelScope.launch { prefsRepo.setTextHighlightHex(hex) }
     }
 
     fun setGlassBlurDp(dp: Float) {
+        _uiState.update { it.copy(glassBlurDp = dp) }
         viewModelScope.launch { prefsRepo.setGlassBlurDp(dp) }
     }
 
     fun setGlassTintOpacity(opacity: Float) {
+        _uiState.update { it.copy(glassTintOpacity = opacity) }
         viewModelScope.launch { prefsRepo.setGlassTintOpacity(opacity) }
     }
 
