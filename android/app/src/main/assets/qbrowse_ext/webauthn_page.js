@@ -15,6 +15,45 @@
   const nativeCreate = creds.create.bind(creds);
 
   const pendingReqs = new Map();
+  let qvaultPasskeyRps = [];
+  window.addEventListener("qb_wa_rps_" + token, (ev) => {
+    qvaultPasskeyRps = Array.isArray(ev && ev.detail) ? ev.detail.map((r) => String(r || "").toLowerCase().replace(/\.$/, "")).filter(Boolean) : [];
+  });
+  function hasQVaultPasskeyForRp(rpId) {
+    const clean = String(rpId || "").trim().toLowerCase().replace(/\.$/, "");
+    if (!clean || qvaultPasskeyRps.length === 0) return false;
+    return qvaultPasskeyRps.some((rp) => rp === clean || clean.endsWith("." + rp) || rp.endsWith("." + clean));
+  }
+  async function invokeNativeGet(options, rpId) {
+    try {
+      return await nativeGet(options);
+    } catch (err) {
+      const name = err && err.name ? String(err.name) : "Error";
+      if (name === "SecurityError" || name === "NotSupportedError" || name === "InvalidStateError") {
+        try {
+          window.dispatchEvent(new CustomEvent("qb_wa_req_" + token, {
+            detail: { type: "passkeySystemBlocked", rpId: String(rpId || ""), errorName: name },
+          }));
+        } catch (_) {}
+      }
+      throw err;
+    }
+  }
+  async function invokeNativeCreate(options, rpId) {
+    try {
+      return await nativeCreate(options);
+    } catch (err) {
+      const name = err && err.name ? String(err.name) : "Error";
+      if (name === "SecurityError" || name === "NotSupportedError" || name === "InvalidStateError") {
+        try {
+          window.dispatchEvent(new CustomEvent("qb_wa_req_" + token, {
+            detail: { type: "passkeySystemBlocked", rpId: String(rpId || ""), errorName: name },
+          }));
+        } catch (_) {}
+      }
+      throw err;
+    }
+  }
   window.addEventListener("qb_wa_res_" + token, (ev) => {
     const detail = ev && ev.detail;
     if (!detail || !detail.reqId) return;
@@ -285,6 +324,10 @@
         }).filter(Boolean)
       : [];
 
+    if (!hasQVaultPasskeyForRp(effectiveRpId)) {
+      return await invokeNativeGet(options, effectiveRpId);
+    }
+
     const reqId = "pkg_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
     const res = await askBridge({
       type: "qvaultPasskeyGet",
@@ -300,7 +343,7 @@
       throw new DOMException("The operation either timed out or was not allowed.", "NotAllowedError");
     }
     if (!res || res.fallbackToSystem || !res.useQVault || !res.credIdHex || !res.privateKeyJwk) {
-      return await nativeGet(options);
+      return await invokeNativeGet(options, effectiveRpId);
     }
 
     try {
@@ -425,7 +468,7 @@
       throw new DOMException("The operation either timed out or was not allowed.", "NotAllowedError");
     }
     if (!res || res.fallbackToSystem || !res.useQVault) {
-      return await nativeCreate(options);
+      return await invokeNativeCreate(options, effectiveRpId);
     }
 
     try {

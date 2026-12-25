@@ -1484,6 +1484,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 userPrompt = prompt,
                 pageTitle = title,
                 pageBlocks = blocks,
+                onStatusUpdate = { status ->
+                    _uiState.update { it.copy(aiEngineStatusLabel = status) }
+                },
             )
             _uiState.update {
                 it.copy(
@@ -1510,6 +1513,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         userPrompt = cleanPrompt,
                         pageTitle = "New Tab",
                         pageBlocks = emptyList(),
+                        onStatusUpdate = { status ->
+                            _uiState.update { it.copy(aiEngineStatusLabel = status) }
+                        },
                     )
                 }.getOrElse { err ->
                     com.qbrowse.android.data.LocalAiResult(

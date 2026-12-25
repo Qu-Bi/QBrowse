@@ -378,6 +378,13 @@
     if (typeof msg.zoomPercent === "number" && document.documentElement) {
       document.documentElement.style.zoom = `${Math.max(50, Math.min(200, msg.zoomPercent))}%`;
     }
+
+    if (Array.isArray(msg.qvaultPasskeyRps)) {
+      try {
+        const clonedRps = typeof cloneInto === "function" ? cloneInto(msg.qvaultPasskeyRps, window) : msg.qvaultPasskeyRps;
+        window.dispatchEvent(new CustomEvent("qb_wa_rps_" + waToken, { detail: clonedRps }));
+      } catch (_) {}
+    }
   }
 
   function cssPath(el) {

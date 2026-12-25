@@ -4,8 +4,13 @@ import android.content.Context
 import android.net.Uri
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerativeModel
 import com.qbrowse.android.model.LocalAiTier
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +36,8 @@ class LocalAiEngine(
     private var gemmaInference: LlmInference? = null
     private var loadedModelPath: String? = null
     private var unloadJob: Job? = null
+    private var nanoClient: GenerativeModel? = null
+    private var nanoWarmedUp = false
     private val downloadClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -132,6 +139,7 @@ class LocalAiEngine(
         userPrompt: String,
         pageTitle: String,
         pageBlocks: List<String>,
+        onStatusUpdate: (String) -> Unit = {},
     ): LocalAiResult = withContext(Dispatchers.IO) {
         val cleanPrompt = userPrompt.trim().ifBlank { "Summarize this page concisely with key takeaways." }
         val maxContextChars = if (tier == LocalAiTier.GEMMA_3_1B) 1_100 else 3_200
@@ -147,11 +155,11 @@ class LocalAiEngine(
 
         when (tier) {
             LocalAiTier.GEMINI_NANO -> {
-                val nanoRes = tryGeminiNano(fullPrompt)
+                val (nanoRes, diagnostic) = tryGeminiNano(fullPrompt, onStatusUpdate)
                 if (nanoRes != null) return@withContext nanoRes
                 LocalAiResult(
                     text = buildExtractiveFallback(
-                        header = "Gemini Nano (AICore) unavailable on this device — Extractive Engine",
+                        header = diagnostic ?: "Gemini Nano (AICore) unavailable on this device — Extractive Engine",
                         prompt = cleanPrompt,
                         pageTitle = pageTitle,
                         blocks = pageBlocks,
@@ -189,13 +197,72 @@ class LocalAiEngine(
         }
     }
 
-    private suspend fun tryGeminiNano(prompt: String): LocalAiResult? = runCatching {
-        val client = Generation.getClient()
-        val response = client.generateContent(prompt)
-        val text = response.candidates.firstOrNull()?.text?.trim().orEmpty()
-        if (text.isBlank()) null
-        else LocalAiResult(text = text, engineLabel = "Gemini Nano (AICore)")
-    }.getOrNull()
+    private suspend fun tryGeminiNano(
+        prompt: String,
+        onStatusUpdate: (String) -> Unit,
+    ): Pair<LocalAiResult?, String?> {
+        return try {
+            val client = nanoClient ?: Generation.getClient().also { nanoClient = it }
+            when (client.checkStatus()) {
+                FeatureStatus.UNAVAILABLE -> {
+                    return null to "AICore reports Gemini Nano is unavailable on this device/Android build. Switch to Compact LLM for on-device AI."
+                }
+                FeatureStatus.DOWNLOADABLE, FeatureStatus.DOWNLOADING -> {
+                    onStatusUpdate("Downloading Gemini Nano (AICore)…")
+                    var totalBytes = 0L
+                    var failureMsg: String? = null
+                    client.download().collect { dl ->
+                        when (dl) {
+                            is DownloadStatus.DownloadStarted -> {
+                                totalBytes = dl.bytesToDownload
+                                if (totalBytes > 0L) {
+                                    val totalMb = totalBytes / (1024L * 1024L)
+                                    onStatusUpdate("Downloading Gemini Nano (0 / $totalMb MB)…")
+                                }
+                            }
+                            is DownloadStatus.DownloadProgress -> {
+                                val doneMb = dl.totalBytesDownloaded / (1024L * 1024L)
+                                if (totalBytes > 0L) {
+                                    val totalMb = (totalBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                                    onStatusUpdate("Downloading Gemini Nano ($doneMb / $totalMb MB)…")
+                                } else {
+                                    onStatusUpdate("Downloading Gemini Nano ($doneMb MB)…")
+                                }
+                            }
+                            is DownloadStatus.DownloadCompleted -> {
+                                onStatusUpdate("Gemini Nano downloaded")
+                            }
+                            is DownloadStatus.DownloadFailed -> {
+                                failureMsg = "AICore download failed (code ${dl.e.errorCode}): ${dl.e.message ?: "unknown"}"
+                            }
+                        }
+                    }
+                    if (failureMsg != null) return null to failureMsg
+                }
+                FeatureStatus.AVAILABLE -> Unit
+            }
+
+            if (!nanoWarmedUp) {
+                onStatusUpdate("Warming up Gemini Nano…")
+                runCatching { client.warmup() }
+                nanoWarmedUp = true
+            }
+            onStatusUpdate("Generating with Gemini Nano…")
+            val response = client.generateContent(prompt)
+            val text = response.candidates.firstOrNull()?.text?.trim().orEmpty()
+            if (text.isBlank()) {
+                null to "Gemini Nano returned an empty response."
+            } else {
+                LocalAiResult(text = text, engineLabel = "Gemini Nano (AICore)") to null
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: GenAiException) {
+            null to "Gemini Nano error (code ${e.errorCode}, AICore ${e.aiCoreErrorCode}): ${e.message ?: "failed"}"
+        } catch (t: Throwable) {
+            null to "Gemini Nano unavailable (${t.message ?: t.javaClass.simpleName})"
+        }
+    }
 
     private fun tryGemmaMediaPipe(modelFile: File, prompt: String): LocalAiResult? = runCatching {
         if (!modelFile.exists() || modelFile.length() < 10_000_000L) return@runCatching null

@@ -4,10 +4,10 @@ import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.Display
 import androidx.compose.runtime.mutableStateOf
 import com.qbrowse.android.media.MediaPlaybackController
 import androidx.activity.SystemBarStyle
@@ -47,11 +47,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFormat(PixelFormat.RGBA_8888)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        enableHighRefreshRate()
         GeckoEngine.setPendingActivityDelegate(
             object : GeckoRuntime.ActivityDelegate {
                 override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent> {
@@ -83,6 +83,28 @@ class MainActivity : FragmentActivity() {
                 GeckoEngine.getRuntime(applicationContext)
             }
         }, 250L)
+    }
+
+    private fun enableHighRefreshRate() {
+        runCatching {
+            val currentDisplay: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            val activeMode = currentDisplay?.mode ?: return
+            val bestMode = currentDisplay.supportedModes
+                .filter { it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+                ?: activeMode
+            val lp = window.attributes
+            if (lp.preferredDisplayModeId != bestMode.modeId || lp.preferredRefreshRate != bestMode.refreshRate) {
+                lp.preferredDisplayModeId = bestMode.modeId
+                lp.preferredRefreshRate = bestMode.refreshRate
+                window.attributes = lp
+            }
+        }
     }
 
     override fun onStop() {

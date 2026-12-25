@@ -494,7 +494,7 @@ fun QBrowseApp(
                                 while (true) {
                                     val first = awaitPointerEvent(PointerEventPass.Initial)
                                     val downChanges = first.changes.filter { it.pressed }
-                                    if (downChanges.size < 2) continue
+                                    if (downChanges.size < 3) continue
                                     val startTime = System.currentTimeMillis()
                                     val startPos = downChanges.associate { it.id.value to it.position }.toMutableMap()
                                     var maxPointers = downChanges.size
@@ -543,6 +543,16 @@ fun QBrowseApp(
                     }
                     if (hasAnyWebTab || !isInternalComposePage) {
                         Box(modifier = Modifier.fillMaxSize()) {
+                        val qvaultPasskeyRps = remember(state.vaultItems, state.activeSpace, state.isTorActive) {
+                            if (state.activeSpace == SpaceType.GHOST || state.isTorActive) {
+                                emptyList()
+                            } else {
+                                state.vaultItems
+                                    .filter { it.itemType == "passkey" && !it.passkeyCredentialId.isNullOrBlank() && !it.passkeyPrivateKeyJson.isNullOrBlank() }
+                                    .mapNotNull { (it.passkeyRpId ?: extractHost(it.domain)).trim().lowercase().trimEnd('.').takeIf { rp -> rp.isNotBlank() } }
+                                    .distinct()
+                            }
+                        }
                         WebViewPane(
                             activeTab = if (!isInternalComposePage) activeTab else null,
                             allOpenTabIds = allOpenTabIds,
@@ -560,13 +570,17 @@ fun QBrowseApp(
                             javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
                             backdropRefreshKey = Unit,
                             erasedSelectors = state.erasedSelectorsByHost[activeHost.lowercase()].orEmpty(),
+                            qvaultPasskeyRps = qvaultPasskeyRps,
                             isElementEraserActive = state.isElementEraserActive && !isNewTab,
                             onElementErased = { h, sel -> viewModel.addErasedSelector(h, sel) },
                             onScreenshotCaptured = { uri -> viewModel.onScreenshotCaptured(uri) },
                             onWebBackdropCaptured = { webBackdropState.value = it },
                             commands = viewModel.webCommands,
                             onScrollDelta = { dy, scrollY ->
-                                activeWebScrollYState.intValue = scrollY
+                                val clampedY = scrollY.coerceIn(0, (statusTopPx * 2f).toInt().coerceAtLeast(160))
+                                if (activeWebScrollYState.intValue != clampedY) {
+                                    activeWebScrollYState.intValue = clampedY
+                                }
                                 viewModel.onWebScrollDelta(dy, scrollY)
                             },
                             onNavigationChanged = { id, url, title, loading, prog, back, fwd ->
@@ -706,6 +720,9 @@ fun QBrowseApp(
                                     privateKeyJson = privJwkJson,
                                     backupEligible = backupEligible,
                                 )
+                            },
+                            onPasskeySystemBlocked = { rpId, _ ->
+                                viewModel.showToast("System passkey blocked on $rpId — Google Password Manager restricts 3rd-party browsers; use QVault Passkeys or password sign-in")
                             },
                             modifier = Modifier
                                 .fillMaxSize()

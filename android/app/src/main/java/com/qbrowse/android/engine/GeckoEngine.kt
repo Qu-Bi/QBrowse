@@ -57,6 +57,7 @@ object GeckoEngine {
             .webFontsEnabled(true)
             .automaticFontSizeAdjustment(true)
             .extensionsWebAPIEnabled(true)
+            .glMsaaLevel(0)
             .contentBlocking(
                 ContentBlocking.Settings.Builder()
                     .antiTracking(ContentBlocking.AntiTracking.STRICT)
@@ -68,6 +69,7 @@ object GeckoEngine {
             .build()
 
         val rt = GeckoRuntime.create(appCtx, settings)
+        rt.settings.setFetchPriorityEnabled(true)
         pendingActivityDelegate?.let { rt.activityDelegate = it }
         rt.webExtensionController.setPromptDelegate(
             object : WebExtensionController.PromptDelegate {

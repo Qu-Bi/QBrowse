@@ -92,7 +92,14 @@ private class GeckoTabHolder(
     var port: WebExtension.Port? = null,
     var lastStyleSig: String = "",
     var lastEraserSent: Boolean? = null,
+    var lastActiveSent: Boolean? = null,
 )
+
+private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun WebViewPane(
@@ -112,6 +119,7 @@ fun WebViewPane(
     javaScriptEnabled: Boolean = true,
     backdropRefreshKey: Any = Unit,
     erasedSelectors: List<String> = emptyList(),
+    qvaultPasskeyRps: List<String> = emptyList(),
     isElementEraserActive: Boolean = false,
     onElementErased: (host: String, selector: String) -> Unit = { _, _ -> },
     onScreenshotCaptured: (String?) -> Unit = {},
@@ -160,6 +168,7 @@ fun WebViewPane(
         privJwkJson: String,
         backupEligible: Boolean,
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onPasskeySystemBlocked: (rpId: String, errorName: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -201,6 +210,9 @@ fun WebViewPane(
     val latestOnPasskeyGetRequest by rememberUpdatedState(onPasskeyGetRequest)
     val latestOnPasskeyCreateRequest by rememberUpdatedState(onPasskeyCreateRequest)
     val latestOnPasskeySaved by rememberUpdatedState(onPasskeySaved)
+    val latestOnPasskeySystemBlocked by rememberUpdatedState(onPasskeySystemBlocked)
+    val latestQVaultPasskeyRps by rememberUpdatedState(qvaultPasskeyRps)
+    val isTouchingWebView = remember { AtomicBoolean(false) }
 
     val density = LocalDensity.current
     val backdropBlurPx by animateFloatAsState(
@@ -228,7 +240,8 @@ fun WebViewPane(
         val annoyances = sh.enabled && !shieldPaused && sh.blockAnnoyances
         val ytAds = sh.enabled && !shieldPaused && sh.blockYoutubeAds
         val erased = latestErasedSelectors
-        val sig = "$smartDarkActive|${siteMode.name}|${sd.engine.name}|${sd.oledTrueBlack}|${sd.excludeMedia}|${sd.brightness}|${sd.contrast}|$cosmetic|$annoyances|$ytAds|$latestHighlightHex|$latestPageZoom|${erased.joinToString(",")}"
+        val passkeyRps = latestQVaultPasskeyRps
+        val sig = "$smartDarkActive|${siteMode.name}|${sd.engine.name}|${sd.oledTrueBlack}|${sd.excludeMedia}|${sd.brightness}|${sd.contrast}|$cosmetic|$annoyances|$ytAds|$latestHighlightHex|$latestPageZoom|${erased.joinToString(",")}|${passkeyRps.joinToString(",")}"
         if (!force && holder.lastStyleSig == sig) return
         holder.lastStyleSig = sig
 
@@ -247,6 +260,7 @@ fun WebViewPane(
             .put("highlightHex", latestHighlightHex)
             .put("zoomPercent", latestPageZoom)
             .put("erasedSelectors", JSONArray(erased))
+            .put("qvaultPasskeyRps", JSONArray(passkeyRps))
         runCatching { port.postMessage(msg) }
     }
 
@@ -586,12 +600,13 @@ fun WebViewPane(
                 val dy = scrollY - holder.lastScrollY
                 holder.lastScrollY = scrollY
                 latestOnScroll(dy, scrollY)
-                if (latestCaptureBackdropEnabled && isVisible) {
+                if (latestCaptureBackdropEnabled && isVisible && !isTouchingWebView.get()) {
                     geckoViewRef?.let { gv ->
                         if (gv.session === session) {
                             backdropCapturer.scheduleSettleCaptureFast(
                                 gv,
-                                delayMs = 240L,
+                                delayMs = 480L,
+                                isTouchingProvider = { isTouchingWebView.get() },
                                 scrollYProvider = { holder.lastScrollY },
                             ) { latestOnWebBackdrop(it) }
                         }
@@ -781,6 +796,12 @@ fun WebViewPane(
                                                 backupEligible,
                                             )
                                         }
+                                        "passkeySystemBlocked" -> {
+                                            latestOnPasskeySystemBlocked(
+                                                obj.optString("rpId"),
+                                                obj.optString("errorName"),
+                                            )
+                                        }
                                         "loginFormFocus" -> {
                                             latestOnLoginFormFocus(
                                                 obj.optString("host"),
@@ -963,6 +984,7 @@ fun WebViewPane(
         textHighlightHex,
         pageZoomPercent,
         erasedSelectors,
+        qvaultPasskeyRps,
         javaScriptEnabled,
     ) {
         val holder = activeHolder ?: return@LaunchedEffect
@@ -1183,6 +1205,8 @@ fun WebViewPane(
                 val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
                 val gv = GeckoView(ctx).apply {
                     setViewBackend(targetBackend)
+                    setDynamicToolbarMaxHeight(0)
+                    setActivityContextDelegate { ctx.findActivity() }
                     tag = targetBackend
                     var ptrDownX = 0f
                     var ptrDownY = 0f
@@ -1192,6 +1216,7 @@ fun WebViewPane(
                     setOnTouchListener { view, ev ->
                         when (ev.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
+                                isTouchingWebView.set(true)
                                 ptrDownX = ev.rawX
                                 ptrDownY = ev.rawY
                                 ptrTracking = (latestActiveHolder?.lastScrollY ?: 0) <= 2 && ev.pointerCount == 1
@@ -1219,6 +1244,7 @@ fun WebViewPane(
                                 }
                             }
                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                isTouchingWebView.set(false)
                                 if (ptrActive) {
                                     val triggered = ev.actionMasked == MotionEvent.ACTION_UP && ptrProgress >= 1.0f
                                     latestOnPullToRefreshProgress(0f, triggered)
@@ -1257,7 +1283,15 @@ fun WebViewPane(
                     gv.setSession(activeHolder.session)
                 }
                 val targetSess = activeHolder?.session ?: gv.session
-                targetSess?.setActive(shouldShow || MediaPlaybackController.isSessionPlaying(targetSess))
+                val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
+                if (activeHolder != null) {
+                    if (activeHolder.lastActiveSent != wantActive) {
+                        activeHolder.lastActiveSent = wantActive
+                        targetSess?.setActive(wantActive)
+                    }
+                } else {
+                    targetSess?.setActive(wantActive)
+                }
             }
         },
         modifier = modifier,
@@ -1459,6 +1493,8 @@ private class GeckoBackdropCapturer(
     private var lastFastCaptureMs = 0L
     private var versionCounter = 0L
     private var settleJob: kotlinx.coroutines.Job? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var settleRunnable: Runnable? = null
     private var bufA: Bitmap? = null
     private var bufB: Bitmap? = null
     private var useBufA = true
@@ -1469,6 +1505,8 @@ private class GeckoBackdropCapturer(
     private var disposed = false
 
     fun cancelPending() {
+        settleRunnable?.let { mainHandler.removeCallbacks(it) }
+        settleRunnable = null
         settleJob?.cancel()
         settleJob = null
     }
@@ -1516,18 +1554,21 @@ private class GeckoBackdropCapturer(
 
     fun scheduleSettleCaptureFast(
         gv: GeckoView,
-        delayMs: Long = 120L,
+        delayMs: Long = 480L,
+        isTouchingProvider: () -> Boolean = { false },
         scrollYProvider: () -> Int,
         onCaptured: (BackdropSnapshot) -> Unit,
     ) {
         if (disposed) return
-        settleJob?.cancel()
-        settleJob = scope.launch(Dispatchers.Main) {
-            delay(delayMs)
-            if (!disposed) {
+        settleRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            settleRunnable = null
+            if (!disposed && !isTouchingProvider()) {
                 captureFast(gv, scrollY = scrollYProvider(), force = true, onCaptured = onCaptured)
             }
         }
+        settleRunnable = r
+        mainHandler.postDelayed(r, delayMs)
     }
 
     fun captureFast(
