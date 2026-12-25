@@ -37,11 +37,24 @@ android {
     buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
   }
 
+  val testingKeystoreFile = project.findProperty("testingKeystorePath")?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { file(it) }?.takeIf { it.exists() }
+
+  signingConfigs {
+    if (testingKeystoreFile != null) {
+      create("testing") {
+        storeFile = testingKeystoreFile
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig = if (testingKeystoreFile != null) signingConfigs.getByName("testing") else signingConfigs.getByName("debug")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }

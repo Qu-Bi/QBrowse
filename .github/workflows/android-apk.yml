@@ -78,9 +78,14 @@ jobs:
 
       - name: Ensure testing debug keystore exists
         shell: bash
+        env:
+          ANDROID_TESTING_KEYSTORE_BASE64: ${{ secrets.ANDROID_TESTING_KEYSTORE_BASE64 }}
         run: |
           mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
+          if [ -n "$ANDROID_TESTING_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_TESTING_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            echo "Restored testing keystore from secret."
+          elif [ ! -f ~/.android/debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore ~/.android/debug.keystore \
               -storepass android \
@@ -90,7 +95,10 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=QBrowse Testing,O=QBrowse,C=US"
+          else
+            echo "Restored testing keystore from cache."
           fi
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -iE 'Owner|SHA256' || true
 
       - name: Run Unit Tests & Build Release APK (arm64-v8a)
         shell: bash
@@ -98,6 +106,7 @@ jobs:
           chmod +x android/gradlew
           ./android/gradlew -p android testDebugUnitTest assembleRelease \
             -PtargetAbi=arm64-v8a \
+            -PtestingKeystorePath="$HOME/.android/debug.keystore" \
             -PappVersionCode=$((100 + ${{ github.run_number }})) \
             -PappVersionName="1.6.0-test.${{ github.run_number }}" \
             --no-daemon
@@ -106,10 +115,12 @@ jobs:
           VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
 
       - name: Stage APK for download
+        shell: bash
         run: |
           mkdir -p dist-android
           cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk dist-android/QBrowse-Android-arm64-v8a.apk
           ls -lh dist-android/
+          keytool -printcert -jarfile dist-android/QBrowse-Android-arm64-v8a.apk | grep -iE 'Owner|SHA256' || true
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

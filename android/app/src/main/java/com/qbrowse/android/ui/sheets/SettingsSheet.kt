@@ -95,6 +95,7 @@ import com.qbrowse.android.model.TorrentSearchEngine
 import com.qbrowse.android.model.WallpaperConfig
 import com.qbrowse.android.model.WallpaperPreset
 import com.qbrowse.android.model.WallpaperSource
+import com.qbrowse.android.model.extractHost
 import com.qbrowse.android.nativecore.QBrowseNativeBridge
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
@@ -1243,7 +1244,10 @@ fun SettingsSheet(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 val badgeText = when {
                                     wallpaper.isVideo -> "Live Video"
-                                    wallpaper.source == WallpaperSource.QSYNC_URL -> "Synced from PC"
+                                    wallpaper.source == WallpaperSource.QSYNC_URL -> {
+                                        val host = wallpaper.customUri?.let { extractHost(it) }.orEmpty()
+                                        if (host.isNotBlank()) "Synced from PC • $host" else "Synced from PC"
+                                    }
                                     wallpaper.source == WallpaperSource.LOCAL_FILE -> "Local File"
                                     wallpaper.source == WallpaperSource.CUSTOM_URL -> "Custom URL"
                                     else -> wallpaper.resolvedPreset().label
@@ -1268,7 +1272,15 @@ fun SettingsSheet(
                                         val previewUri = wallpaper.customUri?.takeIf { wallpaper.source != WallpaperSource.PRESET } ?: presetItem.imageUrl
                                         if (!previewUri.isNullOrBlank() && !wallpaper.isVideo) {
                                             AsyncImage(
-                                                model = ImageRequest.Builder(LocalContext.current).data(previewUri).crossfade(true).build(),
+                                                model = ImageRequest.Builder(LocalContext.current)
+                                                    .data(previewUri)
+                                                    .setHeader(
+                                                        "User-Agent",
+                                                        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                                                    )
+                                                    .setHeader("Accept", "image/*,*/*;q=0.8")
+                                                    .crossfade(true)
+                                                    .build(),
                                                 imageLoader = rememberGifImageLoader(),
                                                 contentDescription = null,
                                                 contentScale = ContentScale.Crop,

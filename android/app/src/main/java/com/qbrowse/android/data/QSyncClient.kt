@@ -437,15 +437,51 @@ object QSyncClient {
                 if (settingsPlain != null && settingsPlain.trimStart().startsWith("{")) {
                     val sObj = JSONObject(settingsPlain)
                     val wpSource = sObj.optNonNullString("customWallpaperSource")
-                    val wpUrl = listOfNotNull(
+                    val presetWpCandidates = buildList {
+                        val activeId = sObj.optNonNullString("_syncActivePresetId")
+                            ?: sObj.optNonNullString("_syncActivePreset")
+                        if (!activeId.isNullOrBlank()) {
+                            sObj.optJSONObject("_syncPresetOverrides")?.optJSONObject(activeId)?.let { ov ->
+                                add(ov.optNonNullString("customWallpaperOriginalUrl"))
+                                add(ov.optNonNullString("customWallpaper"))
+                                add(ov.optNonNullString("wallpaperUrl"))
+                            }
+                            sObj.optJSONArray("_syncCustomPresets")?.let { arr ->
+                                for (i in 0 until arr.length()) {
+                                    val p = arr.optJSONObject(i) ?: continue
+                                    if (p.optNonNullString("id") == activeId) {
+                                        add(p.optNonNullString("customWallpaperOriginalUrl"))
+                                        add(p.optNonNullString("customWallpaper"))
+                                        add(p.optNonNullString("wallpaperUrl"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val wpUrl = (listOf(
                         sObj.optNonNullString("customWallpaperOriginalUrl"),
                         sObj.optNonNullString("customWallpaper"),
-                    ).firstOrNull { u ->
+                        sObj.optNonNullString("customWallpaperUrl"),
+                        sObj.optNonNullString("wallpaperUrl"),
+                    ) + presetWpCandidates).filterNotNull().firstOrNull { u ->
                         u.startsWith("http://", ignoreCase = true) || u.startsWith("https://", ignoreCase = true)
                     }
-                    val dimPct = if (sObj.has("wallpaperDimming")) sObj.optDouble("wallpaperDimming", 25.0).toFloat() / 100f else null
+                    val dimPct = if (sObj.has("wallpaperDimming")) {
+                        sObj.optDouble("wallpaperDimming", Double.NaN).takeIf { !it.isNaN() }?.toFloat()?.div(100f)
+                    } else null
                     val blurOn = if (sObj.has("blurWallpaper")) sObj.optBoolean("blurWallpaper", false) else null
-                    val blurPx = if (sObj.has("wallpaperBlur")) sObj.optDouble("wallpaperBlur", 16.0).toFloat() else null
+                    val blurPx = if (sObj.has("wallpaperBlur")) {
+                        sObj.optDouble("wallpaperBlur", Double.NaN).takeIf { !it.isNaN() }?.toFloat()
+                    } else null
+                    val glassBlurVal = if (sObj.has("glassBlur")) {
+                        sObj.optDouble("glassBlur", Double.NaN).takeIf { !it.isNaN() }?.toFloat()?.coerceIn(8f, 36f)
+                    } else null
+                    val glassOpacityVal = if (sObj.has("glassOpacity")) {
+                        sObj.optDouble("glassOpacity", Double.NaN).takeIf { !it.isNaN() }?.let { raw ->
+                            val normalized = if (raw > 1.0) raw / 100.0 else raw
+                            normalized.toFloat().coerceIn(0.22f, 0.85f)
+                        }
+                    } else null
 
                     syncedSettings = SyncedDesktopSettings(
                         accentColorHex = sObj.optNonNullString("_syncAccentColor"),
@@ -471,8 +507,8 @@ object QSyncClient {
                         adblockAllowlist = sObj.optJSONArray("adblockAllowlist")?.toStringList(),
                         adblockCustomBlockedDomains = sObj.optJSONArray("adblockCustomBlockedDomains")?.toStringList(),
                         searchEngine = sObj.optNonNullString("searchEngine"),
-                        glassBlurDp = if (sObj.has("glassBlur")) sObj.optDouble("glassBlur", 22.0).toFloat().coerceIn(8f, 36f) else null,
-                        glassTintOpacity = if (sObj.has("glassOpacity")) sObj.optDouble("glassOpacity", 0.46).toFloat().coerceIn(0.22f, 0.85f) else null,
+                        glassBlurDp = glassBlurVal,
+                        glassTintOpacity = glassOpacityVal,
                         textHighlightHex = sObj.optNonNullString("textHighlightColor"),
                         spaceCustomizations = buildMap {
                             val scObj = sObj.optJSONObject("spaceCustomizations")

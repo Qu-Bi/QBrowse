@@ -474,16 +474,16 @@ fun WebViewPane(
                     if (gv.session === session) {
                         gv.postDelayed({
                             captureGeckoThumbnail(holder.tabId, gv)
-                            if (latestCaptureBackdropEnabled) {
-                                backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
+                            if (latestCaptureBackdropEnabled && isVisible) {
+                                backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
                             }
-                        }, 180L)
+                        }, 160L)
                         gv.postDelayed({
                             captureGeckoThumbnail(holder.tabId, gv)
-                            if (latestCaptureBackdropEnabled) {
-                                backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
+                            if (latestCaptureBackdropEnabled && isVisible) {
+                                backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
                             }
-                        }, 680L)
+                        }, 550L)
                     }
                 }
             }
@@ -563,7 +563,11 @@ fun WebViewPane(
             }
 
             override fun onFirstComposite(session: GeckoSession) {
-                // Skip eager pixel readback on every page paint; capture only when an overlay opens
+                geckoViewRef?.let { gv ->
+                    if (gv.session === session && latestCaptureBackdropEnabled && isVisible) {
+                        backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
+                    }
+                }
             }
 
             override fun onCrash(session: GeckoSession) {
@@ -588,6 +592,18 @@ fun WebViewPane(
                 val dy = scrollY - holder.lastScrollY
                 holder.lastScrollY = scrollY
                 latestOnScroll(dy, scrollY)
+                if (latestCaptureBackdropEnabled && isVisible) {
+                    geckoViewRef?.let { gv ->
+                        if (gv.session === session) {
+                            backdropCapturer.captureFast(gv, scrollY = scrollY, minIntervalMs = 80L) { latestOnWebBackdrop(it) }
+                            backdropCapturer.scheduleSettleCaptureFast(
+                                gv,
+                                delayMs = 120L,
+                                scrollYProvider = { holder.lastScrollY },
+                            ) { latestOnWebBackdrop(it) }
+                        }
+                    }
+                }
             }
         }
 
@@ -868,6 +884,7 @@ fun WebViewPane(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
+                    backdropCapturer.cancelPending()
                     sessionCache.values.forEach { h ->
                         if (!MediaPlaybackController.isSessionPlaying(h.session)) {
                             runCatching {
@@ -984,6 +1001,15 @@ fun WebViewPane(
                 )
             }
         }
+    }
+
+    // Refresh tiny blurred pill backdrop when a web tab becomes visible
+    LaunchedEffect(activeTab?.id, activeTab?.url, isVisible, captureBackdropEnabled) {
+        if (!captureBackdropEnabled || !isVisible || activeTab == null || activeTab.isNewTab) return@LaunchedEffect
+        delay(120L)
+        val gv = geckoViewRef ?: return@LaunchedEffect
+        val holder = activeHolder ?: return@LaunchedEffect
+        backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
     }
 
     // Capture a single crisp ARGB_8888 backdrop snapshot only when an overlay/sheet opens over the webpage
@@ -1376,25 +1402,61 @@ private suspend fun captureFullPageScrollshot(
     }
 }
 
+private fun findTextureView(view: View): android.view.TextureView? {
+    if (view is android.view.TextureView) return view
+    if (view is ViewGroup) {
+        for (i in 0 until view.childCount) {
+            findTextureView(view.getChildAt(i))?.let { return it }
+        }
+    }
+    return null
+}
+
 private class GeckoBackdropCapturer(
     private val scope: CoroutineScope,
 ) {
     private val inFlight = AtomicBoolean(false)
     private var lastCaptureMs = 0L
+    private var lastFastCaptureMs = 0L
     private var versionCounter = 0L
     private var settleJob: kotlinx.coroutines.Job? = null
+    private var bufA: Bitmap? = null
+    private var bufB: Bitmap? = null
+    private var useBufA = true
     @Volatile
     private var disposed = false
 
-    fun dispose() {
-        disposed = true
+    fun cancelPending() {
         settleJob?.cancel()
         settleJob = null
     }
 
-    fun scheduleSettleCapture(
+    fun dispose() {
+        disposed = true
+        cancelPending()
+        bufA?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+        bufB?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+        bufA = null
+        bufB = null
+    }
+
+    private fun obtainReusableBuffer(width: Int, height: Int): Bitmap {
+        val current = if (useBufA) bufA else bufB
+        val reusable = if (current != null && !current.isRecycled && current.width == width && current.height == height) {
+            current
+        } else {
+            current?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { created ->
+                if (useBufA) bufA = created else bufB = created
+            }
+        }
+        useBufA = !useBufA
+        return reusable
+    }
+
+    fun scheduleSettleCaptureFast(
         gv: GeckoView,
-        delayMs: Long = 130L,
+        delayMs: Long = 120L,
         scrollYProvider: () -> Int,
         onCaptured: (BackdropSnapshot) -> Unit,
     ) {
@@ -1403,8 +1465,48 @@ private class GeckoBackdropCapturer(
         settleJob = scope.launch(Dispatchers.Main) {
             delay(delayMs)
             if (!disposed) {
-                captureNow(gv, scrollY = scrollYProvider(), force = true, onCaptured = onCaptured)
+                captureFast(gv, scrollY = scrollYProvider(), force = true, onCaptured = onCaptured)
             }
+        }
+    }
+
+    fun captureFast(
+        gv: GeckoView,
+        scrollY: Int = 0,
+        minIntervalMs: Long = 80L,
+        force: Boolean = false,
+        onCaptured: (BackdropSnapshot) -> Unit,
+    ) {
+        if (disposed || gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow || gv.session == null) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastFastCaptureMs < minIntervalMs) return
+        val tv = findTextureView(gv)
+        if (tv == null || !tv.isAvailable) {
+            captureNow(gv, scrollY = scrollY, force = force, onCaptured = onCaptured)
+            return
+        }
+        lastFastCaptureMs = now
+        val loc = IntArray(2)
+        gv.getLocationInWindow(loc)
+        val viewW = gv.width
+        val viewH = gv.height
+        val bmpW = (viewW * 0.10f).toInt().coerceIn(72, 128)
+        val bmpH = (viewH * 0.10f).toInt().coerceIn(128, 256)
+        runCatching {
+            val targetBuf = obtainReusableBuffer(bmpW, bmpH)
+            tv.getBitmap(targetBuf)
+            versionCounter += 1L
+            onCaptured(
+                BackdropSnapshot(
+                    bitmap = targetBuf.asImageBitmap(),
+                    version = versionCounter,
+                    webOriginX = loc[0].toFloat(),
+                    webOriginY = loc[1].toFloat(),
+                    webWidthPx = viewW,
+                    webHeightPx = viewH,
+                    capturedScrollY = scrollY,
+                ),
+            )
         }
     }
 
@@ -1417,13 +1519,40 @@ private class GeckoBackdropCapturer(
         if (disposed || gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow || gv.session == null) return
         val now = System.currentTimeMillis()
         if (!force && now - lastCaptureMs < 260L) return
-        if (!inFlight.compareAndSet(false, true)) return
-        lastCaptureMs = now
-
         val loc = IntArray(2)
         gv.getLocationInWindow(loc)
         val viewW = gv.width
         val viewH = gv.height
+
+        val tv = findTextureView(gv)
+        if (tv != null && tv.isAvailable) {
+            val bmpW = (viewW * 0.25f).toInt().coerceIn(64, 360)
+            val bmpH = (viewH * 0.25f).toInt().coerceIn(96, 720)
+            val captured = runCatching {
+                val small = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                tv.getBitmap(small)
+                small
+            }.getOrNull()
+            if (captured != null) {
+                lastCaptureMs = now
+                versionCounter += 1L
+                onCaptured(
+                    BackdropSnapshot(
+                        bitmap = captured.asImageBitmap(),
+                        version = versionCounter,
+                        webOriginX = loc[0].toFloat(),
+                        webOriginY = loc[1].toFloat(),
+                        webWidthPx = viewW,
+                        webHeightPx = viewH,
+                        capturedScrollY = scrollY,
+                    ),
+                )
+                return
+            }
+        }
+
+        if (!inFlight.compareAndSet(false, true)) return
+        lastCaptureMs = now
 
         runCatching {
             gv.capturePixels().accept(

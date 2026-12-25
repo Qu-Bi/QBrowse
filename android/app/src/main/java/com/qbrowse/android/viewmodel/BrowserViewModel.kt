@@ -2082,7 +2082,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
             }
             val nextWp = when {
-                remoteUrl != null && (wpSrc == "url" || wpSrc.isNullOrBlank()) -> currentWp.copy(
+                remoteUrl != null -> currentWp.copy(
                     source = WallpaperSource.QSYNC_URL,
                     customUri = remoteUrl,
                     isVideo = WallpaperConfig.isVideoUri(remoteUrl),
