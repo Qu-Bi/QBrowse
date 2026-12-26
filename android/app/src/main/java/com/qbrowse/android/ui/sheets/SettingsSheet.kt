@@ -1279,6 +1279,7 @@ fun SettingsSheet(
                                                         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
                                                     )
                                                     .setHeader("Accept", "image/*,*/*;q=0.8")
+                                                    .size(240, 180)
                                                     .crossfade(true)
                                                     .build(),
                                                 imageLoader = rememberGifImageLoader(),
@@ -1389,7 +1390,7 @@ fun SettingsSheet(
                                             ) {
                                                 if (!wp.imageUrl.isNullOrBlank()) {
                                                     AsyncImage(
-                                                        model = ImageRequest.Builder(LocalContext.current).data(wp.imageUrl).crossfade(true).build(),
+                                                        model = ImageRequest.Builder(LocalContext.current).data(wp.imageUrl).size(128, 128).crossfade(true).build(),
                                                         contentDescription = wp.label,
                                                         contentScale = ContentScale.Crop,
                                                         modifier = Modifier.fillMaxSize().clip(CircleShape),

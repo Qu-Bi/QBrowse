@@ -1211,6 +1211,9 @@ fun WebViewPane(
                 setViewBackend(targetBackend)
                 setDynamicToolbarMaxHeight(0)
                 setActivityContextDelegate { ctx.findActivity()?.takeUnless { it.isFinishing || it.isDestroyed } }
+                if (Build.VERSION.SDK_INT >= 35) {
+                    requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                }
                 tag = targetBackend
                 var ptrDownX = 0f
                 var ptrDownY = 0f

@@ -14,6 +14,11 @@
   let darkRecheckTimer = null;
   let darkDomListenerAttached = false;
   let lastDarkMsg = null;
+  let smartDarkAppliedByUs = false;
+  let smartDarkEngineApplied = "";
+  let lastAppliedDarkConfigSig = "";
+  let nativeDarkCacheKey = "";
+  let nativeDarkCacheValue = null;
 
   const DEFAULT_DARK_EXCLUSIONS = [
     "youtube.com",
@@ -188,6 +193,13 @@
 
   function disableSmartDark() {
     clearDarkReaderWait();
+    if (darkRecheckTimer) {
+      clearTimeout(darkRecheckTimer);
+      darkRecheckTimer = null;
+    }
+    smartDarkAppliedByUs = false;
+    smartDarkEngineApplied = "";
+    lastAppliedDarkConfigSig = "";
     try {
       if (typeof DarkReader !== "undefined" && typeof DarkReader.disable === "function") {
         DarkReader.disable();
@@ -205,6 +217,12 @@
       return;
     }
 
+    const pageKey = location.origin + location.pathname;
+    if (pageKey !== nativeDarkCacheKey) {
+      nativeDarkCacheKey = pageKey;
+      nativeDarkCacheValue = null;
+    }
+
     if (siteMode === "AUTO") {
       if (isDefaultExcludedHost(location.hostname)) {
         disableSmartDark();
@@ -216,10 +234,12 @@
           document.addEventListener(
             "DOMContentLoaded",
             () => {
+              darkDomListenerAttached = false;
               if (lastDarkMsg) applySmartDarkInternal(lastDarkMsg);
               if (darkRecheckTimer) clearTimeout(darkRecheckTimer);
               darkRecheckTimer = setTimeout(() => {
-                if (lastDarkMsg) applySmartDarkInternal(lastDarkMsg);
+                darkRecheckTimer = null;
+                if (lastDarkMsg && !smartDarkAppliedByUs) applySmartDarkInternal(lastDarkMsg);
               }, 350);
             },
             { once: true }
@@ -227,7 +247,15 @@
         }
         return;
       }
-      if (evaluateNativeDarkSignals()) {
+      if (!smartDarkAppliedByUs) {
+        if (nativeDarkCacheValue === null) {
+          nativeDarkCacheValue = evaluateNativeDarkSignals();
+        }
+        if (nativeDarkCacheValue) {
+          disableSmartDark();
+          return;
+        }
+      } else if (nativeDarkCacheValue === true) {
         disableSmartDark();
         return;
       }
@@ -237,6 +265,7 @@
     const br = typeof msg.brightness === "number" ? msg.brightness : 1.0;
     const ct = typeof msg.contrast === "number" ? msg.contrast : 1.0;
     const useFilter = siteMode === "FILTER" || (siteMode === "AUTO" && msg.engine === "NATIVE");
+    const configSig = `${siteMode}|${msg.engine}|${bg}|${br.toFixed(2)}|${ct.toFixed(2)}|${Boolean(msg.excludeMedia)}`;
 
     const applyNativeFilterFallback = () => {
       ensureStyleTag("qbrowse-smart-dark-media", "");
@@ -255,6 +284,9 @@
     };
 
     if (useFilter) {
+      if (smartDarkAppliedByUs && smartDarkEngineApplied === "FILTER" && lastAppliedDarkConfigSig === configSig) {
+        return;
+      }
       clearDarkReaderWait();
       try {
         if (typeof DarkReader !== "undefined" && typeof DarkReader.disable === "function") {
@@ -262,9 +294,14 @@
         }
       } catch (_) {}
       applyNativeFilterFallback();
+      smartDarkAppliedByUs = true;
+      smartDarkEngineApplied = "FILTER";
+      lastAppliedDarkConfigSig = configSig;
     } else {
+      if (smartDarkAppliedByUs && smartDarkEngineApplied === "DYNAMIC" && lastAppliedDarkConfigSig === configSig) {
+        return;
+      }
       const enableDynamic = () => {
-        ensureStyleTag("qbrowse-smart-dark", "");
         try {
           if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
             DarkReader.enable({
@@ -283,13 +320,25 @@
         } else {
           ensureStyleTag("qbrowse-smart-dark-media", "");
         }
+        smartDarkAppliedByUs = true;
+        smartDarkEngineApplied = "DYNAMIC";
+        lastAppliedDarkConfigSig = configSig;
+        requestAnimationFrame(() => {
+          if (smartDarkEngineApplied === "DYNAMIC") {
+            ensureStyleTag("qbrowse-smart-dark", "");
+          }
+        });
       };
       if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
         clearDarkReaderWait();
         configureDarkReaderFetch();
         enableDynamic();
       } else {
-        applyNativeFilterFallback();
+        if (!smartDarkAppliedByUs) {
+          applyNativeFilterFallback();
+          smartDarkAppliedByUs = true;
+          smartDarkEngineApplied = "FILTER_FALLBACK";
+        }
         waitForDarkReader((loaded) => {
           if (!loaded || lastDarkMsg !== msg) return;
           enableDynamic();

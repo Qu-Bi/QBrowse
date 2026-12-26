@@ -202,7 +202,7 @@ object QSyncClient {
                 val fields = doc.optJSONObject("fields") ?: return@use QSyncPullResult(ok = true)
 
                 val desktopTabs = mutableListOf<DesktopSyncedTab>()
-                val pinnedFromDevices = mutableListOf<PinnedSite>()
+                var devicePinnedResult: ParsedPinsResult? = null
                 var newestDevicePinnedTs = -1L
                 var spacesFromDevices: List<CustomSpace>? = null
                 var pinnedSites: List<PinnedSite>? = null
@@ -233,10 +233,9 @@ object QSyncClient {
                         if (encJson != null) {
                             parseTabsJson(encJson, devId, devName, fieldLastSyncedMs, desktopTabs)
                             val devPins = parsePinnedSitesJson(encJson, onlyFromObject = true)
-                            if (devPins.isNotEmpty() && fieldLastSyncedMs >= newestDevicePinnedTs) {
+                            if (devPins.sites.isNotEmpty() && fieldLastSyncedMs >= newestDevicePinnedTs) {
                                 newestDevicePinnedTs = fieldLastSyncedMs
-                                pinnedFromDevices.clear()
-                                pinnedFromDevices.addAll(devPins)
+                                devicePinnedResult = devPins
                             }
                             if (spacesFromDevices == null) {
                                 spacesFromDevices = parseCustomSpacesFromJsonString(encJson)
@@ -256,28 +255,30 @@ object QSyncClient {
                     parseTabsJson(rootTabsPlain, "desktop_root", "Desktop", if (rootTabsTs > 0L) rootTabsTs else System.currentTimeMillis(), desktopTabs)
                 }
 
-                // 3. Pinned tabs / shortcuts (pick newest non-empty candidate across root `pinnedTabs`, `tabs.pinnedTabs`, and desktop devices)
+                // 3. Pinned tabs / shortcuts (prefer explicit per-space spaceIds, then newest timestamp)
                 val rootPinnedField = fields.optJSONObject("pinnedTabs")
                 val rootPinnedTs = parseIsoToEpochMs(
                     rootPinnedField?.optJSONObject("mapValue")?.optJSONObject("fields")
                         ?.optJSONObject("updatedAt")?.optString("stringValue"),
                 ) ?: 0L
                 val pinnedPlain = decryptEncryptedContainer(rootPinnedField, passphrase)
-                val parsedRootPinned = if (pinnedPlain != null) parsePinnedSitesJson(pinnedPlain, onlyFromObject = false) else emptyList()
-                val parsedTabsPinned = if (rootTabsPlain != null) parsePinnedSitesJson(rootTabsPlain, onlyFromObject = true) else emptyList()
+                val parsedRootPinned = if (pinnedPlain != null) parsePinnedSitesJson(pinnedPlain, onlyFromObject = false) else null
+                val parsedTabsPinned = if (rootTabsPlain != null) parsePinnedSitesJson(rootTabsPlain, onlyFromObject = true) else null
                 val pinCandidates = buildList {
-                    if (parsedRootPinned.isNotEmpty()) add(parsedRootPinned to rootPinnedTs)
-                    if (parsedTabsPinned.isNotEmpty()) add(parsedTabsPinned to rootTabsTs)
-                    if (pinnedFromDevices.isNotEmpty()) add(pinnedFromDevices.toList() to newestDevicePinnedTs.coerceAtLeast(0L))
+                    if (parsedRootPinned != null && parsedRootPinned.sites.isNotEmpty()) add(parsedRootPinned to rootPinnedTs)
+                    if (parsedTabsPinned != null && parsedTabsPinned.sites.isNotEmpty()) add(parsedTabsPinned to rootTabsTs)
+                    if (devicePinnedResult != null && devicePinnedResult!!.sites.isNotEmpty()) add(devicePinnedResult!! to newestDevicePinnedTs.coerceAtLeast(0L))
                 }
                 val resolvedPinned = pinCandidates
                     .maxWithOrNull(
-                        compareBy<Pair<List<PinnedSite>, Long>> { it.second }
-                            .thenBy { it.first.map { p -> p.effectiveSpaceId }.distinct().size },
+                        compareBy<Pair<ParsedPinsResult, Long>> { it.first.hasExplicitSpaceIds }
+                            .thenBy { it.second }
+                            .thenBy { it.first.sites.map { p -> p.effectiveSpaceId.lowercase() }.distinct().size },
                     )
                     ?.first
+                    ?.sites
                 if (!resolvedPinned.isNullOrEmpty()) {
-                    pinnedSites = resolvedPinned.distinctBy { "${it.effectiveSpaceId}|${it.url.trim().trimEnd('/').lowercase()}" }
+                    pinnedSites = resolvedPinned.distinctBy { "${it.effectiveSpaceId.lowercase()}|${it.url.trim().trimEnd('/').lowercase()}" }
                 }
 
                 // 4. Vault items
@@ -981,7 +982,12 @@ object QSyncClient {
         }.getOrDefault(false)
     }
 
-    private fun parsePinnedSitesJson(raw: String, onlyFromObject: Boolean): List<PinnedSite> {
+    private data class ParsedPinsResult(
+        val sites: List<PinnedSite>,
+        val hasExplicitSpaceIds: Boolean,
+    )
+
+    private fun parsePinnedSitesJson(raw: String, onlyFromObject: Boolean): ParsedPinsResult {
         val trimmed = raw.trimStart()
         val arr = when {
             !onlyFromObject && trimmed.startsWith("[") -> runCatching { JSONArray(trimmed) }.getOrNull()
@@ -992,7 +998,7 @@ object QSyncClient {
                     ?: obj.optJSONArray("pinned")
             }.getOrNull()
             else -> null
-        } ?: return emptyList()
+        } ?: return ParsedPinsResult(emptyList(), hasExplicitSpaceIds = false)
 
         var hasAnySpaceId = false
         val parsed = (0 until arr.length()).mapNotNull { i ->
@@ -1008,8 +1014,10 @@ object QSyncClient {
                 ?: com.qbrowse.android.model.extractHost(normalizedUrl).ifBlank { normalizedUrl }
             val rawSpace = (o.optNonNullString("spaceId") ?: o.optNonNullString("space"))?.trim().orEmpty()
             if (rawSpace.isNotBlank()) hasAnySpaceId = true
-            val normalizedSpaceId = when {
-                rawSpace.isBlank() || rawSpace.equals("private", ignoreCase = true) -> CustomSpace.PERSONAL_ID
+            val normalizedSpaceId = when (rawSpace.lowercase()) {
+                "", "private", "personal" -> CustomSpace.PERSONAL_ID
+                "work" -> CustomSpace.WORK_ID
+                "ghost" -> CustomSpace.GHOST_ID
                 else -> rawSpace
             }
             val space = spaceTypeFromId(normalizedSpaceId)
@@ -1021,11 +1029,7 @@ object QSyncClient {
                 spaceId = normalizedSpaceId,
             )
         }
-        if (parsed.isEmpty() || hasAnySpaceId) return parsed
-        val workPins = parsed.map { p ->
-            p.copy(id = "${p.id}__work", space = SpaceType.WORK, spaceId = CustomSpace.WORK_ID)
-        }
-        return parsed + workPins
+        return ParsedPinsResult(sites = parsed, hasExplicitSpaceIds = hasAnySpaceId)
     }
 
     private fun JSONObject.optNonNullString(key: String): String? {

@@ -1133,7 +1133,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val resolved = normalizeInputToUrl(url)
         val cleanTitle = title.trim().ifBlank { extractHost(resolved).ifBlank { "Shortcut" } }
         val updated = _uiState.value.pinnedSites.map {
-            if (it.id == id) it.copy(title = cleanTitle, url = resolved) else it
+            if (it.id == id) it.copy(title = cleanTitle, url = resolved, spaceId = it.effectiveSpaceId) else it
         }
         _uiState.update { it.copy(pinnedSites = updated) }
         viewModelScope.launch { prefsRepo.setPinnedSites(updated) }
@@ -2731,7 +2731,88 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setWallpaperConfig(config: WallpaperConfig) {
+        _uiState.update { it.copy(wallpaper = config) }
         viewModelScope.launch { prefsRepo.setWallpaperConfig(config) }
+    }
+
+    fun importLocalWallpaper(uri: Uri, mimeType: String) {
+        val appCtx = getApplication<Application>().applicationContext
+        val isVideo = mimeType.startsWith("video/", ignoreCase = true) ||
+            WallpaperConfig.isVideoUri(uri.toString())
+        val isAnimated = mimeType.contains("gif", ignoreCase = true) ||
+            mimeType.contains("webp", ignoreCase = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = runCatching {
+                val dir = java.io.File(appCtx.filesDir, "wallpapers").apply { mkdirs() }
+                val ts = System.currentTimeMillis()
+                val outFile = if (isVideo || isAnimated) {
+                    val ext = when {
+                        mimeType.contains("webm", ignoreCase = true) -> "webm"
+                        mimeType.contains("gif", ignoreCase = true) -> "gif"
+                        mimeType.contains("webp", ignoreCase = true) -> "webp"
+                        isVideo -> "mp4"
+                        else -> "img"
+                    }
+                    val target = java.io.File(dir, "custom_wallpaper_$ts.$ext")
+                    appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                        java.io.FileOutputStream(target).use { output ->
+                            val buf = ByteArray(64 * 1024)
+                            var copied = 0L
+                            val maxBytes = 80L * 1024L * 1024L
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                copied += r
+                                if (copied > maxBytes) error("Selected wallpaper file is too large (>80 MB)")
+                                output.write(buf, 0, r)
+                            }
+                        }
+                    } ?: error("Cannot open wallpaper stream")
+                    target
+                } else {
+                    val boundsOpts = android.graphics.BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                    }
+                    appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                        android.graphics.BitmapFactory.decodeStream(input, null, boundsOpts)
+                    } ?: error("Cannot read image bounds")
+                    val srcMax = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                    var sample = 1
+                    while (srcMax / (sample * 2) >= 1600) {
+                        sample *= 2
+                    }
+                    val decodeOpts = android.graphics.BitmapFactory.Options().apply {
+                        inSampleSize = sample.coerceAtLeast(1)
+                    }
+                    val decoded = appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                        android.graphics.BitmapFactory.decodeStream(input, null, decodeOpts)
+                    } ?: error("Cannot decode selected image")
+                    val target = java.io.File(dir, "custom_wallpaper_$ts.jpg")
+                    try {
+                        java.io.FileOutputStream(target).use { output ->
+                            decoded.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, output)
+                        }
+                    } finally {
+                        decoded.recycle()
+                    }
+                    target
+                }
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.startsWith("custom_wallpaper_") && f.absolutePath != outFile.absolutePath) {
+                        runCatching { f.delete() }
+                    }
+                }
+                Uri.fromFile(outFile).toString()
+            }.getOrNull()
+
+            withContext(Dispatchers.Main) {
+                if (saved != null) {
+                    setLocalWallpaperUri(saved, isVideo = isVideo)
+                } else {
+                    _uiState.update { it.copy(statusBanner = "Could not load selected wallpaper") }
+                }
+            }
+        }
     }
 
     fun setWallpaperPreset(preset: WallpaperPreset) {

@@ -343,10 +343,10 @@ fun NewTabPage(
                 label = "ntpPinnedSpaceSlide",
             ) { targetSpaceId ->
                 val spacePinnedSites = remember(pinnedSites, targetSpaceId) {
-                    if (targetSpaceId == CustomSpace.GHOST_ID) {
-                        pinnedSites.filter { it.effectiveSpaceId == CustomSpace.PERSONAL_ID }
+                    if (targetSpaceId.equals(CustomSpace.GHOST_ID, ignoreCase = true)) {
+                        pinnedSites.filter { it.effectiveSpaceId.equals(CustomSpace.PERSONAL_ID, ignoreCase = true) }
                     } else {
-                        pinnedSites.filter { it.effectiveSpaceId == targetSpaceId }
+                        pinnedSites.filter { it.effectiveSpaceId.equals(targetSpaceId, ignoreCase = true) }
                     }
                 }
                 FlowRow(

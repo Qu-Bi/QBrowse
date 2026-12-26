@@ -206,6 +206,7 @@ fun WallpaperBackdrop(
                         )
                         .setHeader("Accept", "image/*,*/*;q=0.8")
                         .size(720, 1600)
+                        .precision(coil.size.Precision.INEXACT)
                         .crossfade(160)
                         .build()
                 }
@@ -289,6 +290,7 @@ private fun VideoWallpaperPlayer(
             var lastVideoWidth = 0
             var lastVideoHeight = 0
 
+            var listenerRef: Player.Listener? = null
             val listener = object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     lastVideoWidth = videoSize.width
@@ -297,8 +299,14 @@ private fun VideoWallpaperPlayer(
                         applyCenterCropMatrix(textureView, textureView.width, textureView.height, lastVideoWidth, lastVideoHeight)
                     }
                 }
+
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    // Fail gracefully instead of crashing when a video codec/URI is unsupported
+                }
             }
+            listenerRef = listener
             exoPlayer.addListener(listener)
+            textureView.tag = listenerRef
             exoPlayer.setVideoTextureView(textureView)
 
             textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -314,7 +322,11 @@ private fun VideoWallpaperPlayer(
                     }
                 }
 
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                    (textureView.tag as? Player.Listener)?.let { runCatching { exoPlayer.removeListener(it) } }
+                    textureView.tag = null
+                    return true
+                }
                 override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
             }
             textureView

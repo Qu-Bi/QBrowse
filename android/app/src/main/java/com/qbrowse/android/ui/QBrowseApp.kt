@@ -254,7 +254,7 @@ fun QBrowseApp(
             val isVid = mime.startsWith("video/") ||
                 com.qbrowse.android.model.WallpaperConfig.isVideoUri(uri.toString()) ||
                 uri.toString().contains("video", ignoreCase = true)
-            viewModel.setLocalWallpaperUri(uri.toString(), isVideo = isVid)
+            viewModel.importLocalWallpaper(uri, mime.ifBlank { if (isVid) "video/mp4" else "image/*" })
         }
     }
 
@@ -407,9 +407,12 @@ fun QBrowseApp(
         } else {
             state.textHighlightHex
         }
+        val isVideoWallpaper = state.wallpaper.source != com.qbrowse.android.model.WallpaperSource.PRESET &&
+            !state.wallpaper.customUri.isNullOrBlank() &&
+            (state.wallpaper.isVideo || com.qbrowse.android.model.WallpaperConfig.isVideoUri(state.wallpaper.customUri))
         CompositionLocalProvider(
             LocalHazeState provides hazeState,
-            LocalBackdropBlurAvailable provides isInternalComposePage,
+            LocalBackdropBlurAvailable provides (isInternalComposePage && !isVideoWallpaper),
             LocalWebBackdropState provides webBackdropState,
             LocalWebViewBlurred provides isOverlayOverWeb,
             LocalHapticsEnabled provides state.hapticsEnabled,
@@ -495,13 +498,22 @@ fun QBrowseApp(
                     !state.isReaderOpen &&
                     !isPillHiddenByGesture &&
                     activePageError == null
-                val activeBottomChromePx = when {
+                val rawBottomChromePx = when {
                     !isBottomBarShowingOnWeb -> 0
                     isTopAddressBar -> measuredTopModeBottomNavPx
                     else -> measuredBottomPillPx
                 }
-                if (activeBottomChromePx > maxBottomToolbarPx) {
-                    maxBottomToolbarPx = activeBottomChromePx
+                var settledBottomChromePx by remember { mutableIntStateOf(0) }
+                LaunchedEffect(rawBottomChromePx, isBottomBarShowingOnWeb) {
+                    if (!isBottomBarShowingOnWeb || rawBottomChromePx == 0) {
+                        settledBottomChromePx = 0
+                    } else {
+                        delay(200L)
+                        settledBottomChromePx = rawBottomChromePx
+                    }
+                }
+                if (settledBottomChromePx > maxBottomToolbarPx) {
+                    maxBottomToolbarPx = settledBottomChromePx
                 }
                 // Layer 1: New Tab Wallpaper (hazeSource for GPU Liquid Glass blur) + Persistent WebViewPane (BFCache preserved)
                 Box(
@@ -551,12 +563,16 @@ fun QBrowseApp(
                         },
                 ) {
                     if (isInternalComposePage) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .hazeSource(state = hazeState),
-                        ) {
+                        if (isVideoWallpaper) {
                             WallpaperBackdrop(wallpaper = state.wallpaper)
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .hazeSource(state = hazeState),
+                            ) {
+                                WallpaperBackdrop(wallpaper = state.wallpaper)
+                            }
                         }
                     }
                     if (hasAnyWebTab || !isInternalComposePage) {
@@ -585,7 +601,7 @@ fun QBrowseApp(
                             captureBackdropEnabled = qColors.isLiquidGlass,
                             useTextureViewBackend = true,
                             dynamicToolbarMaxHeightPx = maxBottomToolbarPx,
-                            bottomToolbarClippingPx = activeBottomChromePx,
+                            bottomToolbarClippingPx = settledBottomChromePx,
                             textHighlightHex = resolvedHighlightHex,
                             javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
                             backdropRefreshKey = Unit,

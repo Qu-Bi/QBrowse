@@ -4,14 +4,23 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -78,6 +87,7 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import com.qbrowse.android.i18n.LocalQStrings
 import com.qbrowse.android.theme.LocalQBrowseColors
@@ -116,6 +126,66 @@ private fun parseQrValue(raw: String): ParsedQrResult {
     }
 }
 
+private fun extractPackedYPlane(plane: ImageProxy.PlaneProxy, width: Int, height: Int): ByteArray {
+    val buffer = plane.buffer
+    buffer.rewind()
+    val rowStride = plane.rowStride
+    val pixelStride = plane.pixelStride
+    val out = ByteArray(width * height)
+    if (pixelStride == 1 && rowStride == width) {
+        val toCopy = minOf(out.size, buffer.remaining())
+        buffer.get(out, 0, toCopy)
+        return out
+    }
+    val rowBuf = ByteArray(rowStride)
+    val totalAvailable = buffer.remaining()
+    for (row in 0 until height) {
+        val rowStart = row * rowStride
+        if (rowStart >= totalAvailable) break
+        val copyLen = minOf(rowStride, totalAvailable - rowStart)
+        buffer.position(rowStart)
+        buffer.get(rowBuf, 0, copyLen)
+        val outRow = row * width
+        if (pixelStride == 1) {
+            System.arraycopy(rowBuf, 0, out, outRow, minOf(width, copyLen))
+        } else {
+            for (col in 0 until width) {
+                val srcIdx = col * pixelStride
+                if (srcIdx < copyLen) out[outRow + col] = rowBuf[srcIdx]
+            }
+        }
+    }
+    return out
+}
+
+private fun rotateY90(src: ByteArray, width: Int, height: Int): ByteArray {
+    val dst = ByteArray(width * height)
+    for (y in 0 until height) {
+        val srcRow = y * width
+        val dstCol = height - 1 - y
+        for (x in 0 until width) {
+            dst[x * height + dstCol] = src[srcRow + x]
+        }
+    }
+    return dst
+}
+
+private val ALL_SCAN_FORMATS = listOf(
+    BarcodeFormat.QR_CODE,
+    BarcodeFormat.EAN_13,
+    BarcodeFormat.EAN_8,
+    BarcodeFormat.UPC_A,
+    BarcodeFormat.UPC_E,
+    BarcodeFormat.CODE_128,
+    BarcodeFormat.CODE_39,
+    BarcodeFormat.CODE_93,
+    BarcodeFormat.ITF,
+    BarcodeFormat.DATA_MATRIX,
+    BarcodeFormat.AZTEC,
+    BarcodeFormat.PDF_417,
+    BarcodeFormat.CODABAR,
+)
+
 @Composable
 fun QrScannerOverlay(
     onNavigateOrSearch: (String) -> Unit,
@@ -127,6 +197,8 @@ fun QrScannerOverlay(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val hasActiveResult = remember { AtomicBoolean(false) }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -147,33 +219,46 @@ fun QrScannerOverlay(
         contract = ActivityResultContracts.GetContent(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val bmp = BitmapFactory.decodeStream(stream) ?: return@use
-                val pixels = IntArray(bmp.width * bmp.height)
-                bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-                val source = RGBLuminanceSource(bmp.width, bmp.height, pixels)
-                val reader = MultiFormatReader().apply {
-                    setHints(
-                        mapOf(
-                            DecodeHintType.TRY_HARDER to true,
-                            DecodeHintType.POSSIBLE_FORMATS to listOf(
-                                BarcodeFormat.QR_CODE,
-                                BarcodeFormat.EAN_13,
-                                BarcodeFormat.EAN_8,
-                                BarcodeFormat.UPC_A,
-                                BarcodeFormat.CODE_128,
-                                BarcodeFormat.DATA_MATRIX,
-                                BarcodeFormat.AZTEC,
-                                BarcodeFormat.PDF_417,
-                            ),
-                        ),
-                    )
-                }
-                val text = reader.decode(BinaryBitmap(HybridBinarizer(source))).text
-                if (!text.isNullOrBlank()) {
-                    detectedResult = parseQrValue(text)
-                }
+        scope.launch {
+            val decoded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                    var sample = 1
+                    while (maxDim / (sample * 2) >= 1400) sample *= 2
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+                    val bmp = context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, opts)
+                    } ?: return@runCatching null
+                    try {
+                        val pixels = IntArray(bmp.width * bmp.height)
+                        bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                        val source = RGBLuminanceSource(bmp.width, bmp.height, pixels)
+                        val reader = MultiFormatReader().apply {
+                            setHints(
+                                mapOf(
+                                    DecodeHintType.TRY_HARDER to true,
+                                    DecodeHintType.ALSO_INVERTED to true,
+                                    DecodeHintType.POSSIBLE_FORMATS to ALL_SCAN_FORMATS,
+                                ),
+                            )
+                        }
+                        val first = runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text }.getOrNull()
+                        reader.reset()
+                        first ?: runCatching {
+                            reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(source))).text
+                        }.getOrNull().also { reader.reset() }
+                    } finally {
+                        bmp.recycle()
+                    }
+                }.getOrNull()
+            }
+            if (!decoded.isNullOrBlank()) {
+                hasActiveResult.set(true)
+                detectedResult = parseQrValue(decoded)
+            } else {
+                onCopiedNotice("No QR code or barcode detected in image")
             }
         }
     }
@@ -200,15 +285,9 @@ fun QrScannerOverlay(
         MultiFormatReader().apply {
             setHints(
                 mapOf(
-                    DecodeHintType.POSSIBLE_FORMATS to listOf(
-                        BarcodeFormat.QR_CODE,
-                        BarcodeFormat.EAN_13,
-                        BarcodeFormat.EAN_8,
-                        BarcodeFormat.UPC_A,
-                        BarcodeFormat.CODE_128,
-                        BarcodeFormat.DATA_MATRIX,
-                        BarcodeFormat.AZTEC,
-                    ),
+                    DecodeHintType.TRY_HARDER to true,
+                    DecodeHintType.ALSO_INVERTED to true,
+                    DecodeHintType.POSSIBLE_FORMATS to ALL_SCAN_FORMATS,
                 ),
             )
         }
@@ -236,8 +315,10 @@ fun QrScannerOverlay(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     val previewView = PreviewView(ctx).apply {
+                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                     }
+                    val mainExecutor = ContextCompat.getMainExecutor(ctx)
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener(
                         {
@@ -246,33 +327,43 @@ fun QrScannerOverlay(
                                 val preview = Preview.Builder().build().also {
                                     it.surfaceProvider = previewView.surfaceProvider
                                 }
+                                val resSelector = ResolutionSelector.Builder()
+                                    .setResolutionStrategy(
+                                        ResolutionStrategy(
+                                            Size(1280, 720),
+                                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                        ),
+                                    )
+                                    .build()
                                 val analysis = ImageAnalysis.Builder()
+                                    .setResolutionSelector(resSelector)
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .build()
                                     .also { imageAnalysis ->
                                         imageAnalysis.setAnalyzer(analysisExecutor) { proxy ->
                                             try {
-                                                if (detectedResult == null) {
-                                                    val plane = proxy.planes[0]
-                                                    val buffer = plane.buffer
-                                                    val bytes = ByteArray(buffer.remaining())
-                                                    buffer.get(bytes)
-                                                    val source = PlanarYUVLuminanceSource(
-                                                        bytes,
-                                                        plane.rowStride,
-                                                        proxy.height,
-                                                        0,
-                                                        0,
-                                                        proxy.width,
-                                                        proxy.height,
-                                                        false,
-                                                    )
-                                                    val res = runCatching {
-                                                        zxingReader.decodeWithState(BinaryBitmap(HybridBinarizer(source)))
+                                                if (!hasActiveResult.get()) {
+                                                    val w = proxy.width
+                                                    val h = proxy.height
+                                                    val packedY = extractPackedYPlane(proxy.planes[0], w, h)
+                                                    val src = PlanarYUVLuminanceSource(packedY, w, h, 0, 0, w, h, false)
+                                                    var res = runCatching {
+                                                        zxingReader.decodeWithState(BinaryBitmap(HybridBinarizer(src)))
                                                     }.getOrNull()
                                                     zxingReader.reset()
-                                                    if (res != null && res.text.isNotBlank()) {
-                                                        detectedResult = parseQrValue(res.text)
+                                                    if (res == null) {
+                                                        val rotated = rotateY90(packedY, w, h)
+                                                        val rotSrc = PlanarYUVLuminanceSource(rotated, h, w, 0, 0, h, w, false)
+                                                        res = runCatching {
+                                                            zxingReader.decodeWithState(BinaryBitmap(HybridBinarizer(rotSrc)))
+                                                        }.getOrNull()
+                                                        zxingReader.reset()
+                                                    }
+                                                    val decodedText = res?.text
+                                                    if (!decodedText.isNullOrBlank() && hasActiveResult.compareAndSet(false, true)) {
+                                                        mainExecutor.execute {
+                                                            detectedResult = parseQrValue(decodedText)
+                                                        }
                                                     }
                                                 }
                                             } finally {
@@ -289,7 +380,7 @@ fun QrScannerOverlay(
                                 )
                             }
                         },
-                        ContextCompat.getMainExecutor(ctx),
+                        mainExecutor,
                     )
                     previewView
                 },
@@ -495,7 +586,10 @@ fun QrScannerOverlay(
                                 Box(
                                     modifier = Modifier
                                         .glassCard(shape = RoundedCornerShape(14.dp), backgroundColor = qColors.surfaceCard)
-                                        .bounceClick { detectedResult = null }
+                                        .bounceClick {
+                                            hasActiveResult.set(false)
+                                            detectedResult = null
+                                        }
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                 ) {
                                     Text("Rescan", color = qColors.textPrimary, fontSize = 12.5.sp)
@@ -555,7 +649,10 @@ fun QrScannerOverlay(
                                 Box(
                                     modifier = Modifier
                                         .glassCard(shape = RoundedCornerShape(14.dp), backgroundColor = qColors.surfaceCard)
-                                        .bounceClick { detectedResult = null }
+                                        .bounceClick {
+                                            hasActiveResult.set(false)
+                                            detectedResult = null
+                                        }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
                                     Text("Rescan", color = qColors.textSecondary, fontSize = 12.sp)

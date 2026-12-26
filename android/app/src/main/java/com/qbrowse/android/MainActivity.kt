@@ -86,11 +86,29 @@ class MainActivity : FragmentActivity() {
                 onEnterPip = { enterBrowserPip() },
             )
         }
+        window.decorView.post {
+            if (!isDestroyed) enableHighRefreshRate()
+        }
         window.decorView.postDelayed({
             if (!isDestroyed) {
                 GeckoEngine.getRuntime(applicationContext)
             }
         }, 250L)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        enableHighRefreshRate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enableHighRefreshRate()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enableHighRefreshRate()
     }
 
     private fun enableHighRefreshRate() {
@@ -111,6 +129,10 @@ class MainActivity : FragmentActivity() {
                 lp.preferredDisplayModeId = bestMode.modeId
                 lp.preferredRefreshRate = bestMode.refreshRate
                 window.attributes = lp
+            }
+            if (Build.VERSION.SDK_INT >= 35) {
+                window.setFrameRateBoostOnTouchEnabled(true)
+                window.decorView.requestedFrameRate = android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
             }
         }
     }
