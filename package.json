@@ -9,7 +9,7 @@
   },
   "private": false,
   "license": "MIT",
-  "version": "1.6.5",
+  "version": "1.6.6",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

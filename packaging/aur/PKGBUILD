@@ -1,6 +1,6 @@
 # Maintainer: QuBI <qu@qubirpi3b.tk>
 pkgname=qbrowse-bin
-pkgver=1.6.5
+pkgver=1.6.6
 pkgrel=1
 pkgdesc="Privacy-first desktop browser powered by an in-process Rust core"
 arch=('x86_64')
