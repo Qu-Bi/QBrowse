@@ -81,6 +81,7 @@ import com.qbrowse.android.model.SearchEngine
 import com.qbrowse.android.theme.LocalLiveGlGlassActive
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
+import com.qbrowse.android.theme.glassCard
 import com.qbrowse.android.theme.liquidGlassSurface
 import com.qbrowse.android.theme.qStatusBarsPadding
 import com.qbrowse.android.ui.rememberQBrowseHaptics
@@ -212,6 +213,7 @@ fun OmniboxOverlay(
                 webBackdrop = null,
                 borderColor = qColors.spaceAccent.copy(alpha = 0.55f),
                 tintScale = 0.72f,
+                priority = 1,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp),
@@ -306,27 +308,26 @@ fun OmniboxOverlay(
             ) {
                 items(listOf("!g Google", "!yt YouTube", "!gh GitHub", "!w Wiki", "!ddg DDG", "!t Torrents")) { chip ->
                     val prefix = chip.substringBefore(" ") + " "
-                    WebBackdropGlassContainer(
-                        shape = RoundedCornerShape(999.dp),
-                        webBackdrop = null,
-                        borderColor = qColors.uniformBorder,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .bounceClick {
-                                    val next = if (!query.startsWith(prefix)) prefix + query.trimStart() else query
-                                    tfv = TextFieldValue(next, TextRange(next.length))
-                                    onQueryChanged(next)
-                                }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = chip,
-                                color = qColors.spaceAccent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
+                    Box(
+                        modifier = Modifier
+                            .glassCard(
+                                shape = RoundedCornerShape(999.dp),
+                                backgroundColor = qColors.surfaceElevated.copy(alpha = 0.72f),
+                                borderColor = qColors.uniformBorder,
                             )
-                        }
+                            .bounceClick {
+                                val next = if (!query.startsWith(prefix)) prefix + query.trimStart() else query
+                                tfv = TextFieldValue(next, TextRange(next.length))
+                                onQueryChanged(next)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = chip,
+                            color = qColors.spaceAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
                 }
             }
@@ -337,6 +338,7 @@ fun OmniboxOverlay(
                     shape = RoundedCornerShape(24.dp),
                     webBackdrop = null,
                     borderColor = qColors.uniformBorder,
+                    priority = 1,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                 LazyColumn(

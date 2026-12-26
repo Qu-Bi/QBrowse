@@ -74,7 +74,7 @@ object QBrowseImageLoader {
                 .diskCache {
                     DiskCache.Builder()
                         .directory(File(appCtx.cacheDir, "wallpaper_cache"))
-                        .maxSizePercent(0.02)
+                        .maxSizeBytes(32L * 1024L * 1024L)
                         .build()
                 }
                 .components {

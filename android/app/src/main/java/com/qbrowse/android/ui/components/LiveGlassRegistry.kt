@@ -10,23 +10,25 @@ import kotlin.math.abs
 class LiveGlassRegistry {
     companion object {
         const val MAX_REGIONS = 6
+        const val MAX_SLOTS = 24
         private const val GEOM_EPS = 0.25f
         private const val ALPHA_EPS = 0.005f
     }
 
     private val lock = Any()
-    private val inUse = BooleanArray(MAX_REGIONS)
-    private val active = BooleanArray(MAX_REGIONS)
-    private val left = FloatArray(MAX_REGIONS)
-    private val top = FloatArray(MAX_REGIONS)
-    private val right = FloatArray(MAX_REGIONS)
-    private val bottom = FloatArray(MAX_REGIONS)
-    private val rTR = FloatArray(MAX_REGIONS)
-    private val rBR = FloatArray(MAX_REGIONS)
-    private val rTL = FloatArray(MAX_REGIONS)
-    private val rBL = FloatArray(MAX_REGIONS)
-    private val alpha = FloatArray(MAX_REGIONS)
-    private val tintScale = FloatArray(MAX_REGIONS) { 1f }
+    private val inUse = BooleanArray(MAX_SLOTS)
+    private val active = BooleanArray(MAX_SLOTS)
+    private val left = FloatArray(MAX_SLOTS)
+    private val top = FloatArray(MAX_SLOTS)
+    private val right = FloatArray(MAX_SLOTS)
+    private val bottom = FloatArray(MAX_SLOTS)
+    private val rTR = FloatArray(MAX_SLOTS)
+    private val rBR = FloatArray(MAX_SLOTS)
+    private val rTL = FloatArray(MAX_SLOTS)
+    private val rBL = FloatArray(MAX_SLOTS)
+    private val alpha = FloatArray(MAX_SLOTS)
+    private val tintScale = FloatArray(MAX_SLOTS) { 1f }
+    private val priority = IntArray(MAX_SLOTS)
 
     @Volatile
     var blurRadiusDp: Float = 22f
@@ -45,10 +47,11 @@ class LiveGlassRegistry {
 
     fun acquireSlot(): Int {
         synchronized(lock) {
-            for (i in 0 until MAX_REGIONS) {
+            for (i in 0 until MAX_SLOTS) {
                 if (!inUse[i]) {
                     inUse[i] = true
                     active[i] = false
+                    priority[i] = 0
                     return i
                 }
             }
@@ -57,7 +60,7 @@ class LiveGlassRegistry {
     }
 
     fun releaseSlot(slotId: Int) {
-        if (slotId !in 0 until MAX_REGIONS) return
+        if (slotId !in 0 until MAX_SLOTS) return
         val wasActive: Boolean
         synchronized(lock) {
             wasActive = active[slotId]
@@ -70,7 +73,7 @@ class LiveGlassRegistry {
     }
 
     fun deactivateSlot(slotId: Int) {
-        if (slotId !in 0 until MAX_REGIONS) return
+        if (slotId !in 0 until MAX_SLOTS) return
         val wasActive: Boolean
         synchronized(lock) {
             wasActive = active[slotId]
@@ -93,11 +96,14 @@ class LiveGlassRegistry {
         rBottomLeftPx: Float,
         alphaVal: Float = 1f,
         tintScaleVal: Float = 1f,
+        priorityVal: Int = 0,
     ) {
-        if (slotId !in 0 until MAX_REGIONS) return
+        if (slotId !in 0 until MAX_SLOTS) return
+        val clampedPrio = priorityVal.coerceIn(0, 2)
         val changed: Boolean
         synchronized(lock) {
             changed = !active[slotId] ||
+                priority[slotId] != clampedPrio ||
                 abs(left[slotId] - leftPx) > GEOM_EPS ||
                 abs(top[slotId] - topPx) > GEOM_EPS ||
                 abs(right[slotId] - rightPx) > GEOM_EPS ||
@@ -120,6 +126,7 @@ class LiveGlassRegistry {
                 rBL[slotId] = rBottomLeftPx
                 alpha[slotId] = alphaVal
                 tintScale[slotId] = tintScaleVal
+                priority[slotId] = clampedPrio
             }
         }
         if (changed) {
@@ -130,7 +137,7 @@ class LiveGlassRegistry {
     fun clearAllActive() {
         var anyActive = false
         synchronized(lock) {
-            for (i in 0 until MAX_REGIONS) {
+            for (i in 0 until MAX_SLOTS) {
                 if (active[i]) {
                     active[i] = false
                     anyActive = true
@@ -166,39 +173,42 @@ class LiveGlassRegistry {
     ): Int {
         var count = 0
         synchronized(lock) {
-            for (i in 0 until MAX_REGIONS) {
-                if (!active[i]) continue
-                val a = alpha[i]
-                if (a <= 0.01f) continue
-                val l = left[i] - originX
-                val t = top[i] - originY
-                val r = right[i] - originX
-                val b = bottom[i] - originY
-                val w = r - l
-                val h = b - t
-                if (w < 2f || h < 2f) continue
-                if (r <= 0f || l >= viewportW || b <= 0f || t >= viewportH) continue
-                val cx = (l + r) * 0.5f
-                val cy = (t + b) * 0.5f
-                val halfW = w * 0.5f
-                val halfH = h * 0.5f
-                val maxR = minOf(halfW, halfH).coerceAtLeast(0f)
+            for (targetPrio in 2 downTo 0) {
+                for (i in 0 until MAX_SLOTS) {
+                    if (!active[i] || priority[i] != targetPrio) continue
+                    val a = alpha[i]
+                    if (a <= 0.01f) continue
+                    val l = left[i] - originX
+                    val t = top[i] - originY
+                    val r = right[i] - originX
+                    val b = bottom[i] - originY
+                    val w = r - l
+                    val h = b - t
+                    if (w < 2f || h < 2f) continue
+                    if (r <= 0f || l >= viewportW || b <= 0f || t >= viewportH) continue
+                    val cx = (l + r) * 0.5f
+                    val cy = (t + b) * 0.5f
+                    val halfW = w * 0.5f
+                    val halfH = h * 0.5f
+                    val maxR = minOf(halfW, halfH).coerceAtLeast(0f)
 
-                val rBase = count * 4
-                outRects[rBase] = cx
-                outRects[rBase + 1] = cy
-                outRects[rBase + 2] = halfW
-                outRects[rBase + 3] = halfH
+                    val rBase = count * 4
+                    outRects[rBase] = cx
+                    outRects[rBase + 1] = cy
+                    outRects[rBase + 2] = halfW
+                    outRects[rBase + 3] = halfH
 
-                outRadii[rBase] = rTR[i].coerceIn(0f, maxR)
-                outRadii[rBase + 1] = rBR[i].coerceIn(0f, maxR)
-                outRadii[rBase + 2] = rTL[i].coerceIn(0f, maxR)
-                outRadii[rBase + 3] = rBL[i].coerceIn(0f, maxR)
+                    outRadii[rBase] = rTR[i].coerceIn(0f, maxR)
+                    outRadii[rBase + 1] = rBR[i].coerceIn(0f, maxR)
+                    outRadii[rBase + 2] = rTL[i].coerceIn(0f, maxR)
+                    outRadii[rBase + 3] = rBL[i].coerceIn(0f, maxR)
 
-                val pBase = count * 2
-                outParams[pBase] = a.coerceIn(0f, 1f)
-                outParams[pBase + 1] = tintScale[i].coerceIn(0f, 2f)
-                count += 1
+                    val pBase = count * 2
+                    outParams[pBase] = a.coerceIn(0f, 1f)
+                    outParams[pBase + 1] = tintScale[i].coerceIn(0f, 2f)
+                    count += 1
+                    if (count >= MAX_REGIONS) return count
+                }
             }
         }
         return count

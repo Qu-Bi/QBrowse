@@ -186,6 +186,7 @@ fun GlassSheetContainer(
                     blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                     borderColor = null,
                     tintScale = 0.68f,
+                    priority = 1,
                     modifier = Modifier.matchParentSize(),
                 )
             } else {
@@ -356,6 +357,7 @@ fun GlassModalDialog(
                         shape = dialogShape,
                         blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                         borderColor = null,
+                        priority = 1,
                         modifier = Modifier.matchParentSize(),
                     )
                 } else {
