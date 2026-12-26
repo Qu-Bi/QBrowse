@@ -1870,11 +1870,12 @@ export default function ContextMenuProvider({ children }) {
                     if (ui.isSplitView) {
                         ui.parkOrCloseSplitViewForTabSwitch?.({ instant: true });
                     }
+                    const now = Date.now();
                     setTabs(currentTabs.map(t => ({ 
                         ...t, 
                         active: t.id === tab.id,
                         suspended: t.id === tab.id ? false : t.suspended,
-                        lastActiveAt: t.id === tab.id ? Date.now() : t.lastActiveAt
+                        lastActiveAt: t.id === tab.id ? now : (t.active ? now - 1 : t.lastActiveAt)
                     })));
                     ui.setCurrentUrl(tab.url || '');
                     closePinnedContextMenu();

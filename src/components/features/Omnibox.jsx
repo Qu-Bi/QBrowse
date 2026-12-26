@@ -1168,7 +1168,7 @@ export default function Omnibox() {
             setSelectedOptionText(null);
             setSearchQuery(trigger);
             originalQueryRef.current = trigger;
-        } else if (e.key === 'Tab') {
+        } else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
             if (!activeBang && !isCommandMode) {
                 const trimmedInput = searchQuery.trim();
@@ -1249,6 +1249,7 @@ export default function Omnibox() {
         if (!isOmniboxOpen) return;
         const handleWindowKeyDown = (e) => {
             if (e.target === searchInputRef.current) return;
+            if (e.key === 'Tab' && (e.ctrlKey || e.metaKey || e.altKey)) return;
             if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
                 handleOmniboxKeyDown(e);
             }

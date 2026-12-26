@@ -1701,6 +1701,11 @@ function createWindow(options = {}) {
   win.on('blur', () => {
     syncPhysicalCtrlToWindowWebviews(win, false);
     emitWindowFocusState(win, { isFocused: false });
+    try {
+      if (!win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+        win.webContents.send('global-keyup', { key: 'Control', code: 'ControlLeft', control: false, meta: false });
+      }
+    } catch (_) {}
   });
 
   const hasActiveMediaPlayback = () => {
@@ -2730,6 +2735,7 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
             const ctrlCodeLower = String(input.code || '').toLowerCase();
             const isCtrlOrMetaInput = ctrlKeyLower === 'control' || ctrlKeyLower === 'meta' ||
                                       ctrlCodeLower.startsWith('control') || ctrlCodeLower.startsWith('meta');
+            const isTabInput = ctrlCodeLower === 'tab' || ctrlKeyLower === 'tab' || ctrlKeyLower === 'iso_left_tab' || ctrlKeyLower === 'backtab';
             if (isCtrlOrMetaInput) {
                 if (input.type === 'keyUp') {
                     syncPhysicalCtrlToWindowWebviews(targetWin, false);
@@ -2738,20 +2744,40 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
                 }
             }
 
+            if (input.type === 'keyUp') {
+                if (isCtrlOrMetaInput || (isTabInput && !input.control && !input.meta)) {
+                    try {
+                        targetWin.webContents.send('global-keyup', {
+                            key: input.key,
+                            code: input.code,
+                            control: Boolean(input.control),
+                            meta: Boolean(input.meta)
+                        });
+                    } catch (e) {}
+                }
+                return;
+            }
+
+            if (input.type === 'keyDown' && isTabInput && input.control && !input.meta && !input.alt) {
+                event.preventDefault();
+                if (!input.isAutoRepeat) {
+                    try {
+                        targetWin.webContents.send('global-shortcut', {
+                            shortcut: 'cmd+tab',
+                            shift: Boolean(input.shift),
+                            alt: false
+                        });
+                    } catch (e) {}
+                }
+                return;
+            }
+
             // If event originates from mainWindow itself, mainWindow's React DOM listeners handle it.
             // Skipping here prevents double-dispatching shortcuts (such as double Tab cycling).
             if (targetWin && contents === targetWin.webContents) {
                 return;
             }
 
-            if (input.type === 'keyUp') {
-                if (isCtrlOrMetaInput) {
-                    try {
-                        targetWin.webContents.send('global-keyup', { key: input.key, code: input.code, control: input.control, meta: input.meta });
-                    } catch(e) {}
-                }
-                return;
-            }
             if (input.type !== 'keyDown') return;
 
             // Shift+Escape -> Task Manager
@@ -2841,16 +2867,6 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
                             targetWin.webContents.send('global-shortcut', { shortcut: 'escape', shift: input.shift });
                         } catch(e) {}
                         // CRITICAL: Do not preventDefault or steal focus on escape!
-                        return;
-                    }
-
-                    if (shortcut === 'cmd+tab') {
-                        if (input.isAutoRepeat) {
-                            return;
-                        }
-                        try {
-                            targetWin.webContents.send('global-shortcut', { shortcut: 'cmd+tab', shift: input.shift });
-                        } catch(e) {}
                         return;
                     }
 

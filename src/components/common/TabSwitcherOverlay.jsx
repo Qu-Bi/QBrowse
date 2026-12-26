@@ -7,6 +7,7 @@ import useUIStore, { getAnimationTimeout } from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import { useTranslation } from '../../i18n/index';
 import { getSafeFaviconUrl } from '../../utils/networkPrivacy';
+import { shouldConfirmSwitcherOnKeyUp } from '../../utils/tabSwitcherHelpers';
 
 const SPACE_ICONS = {
     User,
@@ -86,18 +87,16 @@ export default function TabSwitcherOverlay() {
         };
 
         const handleKeyUp = (e) => {
-            const keyLower = (e.key || '').toLowerCase();
-            const codeLower = (e.code || '').toLowerCase();
-            if (keyLower === 'control' || keyLower === 'meta' || codeLower.startsWith('control') || codeLower.startsWith('meta')) {
+            if (shouldConfirmSwitcherOnKeyUp(e)) {
                 confirmSwitcher();
             }
         };
 
         window.addEventListener('keydown', handleKeyDown);
-        window.addEventListener('keyup', handleKeyUp);
+        window.addEventListener('keyup', handleKeyUp, true);
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
-            window.removeEventListener('keyup', handleKeyUp);
+            window.removeEventListener('keyup', handleKeyUp, true);
         };
     }, [showSwitcher, showSwitcherUI, cycleSwitcher, confirmSwitcher, cancelSwitcher]);
 

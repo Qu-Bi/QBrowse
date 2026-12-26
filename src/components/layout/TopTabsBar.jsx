@@ -168,7 +168,7 @@ export default function TopTabsBar({
             ...item,
             active: item.id === tab.id,
             suspended: item.id === tab.id ? false : item.suspended,
-            lastActiveAt: item.id === tab.id ? now : item.lastActiveAt
+            lastActiveAt: item.id === tab.id ? now : (item.active ? now - 1 : item.lastActiveAt)
         })));
         useUIStore.getState().setCurrentUrl(tab.url || '');
     };

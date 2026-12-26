@@ -6,6 +6,12 @@ import { getFocusedSplitTab } from '../utils/pinnedAppHelpers';
 import { shouldCloseWindowOnLastTab, requestCloseCurrentWindow } from '../utils/tabCloseHelpers';
 import { t } from '../i18n/index';
 import { resolveActionForEvent } from '../utils/shortcutRegistry';
+import {
+    isTabKeyInput,
+    isCtrlOrMetaKeyInput,
+    isCtrlTabShortcutInput,
+    shouldConfirmSwitcherOnKeyUp
+} from '../utils/tabSwitcherHelpers';
 
 export const handleEscapeDismissal = () => {
     const uiStore = useUIStore.getState();
@@ -810,7 +816,7 @@ export const executeShortcut = (key, shift = false, alt = false) => {
         // Tab Switcher (Cmd+Tab)
         case 'tab': {
             const now = Date.now();
-            if (now - lastTabShortcutTime < 50) {
+            if (now - lastTabShortcutTime < 25) {
                 break;
             }
             lastTabShortcutTime = now;
@@ -1066,10 +1072,19 @@ export default function useGlobalShortcuts() {
                 return;
             }
 
+            // Authoritative DOM fallback for Ctrl+Tab / Ctrl+Shift+Tab (non-Electron or test environments)
+            if (isCtrlTabShortcutInput(e)) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!e.repeat) {
+                    executeShortcut('tab', e.shiftKey, false);
+                }
+                return;
+            }
+
             // Route modifier / function-key combos through the customizable shortcut registry
             if (cmdOrCtrl || e.altKey || /^f\d{1,2}$/i.test(e.key || '')) {
-                if (cmdOrCtrl && (e.key || '').toLowerCase() === 'tab' && e.repeat) {
-                    e.preventDefault();
+                if (isTabKeyInput(e)) {
                     return;
                 }
                 const uiState = useUIStore.getState();
@@ -1085,8 +1100,7 @@ export default function useGlobalShortcuts() {
             }
 
             if (cmdOrCtrl) {
-                if (e.key.toLowerCase() === 'tab' && e.repeat) {
-                    e.preventDefault();
+                if (isTabKeyInput(e)) {
                     return;
                 }
                 e.preventDefault();
@@ -1099,16 +1113,12 @@ export default function useGlobalShortcuts() {
         };
 
         const handleKeyUp = (e) => {
-            const keyLower = (e.key || '').toLowerCase();
-            const codeLower = (e.code || '').toLowerCase();
-            const isCtrlOrMeta = keyLower === 'control' || keyLower === 'meta' || 
-                                 codeLower.startsWith('control') || codeLower.startsWith('meta');
-            if (isCtrlOrMeta) {
+            if (isCtrlOrMetaKeyInput(e)) {
                 isHostPhysicalCtrl = false;
-                const uiStore = useUIStore.getState();
-                if (uiStore.showSwitcher) {
-                    uiStore.confirmSwitcher();
-                }
+            }
+            const uiStore = useUIStore.getState();
+            if (uiStore.showSwitcher && shouldConfirmSwitcherOnKeyUp(e)) {
+                uiStore.confirmSwitcher();
             }
         };
 
@@ -1251,7 +1261,7 @@ export default function useGlobalShortcuts() {
         };
 
         window.addEventListener('keydown', handleKeyDown);
-        window.addEventListener('keyup', handleKeyUp);
+        window.addEventListener('keyup', handleKeyUp, true);
         window.addEventListener('wheel', handleWheel, { passive: false, capture: true });
         document.addEventListener('wheel', handleWheel, { passive: false, capture: true });
         window.addEventListener('blur', handleBlur);
@@ -1264,6 +1274,11 @@ export default function useGlobalShortcuts() {
                 
                 if (shortcut === 'escape') {
                     handleEscapeDismissal();
+                    return;
+                }
+
+                if (shortcut === 'cmd+tab') {
+                    executeShortcut('tab', Boolean(shift), false);
                     return;
                 }
 
@@ -1305,11 +1320,12 @@ export default function useGlobalShortcuts() {
 
         if (window.electronAPI && window.electronAPI.onGlobalKeyUp) {
             window.electronAPI.onGlobalKeyUp((data) => {
-                const keyLower = (data?.key || '').toLowerCase();
-                const codeLower = (data?.code || '').toLowerCase();
-                const isCtrlOrMeta = keyLower === 'control' || keyLower === 'meta' || 
-                                     codeLower.startsWith('control') || codeLower.startsWith('meta');
-                if (isCtrlOrMeta) {
+                if (shouldConfirmSwitcherOnKeyUp({
+                    key: data?.key,
+                    code: data?.code,
+                    ctrlKey: Boolean(data?.control),
+                    metaKey: Boolean(data?.meta)
+                })) {
                     isHostPhysicalCtrl = false;
                     const ui = useUIStore.getState();
                     if (ui.showSwitcher) {
@@ -1325,6 +1341,11 @@ export default function useGlobalShortcuts() {
                 if (isHostPhysicalCtrl) {
                     isHostPinchActive = false;
                     clearTimeout(hostPinchResetTimer);
+                } else {
+                    const ui = useUIStore.getState();
+                    if (ui.showSwitcher) {
+                        ui.confirmSwitcher();
+                    }
                 }
             });
         }
@@ -1335,7 +1356,7 @@ export default function useGlobalShortcuts() {
             clearTimeout(hostPinchResetTimer);
             clearTimeout(pageWheelResetTimer);
             window.removeEventListener('keydown', handleKeyDown);
-            window.removeEventListener('keyup', handleKeyUp);
+            window.removeEventListener('keyup', handleKeyUp, true);
             window.removeEventListener('wheel', handleWheel, { capture: true });
             document.removeEventListener('wheel', handleWheel, { capture: true });
             window.removeEventListener('blur', handleBlur);

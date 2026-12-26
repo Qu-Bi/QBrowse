@@ -1183,7 +1183,7 @@ export default function useOmniboxEngine({
             setSelectedOptionText(null);
             setInputValue(trigger);
             originalQueryRef.current = trigger;
-        } else if (e.key === 'Tab') {
+        } else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
             e.preventDefault();
             if (!activeBang && !isCommandMode) {
                 const trimmedInput = inputValue.trim();
