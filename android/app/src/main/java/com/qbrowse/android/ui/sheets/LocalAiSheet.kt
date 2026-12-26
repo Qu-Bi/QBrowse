@@ -23,10 +23,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qbrowse.android.model.GeminiNanoAvailability
 import com.qbrowse.android.model.LocalAiTier
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
@@ -60,6 +63,7 @@ fun LocalAiSheet(
     isGenerating: Boolean,
     responseText: String,
     engineStatusLabel: String = "",
+    geminiNanoAvailability: GeminiNanoAvailability = GeminiNanoAvailability.CHECKING,
     gemmaModelLoaded: Boolean = false,
     isDownloadingModel: Boolean = false,
     downloadProgress: Float = 0f,
@@ -118,6 +122,112 @@ fun LocalAiSheet(
             if (engineStatusLabel.isNotBlank()) append(" • $engineStatusLabel")
         }
         Text(statusText, color = qColors.textSecondary, fontSize = 11.sp)
+
+        AnimatedVisibility(visible = tier == LocalAiTier.GEMINI_NANO) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                when (geminiNanoAvailability) {
+                    GeminiNanoAvailability.UNAVAILABLE -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(
+                                    shape = RoundedCornerShape(14.dp),
+                                    backgroundColor = qColors.surfaceCard,
+                                    borderColor = qColors.uniformBorder,
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = qColors.spaceAccent,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "Gemini Nano 3rd-party API unavailable",
+                                    color = qColors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Text(
+                                text = "Google restricts third-party AICore access to Pixel 9+ & Galaxy S25+ (Galaxy S24 reserves Gemini Nano for system apps).",
+                                color = qColors.textSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassCard(
+                                        shape = RoundedCornerShape(999.dp),
+                                        backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                        borderColor = qColors.spaceAccent.copy(alpha = 0.45f),
+                                    )
+                                    .bounceClick { onSelectTier(LocalAiTier.GEMMA_3_1B) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = qColors.spaceAccent,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Switch to Compact LLM (GPU)",
+                                    color = qColors.spaceAccent,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                    GeminiNanoAvailability.AVAILABLE -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(
+                                    shape = RoundedCornerShape(14.dp),
+                                    backgroundColor = qColors.shieldGreen.copy(alpha = 0.10f),
+                                    borderColor = qColors.shieldGreen.copy(alpha = 0.30f),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = qColors.shieldGreen, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Gemini Nano (AICore) ready on-device", color = qColors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    GeminiNanoAvailability.DOWNLOADABLE -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(
+                                    shape = RoundedCornerShape(14.dp),
+                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.12f),
+                                    borderColor = qColors.spaceAccent.copy(alpha = 0.32f),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Gemini Nano downloadable via AICore on first prompt", color = qColors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    GeminiNanoAvailability.CHECKING -> Unit
+                }
+            }
+        }
 
         AnimatedVisibility(visible = tier == LocalAiTier.GEMMA_3_1B) {
             Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -279,7 +389,7 @@ fun LocalAiSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = qColors.spaceAccent)
                     Spacer(Modifier.width(10.dp))
-                    Text("Extracting & reasoning on-device…", color = qColors.textSecondary, fontSize = 13.sp)
+                    Text(engineStatusLabel.ifBlank { "Extracting & reasoning on-device…" }, color = qColors.textSecondary, fontSize = 13.sp)
                 }
             } else {
                 Text(

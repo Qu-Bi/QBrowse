@@ -133,7 +133,7 @@ dependencies {
   implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
   implementation("androidx.browser:browser:1.8.0")
   implementation("androidx.work:work-runtime-ktx:2.10.0")
-  implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
+  implementation("com.google.mlkit:genai-prompt:1.0.0")
   implementation("com.google.mediapipe:tasks-genai:0.10.35")
 
   // CameraX + ZXing for built-in Omnibox QR & Barcode Scanner

@@ -526,6 +526,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (sheet == ActiveSheet.DOWNLOADS && (downloadsTab == DownloadsTab.TORRENTS || _uiState.value.downloadsTab == DownloadsTab.TORRENTS)) {
             ensureTorrentEngineStarted()
         }
+        if (sheet == ActiveSheet.LOCAL_AI) {
+            _uiState.update { it.copy(gemmaModelLoaded = localAiEngine.findGemmaModelFile() != null) }
+            refreshGeminiNanoStatus()
+        }
     }
 
     fun closeSheet() {
@@ -3624,8 +3628,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setStopSeedingOnComplete(enabled) }
     }
 
+    private fun refreshGeminiNanoStatus() {
+        viewModelScope.launch {
+            val status = localAiEngine.checkGeminiNanoAvailability()
+            _uiState.update { it.copy(geminiNanoAvailability = status) }
+        }
+    }
+
     fun setLocalAiTier(tier: LocalAiTier) {
+        _uiState.update { it.copy(localAiTier = tier) }
         viewModelScope.launch { prefsRepo.setLocalAiTier(tier) }
+        if (tier == LocalAiTier.GEMINI_NANO) {
+            refreshGeminiNanoStatus()
+        }
     }
 
     fun showToast(message: String) {

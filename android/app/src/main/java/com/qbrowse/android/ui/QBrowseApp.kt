@@ -1714,6 +1714,7 @@ fun QBrowseApp(
                             isGenerating = state.isAiGenerating,
                             responseText = state.aiResponseText,
                             engineStatusLabel = state.aiEngineStatusLabel,
+                            geminiNanoAvailability = state.geminiNanoAvailability,
                             gemmaModelLoaded = state.gemmaModelLoaded,
                             isDownloadingModel = state.isAiDownloading,
                             downloadProgress = state.aiDownloadProgress,

@@ -357,8 +357,15 @@ enum class DockAction(val label: String) {
 
 enum class LocalAiTier(val label: String, val subtitle: String, val footprint: String) {
     GEMINI_NANO("Gemini Nano (AICore)", "System-managed NPU, zero app storage", "0 MB"),
-    GEMMA_3_1B("Compact LLM (Local)", "Opt-in Q8 model, auto-unloads after 45s", "~500 MB"),
+    GEMMA_3_1B("Compact LLM (Local)", "On-device Q8 model (GPU/CPU), auto-unloads after 45s", "~500 MB"),
     READER_FAST("Reader Pre-Extract", "Ultra-fast Rust extraction + lightweight summary", "0 MB"),
+}
+
+enum class GeminiNanoAvailability {
+    CHECKING,
+    AVAILABLE,
+    DOWNLOADABLE,
+    UNAVAILABLE,
 }
 
 enum class ActiveSheet {
@@ -831,6 +838,7 @@ data class BrowserUiState(
     val isReaderOpen: Boolean = false,
     val aiResponseText: String = "",
     val aiEngineStatusLabel: String = "",
+    val geminiNanoAvailability: GeminiNanoAvailability = GeminiNanoAvailability.CHECKING,
     val gemmaModelLoaded: Boolean = false,
     val isAiDownloading: Boolean = false,
     val aiDownloadProgress: Float = 0f,

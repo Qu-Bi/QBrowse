@@ -9,6 +9,7 @@ import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.GenerativeModel
+import com.qbrowse.android.model.GeminiNanoAvailability
 import com.qbrowse.android.model.LocalAiTier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,9 @@ class LocalAiEngine(
     private val appContext = context.applicationContext
     private var gemmaInference: LlmInference? = null
     private var loadedModelPath: String? = null
+    private var loadedBackendLabel: String = "CPU"
+    @Volatile
+    private var gpuBackendFailed: Boolean = false
     private var unloadJob: Job? = null
     private var nanoClient: GenerativeModel? = null
     private var nanoWarmedUp = false
@@ -90,6 +94,7 @@ class LocalAiEngine(
                 }
             }
             unloadGemma()
+            gpuBackendFailed = false
             if (finalFile.exists()) finalFile.delete()
             if (!partFile.renameTo(finalFile)) {
                 error("Failed to finalize downloaded model")
@@ -114,6 +119,7 @@ class LocalAiEngine(
                 }
             } ?: error("Unable to open selected model file")
             unloadGemma()
+            gpuBackendFailed = false
             dest
         }
     }
@@ -124,6 +130,22 @@ class LocalAiEngine(
         runCatching { gemmaInference?.close() }
         gemmaInference = null
         loadedModelPath = null
+        loadedBackendLabel = "CPU"
+    }
+
+    suspend fun checkGeminiNanoAvailability(): GeminiNanoAvailability = withContext(Dispatchers.IO) {
+        try {
+            val client = nanoClient ?: Generation.getClient().also { nanoClient = it }
+            when (client.checkStatus()) {
+                FeatureStatus.AVAILABLE -> GeminiNanoAvailability.AVAILABLE
+                FeatureStatus.DOWNLOADABLE, FeatureStatus.DOWNLOADING -> GeminiNanoAvailability.DOWNLOADABLE
+                else -> GeminiNanoAvailability.UNAVAILABLE
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            GeminiNanoAvailability.UNAVAILABLE
+        }
     }
 
     private fun scheduleGemmaAutoUnload() {
@@ -170,7 +192,7 @@ class LocalAiEngine(
             LocalAiTier.GEMMA_3_1B -> {
                 val modelFile = findGemmaModelFile()
                 if (modelFile != null) {
-                    val gemmaRes = tryGemmaMediaPipe(modelFile, fullPrompt)
+                    val gemmaRes = tryGemmaMediaPipe(modelFile, fullPrompt, onStatusUpdate)
                     if (gemmaRes != null) return@withContext gemmaRes
                 }
                 LocalAiResult(
@@ -205,7 +227,7 @@ class LocalAiEngine(
             val client = nanoClient ?: Generation.getClient().also { nanoClient = it }
             when (client.checkStatus()) {
                 FeatureStatus.UNAVAILABLE -> {
-                    return null to "AICore reports Gemini Nano is unavailable on this device/Android build. Switch to Compact LLM for on-device AI."
+                    return null to "Google restricts 3rd-party AICore Gemini Nano (ML Kit GenAI) to Pixel 9+ & Galaxy S25+ (Galaxy S24 reserves Gemini Nano for system apps). Switch to Compact LLM for fast GPU-accelerated on-device AI."
                 }
                 FeatureStatus.DOWNLOADABLE, FeatureStatus.DOWNLOADING -> {
                     onStatusUpdate("Downloading Gemini Nano (AICore)…")
@@ -264,37 +286,58 @@ class LocalAiEngine(
         }
     }
 
-    private fun tryGemmaMediaPipe(modelFile: File, prompt: String): LocalAiResult? = runCatching {
-        if (!modelFile.exists() || modelFile.length() < 10_000_000L) return@runCatching null
+    private fun tryGemmaMediaPipe(
+        modelFile: File,
+        prompt: String,
+        onStatusUpdate: (String) -> Unit,
+    ): LocalAiResult? {
+        if (!modelFile.exists() || modelFile.length() < 10_000_000L) return null
         val safePrompt = prompt.trim().take(1_400)
-        if (safePrompt.isBlank()) return@runCatching null
+        if (safePrompt.isBlank()) return null
 
-        val engine = if (gemmaInference != null && loadedModelPath == modelFile.absolutePath) {
-            gemmaInference!!
-        } else {
-            unloadGemma()
-            val options = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(modelFile.absolutePath)
-                .setMaxTokens(1024)
-                .setPreferredBackend(LlmInference.Backend.CPU)
-                .build()
-            LlmInference.createFromOptions(appContext, options).also {
-                gemmaInference = it
-                loadedModelPath = modelFile.absolutePath
+        fun runWithBackend(backend: LlmInference.Backend, label: String): LocalAiResult? {
+            val engine = if (
+                gemmaInference != null &&
+                loadedModelPath == modelFile.absolutePath &&
+                loadedBackendLabel == label
+            ) {
+                gemmaInference!!
+            } else {
+                unloadGemma()
+                onStatusUpdate("Loading Compact LLM ($label)…")
+                val options = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(modelFile.absolutePath)
+                    .setMaxTokens(1024)
+                    .setPreferredBackend(backend)
+                    .build()
+                LlmInference.createFromOptions(appContext, options).also {
+                    gemmaInference = it
+                    loadedModelPath = modelFile.absolutePath
+                    loadedBackendLabel = label
+                }
             }
+            onStatusUpdate("Generating on $label…")
+            val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                .setTopK(40)
+                .setTemperature(0.6f)
+                .build()
+            val output = LlmInferenceSession.createFromOptions(engine, sessionOptions).use { session ->
+                session.addQueryChunk(safePrompt)
+                session.generateResponse().trim()
+            }
+            scheduleGemmaAutoUnload()
+            return if (output.isBlank()) null
+            else LocalAiResult(text = output, engineLabel = "Compact LLM ($label)")
         }
-        val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-            .setTopK(40)
-            .setTemperature(0.6f)
-            .build()
-        val output = LlmInferenceSession.createFromOptions(engine, sessionOptions).use { session ->
-            session.addQueryChunk(safePrompt)
-            session.generateResponse().trim()
+
+        if (!gpuBackendFailed) {
+            val gpuAttempt = runCatching { runWithBackend(LlmInference.Backend.GPU, "GPU") }
+            if (gpuAttempt.isSuccess) return gpuAttempt.getOrNull()
+            gpuBackendFailed = true
+            unloadGemma()
         }
-        scheduleGemmaAutoUnload()
-        if (output.isBlank()) null
-        else LocalAiResult(text = output, engineLabel = "Compact LLM (Local)")
-    }.getOrNull()
+        return runCatching { runWithBackend(LlmInference.Backend.CPU, "CPU") }.getOrNull()
+    }
 
     private fun buildExtractiveFallback(
         header: String,
