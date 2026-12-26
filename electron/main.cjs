@@ -1334,6 +1334,13 @@ try {
     }
 } catch (_) {}
 
+const hostTotalMemGB = os.totalmem() / (1024 * 1024 * 1024);
+const shouldEnableBfcache = userFlags['back-forward-cache'] === 'enabled'
+    ? true
+    : (userFlags['back-forward-cache'] === 'disabled'
+        ? false
+        : (perfMode !== 'eco' && hostTotalMemGB > 8.5));
+
 // Consolidate all Chromium features into a single enable-features switch to avoid command-line overwrite
 const enabledChromiumFeatures = new Set([
     'DocumentPictureInPictureAPI',
@@ -1341,10 +1348,16 @@ const enabledChromiumFeatures = new Set([
     'ParallelDownloading',
     'CanvasOopRasterization',
     'AutomaticLazyImageLoading',
-    'BackForwardCache',
     'V8VmFuture',
     'WebAssemblyTurboshaft'
 ]);
+
+if (shouldEnableBfcache) enabledChromiumFeatures.add('BackForwardCache');
+if (process.platform === 'linux' && isFlagOn('hardware-acceleration', true)) {
+    enabledChromiumFeatures.add('VaapiVideoDecodeLinuxGL');
+    enabledChromiumFeatures.add('VaapiVideoDecoder');
+    enabledChromiumFeatures.add('AcceleratedVideoDecodeLinuxZeroCopyGL');
+}
 
 if (isFlagOn('enable-vulkan', false)) enabledChromiumFeatures.add('Vulkan');
 if (isFlagOn('force-dark-contents', false)) enabledChromiumFeatures.add('WebContentsForceDark');
@@ -1698,16 +1711,6 @@ function createWindow(options = {}) {
     emitWindowFocusState(win, { isFocused: true, isMinimized: false, isVisible: true });
   });
 
-  win.on('blur', () => {
-    syncPhysicalCtrlToWindowWebviews(win, false);
-    emitWindowFocusState(win, { isFocused: false });
-    try {
-      if (!win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-        win.webContents.send('global-keyup', { key: 'Control', code: 'ControlLeft', control: false, meta: false });
-      }
-    } catch (_) {}
-  });
-
   const hasActiveMediaPlayback = () => {
     try {
       return webContents.getAllWebContents().some(
@@ -1717,6 +1720,19 @@ function createWindow(options = {}) {
       return false;
     }
   };
+
+  win.on('blur', () => {
+    syncPhysicalCtrlToWindowWebviews(win, false);
+    if (!hasActiveMediaPlayback()) {
+      try { win.webContents.setBackgroundThrottling(true); } catch (_) {}
+    }
+    emitWindowFocusState(win, { isFocused: false });
+    try {
+      if (!win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+        win.webContents.send('global-keyup', { key: 'Control', code: 'ControlLeft', control: false, meta: false });
+      }
+    } catch (_) {}
+  });
 
   win.on('minimize', () => {
     if (!hasActiveMediaPlayback()) {
@@ -3963,18 +3979,19 @@ function setupSessionDeviceHandlers(sess) {
 // Hardware-Aware Chromium Performance Flags
 try {
     const cpuCores = os.cpus()?.length || 4;
-    const totalMemGB = Math.round(os.totalmem() / (1024 * 1024 * 1024));
 
     // Multithreaded rasterization based on available physical/logical CPU cores
     app.commandLine.appendSwitch('num-raster-threads', String(Math.min(4, Math.max(1, Math.floor(cpuCores / 2)))));
 
-    // Chromium Back-Forward Cache (bfcache) flag
-    app.commandLine.appendSwitch('back-forward-cache', 'enabled');
+    // Chromium Back-Forward Cache (bfcache) flag (disabled on <= 8.5 GiB hosts and eco mode unless explicitly enabled)
+    if (shouldEnableBfcache) {
+        app.commandLine.appendSwitch('back-forward-cache', 'enabled');
+    }
 
-    // Adaptive renderer process limit to keep RAM bounded across all OSes
-    if (totalMemGB <= 6) {
+    // Adaptive renderer process limit (fractional GiB so 8 GB iGPU laptops like 6.7 GiB Vega 8 stay capped at 4)
+    if (hostTotalMemGB <= 8.5) {
         app.commandLine.appendSwitch('renderer-process-limit', '4');
-    } else if (totalMemGB <= 12) {
+    } else if (hostTotalMemGB <= 14.5) {
         app.commandLine.appendSwitch('renderer-process-limit', '8');
     } else {
         app.commandLine.appendSwitch('renderer-process-limit', '12');
@@ -4454,6 +4471,18 @@ app.whenReady().then(async () => {
       }, 4 * 60 * 60 * 1000);
 
       // Memory pressure watchdog: proactively notifies renderers to suspend idle tabs before Linux/OS OOM killer triggers
+      const readLinuxPssKb = (pid) => {
+          if (process.platform !== 'linux' || !pid) return 0;
+          try {
+              const raw = fsSync.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
+              const match = raw.match(/^Pss:\s+(\d+)\s*kB/mi);
+              if (!match) return 0;
+              const kb = Number.parseInt(match[1], 10);
+              return Number.isFinite(kb) && kb > 0 ? kb : 0;
+          } catch (_) {
+              return 0;
+          }
+      };
       let lastMemoryPressureAt = 0;
       const memoryWatchdogTimer = setInterval(() => {
           try {
@@ -4462,7 +4491,12 @@ app.whenReady().then(async () => {
               const metrics = typeof app.getAppMetrics === 'function' ? app.getAppMetrics() : [];
               let totalQBrowseKB = 0;
               for (const m of metrics) {
-                  totalQBrowseKB += Number(m?.memory?.workingSetSize || 0);
+                  const pssKB = readLinuxPssKb(m?.pid);
+                  if (pssKB > 0) {
+                      totalQBrowseKB += pssKB;
+                  } else {
+                      totalQBrowseKB += Number(m?.memory?.privateBytes || m?.memory?.workingSetSize || 0);
+                  }
               }
               const totalQBrowseMB = Math.round(totalQBrowseKB / 1024);
               const totalMemMB = Math.round(os.totalmem() / (1024 * 1024));

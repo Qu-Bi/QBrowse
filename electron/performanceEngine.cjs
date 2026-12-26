@@ -123,8 +123,8 @@ function detectHardwareProfile(gpuInfo = null, isOnBattery = false) {
         reduceVisualsOnEco,
         reduceVisuals: activeTier === 'eco' && reduceVisualsOnEco,
         bfcacheEnabled: currentSettings.bfcacheEnabled !== false,
-        isBfcacheActive: currentSettings.bfcacheEnabled !== false && activeTier !== 'eco',
-        bfcachePages: activeTier === 'ultra' ? 6 : (activeTier === 'balanced' ? 3 : 0),
+        isBfcacheActive: currentSettings.bfcacheEnabled !== false && activeTier !== 'eco' && totalMemGB > 8.5,
+        bfcachePages: activeTier === 'ultra' ? 6 : ((activeTier === 'balanced' && totalMemGB > 8.5) ? 3 : 0),
         gpuRenderer: driverVendor || glRenderer || (isSoftwareGpu ? 'Software (CPU Fallback)' : 'Hardware Accelerated')
     };
 }

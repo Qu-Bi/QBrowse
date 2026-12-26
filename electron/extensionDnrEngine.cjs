@@ -104,12 +104,14 @@ function domainMatches(hostname, domainList) {
   return false;
 }
 
-function compileRule(rawRule, sourceOrder = 0) {
+function compileRule(rawRule, sourceOrder = 0, options = {}) {
   if (!rawRule || typeof rawRule !== 'object' || !rawRule.action) return null;
+  const keepRaw = options.keepRaw !== false;
   const cond = rawRule.condition || {};
   const caseSensitive = Boolean(cond.isUrlFilterCaseSensitive);
 
   let urlRegex = null;
+  let exactDomainFilter = null;
   if (typeof cond.regexFilter === 'string' && cond.regexFilter.length > 0) {
     try {
       urlRegex = new RegExp(cond.regexFilter, caseSensitive ? '' : 'i');
@@ -117,8 +119,20 @@ function compileRule(rawRule, sourceOrder = 0) {
       return null;
     }
   } else if (typeof cond.urlFilter === 'string' && cond.urlFilter.length > 0) {
-    urlRegex = compileUrlFilter(cond.urlFilter, caseSensitive);
-    if (!urlRegex) return null;
+    const pureDomainMatch = cond.urlFilter.match(/^\|\|([a-z0-9.-]+)\^$/i);
+    const candidate = pureDomainMatch ? pureDomainMatch[1].toLowerCase() : '';
+    if (
+      candidate &&
+      candidate.includes('.') &&
+      !candidate.startsWith('.') &&
+      !candidate.endsWith('.') &&
+      !candidate.includes('..')
+    ) {
+      exactDomainFilter = candidate;
+    } else {
+      urlRegex = compileUrlFilter(cond.urlFilter, caseSensitive);
+      if (!urlRegex) return null;
+    }
   }
 
   const requestDomains = Array.isArray(cond.requestDomains)
@@ -149,7 +163,7 @@ function compileRule(rawRule, sourceOrder = 0) {
     : null;
 
   const domainHint = (!requestDomains || requestDomains.length === 0)
-    ? extractDomainHintFromUrlFilter(cond.urlFilter)
+    ? (exactDomainFilter || extractDomainHintFromUrlFilter(cond.urlFilter))
     : null;
 
   return {
@@ -159,6 +173,7 @@ function compileRule(rawRule, sourceOrder = 0) {
     action: rawRule.action,
     domainType: cond.domainType || null,
     urlRegex,
+    exactDomainFilter,
     requestDomains,
     excludedRequestDomains,
     initiatorDomains,
@@ -168,7 +183,7 @@ function compileRule(rawRule, sourceOrder = 0) {
     requestMethods,
     excludedRequestMethods,
     domainHint,
-    raw: rawRule
+    raw: keepRaw ? rawRule : null
   };
 }
 
@@ -300,7 +315,7 @@ class ExtensionDnrEngine {
       }
       const parsed = JSON.parse(fs.readFileSync(rs.path, 'utf8'));
       rs.rules = Array.isArray(parsed)
-        ? parsed.map((r, idx) => compileRule(r, idx)).filter(Boolean)
+        ? parsed.map((r, idx) => compileRule(r, idx, { keepRaw: false })).filter(Boolean)
         : [];
     } catch (_) {
       rs.rules = [];
@@ -318,6 +333,11 @@ class ExtensionDnrEngine {
           if (!domainBuckets.has(d)) domainBuckets.set(d, []);
           domainBuckets.get(d).push(rule);
         }
+        return;
+      }
+      if (rule.exactDomainFilter) {
+        if (!domainBuckets.has(rule.exactDomainFilter)) domainBuckets.set(rule.exactDomainFilter, []);
+        domainBuckets.get(rule.exactDomainFilter).push(rule);
         return;
       }
       if (rule.domainHint) {
@@ -461,6 +481,7 @@ class ExtensionDnrEngine {
     if (rule.excludedRequestDomains && domainMatches(ctx.reqHost, rule.excludedRequestDomains)) return false;
     if (rule.initiatorDomains && !domainMatches(ctx.initHost, rule.initiatorDomains)) return false;
     if (rule.excludedInitiatorDomains && domainMatches(ctx.initHost, rule.excludedInitiatorDomains)) return false;
+    if (rule.exactDomainFilter && !(ctx.reqHost && (ctx.reqHost === rule.exactDomainFilter || ctx.reqHost.endsWith('.' + rule.exactDomainFilter)))) return false;
     if (rule.urlRegex && !rule.urlRegex.test(ctx.url)) return false;
     return true;
   }

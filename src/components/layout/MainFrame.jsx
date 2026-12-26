@@ -138,6 +138,108 @@ function LazyPopoverGate({ when, children }) {
     return <React.Suspense fallback={null}>{children}</React.Suspense>;
 }
 
+const HomeHeroClock = React.memo(function HomeHeroClock({
+    isActive,
+    isDark,
+    isSpaceTor,
+    isZenDropdownOpen,
+    isReducedMotion,
+    homeShowClock,
+    homeShowDate,
+    homeClockFormat,
+    homeClockShowSeconds,
+    homeShowGreeting,
+    homeGreetingMode,
+    homeCustomMotto,
+    clockStyleClasses,
+    intlLocale,
+    t
+}) {
+    const isWindowFocused = useUIStore(state => state.isWindowFocused);
+    const [currentTime, setCurrentTime] = useState(() => new Date());
+
+    useEffect(() => {
+        if (!isActive || !isWindowFocused) return undefined;
+        setCurrentTime(new Date());
+        const intervalMs = homeClockShowSeconds ? 1000 : 5000;
+        const timer = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            const now = new Date();
+            setCurrentTime(prev => (
+                homeClockShowSeconds
+                    ? (prev.getSeconds() !== now.getSeconds() ? now : prev)
+                    : (prev.getMinutes() !== now.getMinutes() ? now : prev)
+            ));
+        }, intervalMs);
+        return () => clearInterval(timer);
+    }, [isActive, isWindowFocused, homeClockShowSeconds]);
+
+    const dateString = currentTime.toLocaleDateString(intlLocale, { weekday: 'long', month: 'long', day: 'numeric' });
+    const timeString = currentTime.toLocaleTimeString(intlLocale, {
+        hour: '2-digit',
+        minute: '2-digit',
+        ...(homeClockShowSeconds ? { second: '2-digit' } : {}),
+        hour12: homeClockFormat === '12h'
+    });
+
+    const getAutoGreeting = () => {
+        const h = currentTime.getHours();
+        if (h >= 5 && h < 12) return t('home.greeting.morning', null, 'Good morning');
+        if (h >= 12 && h < 17) return t('home.greeting.afternoon', null, 'Good afternoon');
+        if (h >= 17 && h < 22) return t('home.greeting.evening', null, 'Good evening');
+        return t('home.greeting.night', null, 'Good night');
+    };
+
+    const greetingText = homeShowGreeting
+        ? (homeGreetingMode === 'custom' ? homeCustomMotto.trim() : getAutoGreeting())
+        : '';
+
+    if (!homeShowDate && !homeShowClock && !greetingText) return null;
+
+    return (
+        <div className={`flex flex-col items-center px-4 w-full text-center ${isReducedMotion ? 'transition-none' : 'transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${isZenDropdownOpen ? 'mb-6 md:mb-8' : 'mb-10 md:mb-14'
+            }`}>
+            {homeShowDate && (
+                <span className={`text-sm font-bold uppercase tracking-[0.4em] mb-4 drop-shadow-sm transition-colors duration-500 ${isSpaceTor ? 'text-purple-300/60' : (isDark ? 'text-white/50' : 'text-zinc-700 font-bold')
+                    }`}>{dateString}</span>
+            )}
+            {homeShowClock && (
+                <h1
+                    className={`qbrowse-hero-clock ${clockStyleClasses} leading-none text-transparent bg-clip-text bg-gradient-to-b ${isSpaceTor
+                            ? 'from-purple-200 via-purple-300/85 to-purple-500/20'
+                            : (isDark
+                                ? 'from-white via-white/90 to-white/20'
+                                : 'from-zinc-900 via-zinc-800 to-zinc-700')
+                        } select-none transition-colors duration-500 px-4`}
+                    style={{
+                        fontFamily: 'var(--clock-font-family)',
+                        filter: isSpaceTor
+                            ? 'drop-shadow(0 16px 36px rgba(168,85,247,0.35)) drop-shadow(0 4px 12px rgba(0,0,0,0.45))'
+                            : (isDark
+                                ? 'drop-shadow(0 18px 40px rgba(0,0,0,0.55)) drop-shadow(0 0 28px rgba(var(--accent-rgb),0.14))'
+                                : 'drop-shadow(0 16px 36px rgba(0,0,0,0.08))')
+                    }}
+                >
+                    {timeString}
+                </h1>
+            )}
+            {greetingText && (
+                <p
+                    className={`${homeShowClock ? 'mt-4' : ''} text-sm md:text-[15px] font-medium tracking-[0.06em] select-none transition-colors duration-500 ${
+                        isSpaceTor ? 'text-purple-200/75' : (isDark ? 'text-white/65' : 'text-zinc-700/85')
+                    }`}
+                    style={{
+                        fontFamily: 'var(--app-font-family)',
+                        textShadow: isDark ? '0 2px 12px rgba(0,0,0,0.45)' : '0 1px 8px rgba(0,0,0,0.08)'
+                    }}
+                >
+                    {greetingText}
+                </p>
+            )}
+        </div>
+    );
+});
+
 const DownloadPopup = () => {
     const { t } = useTranslation();
     const downloads = useUIStore(state => state.downloads);
@@ -947,21 +1049,6 @@ export default function MainFrame() {
         }
     }, [homeShowQuickLinks]);
 
-    const [currentTime, setCurrentTime] = useState(() => new Date());
-
-    useEffect(() => {
-        const intervalMs = homeClockShowSeconds ? 1000 : 5000;
-        const timer = setInterval(() => {
-            const now = new Date();
-            setCurrentTime(prev => (
-                homeClockShowSeconds
-                    ? (prev.getSeconds() !== now.getSeconds() ? now : prev)
-                    : (prev.getMinutes() !== now.getMinutes() ? now : prev)
-            ));
-        }, intervalMs);
-        return () => clearInterval(timer);
-    }, [homeClockShowSeconds]);
-
     // When the home screen search bar is hidden, typing directly redirects to the URL bar (or floating Omnibox)
     useEffect(() => {
         if (homeShowSearchBar) return undefined;
@@ -1030,22 +1117,6 @@ export default function MainFrame() {
         return () => window.removeEventListener('keydown', handleHomeTypeToUrlBar);
     }, [homeShowSearchBar, isHomeCustomizeOpen]);
 
-    const dateString = currentTime.toLocaleDateString(intlLocale, { weekday: 'long', month: 'long', day: 'numeric' });
-    const timeString = currentTime.toLocaleTimeString(intlLocale, {
-        hour: '2-digit',
-        minute: '2-digit',
-        ...(homeClockShowSeconds ? { second: '2-digit' } : {}),
-        hour12: homeClockFormat === '12h'
-    });
-
-    const getAutoGreeting = () => {
-        const h = currentTime.getHours();
-        if (h >= 5 && h < 12) return t('home.greeting.morning', null, 'Good morning');
-        if (h >= 12 && h < 17) return t('home.greeting.afternoon', null, 'Good afternoon');
-        if (h >= 17 && h < 22) return t('home.greeting.evening', null, 'Good evening');
-        return t('home.greeting.night', null, 'Good night');
-    };
-
     const [zenDropdownOpenBySpace, setZenDropdownOpenBySpace] = useState({});
 
     const clockStyleClasses = {
@@ -1067,9 +1138,6 @@ export default function MainFrame() {
         const isSpaceBright = spaceName === 'ghost' || spaceName === 'tor' ? false : isBright;
         const isActiveSpace = activeSpace === spaceName;
         const isZenDropdownOpen = Boolean(zenDropdownOpenBySpace[spaceName]);
-        const greetingText = homeShowGreeting
-            ? (homeGreetingMode === 'custom' ? homeCustomMotto.trim() : getAutoGreeting())
-            : '';
 
         return (
             <div className={`absolute inset-0 flex flex-col items-center justify-center overflow-visible z-10 w-full h-full ${isReducedMotion ? 'transition-none' : 'animate-pop-in'}`}>
@@ -1077,48 +1145,23 @@ export default function MainFrame() {
                     className={`relative z-10 flex flex-col items-center origin-center w-full ${alignOffsetClass} ${isReducedMotion ? 'transition-none' : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'}`}
                     style={{ transform: `translateY(${isZenDropdownOpen ? '-10vh' : '0px'}) scale(${zoomLevel / 100})` }}
                 >
-                    {(homeShowDate || homeShowClock || greetingText) && (
-                        <div className={`flex flex-col items-center px-4 w-full text-center ${isReducedMotion ? 'transition-none' : 'transition-[margin] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'} ${isZenDropdownOpen ? 'mb-6 md:mb-8' : 'mb-10 md:mb-14'
-                            }`}>
-                            {homeShowDate && (
-                                <span className={`text-sm font-bold uppercase tracking-[0.4em] mb-4 drop-shadow-sm transition-colors duration-500 ${isSpaceTor ? 'text-purple-300/60' : (isDark ? 'text-white/50' : 'text-zinc-700 font-bold')
-                                    }`}>{dateString}</span>
-                            )}
-                            {homeShowClock && (
-                                <h1
-                                    className={`qbrowse-hero-clock ${clockStyleClasses} leading-none text-transparent bg-clip-text bg-gradient-to-b ${isSpaceTor
-                                            ? 'from-purple-200 via-purple-300/85 to-purple-500/20'
-                                            : (isDark
-                                                ? 'from-white via-white/90 to-white/20'
-                                                : 'from-zinc-900 via-zinc-800 to-zinc-700')
-                                        } select-none transition-colors duration-500 px-4`}
-                                    style={{
-                                        fontFamily: 'var(--clock-font-family)',
-                                        filter: isSpaceTor
-                                            ? 'drop-shadow(0 16px 36px rgba(168,85,247,0.35)) drop-shadow(0 4px 12px rgba(0,0,0,0.45))'
-                                            : (isDark
-                                                ? 'drop-shadow(0 18px 40px rgba(0,0,0,0.55)) drop-shadow(0 0 28px rgba(var(--accent-rgb),0.14))'
-                                                : 'drop-shadow(0 16px 36px rgba(0,0,0,0.08))')
-                                    }}
-                                >
-                                    {timeString}
-                                </h1>
-                            )}
-                            {greetingText && (
-                                <p
-                                    className={`${homeShowClock ? 'mt-4' : ''} text-sm md:text-[15px] font-medium tracking-[0.06em] select-none transition-colors duration-500 ${
-                                        isSpaceTor ? 'text-purple-200/75' : (isDark ? 'text-white/65' : 'text-zinc-700/85')
-                                    }`}
-                                    style={{
-                                        fontFamily: 'var(--app-font-family)',
-                                        textShadow: isDark ? '0 2px 12px rgba(0,0,0,0.45)' : '0 1px 8px rgba(0,0,0,0.08)'
-                                    }}
-                                >
-                                    {greetingText}
-                                </p>
-                            )}
-                        </div>
-                    )}
+                    <HomeHeroClock
+                        isActive={isActiveSpace}
+                        isDark={isDark}
+                        isSpaceTor={isSpaceTor}
+                        isZenDropdownOpen={isZenDropdownOpen}
+                        isReducedMotion={isReducedMotion}
+                        homeShowClock={homeShowClock}
+                        homeShowDate={homeShowDate}
+                        homeClockFormat={homeClockFormat}
+                        homeClockShowSeconds={homeClockShowSeconds}
+                        homeShowGreeting={homeShowGreeting}
+                        homeGreetingMode={homeGreetingMode}
+                        homeCustomMotto={homeCustomMotto}
+                        clockStyleClasses={clockStyleClasses}
+                        intlLocale={intlLocale}
+                        t={t}
+                    />
 
                     {homeShowSearchBar && (
                         <HomepageOmnibox

@@ -87,8 +87,8 @@ const applyPerformanceDom = (tier, reduceVisualsOnEco, uiGlassBlur) => {
     if (optimizeVisuals) {
         root.classList.add('eco-mode');
         root.classList.remove('ultra-mode');
-        root.style.setProperty('--glass-blur', '0px');
-        root.style.setProperty('--animation-speed', '0.12s');
+        root.style.setProperty('--glass-blur', '10px');
+        root.style.setProperty('--animation-speed', '0.16s');
     } else if (resolvedTier === 'ultra') {
         root.classList.remove('eco-mode');
         root.classList.add('ultra-mode');

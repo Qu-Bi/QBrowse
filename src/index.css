@@ -920,18 +920,28 @@ aside#qbrowse-sidebar.sidebar-floating-overlay {
   border: 1px solid rgba(0, 0, 0, 0.10) !important;
 }
 
-html.no-glass .sidebar-floating-glass-dark,
-html.eco-mode .sidebar-floating-glass-dark {
+html.no-glass .sidebar-floating-glass-dark {
   background-color: rgba(12, 14, 20, 0.94) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-html.no-glass .sidebar-floating-glass-bright,
-html.eco-mode .sidebar-floating-glass-bright {
+html.eco-mode .sidebar-floating-glass-dark {
+  background-color: rgba(14, 16, 24, 0.74) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+}
+
+html.no-glass .sidebar-floating-glass-bright {
   background-color: rgba(244, 244, 245, 0.96) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+html.eco-mode .sidebar-floating-glass-bright {
+  background-color: rgba(248, 249, 252, 0.80) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
 
 .sidebar-inner {
@@ -1515,45 +1525,61 @@ aside#qbrowse-sidebar.is-hidden {
    Performance Scaling Tiers (Eco / Balanced / Ultra)
    ========================================================= */
 
-/* Eco Mode: Zero blur, fast linear transitions, minimal shadow overhead */
+/* Eco Mode: Lightweight frosted glass (10px blur), crisp contrast, snappy transitions */
 html.eco-mode {
-  --glass-blur: 0px !important;
+  --glass-blur: 10px !important;
 }
 
-html.no-glass .liquid-glass-dark,
-html.eco-mode .liquid-glass-dark {
+html.no-glass .liquid-glass-dark {
   background-color: rgba(12, 14, 20, 0.68) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
 }
 
-html.no-glass .liquid-glass-bright,
-html.eco-mode .liquid-glass-bright {
+html.eco-mode .liquid-glass-dark {
+  background-color: rgba(14, 16, 24, 0.74) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
+}
+
+html.no-glass .liquid-glass-bright {
   background-color: rgba(244, 244, 245, 0.76) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06) !important;
 }
 
+html.eco-mode .liquid-glass-bright {
+  background-color: rgba(248, 249, 252, 0.80) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08) !important;
+}
+
 html.no-glass [class*="backdrop-blur"],
-html.eco-mode [class*="backdrop-blur"],
 html.no-glass [data-context-menu],
-html.eco-mode [data-context-menu],
-html.no-glass .liquid-glass-surface,
-html.eco-mode .liquid-glass-surface,
-html.eco-mode [style*="backdrop-filter"] {
+html.no-glass .liquid-glass-surface {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
+html.eco-mode [class*="backdrop-blur"],
+html.eco-mode [data-context-menu],
+html.eco-mode .liquid-glass-surface,
+html.eco-mode [style*="backdrop-filter"] {
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+}
+
 /* =========================================================
-   Eco Mode: Solid Non-Bleeding Panel System
-   Replaces translucent glass backgrounds on floating overlays
-   with crisp, solid, high-contrast surfaces when GPU blur is off.
+   Eco Mode: Lightweight Frosted Glass Panel System
+   Preserves clean translucency & subtle frosted blur (10px)
+   instead of heavy multi-pass refraction or flat black slabs.
    ========================================================= */
 
-/* Dark Theme - Solid Eco Panels, Modals, Popovers & Drawers */
+/* Dark Theme - Frosted Eco Panels, Modals, Popovers & Drawers */
 html:not(.theme-light).eco-mode #toolhub-container,
 html:not(.theme-light).eco-mode #settings-modal,
 html:not(.theme-light).eco-mode #preset-studio-modal,
@@ -1587,10 +1613,12 @@ html:not(.theme-light).eco-mode .liquid-glass-surface,
 html:not(.theme-light).eco-mode #omnibox-card,
 html:not(.theme-light).eco-mode #omnibox-dropdown,
 html:not(.theme-light).eco-mode .tab-switcher-card {
-  background-color: #0c0d14 !important;
+  background-color: rgba(14, 16, 24, 0.74) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
   color: #ffffff !important;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.85) !important;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52) !important;
 }
 
 /* Dark Theme - Headers & Subheaders */
@@ -1603,8 +1631,8 @@ html:not(.theme-light).eco-mode #popover-vault-container > div:first-child,
 html:not(.theme-light).eco-mode #qvault-popover > div:first-child,
 html:not(.theme-light).eco-mode #pinned-stack-popup > div:first-child,
 html:not(.theme-light).eco-mode #tour-spaces-container {
-  background-color: #12131b !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
+  background-color: rgba(22, 25, 36, 0.62) !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
 }
 
 /* Dark Theme - Inner Section Cards & Textareas */
@@ -1613,11 +1641,11 @@ html:not(.theme-light).eco-mode #settings-modal > div:first-child,
 html:not(.theme-light).eco-mode #toolhub-container textarea,
 html:not(.theme-light).eco-mode #toolhub-container [class*="rounded-2xl"],
 html:not(.theme-light).eco-mode #toolhub-container [class*="rounded-full"] {
-  background-color: #141520 !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
+  background-color: rgba(24, 27, 40, 0.56) !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
 }
 
-/* Bright Theme - Solid Eco Panels, Modals, Popovers & Drawers */
+/* Bright Theme - Frosted Eco Panels, Modals, Popovers & Drawers */
 html.theme-light.eco-mode #toolhub-container,
 html.theme-light.eco-mode #settings-modal,
 html.theme-light.eco-mode #preset-studio-modal,
@@ -1651,10 +1679,12 @@ html.theme-light.eco-mode .liquid-glass-surface,
 html.theme-light.eco-mode #omnibox-card,
 html.theme-light.eco-mode #omnibox-dropdown,
 html.theme-light.eco-mode .tab-switcher-card {
-  background-color: #ffffff !important;
-  border-color: rgba(0, 0, 0, 0.12) !important;
+  background-color: rgba(248, 249, 252, 0.80) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+  border-color: rgba(0, 0, 0, 0.10) !important;
   color: #18181b !important;
-  box-shadow: 0 16px 45px rgba(0, 0, 0, 0.14) !important;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.12) !important;
 }
 
 /* Bright Theme - Headers & Subheaders */
@@ -1667,7 +1697,7 @@ html.theme-light.eco-mode #popover-vault-container > div:first-child,
 html.theme-light.eco-mode #qvault-popover > div:first-child,
 html.theme-light.eco-mode #pinned-stack-popup > div:first-child,
 html.theme-light.eco-mode #tour-spaces-container {
-  background-color: #f4f5f8 !important;
+  background-color: rgba(240, 242, 247, 0.72) !important;
   border-color: rgba(0, 0, 0, 0.08) !important;
 }
 
@@ -1677,11 +1707,11 @@ html.theme-light.eco-mode #settings-modal > div:first-child,
 html.theme-light.eco-mode #toolhub-container textarea,
 html.theme-light.eco-mode #toolhub-container [class*="rounded-2xl"],
 html.theme-light.eco-mode #toolhub-container [class*="rounded-full"] {
-  background-color: #f7f8fa !important;
+  background-color: rgba(244, 246, 250, 0.66) !important;
   border-color: rgba(0, 0, 0, 0.08) !important;
 }
 
-/* Modal Backdrop Overlays in Eco Mode (High-contrast dimming without blur overhead) */
+/* Modal Backdrop Overlays in Eco Mode (Subtle frosted dimming) */
 html:not(.theme-light).eco-mode .animate-modal,
 html:not(.theme-light).eco-mode .animate-modal-backdrop,
 html:not(.theme-light).eco-mode #omnibox-overlay,
@@ -1692,9 +1722,9 @@ html:not(.theme-light).eco-mode .fixed.inset-0.z-\[60000\],
 html:not(.theme-light).eco-mode .fixed.inset-0.z-\[64990\],
 html:not(.theme-light).eco-mode .absolute.inset-0.z-\[200\],
 html:not(.theme-light).eco-mode .absolute.inset-0.z-\[80\] {
-  background-color: rgba(0, 0, 0, 0.78) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  background-color: rgba(0, 0, 0, 0.48) !important;
+  backdrop-filter: blur(6px) !important;
+  -webkit-backdrop-filter: blur(6px) !important;
 }
 
 html.theme-light.eco-mode .animate-modal,
@@ -1707,44 +1737,48 @@ html.theme-light.eco-mode .fixed.inset-0.z-\[60000\],
 html.theme-light.eco-mode .fixed.inset-0.z-\[64990\],
 html.theme-light.eco-mode .absolute.inset-0.z-\[200\],
 html.theme-light.eco-mode .absolute.inset-0.z-\[80\] {
-  background-color: rgba(0, 0, 0, 0.45) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  background-color: rgba(0, 0, 0, 0.24) !important;
+  backdrop-filter: blur(6px) !important;
+  -webkit-backdrop-filter: blur(6px) !important;
 }
 
 /* TopBar Pills & Capsule Controls in Eco Mode */
 html:not(.theme-light).eco-mode .liquid-pill-dark {
-  background-color: #141520 !important;
+  background-color: rgba(18, 20, 30, 0.64) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
 }
 html:not(.theme-light).eco-mode .liquid-pill-dark:hover {
-  background-color: #1a1c2a !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
+  background-color: rgba(28, 32, 46, 0.72) !important;
+  border-color: rgba(255, 255, 255, 0.20) !important;
 }
 
 html.theme-light.eco-mode .liquid-pill-bright {
-  background-color: #ffffff !important;
-  border-color: rgba(0, 0, 0, 0.12) !important;
+  background-color: rgba(248, 249, 252, 0.76) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+  border-color: rgba(0, 0, 0, 0.10) !important;
 }
 html.theme-light.eco-mode .liquid-pill-bright:hover {
-  background-color: #f7f8fa !important;
-  border-color: rgba(0, 0, 0, 0.18) !important;
+  background-color: rgba(255, 255, 255, 0.86) !important;
+  border-color: rgba(0, 0, 0, 0.16) !important;
 }
 
-/* Snappy instant transitions & lightweight animations on eco mode to avoid GPU frame drops */
+/* Snappy transitions & lightweight animations on eco mode to avoid GPU frame drops */
 html.eco-mode:not(.a11y-reduced-motion) button,
 html.eco-mode:not(.a11y-reduced-motion) .liquid-pill-dark,
 html.eco-mode:not(.a11y-reduced-motion) .liquid-pill-bright {
-  transition-duration: 0.12s !important;
+  transition-duration: 0.16s !important;
 }
 
 html.eco-mode:not(.a11y-reduced-motion) [class*="animate-"] {
-  animation-duration: 0.12s !important;
+  animation-duration: 0.16s !important;
   filter: none !important;
 }
 
 html.eco-mode:not(.a11y-reduced-motion) .animate-dissolve-out {
-  animation-duration: 0.08s !important;
+  animation-duration: 0.10s !important;
   filter: none !important;
 }
 
@@ -2366,22 +2400,31 @@ html.a11y-focus-rings *:focus-visible {
               box-shadow 0.25s ease;
 }
 
-/* Eco Mode & Low Power Overrides */
-html.eco-mode .tabmap-overlay-dark,
+/* Eco Mode (lightweight frosted blur) & No-Glass (blur-free) Overrides */
 html.no-glass .tabmap-overlay-dark {
   background: #08090e !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-html.eco-mode .tabmap-overlay-bright,
+html.eco-mode .tabmap-overlay-dark {
+  background: rgba(8, 10, 16, 0.72) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+}
+
 html.no-glass .tabmap-overlay-bright {
   background: #f4f5f8 !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-html.eco-mode .tabmap-hud-glass-dark,
+html.eco-mode .tabmap-overlay-bright {
+  background: rgba(244, 246, 250, 0.78) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+}
+
 html.no-glass .tabmap-hud-glass-dark {
   background: #12131b !important;
   backdrop-filter: none !important;
@@ -2389,7 +2432,13 @@ html.no-glass .tabmap-hud-glass-dark {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7) !important;
 }
 
-html.eco-mode .tabmap-hud-glass-bright,
+html.eco-mode .tabmap-hud-glass-dark {
+  background: rgba(14, 16, 24, 0.74) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45) !important;
+}
+
 html.no-glass .tabmap-hud-glass-bright {
   background: #ffffff !important;
   backdrop-filter: none !important;
@@ -2397,14 +2446,25 @@ html.no-glass .tabmap-hud-glass-bright {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1) !important;
 }
 
-html.eco-mode .tabmap-zone-glass-dark,
-html.eco-mode .tabmap-subzone-glass-dark,
-html.eco-mode .tabmap-card-glass-dark,
+html.eco-mode .tabmap-hud-glass-bright {
+  background: rgba(248, 249, 252, 0.80) !important;
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08) !important;
+}
+
 html.no-glass .tabmap-zone-glass-dark,
 html.no-glass .tabmap-subzone-glass-dark,
 html.no-glass .tabmap-card-glass-dark {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+html.eco-mode .tabmap-zone-glass-dark,
+html.eco-mode .tabmap-subzone-glass-dark,
+html.eco-mode .tabmap-card-glass-dark {
+  backdrop-filter: blur(10px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
 
 html.eco-mode .animate-tabmap-orb,
@@ -2415,7 +2475,7 @@ html.eco-mode .tabmap-card-sheen:not(:empty)::after {
 
 html.eco-mode:not(.a11y-reduced-motion) .tabmap-node-spring,
 html.eco-mode:not(.a11y-reduced-motion) .tabmap-zone-spring {
-  transition-duration: 0.12s !important;
+  transition-duration: 0.16s !important;
 }
 
 /* Final Reduced Motion Cascade Override */

@@ -12,6 +12,7 @@ import { getSafeFaviconUrl } from '../../utils/networkPrivacy';
 export default function ResourceManagerModal() {
     const { t, intlLocale } = useTranslation();
     const { activeModal, isModalClosing, closeModal, showToast, theme, settings } = useUIStore();
+    const isWindowFocused = useUIStore(state => state.isWindowFocused);
     const { 
         privateTabs, workTabs, ghostTabs, torTabs, activeSpace,
         suspendTab, wakeTab, closeTabById, handleSwitchToTab,
@@ -71,20 +72,21 @@ export default function ResourceManagerModal() {
         }
     }, []);
 
-    // Initial fetch & live polling loop
+    // Initial fetch & live polling loop (paused while unfocused or hidden to avoid idle CPU wakeups)
     useEffect(() => {
-        if (isOpen) {
+        if (isOpen && isWindowFocused) {
             fetchMetrics();
         }
-    }, [isOpen, fetchMetrics]);
+    }, [isOpen, isWindowFocused, fetchMetrics]);
 
     useEffect(() => {
-        if (!isOpen || !autoRefresh) return;
+        if (!isOpen || !autoRefresh || !isWindowFocused) return;
         const timer = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             fetchMetrics();
         }, 2000);
         return () => clearInterval(timer);
-    }, [isOpen, autoRefresh, fetchMetrics]);
+    }, [isOpen, autoRefresh, isWindowFocused, fetchMetrics]);
 
     // Aggregate tabs across spaces
     const allTabs = useMemo(() => {
@@ -99,9 +101,22 @@ export default function ResourceManagerModal() {
     const liveTabCount = useMemo(() => allTabs.filter(t => !t.suspended && t.url && t.url !== 'about:blank').length, [allTabs]);
     const suspendedTabCount = useMemo(() => allTabs.filter(t => t.suspended).length, [allTabs]);
 
+    const getHostFromUrl = useCallback((rawUrl) => {
+        if (!rawUrl || typeof rawUrl !== 'string') return '';
+        try {
+            return new URL(rawUrl).hostname.replace(/^www\./i, '').toLowerCase();
+        } catch (_) {
+            return '';
+        }
+    }, []);
+
     // Total memory consumed by processes
     const totalAppMemMB = useMemo(() => {
         return metrics.reduce((acc, m) => acc + (m.memoryMB || 0), 0);
+    }, [metrics]);
+
+    const memorySource = useMemo(() => {
+        return metrics.find(m => m.memorySource)?.memorySource || '';
     }, [metrics]);
 
     // Total CPU load
@@ -110,8 +125,9 @@ export default function ResourceManagerModal() {
     }, [metrics]);
 
     // Process type descriptive labels
-    const getProcessLabel = useCallback((type, isMain) => {
+    const getProcessLabel = useCallback((type, isMain, isUiShell) => {
         if (isMain) return t('tools.resources.procMain', null, 'QBrowse Main Process');
+        if (isUiShell) return t('tools.resources.procUiShell', null, 'QBrowse UI Shell');
         switch (type?.toLowerCase()) {
             case 'gpu':
                 return t('tools.resources.procGpu', null, 'GPU Process');
@@ -142,38 +158,88 @@ export default function ResourceManagerModal() {
     // Combine Tab entities and Process entities for unified listing
     const combinedItems = useMemo(() => {
         const items = [];
+        const procByExactUrl = new Map();
+        const procByHost = new Map();
 
-        // 1. Add Browser Tabs
+        metrics.forEach(proc => {
+            if (!Array.isArray(proc.tabs)) return;
+            proc.tabs.forEach(pt => {
+                if (pt?.url && !procByExactUrl.has(pt.url)) {
+                    procByExactUrl.set(pt.url, proc);
+                }
+                const host = getHostFromUrl(pt?.url);
+                if (host && !procByHost.has(host)) {
+                    procByHost.set(host, proc);
+                }
+            });
+        });
+
+        const matchedProcByTabId = new Map();
+        const tabCountByPid = new Map();
+
+        allTabs.forEach(tab => {
+            const isBlank = !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://newtab');
+            if (tab.suspended || isBlank) return;
+            const host = getHostFromUrl(tab.url);
+            const matchedProc = procByExactUrl.get(tab.url) || (host ? procByHost.get(host) : null) || null;
+            if (matchedProc) {
+                matchedProcByTabId.set(tab.id, matchedProc);
+                tabCountByPid.set(matchedProc.pid, (tabCountByPid.get(matchedProc.pid) || 0) + 1);
+            }
+        });
+
+        // 1. Add Browser Tabs with shared-adjusted real PID memory & CPU
         allTabs.forEach(tab => {
             const isTabActive = tab.active && tab.space === activeSpace;
             const isBlank = !tab.url || tab.url === 'about:blank' || tab.url.startsWith('qbrowse://newtab');
-            const estMem = (tab.suspended || isBlank) ? 0 : 85; 
+            const isSuspendedOrBlank = Boolean(tab.suspended || isBlank);
+            const matchedProc = matchedProcByTabId.get(tab.id) || null;
+            const shareCount = matchedProc ? Math.max(1, tabCountByPid.get(matchedProc.pid) || 1) : 1;
+            const realMemMB = isSuspendedOrBlank
+                ? 0
+                : (matchedProc ? Math.round((matchedProc.memoryMB || 0) / shareCount) : null);
+            const realCpu = isSuspendedOrBlank
+                ? 0
+                : (matchedProc ? Math.round(((matchedProc.cpu || 0) / shareCount) * 10) / 10 : 0);
+
             items.push({
                 id: `tab-${tab.id}`,
                 tabId: tab.id,
+                pid: matchedProc?.pid || null,
                 isTab: true,
                 title: tab.title || tab.url || t('tools.resources.blankTab', null, 'Blank Tab'),
                 subtitle: isBlank ? t('tools.resources.newTabDash', null, 'Zen New Tab Dashboard') : (tab.url || 'about:blank'),
                 space: tab.space,
                 spaceLabel: getSpaceLabel(tab.space),
                 active: isTabActive,
-                suspended: !!tab.suspended || isBlank,
-                cpu: isBlank ? 0 : (isTabActive ? 0.3 : (tab.suspended ? 0 : 0.05)),
-                memoryMB: estMem,
+                suspended: isSuspendedOrBlank,
+                cpu: realCpu,
+                memoryMB: realMemMB,
                 rawItem: tab
             });
         });
 
         // 2. Add System Processes
         metrics.forEach(proc => {
+            const baseSub = t('tools.resources.pidSubtitle', { pid: proc.pid, type: proc.type }, `PID ${proc.pid} · ${proc.type}`);
+            const hosts = Array.from(new Set(
+                (Array.isArray(proc.tabs) ? proc.tabs : [])
+                    .map(pt => getHostFromUrl(pt?.url))
+                    .filter(Boolean)
+            ));
+            const hostSuffix = hosts.length > 0
+                ? ` · ${hosts.slice(0, 2).join(', ')}${hosts.length > 2 ? ` +${hosts.length - 2}` : ''}`
+                : '';
+
             items.push({
                 id: `proc-${proc.pid}`,
                 pid: proc.pid,
                 isProcess: true,
-                title: getProcessLabel(proc.type, proc.isMain),
-                subtitle: t('tools.resources.pidSubtitle', { pid: proc.pid, type: proc.type }, `PID ${proc.pid} · ${proc.type}`),
+                title: getProcessLabel(proc.type, proc.isMain, proc.isUiShell),
+                subtitle: `${baseSub}${hostSuffix}`,
                 type: proc.type,
                 isMain: !!proc.isMain,
+                isUiShell: !!proc.isUiShell,
                 cpu: proc.cpu || 0,
                 memoryMB: proc.memoryMB || 0,
                 peakMemoryMB: proc.peakMemoryMB || 0,
@@ -182,7 +248,7 @@ export default function ResourceManagerModal() {
         });
 
         return items;
-    }, [allTabs, metrics, activeSpace, getProcessLabel, getSpaceLabel, t]);
+    }, [allTabs, metrics, activeSpace, getProcessLabel, getSpaceLabel, getHostFromUrl, t]);
 
     // Filter items
     const filteredItems = useMemo(() => {
@@ -287,9 +353,9 @@ export default function ResourceManagerModal() {
     // Quick Action: Sleep all background tabs
     const handleHibernateInactiveTabs = () => {
         let count = 0;
-        const sleepTabs = (tabs, setTabs) => {
+        const sleepTabs = (tabs, setTabs, spaceId) => {
             const updated = tabs.map(t => {
-                const isActive = t.active && t.space === activeSpace;
+                const isActive = t.active && spaceId === activeSpace;
                 if (!isActive && !t.suspended && t.url && t.url !== 'about:blank') {
                     count++;
                     return { ...t, suspended: true };
@@ -299,10 +365,10 @@ export default function ResourceManagerModal() {
             setTabs(updated);
         };
 
-        sleepTabs(privateTabs, setPrivateTabs);
-        sleepTabs(workTabs, setWorkTabs);
-        sleepTabs(ghostTabs, setGhostTabs);
-        if (torTabs && setTorTabs) sleepTabs(torTabs, setTorTabs);
+        sleepTabs(privateTabs, setPrivateTabs, 'personal');
+        sleepTabs(workTabs, setWorkTabs, 'work');
+        sleepTabs(ghostTabs, setGhostTabs, 'ghost');
+        if (torTabs && setTorTabs) sleepTabs(torTabs, setTorTabs, 'tor');
 
         const freedEst = count * 120;
         showToast(
@@ -431,9 +497,12 @@ export default function ResourceManagerModal() {
                                 <span className="opacity-50">{t('tools.resources.cpu', null, 'CPU')}</span>
                                 <span className="font-semibold">{totalCpuPercent}%</span>
                             </div>
-                            <div className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono border ${
-                                isBright ? 'bg-white border-zinc-200 text-zinc-600 shadow-xs' : 'bg-white/[0.03] border-white/[0.06] text-zinc-300'
-                            }`}>
+                            <div
+                                className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono border ${
+                                    isBright ? 'bg-white border-zinc-200 text-zinc-600 shadow-xs' : 'bg-white/[0.03] border-white/[0.06] text-zinc-300'
+                                }`}
+                                title={memorySource ? t('tools.resources.ramMetricTitle', { source: memorySource.toUpperCase() }, `Memory metric: ${memorySource.toUpperCase()}`) : undefined}
+                            >
                                 <span className="opacity-50">{t('tools.resources.ram', null, 'RAM')}</span>
                                 <span className="font-semibold">{totalAppMemMB} MB</span>
                             </div>
@@ -763,7 +832,9 @@ export default function ResourceManagerModal() {
 
                                     {/* Memory (RAM) */}
                                     <div className="col-span-2 flex items-center justify-end gap-1.5 font-mono text-xs tabular-nums">
-                                        {item.memoryMB === 0 ? (
+                                        {item.memoryMB == null ? (
+                                            <span className={`text-[10px] ${isBright ? 'text-zinc-400' : 'text-zinc-500'}`}>—</span>
+                                        ) : item.memoryMB === 0 ? (
                                             <span className={`text-[10px] ${isBright ? 'text-zinc-400' : 'text-zinc-500'}`}>
                                                 0 MB <span className="opacity-70">{t('tools.resources.memSaved', null, '(Saved)')}</span>
                                             </span>

@@ -2624,41 +2624,65 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
 });
 WebViewItem.displayName = 'WebViewItem';
 
+const EMPTY_SPACE_TABS = [];
+
 export default function WebViewContainer({ space }) {
-  const { 
-    privateTabs, workTabs, ghostTabs, torTabs, customSpaceTabs, activeSpace,
-    setPrivateTabs, setWorkTabs, setGhostTabs, setTorTabs, getTabsForSpace, setTabsForSpace
-  } = useTabStore();
-  const { 
-    isSplitView, splitRightTabId, splitPaneTabIds, splitOrientation, focusedPane,
-    isDraggingSplit, isSplitAxisAnimating, isSplitClosing, closingSplitSnapshot, zoomLevel, zoomByHost,
-    isForceDark, darkExclusions,
-    activePopover, isPopoverClosing, activeModal, isModalClosing, 
-    isOmniboxOpen, activePinnedStack, isPinnedStackClosing, theme,
-    activeDialog, settings, isSystemReducedMotion
-  } = useUIStore();
+  const activeSpace = useTabStore(state => state.activeSpace);
+  const spaceTabs = useTabStore(state => {
+    if (space === 'personal') return state.privateTabs;
+    if (space === 'work') return state.workTabs;
+    if (space === 'ghost') return state.ghostTabs;
+    if (space === 'tor') return state.torTabs || EMPTY_SPACE_TABS;
+    return (state.customSpaceTabs && state.customSpaceTabs[space]) || EMPTY_SPACE_TABS;
+  });
+  const setPrivateTabs = useTabStore(state => state.setPrivateTabs);
+  const setWorkTabs = useTabStore(state => state.setWorkTabs);
+  const setGhostTabs = useTabStore(state => state.setGhostTabs);
+  const setTorTabs = useTabStore(state => state.setTorTabs);
+  const setTabsForSpace = useTabStore(state => state.setTabsForSpace);
+
+  const isSplitView = useUIStore(state => state.isSplitView);
+  const splitRightTabId = useUIStore(state => state.splitRightTabId);
+  const splitPaneTabIds = useUIStore(state => state.splitPaneTabIds);
+  const splitOrientation = useUIStore(state => state.splitOrientation);
+  const focusedPane = useUIStore(state => state.focusedPane);
+  const isDraggingSplit = useUIStore(state => state.isDraggingSplit);
+  const isSplitAxisAnimating = useUIStore(state => state.isSplitAxisAnimating);
+  const isSplitClosing = useUIStore(state => state.isSplitClosing);
+  const closingSplitSnapshot = useUIStore(state => state.closingSplitSnapshot);
+  const zoomLevel = useUIStore(state => state.zoomLevel);
+  const zoomByHost = useUIStore(state => state.zoomByHost);
+  const isForceDark = useUIStore(state => state.isForceDark);
+  const darkExclusions = useUIStore(state => state.darkExclusions);
+  const activePopover = useUIStore(state => state.activePopover);
+  const isPopoverClosing = useUIStore(state => state.isPopoverClosing);
+  const activeModal = useUIStore(state => state.activeModal);
+  const isModalClosing = useUIStore(state => state.isModalClosing);
+  const isOmniboxOpen = useUIStore(state => state.isOmniboxOpen);
+  const isOmniboxClosing = useUIStore(state => state.isOmniboxClosing);
+  const activePinnedStack = useUIStore(state => state.activePinnedStack);
+  const isPinnedStackClosing = useUIStore(state => state.isPinnedStackClosing);
+  const theme = useUIStore(state => state.theme);
+  const activeDialog = useUIStore(state => state.activeDialog);
+  const sidebarPosition = useUIStore(state => state.settings?.sidebarPosition || 'left');
+  const a11yReducedMotion = useUIStore(state => state.settings?.a11yReducedMotion);
+  const isSystemReducedMotion = useUIStore(state => state.isSystemReducedMotion);
   const activeProfileId = useProfileStore(state => state.activeProfileId);
-  const isSplitLeft = (settings?.sidebarPosition || 'left') === 'right';
-  const isReducedMotion = Boolean(settings?.a11yReducedMotion || isSystemReducedMotion);
+  const isSplitLeft = sidebarPosition === 'right';
+  const isReducedMotion = Boolean(a11yReducedMotion || isSystemReducedMotion);
 
   const isSpaceActive = activeSpace === space;
-  let spaceTabs = [];
   let setSpaceTabs = null;
 
   if (space === 'personal') {
-    spaceTabs = privateTabs;
     setSpaceTabs = setPrivateTabs;
   } else if (space === 'work') {
-    spaceTabs = workTabs;
     setSpaceTabs = setWorkTabs;
   } else if (space === 'ghost') {
-    spaceTabs = ghostTabs;
     setSpaceTabs = setGhostTabs;
   } else if (space === 'tor') {
-    spaceTabs = torTabs || [];
     setSpaceTabs = setTorTabs;
   } else {
-    spaceTabs = (customSpaceTabs && customSpaceTabs[space]) || (getTabsForSpace ? getTabsForSpace(space) : []) || [];
     setSpaceTabs = (updater) => setTabsForSpace ? setTabsForSpace(space, updater) : null;
   }
 
@@ -2679,10 +2703,17 @@ export default function WebViewContainer({ space }) {
   const containerRef = useRef(null);
 
   const isBright = theme === 'light' && space !== 'ghost' && space !== 'tor';
+  const isOverlayOpenOrClosing = isSpaceActive && Boolean(
+    activePopover || isPopoverClosing ||
+    activeModal || isModalClosing ||
+    isOmniboxOpen || isOmniboxClosing ||
+    activePinnedStack || isPinnedStackClosing ||
+    activeDialog
+  );
   const isWebviewBlurred = Boolean(
     (activePopover && !isPopoverClosing) || 
     (activeModal && !isModalClosing) || 
-    isOmniboxOpen || 
+    (isOmniboxOpen && !isOmniboxClosing) || 
     (activePinnedStack && !isPinnedStackClosing) || 
     activeDialog
   );
@@ -2739,14 +2770,16 @@ export default function WebViewContainer({ space }) {
           );
       })}
 
-      {/* Depth Focus Scrim Overlay to pop dialogs and popovers into sharp focus with smooth exit */}
-      <div 
-        className={`absolute inset-0 z-20 pointer-events-none transition-opacity duration-200 ease-out will-change-[opacity] ${
-          isBright ? 'bg-black/[0.04]' : 'bg-black/[0.12]'
-        } backdrop-blur-[1.5px] ${
-          isWebviewBlurred ? 'opacity-100' : 'opacity-0'
-        }`}
-      />
+      {/* Depth Focus Scrim Overlay mounted only while active Space has an open/closing overlay */}
+      {isOverlayOpenOrClosing && (
+        <div 
+          className={`absolute inset-0 z-20 pointer-events-none transition-opacity duration-200 ease-out will-change-[opacity] ${
+            isBright ? 'bg-black/[0.04]' : 'bg-black/[0.12]'
+          } backdrop-blur-[1.5px] ${
+            isWebviewBlurred ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
     </div>
   );
 }

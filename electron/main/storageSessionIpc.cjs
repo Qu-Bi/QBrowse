@@ -124,21 +124,73 @@ module.exports = function registerStorageSessionIpc(ctx) {
         }
     });
 
+    const readLinuxPssKb = (pid) => {
+        if (process.platform !== 'linux' || !pid) return 0;
+        try {
+            const raw = fsSync.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
+            const match = raw.match(/^Pss:\s+(\d+)\s*kB/mi);
+            if (!match) return 0;
+            const kb = Number.parseInt(match[1], 10);
+            return Number.isFinite(kb) && kb > 0 ? kb : 0;
+        } catch (_) {
+            return 0;
+        }
+    };
+
     ipcMain.handle('get-app-metrics', async () => {
         try {
             const metrics = app.getAppMetrics();
+            const pidInfoMap = new Map();
+            try {
+                const allWc = webContents && typeof webContents.getAllWebContents === 'function'
+                    ? webContents.getAllWebContents()
+                    : [];
+                for (const wc of allWc) {
+                    if (!wc || (typeof wc.isDestroyed === 'function' && wc.isDestroyed())) continue;
+                    const pid = typeof wc.getOSProcessId === 'function' ? wc.getOSProcessId() : 0;
+                    if (!pid) continue;
+                    let entry = pidInfoMap.get(pid);
+                    if (!entry) {
+                        entry = { isUiShell: false, tabs: [] };
+                        pidInfoMap.set(pid, entry);
+                    }
+                    const wcType = typeof wc.getType === 'function' ? wc.getType() : '';
+                    const isShell = Boolean(
+                        wcType === 'window' ||
+                        (typeof isInternalAppShellWebContents === 'function' && isInternalAppShellWebContents(wc))
+                    );
+                    if (isShell) {
+                        entry.isUiShell = true;
+                    } else if (wcType === 'webview') {
+                        const url = typeof wc.getURL === 'function' ? wc.getURL() : '';
+                        const title = typeof wc.getTitle === 'function' ? wc.getTitle() : '';
+                        if (url && url !== 'about:blank') {
+                            entry.tabs.push({ url, title });
+                        }
+                    }
+                }
+            } catch (_) {}
+
             const procList = metrics.map(m => {
+                const pssKB = readLinuxPssKb(m.pid);
                 const privateKB = m.memory?.privateBytes || 0;
                 const workingSetKB = m.memory?.workingSetSize || 0;
-                const memMB = privateKB > 0 ? Math.round(privateKB / 1024) : Math.round(workingSetKB / 1024);
+                const memMB = pssKB > 0
+                    ? Math.round(pssKB / 1024)
+                    : (privateKB > 0 ? Math.round(privateKB / 1024) : Math.round(workingSetKB / 1024));
+                const memorySource = pssKB > 0 ? 'pss' : (privateKB > 0 ? 'private' : 'rss');
+                const wcInfo = pidInfoMap.get(m.pid);
                 return {
                     pid: m.pid,
                     type: m.type,
                     cpu: Math.round((m.cpu?.percentCPUUsage || 0) * 10) / 10,
                     memoryMB: memMB,
+                    memorySource,
                     workingSetMB: Math.round(workingSetKB / 1024),
                     peakMemoryMB: Math.round((m.memory?.peakWorkingSetSize || 0) / 1024),
-                    isMain: m.pid === process.pid
+                    isMain: m.pid === process.pid,
+                    isUiShell: Boolean(wcInfo?.isUiShell),
+                    tabs: wcInfo?.tabs || []
                 };
             });
 

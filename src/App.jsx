@@ -37,6 +37,7 @@ import SignOutWipeConfirmModal from './components/modals/SignOutWipeConfirmModal
 import useTorrentStore from './store/useTorrentStore';
 import useUserscriptStore from './store/useUserscriptStore';
 import { isLikelyDownloadUrl } from './utils/downloadHelpers';
+import { shouldSuspendTabInSpace, DEFAULT_AUDIO_GRACE_MS } from './utils/performanceHelpers';
 
 const TabMap = React.lazy(() => import('./components/features/TabMap'));
 const ToolHub = React.lazy(() => import('./components/features/ToolHub'));
@@ -730,7 +731,6 @@ export default function App() {
 
             const effectiveTimeoutMinutes = Math.max(1, sleepTimeoutMinutes);
             const suspendTimeoutMs = effectiveTimeoutMinutes * 60 * 1000;
-            const AUDIO_GRACE_PERIOD_MS = 5 * 60 * 1000;
             const tabStore = useTabStore.getState();
             const splitTabIdsSet = new Set(
                 uiStore.isSplitView
@@ -755,26 +755,15 @@ export default function App() {
                     if (!tab || seenIds.has(tab.id)) return;
                     seenIds.add(tab.id);
 
-                    const isActiveTab = tab.active || splitTabIdsSet.has(tab.id);
-                    const isAudioGrace = tab.lastAudibleAt && (now - tab.lastAudibleAt < AUDIO_GRACE_PERIOD_MS);
-                    const isImmune = (
-                        isActiveTab ||
-                        tab.suspended ||
-                        tab.isAudible ||
-                        tab.hasAudio ||
-                        tab.isAudioPlaying ||
-                        tab.mediaPlaying ||
-                        isAudioGrace ||
-                        tab.isPinned ||
-                        tab.pinned ||
-                        tab.isDownloading ||
-                        !tab.url ||
-                        tab.url === 'about:blank' ||
-                        tab.url.startsWith('qbrowse://')
-                    );
-
-                    const lastActive = tab.lastActiveAt || tab.createdAt || now;
-                    if (!isImmune && (now - lastActive >= suspendTimeoutMs)) {
+                    if (shouldSuspendTabInSpace({
+                        tab,
+                        spaceId,
+                        activeSpace: tabStore.activeSpace,
+                        splitTabIds: splitTabIdsSet,
+                        now,
+                        suspendTimeoutMs,
+                        audioGraceMs: DEFAULT_AUDIO_GRACE_MS
+                    })) {
                         tabStore.suspendTab(tab.id, true);
                         suspendedCount++;
                     }
@@ -794,35 +783,34 @@ export default function App() {
                     ? [uiStore.splitRightTabId, ...(uiStore.splitPaneTabIds || [])].filter(Boolean)
                     : []
             );
-            const allEntries = [
-                ...(tabStore.privateTabs || []),
-                ...(tabStore.workTabs || []),
-                ...(tabStore.ghostTabs || []),
-                ...(tabStore.torTabs || []),
-                ...Object.values(tabStore.customSpaceTabs || {}).flat()
+            const spaceEntries = [
+                ['personal', tabStore.privateTabs || []],
+                ['work', tabStore.workTabs || []],
+                ['ghost', tabStore.ghostTabs || []],
+                ['tor', tabStore.torTabs || []],
+                ...Object.entries(tabStore.customSpaceTabs || {})
             ];
             const seen = new Set();
+            const now = Date.now();
             let reclaimed = 0;
-            allEntries.forEach(tab => {
-                if (!tab || seen.has(tab.id)) return;
-                seen.add(tab.id);
-                const isProtected = (
-                    tab.active ||
-                    splitTabIdsSet.has(tab.id) ||
-                    tab.suspended ||
-                    tab.isAudible ||
-                    tab.hasAudio ||
-                    tab.isAudioPlaying ||
-                    tab.mediaPlaying ||
-                    tab.isDownloading ||
-                    !tab.url ||
-                    tab.url === 'about:blank' ||
-                    tab.url.startsWith('qbrowse://')
-                );
-                if (!isProtected) {
-                    tabStore.suspendTab(tab.id, true);
-                    reclaimed++;
-                }
+            spaceEntries.forEach(([spaceId, list]) => {
+                (list || []).forEach(tab => {
+                    if (!tab || seen.has(tab.id)) return;
+                    seen.add(tab.id);
+                    if (shouldSuspendTabInSpace({
+                        tab,
+                        spaceId,
+                        activeSpace: tabStore.activeSpace,
+                        splitTabIds: splitTabIdsSet,
+                        now,
+                        suspendTimeoutMs: 0,
+                        audioGraceMs: 0,
+                        allowPinnedSuspend: true
+                    })) {
+                        tabStore.suspendTab(tab.id, true);
+                        reclaimed++;
+                    }
+                });
             });
             if (reclaimed > 0) {
                 uiStore.showToast(`Memory saver paused ${reclaimed} idle tab${reclaimed === 1 ? '' : 's'} to free RAM (${totalQBrowseMB || 0} MB used)`);
