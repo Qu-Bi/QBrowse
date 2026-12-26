@@ -383,7 +383,8 @@ jobs:
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          TAG="${{ github.event.release.tag_name || github.ref_name }}"
+          VERSION="${TAG#v}"
           DMG_FILE="$(ls mac-dist/QBrowse-*-arm64.dmg | head -n 1)"
           SHA256="$(sha256sum "$DMG_FILE" | awk '{print $1}')"
           git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/Qu-Bi/homebrew-tap.git" homebrew-tap
@@ -427,7 +428,8 @@ jobs:
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          TAG="${{ github.event.release.tag_name || github.ref_name }}"
+          VERSION="${TAG#v}"
           DEB_FILE="$(ls linux-dist/qbrowse_*_amd64.deb | head -n 1)"
           SHA256="$(sha256sum "$DEB_FILE" | awk '{print $1}')"
           mkdir -p ~/.ssh

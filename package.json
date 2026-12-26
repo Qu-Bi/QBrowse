@@ -83,6 +83,7 @@
     "postcss-selector-parser": "^6.1.6",
     "protobufjs": "^7.6.6",
     "rimraf": "^6.1.5",
+    "semver@>=6.0.0 <6.3.2": "^6.3.2",
     "semver@>=7.0.0 <7.8.6": "^7.8.6",
     "sharp": "^0.35.6",
     "shell-quote": "^1.12.0",
