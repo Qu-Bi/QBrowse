@@ -447,7 +447,17 @@ module.exports = function initVaultAutofill(ctx) {
             return relevantInputs;
         }
 
+        function pruneDisconnectedBadges() {
+            for (const [inputEl, badge] of activeBadgeMap.entries()) {
+                if (!inputEl || !inputEl.isConnected) {
+                    try { badge?.remove(); } catch (_) {}
+                    activeBadgeMap.delete(inputEl);
+                }
+            }
+        }
+
         function updateBadgePositions() {
+            pruneDisconnectedBadges();
             if (qvaultMatches.length === 0) {
                 cleanUpBadges();
                 return;

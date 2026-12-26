@@ -112,6 +112,9 @@ fun QSyncAuthSheet(
     onOpenQVault: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onTogglePushNotifications: (Boolean) -> Unit = {},
+    hasNotificationPermission: Boolean = true,
+    onRequestNotificationPermission: () -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
@@ -383,6 +386,41 @@ fun QSyncAuthSheet(
 
                         if (!account.error.isNullOrBlank()) {
                             Text(account.error, color = qColors.dangerRed, fontSize = 12.sp)
+                        }
+
+                        if (!hasNotificationPermission && syncPrefs.pushNotificationsEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassCard(
+                                        shape = RoundedCornerShape(14.dp),
+                                        backgroundColor = qColors.dangerRed.copy(alpha = 0.12f),
+                                        borderColor = qColors.dangerRed.copy(alpha = 0.35f),
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "Notifications blocked by Android — allow to get QSync tab alerts",
+                                    color = qColors.textPrimary,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = qColors.spaceAccent.copy(alpha = 0.22f),
+                                            borderColor = qColors.spaceAccent.copy(alpha = 0.50f),
+                                        )
+                                        .bounceClick { onRequestNotificationPermission() }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text("Allow", color = qColors.spaceAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -765,6 +803,59 @@ fun QSyncAuthSheet(
                         }
                         SyncToggleRow("Mobile Push Notifications", syncPrefs.pushNotificationsEnabled) { v ->
                             onTogglePushNotifications(v)
+                        }
+                        if (!hasNotificationPermission && syncPrefs.pushNotificationsEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassCard(
+                                        shape = RoundedCornerShape(14.dp),
+                                        backgroundColor = qColors.dangerRed.copy(alpha = 0.12f),
+                                        borderColor = qColors.dangerRed.copy(alpha = 0.35f),
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "Notifications blocked by Android — allow to get QSync tab alerts",
+                                    color = qColors.textPrimary,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = qColors.spaceAccent.copy(alpha = 0.22f),
+                                            borderColor = qColors.spaceAccent.copy(alpha = 0.50f),
+                                        )
+                                        .bounceClick { onRequestNotificationPermission() }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text("Allow", color = qColors.spaceAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(
+                                    shape = RoundedCornerShape(14.dp),
+                                    backgroundColor = qColors.surfaceCard,
+                                    borderColor = qColors.uniformBorder,
+                                )
+                                .bounceClick { onSendTestNotification() }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Send Test Notification",
+                                color = qColors.spaceAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
 
                         Spacer(Modifier.height(2.dp))

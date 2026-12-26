@@ -48,6 +48,15 @@ module.exports = function initSiteRecolorEngine(ctx) {
             const origColorsMap = new WeakMap(); // el -> { bg, text, border }
             let taggedElements = new WeakSet();
 
+            function pruneDisconnectedGradientElements() {
+                if (gradientElements.size === 0) return;
+                for (const el of gradientElements.keys()) {
+                    if (!el || !el.isConnected) {
+                        gradientElements.delete(el);
+                    }
+                }
+            }
+
             function clamp(v, lo, hi) {
                 return Math.min(hi, Math.max(lo, v));
             }
@@ -625,6 +634,7 @@ module.exports = function initSiteRecolorEngine(ctx) {
                             }
                             const roots = Array.from(pendingMutRoots).filter(n => n.isConnected);
                             pendingMutRoots.clear();
+                            pruneDisconnectedGradientElements();
                             if (roots.length > 0) {
                                 enqueueForTagging(roots);
                             }

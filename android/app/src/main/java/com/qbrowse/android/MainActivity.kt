@@ -291,7 +291,11 @@ class MainActivity : FragmentActivity() {
                     data.startsWith("http://", ignoreCase = true) ||
                     data.startsWith("https://", ignoreCase = true)
                 ) {
-                    viewModel.navigateActiveTab(data)
+                    if (intent.getBooleanExtra(com.qbrowse.android.data.QSyncNotificationWorker.EXTRA_OPEN_IN_NEW_TAB, false)) {
+                        viewModel.newTab(url = data)
+                    } else {
+                        viewModel.navigateActiveTab(data)
+                    }
                 }
             }
             Intent.ACTION_SEND -> {

@@ -112,6 +112,8 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const activeNoteCardRef = useRef(null);
     activeNoteCardRef.current = activeNoteCard;
     const prevHostRef = useRef('');
+    const lastThumbCaptureRef = useRef({ url: '', at: 0 });
+    const lastInjectedCssUrlRef = useRef('');
 
     // HTML5 Video Fullscreen state
     const [isHtmlFullscreen, setIsHtmlFullscreen] = useState(false);
@@ -453,9 +455,14 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const showSwitcher = useUIStore(state => state.showSwitcher);
     useEffect(() => {
         if (isActive && isSpaceActive && wvRef.current && isDomReadyRef.current && !tab.isClosing && tab.url && tab.url !== 'about:blank' && !tab.url.startsWith('qbrowse://')) {
+            const now = Date.now();
+            if (!showSwitcher && lastThumbCaptureRef.current.url === tab.url && now - lastThumbCaptureRef.current.at < 15000) {
+                return undefined;
+            }
             const timer = setTimeout(() => {
                 const wv = wvRef.current;
                 if (!wv || !isActive || tab.isClosing) return;
+                lastThumbCaptureRef.current = { url: tab.url, at: Date.now() };
                 try {
                     wv.capturePage().then(async (img) => {
                         if (tab.isClosing) return;
@@ -782,23 +789,27 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             try {
                 useTabStore.getState().setTabNavigatedToDocument(tab.id);
             } catch (_) {}
-            try { wv.insertCSS(customScrollbarCSS).catch(() => {}); } catch(e){}
-            try {
-                const isSmooth = useUIStore.getState().settings?.smooth !== false;
-                if (isSmooth) {
-                    wv.insertCSS(`html { scroll-behavior: smooth !important; }`).catch(() => {});
-                }
-            } catch(e){}
-            try {
-                const isCosmetic = useUIStore.getState().settings?.cosmetic !== false;
-                if (isCosmetic) {
-                    wv.insertCSS(`.ad-container, .adsbygoogle, div[id^="google_ads_"], div[aria-label="Advertisement"], .ytd-ad-slot-renderer, .trc_rbox_outer, .OUTBRAIN, #taboola-below-article-thumbnails, [class*="reklama"], [id*="reklama"], [id*="Reklama"], [class*="Reklama"], .wp-header-panel, [class*="wp-header-panel"], [class*="bmjdxfegh"], [class*="screeningWallpaper"], [data-st-area*="reklama"], [data-vab-box], .cHJldmVudENC, .font-wp-native, [class*="Billboard"], [id*="Billboard"], [class*="Wallpaper"], [id*="Wallpaper"], [class*="Tapeta"], [id*="Tapeta"], [id^="wp-ad"], [class*="wp-ad"], [id^="gpt-ad"], [class*="gpt-ad"], [id^="ad-desktop"], [class*="ad-desktop"], [class*="AdSlot"], [class*="ad-slot"], [class*="ad_slot"] { display: none !important; height: 0 !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }`).catch(() => {});
-                    const currentTabUrl = tab.url ? tab.url.toLowerCase() : '';
-                    if (currentTabUrl.includes('wp.pl')) {
-                        wv.insertCSS(`body, html, #root, #app { background-image: none !important; } .wp-header-panel, [class*="wp-header-panel"], [class*="screeningWallpaper"] { display: none !important; height: 0 !important; } div[class^="_"] > style + div[class] { display: none !important; }`).catch(() => {});
+            const cssUrlKey = tab.url || '';
+            if (lastInjectedCssUrlRef.current !== cssUrlKey) {
+                lastInjectedCssUrlRef.current = cssUrlKey;
+                try { wv.insertCSS(customScrollbarCSS).catch(() => {}); } catch(e){}
+                try {
+                    const isSmooth = useUIStore.getState().settings?.smooth !== false;
+                    if (isSmooth) {
+                        wv.insertCSS(`html { scroll-behavior: smooth !important; }`).catch(() => {});
                     }
-                }
-            } catch(e) {}
+                } catch(e){}
+                try {
+                    const isCosmetic = useUIStore.getState().settings?.cosmetic !== false;
+                    if (isCosmetic) {
+                        wv.insertCSS(`.ad-container, .adsbygoogle, div[id^="google_ads_"], div[aria-label="Advertisement"], .ytd-ad-slot-renderer, .trc_rbox_outer, .OUTBRAIN, #taboola-below-article-thumbnails, [class*="reklama"], [id*="reklama"], [id*="Reklama"], [class*="Reklama"], .wp-header-panel, [class*="wp-header-panel"], [class*="bmjdxfegh"], [class*="screeningWallpaper"], [data-st-area*="reklama"], [data-vab-box], .cHJldmVudENC, .font-wp-native, [class*="Billboard"], [id*="Billboard"], [class*="Wallpaper"], [id*="Wallpaper"], [class*="Tapeta"], [id*="Tapeta"], [id^="wp-ad"], [class*="wp-ad"], [id^="gpt-ad"], [class*="gpt-ad"], [id^="ad-desktop"], [class*="ad-desktop"], [class*="AdSlot"], [class*="ad-slot"], [class*="ad_slot"] { display: none !important; height: 0 !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }`).catch(() => {});
+                        const currentTabUrl = tab.url ? tab.url.toLowerCase() : '';
+                        if (currentTabUrl.includes('wp.pl')) {
+                            wv.insertCSS(`body, html, #root, #app { background-image: none !important; } .wp-header-panel, [class*="wp-header-panel"], [class*="screeningWallpaper"] { display: none !important; height: 0 !important; } div[class^="_"] > style + div[class] { display: none !important; }`).catch(() => {});
+                        }
+                    }
+                } catch(e) {}
+            }
 
             sendAnnotationsToWebview();
             sendVaultMatchesToWebview();
@@ -848,16 +859,19 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
 
         const handleStopLoading = () => {
             if (isActive && isSpaceActive && !wv.hasCrashed && !tab.isClosing && tab.url && tab.url !== 'about:blank') {
-                try {
-                    wv.capturePage().then(async (img) => {
-                        if (tab.isClosing) return;
-                        const thumbnail = await saveCapturedThumbnail(tab.id, img);
-                        if (thumbnail && !tab.isClosing) {
-                            setSpaceTabs(prev => prev.map(t => t.id === tab.id ? { ...t, thumbnail } : t));
-                            useTabStore.getState().updateTabThumbnail(tab.id, thumbnail);
-                        }
-                    }).catch(()=>{});
-                } catch(e) {}
+                const now = Date.now();
+                if (lastThumbCaptureRef.current.url !== tab.url || now - lastThumbCaptureRef.current.at >= 15000) {
+                    lastThumbCaptureRef.current = { url: tab.url, at: now };
+                    try {
+                        wv.capturePage().then(async (img) => {
+                            if (tab.isClosing) return;
+                            const thumbnail = await saveCapturedThumbnail(tab.id, img);
+                            if (thumbnail && !tab.isClosing) {
+                                useTabStore.getState().updateTabThumbnail(tab.id, thumbnail);
+                            }
+                        }).catch(()=>{});
+                    } catch(e) {}
+                }
 
                 // Check Reader Mode availability for active tab
                 checkReaderAvailability();

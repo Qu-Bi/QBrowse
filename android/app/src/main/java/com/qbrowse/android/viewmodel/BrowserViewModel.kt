@@ -2096,6 +2096,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (unseen.isEmpty()) return
         seenPushedTabIds = (seenPushedTabIds + unseen.map { it.id }).distinct().takeLast(50).toMutableList()
         prefsRepo.setSeenPushedTabIds(seenPushedTabIds)
+        val appCtx = getApplication<Application>().applicationContext
+        if (!isAppInForeground && _uiState.value.qSyncPrefs.pushNotificationsEnabled && QSyncNotificationWorker.hasNotificationPermission(appCtx)) {
+            val first = unseen.first()
+            QSyncNotificationWorker.postNewTabsNotification(
+                context = appCtx,
+                title = first.title,
+                url = first.url,
+                count = unseen.size,
+                sourceName = first.fromDeviceName,
+            )
+            return
+        }
         withContext(Dispatchers.Main) {
             unseen.forEach { item ->
                 val space = spaceTypeFromId(item.spaceId)
@@ -2111,6 +2123,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     },
                 )
             }
+        }
+    }
+
+    fun sendTestPushNotification() {
+        val ctx = getApplication<Application>().applicationContext
+        val ok = QSyncNotificationWorker.postTestNotification(ctx)
+        _uiState.update {
+            it.copy(
+                statusBanner = if (ok) "Test notification sent" else "Enable notification permission in Android Settings",
+            )
         }
     }
 
@@ -2146,7 +2168,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun onAppBackgrounded() {
         isAppInForeground = false
         foregroundSyncJob?.cancel()
-        foregroundSyncJob = null
+        val session = qSyncSession
+        val pushEnabled = _uiState.value.qSyncPrefs.pushNotificationsEnabled
+        if (session.uid.isBlank() || session.refreshToken.isBlank() || session.passphrase.isBlank() || !pushEnabled) {
+            foregroundSyncJob = null
+            return
+        }
+        QSyncNotificationWorker.scheduleImmediateCheck(getApplication<Application>().applicationContext)
+        foregroundSyncJob = viewModelScope.launch {
+            repeat(12) {
+                delay(15_000L)
+                if (isAppInForeground || !isActive) return@launch
+                val cur = qSyncSession
+                if (cur.uid.isBlank() || cur.refreshToken.isBlank() || cur.passphrase.isBlank()) return@launch
+                val token = getFreshIdToken(cur.refreshToken) ?: return@launch
+                val pushed = QSyncClient.pullPushedTabsOnly(
+                    uid = cur.uid,
+                    idToken = token,
+                    passphrase = cur.passphrase,
+                    currentAndroidDeviceId = getAndroidSyncDeviceId(),
+                )
+                handleIncomingPushedTabs(pushed)
+            }
+        }
     }
 
     private suspend fun performQSyncPullAndPush(uid: String, idToken: String, passphrase: String, silent: Boolean) {

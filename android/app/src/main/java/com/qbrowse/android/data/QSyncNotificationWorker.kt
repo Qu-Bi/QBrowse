@@ -15,7 +15,9 @@ import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -61,7 +63,6 @@ class QSyncNotificationWorker(
                 count = unseenPushed.size,
                 sourceName = firstPush.fromDeviceName,
             )
-            return Result.success()
         }
 
         val currentUrls = pull.desktopTabs.map { it.url }.toSet()
@@ -73,7 +74,7 @@ class QSyncNotificationWorker(
         }
         prefsRepo.setLastNotifiedDesktopTabUrls(currentUrls)
 
-        if (newTabs.isNotEmpty()) {
+        if (unseenPushed.isEmpty() && newTabs.isNotEmpty()) {
             postNewTabsNotification(
                 context = applicationContext,
                 title = newTabs.first().title,
@@ -86,14 +87,26 @@ class QSyncNotificationWorker(
 
     companion object {
         private const val WORK_NAME = "qbrowse_qsync_push_sync"
-        const val CHANNEL_ID = "qbrowse_qsync_push"
+        private const val IMMEDIATE_WORK_NAME = "qbrowse_qsync_push_immediate"
+        const val CHANNEL_ID = "qbrowse_qsync_push_v2"
+        const val EXTRA_OPEN_IN_NEW_TAB = "qbrowse_open_in_new_tab"
+
+        fun hasNotificationPermission(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+            return ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
 
         fun schedule(context: Context, enabled: Boolean) {
             val wm = WorkManager.getInstance(context.applicationContext)
             if (!enabled) {
                 wm.cancelUniqueWork(WORK_NAME)
+                wm.cancelUniqueWork(IMMEDIATE_WORK_NAME)
                 return
             }
+            ensureChannel(context)
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
@@ -103,15 +116,29 @@ class QSyncNotificationWorker(
             wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
+        fun scheduleImmediateCheck(context: Context) {
+            val wm = WorkManager.getInstance(context.applicationContext)
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<QSyncNotificationWorker>()
+                .setConstraints(constraints)
+                .setInitialDelay(15, TimeUnit.SECONDS)
+                .build()
+            wm.enqueueUniqueWork(IMMEDIATE_WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+        }
+
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
                 val channel = NotificationChannel(
                     CHANNEL_ID,
-                    "QSync Cloud Push",
-                    NotificationManager.IMPORTANCE_DEFAULT,
+                    "QSync Tab Push Alerts",
+                    NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Notifications when tabs or items are pushed from QBrowse Desktop"
+                    description = "Heads-up alerts when tabs are sent to this phone via QSync"
+                    enableVibration(true)
+                    enableLights(true)
                 }
                 nm.createNotificationChannel(channel)
             }
@@ -123,15 +150,14 @@ class QSyncNotificationWorker(
             url: String,
             count: Int,
             sourceName: String = "Desktop",
-        ) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                return
+        ): Boolean {
+            if (!hasNotificationPermission(context)) {
+                return false
             }
             ensureChannel(context)
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url), context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_IN_NEW_TAB, true)
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,
@@ -144,13 +170,50 @@ class QSyncNotificationWorker(
                 .setSmallIcon(R.drawable.qbrowse_logo)
                 .setContentTitle(headline)
                 .setContentText(url)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .build()
 
-            runCatching {
+            return runCatching {
                 NotificationManagerCompat.from(context).notify(url.hashCode(), notif)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun postTestNotification(context: Context): Boolean {
+            if (!hasNotificationPermission(context)) {
+                return false
             }
+            ensureChannel(context)
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                991042,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.qbrowse_logo)
+                .setContentTitle("QSync Push Active")
+                .setContentText("Push notifications from QBrowse Desktop are working!")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .build()
+
+            return runCatching {
+                NotificationManagerCompat.from(context).notify(991042, notif)
+                true
+            }.getOrDefault(false)
         }
     }
 }

@@ -1290,12 +1290,26 @@ app.commandLine.appendSwitch('num-raster-threads', String(Math.max(2, Math.min(4
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'default_public_interface_only');
 
-// GPU Resilience: Prevents Chromium from permanently blacklisting hardware acceleration
-// and falling back to CPU software rasterization (SwiftShader) after display resolution/mode switches
-app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
-app.commandLine.appendSwitch('disable-gpu-watchdog');
-app.commandLine.appendSwitch('gpu-no-context-lost');
-app.commandLine.appendSwitch('disable-domain-blocking-for-3d-apis');
+// On Linux, protect against small /dev/shm (tmpfs) causing SIGBUS / OOM crashes in Chromium renderers
+if (process.platform === 'linux') {
+    try {
+        if (typeof fsSync.statfsSync === 'function') {
+            const shm = fsSync.statfsSync('/dev/shm');
+            const totalShmBytes = (Number(shm.blocks) || 0) * (Number(shm.bsize) || 0);
+            if (totalShmBytes > 0 && totalShmBytes < 1024 * 1024 * 1024) {
+                app.commandLine.appendSwitch('disable-dev-shm-usage');
+            }
+        }
+    } catch (_) {}
+}
+
+// GPU Resilience (Windows only — on Linux/macOS let native drivers & Chromium watchdog recover wedged GPU memory)
+if (process.platform === 'win32') {
+    app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
+    app.commandLine.appendSwitch('disable-gpu-watchdog');
+    app.commandLine.appendSwitch('gpu-no-context-lost');
+    app.commandLine.appendSwitch('disable-domain-blocking-for-3d-apis');
+}
 
 // Synchronously load user flags from qbrowse://flags before app is ready
 let userFlags = {};
@@ -1328,8 +1342,6 @@ const enabledChromiumFeatures = new Set([
     'CanvasOopRasterization',
     'AutomaticLazyImageLoading',
     'BackForwardCache',
-    'BackForwardCacheSameSiteForced',
-    'BackForwardCacheMedia',
     'V8VmFuture',
     'WebAssemblyTurboshaft'
 ]);
@@ -1354,14 +1366,12 @@ if (isFlagOn('enable-webgpu', false)) app.commandLine.appendSwitch('enable-unsaf
 if (isFlagOn('strict-origin-isolation', false)) app.commandLine.appendSwitch('site-per-process');
 if (isFlagOn('disable-hyperlink-auditing', true)) app.commandLine.appendSwitch('no-pings');
 
-// Discrete High-Performance GPU: enabled by default on Win/Linux (skip on macOS unified memory Metal)
-if (process.platform !== 'darwin' && perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', true)) {
+// Discrete High-Performance GPU & bounded GPU tile cache (Windows only — Linux Mesa/NVIDIA & macOS Metal manage VRAM natively)
+if (process.platform === 'win32' && perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', true)) {
     app.commandLine.appendSwitch('force_high_performance_gpu');
 }
 
-// Bound GPU shader/program cache and working-set memory on Win/Linux when not in Ultra mode.
-// On macOS Apple Silicon (unified memory + Metal), capping at 256MB evicts live compositor tiles and flickers.
-if (process.platform !== 'darwin' && perfMode !== 'ultra') {
+if (process.platform === 'win32' && perfMode !== 'ultra') {
     app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384');
     app.commandLine.appendSwitch('force-gpu-mem-available-mb', perfMode === 'eco' ? '128' : '256');
 }
@@ -3945,13 +3955,13 @@ try {
     // Chromium Back-Forward Cache (bfcache) flag
     app.commandLine.appendSwitch('back-forward-cache', 'enabled');
 
-    // Adaptive renderer process limit to keep RAM consumption bounded on lower-spec machines while enabling deep bfcache on high-RAM tiers
+    // Adaptive renderer process limit to keep RAM bounded across all OSes
     if (totalMemGB <= 6) {
-        app.commandLine.appendSwitch('renderer-process-limit', '6');
+        app.commandLine.appendSwitch('renderer-process-limit', '4');
     } else if (totalMemGB <= 12) {
-        app.commandLine.appendSwitch('renderer-process-limit', '16');
+        app.commandLine.appendSwitch('renderer-process-limit', '8');
     } else {
-        app.commandLine.appendSwitch('renderer-process-limit', '32');
+        app.commandLine.appendSwitch('renderer-process-limit', '12');
     }
 } catch (e) {
     console.warn('[PerformanceEngine] Error setting Chromium flags:', e.message);
@@ -4426,6 +4436,39 @@ app.whenReady().then(async () => {
           if (!isAutoUpdateAllowed()) return;
           performGitHubUpdateCheck({ silent: true, autoDownload: shouldAutoDownloadInBackground() }).catch(() => {});
       }, 4 * 60 * 60 * 1000);
+
+      // Memory pressure watchdog: proactively notifies renderers to suspend idle tabs before Linux/OS OOM killer triggers
+      let lastMemoryPressureAt = 0;
+      const memoryWatchdogTimer = setInterval(() => {
+          try {
+              const now = Date.now();
+              if (now - lastMemoryPressureAt < 120000) return;
+              const metrics = typeof app.getAppMetrics === 'function' ? app.getAppMetrics() : [];
+              let totalQBrowseKB = 0;
+              for (const m of metrics) {
+                  totalQBrowseKB += Number(m?.memory?.workingSetSize || 0);
+              }
+              const totalQBrowseMB = Math.round(totalQBrowseKB / 1024);
+              const totalMemMB = Math.round(os.totalmem() / (1024 * 1024));
+              const freeMemMB = Math.round(os.freemem() / (1024 * 1024));
+              const capMB = Math.min(4096, Math.round(totalMemMB * 0.45));
+              const highAppUsage = totalQBrowseMB > capMB;
+              const criticallyLowFree = freeMemMB < 512 && (totalMemMB > 0 && freeMemMB / totalMemMB < 0.08);
+              if (highAppUsage || criticallyLowFree) {
+                  lastMemoryPressureAt = now;
+                  for (const win of browserWindows) {
+                      if (win && !win.isDestroyed()) {
+                          try {
+                              win.webContents.send('qbrowse-memory-pressure', { totalQBrowseMB, freeMemMB });
+                          } catch (_) {}
+                      }
+                  }
+              }
+          } catch (_) {}
+      }, 60000);
+      if (memoryWatchdogTimer && typeof memoryWatchdogTimer.unref === 'function') {
+          memoryWatchdogTimer.unref();
+      }
   }, 100);
 });
 

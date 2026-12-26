@@ -626,9 +626,16 @@ export default function Sidebar() {
                     if (!latestTab.thumbnail && window.qbrowseWebviews?.[tab.id]) {
                         const wv = window.qbrowseWebviews[tab.id];
                         if (wv && typeof wv.capturePage === 'function') {
-                            wv.capturePage().then(img => {
+                            wv.capturePage().then(async (img) => {
                                 if (img && !img.isEmpty()) {
-                                    const thumbnail = typeof img.resize === 'function' ? img.resize({ width: 320 }).toDataURL() : img.toDataURL();
+                                    const rawDataUrl = typeof img.resize === 'function' ? img.resize({ width: 320 }).toDataURL() : img.toDataURL();
+                                    let thumbnail = rawDataUrl;
+                                    if (window.electronAPI?.saveTabThumbnail) {
+                                        try {
+                                            const thumbUrl = await window.electronAPI.saveTabThumbnail(tab.id, rawDataUrl);
+                                            if (thumbUrl) thumbnail = thumbUrl;
+                                        } catch (_) {}
+                                    }
                                     useTabStore.getState().updateTabThumbnail(tab.id, thumbnail);
                                     setHoverPreview(prev => (prev?.tab?.id === tab.id ? { ...prev, tab: { ...prev.tab, thumbnail } } : prev));
                                 }

@@ -462,6 +462,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('performance-profile-changed', handler);
         return () => ipcRenderer.removeListener('performance-profile-changed', handler);
     },
+    onMemoryPressure: (callback) => {
+        const handler = (event, data) => callback(data);
+        ipcRenderer.on('qbrowse-memory-pressure', handler);
+        return () => ipcRenderer.removeListener('qbrowse-memory-pressure', handler);
+    },
     onDisplayMetricsChanged: (callback) => {
         const handler = (event, data) => callback(data);
         ipcRenderer.on('display-metrics-changed', handler);

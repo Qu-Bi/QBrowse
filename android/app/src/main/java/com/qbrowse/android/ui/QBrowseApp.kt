@@ -272,11 +272,31 @@ fun QBrowseApp(
         if (uri != null) viewModel.importGemmaModelUri(uri)
     }
 
+    var hasNotificationPermission by remember {
+        mutableStateOf(com.qbrowse.android.data.QSyncNotificationWorker.hasNotificationPermission(context))
+    }
+    var askedNotifPermThisSession by remember { mutableStateOf(false) }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        hasNotificationPermission = granted || com.qbrowse.android.data.QSyncNotificationWorker.hasNotificationPermission(context)
         if (!granted) {
             viewModel.showToast("Enable notifications in Android Settings to receive QSync pushes")
+        }
+    }
+
+    LaunchedEffect(state.qSyncAccount.isSignedIn, state.qSyncPrefs.pushNotificationsEnabled, state.activeSheet) {
+        hasNotificationPermission = com.qbrowse.android.data.QSyncNotificationWorker.hasNotificationPermission(context)
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            state.qSyncAccount.isSignedIn &&
+            state.qSyncPrefs.pushNotificationsEnabled &&
+            !hasNotificationPermission &&
+            !askedNotifPermThisSession
+        ) {
+            askedNotifPermThisSession = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -1709,6 +1729,13 @@ fun QBrowseApp(
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                             },
+                            hasNotificationPermission = hasNotificationPermission,
+                            onRequestNotificationPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onSendTestNotification = { viewModel.sendTestPushNotification() },
                             onDismiss = { viewModel.closeSheet() },
                         )
                         ActiveSheet.HISTORY -> HistorySheet(

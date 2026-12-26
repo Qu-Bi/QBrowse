@@ -786,7 +786,53 @@ export default function App() {
             }
         }, 10000);
 
-        return () => clearInterval(interval);
+        const unsubMemoryPressure = window.electronAPI?.onMemoryPressure?.(({ totalQBrowseMB } = {}) => {
+            const uiStore = useUIStore.getState();
+            const tabStore = useTabStore.getState();
+            const splitTabIdsSet = new Set(
+                uiStore.isSplitView
+                    ? [uiStore.splitRightTabId, ...(uiStore.splitPaneTabIds || [])].filter(Boolean)
+                    : []
+            );
+            const allEntries = [
+                ...(tabStore.privateTabs || []),
+                ...(tabStore.workTabs || []),
+                ...(tabStore.ghostTabs || []),
+                ...(tabStore.torTabs || []),
+                ...Object.values(tabStore.customSpaceTabs || {}).flat()
+            ];
+            const seen = new Set();
+            let reclaimed = 0;
+            allEntries.forEach(tab => {
+                if (!tab || seen.has(tab.id)) return;
+                seen.add(tab.id);
+                const isProtected = (
+                    tab.active ||
+                    splitTabIdsSet.has(tab.id) ||
+                    tab.suspended ||
+                    tab.isAudible ||
+                    tab.hasAudio ||
+                    tab.isAudioPlaying ||
+                    tab.mediaPlaying ||
+                    tab.isDownloading ||
+                    !tab.url ||
+                    tab.url === 'about:blank' ||
+                    tab.url.startsWith('qbrowse://')
+                );
+                if (!isProtected) {
+                    tabStore.suspendTab(tab.id, true);
+                    reclaimed++;
+                }
+            });
+            if (reclaimed > 0) {
+                uiStore.showToast(`Memory saver paused ${reclaimed} idle tab${reclaimed === 1 ? '' : 's'} to free RAM (${totalQBrowseMB || 0} MB used)`);
+            }
+        });
+
+        return () => {
+            clearInterval(interval);
+            if (typeof unsubMemoryPressure === 'function') unsubMemoryPressure();
+        };
     }, []);
 
     useEffect(() => {

@@ -2118,7 +2118,18 @@ const useUIStore = create((set, get) => ({
   }),
   clearMediaStateForTab: (tabId) => set(state => {
       if (!tabId) return state;
-      return resolveMediaStateClearForTab(state, tabId);
+      const cleared = resolveMediaStateClearForTab(state, tabId);
+      const nextSmartDark = state.smartDarkStatusByTab && (tabId in state.smartDarkStatusByTab)
+          ? (() => { const copy = { ...state.smartDarkStatusByTab }; delete copy[tabId]; return copy; })()
+          : state.smartDarkStatusByTab;
+      const nextRecolorSession = state.recolorSessionByTab && (tabId in state.recolorSessionByTab)
+          ? (() => { const copy = { ...state.recolorSessionByTab }; delete copy[tabId]; return copy; })()
+          : state.recolorSessionByTab;
+      return {
+          ...cleared,
+          smartDarkStatusByTab: nextSmartDark,
+          recolorSessionByTab: nextRecolorSession
+      };
   }),
   resetAllMediaState: () => set({
       mediaState: { ...EMPTY_MEDIA_STATE },

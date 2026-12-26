@@ -468,6 +468,7 @@ class AdblockEngine {
         this.cacheFile = '';
         this.isUpdating = false;
         this.cnameResolver = createCnameResolver((host) => dns.promises.resolveCname(host));
+        this.injectedCosmetics = new Map(); // webContentsId -> { host, cssKey, scriptHost, bound }
     }
 
     async init(app, settingsStore, mainWindow) {
@@ -971,12 +972,39 @@ class AdblockEngine {
         if (!webContents || webContents.isDestroyed()) return;
         if (!url || url === 'about:blank') return;
 
+        const wcId = webContents.id;
+        const host = extractHostname(url) || url;
+        let prev = this.injectedCosmetics.get(wcId);
+        if (!prev) {
+            prev = { host: '', cssKey: null, scriptHost: '', bound: true };
+            this.injectedCosmetics.set(wcId, prev);
+            try {
+                webContents.once('destroyed', () => {
+                    this.injectedCosmetics.delete(wcId);
+                });
+            } catch (_) {}
+        }
+
         try {
             const { css, injectedScript } = this.getCosmeticResources(url, settingsStore);
-            if (css) {
-                webContents.insertCSS(css).catch(() => {});
+            if (css && prev.host !== host) {
+                const oldKey = prev.cssKey;
+                prev.host = host;
+                prev.cssKey = null;
+                if (oldKey && typeof webContents.removeInsertedCSS === 'function') {
+                    webContents.removeInsertedCSS(oldKey).catch(() => {});
+                }
+                webContents.insertCSS(css).then((key) => {
+                    const entry = this.injectedCosmetics.get(wcId);
+                    if (entry && entry.host === host) {
+                        entry.cssKey = key || null;
+                    } else if (key && !webContents.isDestroyed() && typeof webContents.removeInsertedCSS === 'function') {
+                        webContents.removeInsertedCSS(key).catch(() => {});
+                    }
+                }).catch(() => {});
             }
-            if (injectedScript) {
+            if (injectedScript && prev.scriptHost !== host) {
+                prev.scriptHost = host;
                 webContents.executeJavaScript(injectedScript, true).catch(() => {});
             }
         } catch (_) {}
