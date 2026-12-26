@@ -129,6 +129,37 @@ object QSyncClient {
         }
     }
 
+    private fun parseAllPushedTabsFromFields(
+        fields: JSONObject,
+        passphrase: String,
+        ownDevKey: String,
+        rawAndroidDeviceId: String,
+    ): List<PushedTabItem> {
+        val collected = mutableListOf<PushedTabItem>()
+        val inboxFields = fields.optJSONObject("deviceInbox")
+            ?.optJSONObject("mapValue")
+            ?.optJSONObject("fields")
+        if (inboxFields != null) {
+            val candidateKeys = buildList {
+                if (ownDevKey.isNotBlank()) add(ownDevKey)
+                if (rawAndroidDeviceId.isNotBlank() && rawAndroidDeviceId != ownDevKey) add(rawAndroidDeviceId)
+            }
+            for (key in candidateKeys) {
+                val plain = decryptEncryptedContainer(inboxFields.optJSONObject(key), passphrase)
+                if (plain != null) {
+                    collected.addAll(parsePushedTabsPayload(plain, ownDevKey, rawAndroidDeviceId))
+                }
+            }
+        }
+        val broadcastPlain = decryptEncryptedContainer(fields.optJSONObject("pushedTabs"), passphrase)
+        if (broadcastPlain != null) {
+            collected.addAll(parsePushedTabsPayload(broadcastPlain, ownDevKey, rawAndroidDeviceId))
+        }
+        return collected
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestampMs }
+    }
+
     private fun parsePushedTabsPayload(
         rawJson: String,
         ownDevKey: String,
@@ -708,13 +739,8 @@ object QSyncClient {
                     }
                 }
 
-                // 8. Pushed tabs (shared via "Send to Device") — routed directly to open in browser
-                val pushedPlain = decryptEncryptedContainer(fields.optJSONObject("pushedTabs"), passphrase)
-                val pushedTabsList = if (pushedPlain != null) {
-                    parsePushedTabsPayload(pushedPlain, ownDevKey, currentAndroidDeviceId)
-                } else {
-                    emptyList()
-                }
+                // 8. Pushed tabs (per-device deviceInbox + broadcast pushedTabs)
+                val pushedTabsList = parseAllPushedTabsFromFields(fields, passphrase, ownDevKey, currentAndroidDeviceId)
 
                 QSyncPullResult(
                     ok = true,
@@ -743,7 +769,7 @@ object QSyncClient {
         currentAndroidDeviceId: String = "",
     ): List<PushedTabItem> = withContext(Dispatchers.IO) {
         if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext emptyList()
-        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?mask.fieldPaths=pushedTabs"
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?mask.fieldPaths=pushedTabs&mask.fieldPaths=deviceInbox"
         runCatching {
             val req = Request.Builder()
                 .url(url)
@@ -754,10 +780,8 @@ object QSyncClient {
                 if (!resp.isSuccessful) return@use emptyList()
                 val doc = JSONObject(resp.body?.string().orEmpty())
                 val fields = doc.optJSONObject("fields") ?: return@use emptyList()
-                val pushedPlain = decryptEncryptedContainer(fields.optJSONObject("pushedTabs"), passphrase)
-                    ?: return@use emptyList()
                 val ownDevKey = if (currentAndroidDeviceId.isNotBlank()) "android_$currentAndroidDeviceId" else ""
-                parsePushedTabsPayload(pushedPlain, ownDevKey, currentAndroidDeviceId)
+                parseAllPushedTabsFromFields(fields, passphrase, ownDevKey, currentAndroidDeviceId)
             }
         }.getOrDefault(emptyList())
     }
@@ -811,7 +835,8 @@ object QSyncClient {
         val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid" +
             "?updateMask.fieldPaths=devices.%60$encodedKey%60" +
             "&updateMask.fieldPaths=deviceTabs.%60$encodedKey%60" +
-            "&updateMask.fieldPaths=deviceAliases.%60$encodedKey%60"
+            "&updateMask.fieldPaths=deviceAliases.%60$encodedKey%60" +
+            "&updateMask.fieldPaths=deviceInbox.%60$encodedKey%60"
         val body = JSONObject().put("fields", JSONObject())
         runCatching {
             val req = Request.Builder()
@@ -1047,34 +1072,52 @@ object QSyncClient {
         if (!targetDeviceName.isNullOrBlank()) payloadObj.put("targetDeviceName", targetDeviceName)
         val env = QBrowseNativeBridge.syncEncrypt(passphrase, payloadObj.toString()) ?: return@withContext false
 
-        val body = JSONObject().put(
-            "fields",
+        val containerMap = JSONObject().put(
+            "mapValue",
             JSONObject().put(
-                "pushedTabs",
-                JSONObject().put(
-                    "mapValue",
-                    JSONObject().put(
-                        "fields",
-                        JSONObject()
-                            .put("updatedAt", JSONObject().put("stringValue", nowIso))
-                            .put(
-                                "encrypted",
-                                JSONObject().put(
-                                    "mapValue",
-                                    JSONObject().put(
-                                        "fields",
-                                        JSONObject()
-                                            .put("salt", JSONObject().put("stringValue", env.salt))
-                                            .put("iv", JSONObject().put("stringValue", env.iv))
-                                            .put("cipher", JSONObject().put("stringValue", env.cipher)),
-                                    ),
-                                ),
+                "fields",
+                JSONObject()
+                    .put("updatedAt", JSONObject().put("stringValue", nowIso))
+                    .put(
+                        "encrypted",
+                        JSONObject().put(
+                            "mapValue",
+                            JSONObject().put(
+                                "fields",
+                                JSONObject()
+                                    .put("salt", JSONObject().put("stringValue", env.salt))
+                                    .put("iv", JSONObject().put("stringValue", env.iv))
+                                    .put("cipher", JSONObject().put("stringValue", env.cipher)),
                             ),
+                        ),
                     ),
-                ),
             ),
         )
-        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=pushedTabs"
+        val trimmedTarget = targetDeviceId?.trim().orEmpty()
+        val (body, url) = if (trimmedTarget.isNotBlank()) {
+            val safeTarget = trimmedTarget.replace("`", "")
+            val encodedTarget = java.net.URLEncoder.encode(safeTarget, "UTF-8")
+            val inboxBody = JSONObject().put(
+                "fields",
+                JSONObject().put(
+                    "deviceInbox",
+                    JSONObject().put(
+                        "mapValue",
+                        JSONObject().put(
+                            "fields",
+                            JSONObject().put(safeTarget, containerMap),
+                        ),
+                    ),
+                ),
+            )
+            inboxBody to "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=deviceInbox.%60$encodedTarget%60"
+        } else {
+            val broadcastBody = JSONObject().put(
+                "fields",
+                JSONObject().put("pushedTabs", containerMap),
+            )
+            broadcastBody to "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=pushedTabs"
+        }
         runCatching {
             val req = Request.Builder()
                 .url(url)

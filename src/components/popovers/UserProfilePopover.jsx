@@ -956,7 +956,7 @@ export default function UserProfilePopover({ isClosing }) {
                                         }`}
                                     >
                                         <Send size={13} />
-                                        <span>{t('pop.profile.sendTabToDevices', null, 'Send Current Tab to Devices')}</span>
+                                        <span>{t('pop.profile.sendTabToAllDevices', null, 'Send Current Tab to All Devices')}</span>
                                     </button>
 
                                     {/* Compact This Device Quick Link */}

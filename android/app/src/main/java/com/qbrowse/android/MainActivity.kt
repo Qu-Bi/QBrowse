@@ -141,6 +141,7 @@ class MainActivity : FragmentActivity() {
                 geckoHost.paddingLeft != 0 || geckoHost.paddingRight != 0
             ) {
                 geckoHost.setPadding(0, topPad, 0, lastImeBottom)
+                geckoView.post { geckoView.refreshWindowOrigin() }
             }
         }
         ViewCompat.setOnApplyWindowInsetsListener(geckoHost) { _, insets ->
@@ -303,7 +304,7 @@ class MainActivity : FragmentActivity() {
                     data.startsWith("https://", ignoreCase = true)
                 ) {
                     if (intent.getBooleanExtra(com.qbrowse.android.data.QSyncNotificationWorker.EXTRA_OPEN_IN_NEW_TAB, false)) {
-                        viewModel.newTab(url = data)
+                        viewModel.openPushedTabFromNotification(data)
                     } else {
                         viewModel.navigateActiveTab(data)
                     }

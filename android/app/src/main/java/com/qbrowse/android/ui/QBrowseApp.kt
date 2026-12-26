@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -274,27 +275,36 @@ fun QBrowseApp(
         if (uri != null) viewModel.importGemmaModelUri(uri)
     }
 
-    var hasNotificationPermission by remember {
-        mutableStateOf(com.qbrowse.android.data.QSyncNotificationWorker.hasNotificationPermission(context))
+    var notificationStatus by remember {
+        mutableStateOf(com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context))
+    }
+    val hasNotificationPermission = notificationStatus == com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY
+    val notificationBlockMessage = when (notificationStatus) {
+        com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.CHANNEL_BLOCKED ->
+            "QSync tab alert channel is muted in Android Settings"
+        com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.APP_NOTIFICATIONS_DISABLED ->
+            "Notifications are disabled for QBrowse in Android Settings"
+        else ->
+            "Notifications blocked by Android — allow to get QSync tab alerts"
     }
     var askedNotifPermThisSession by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        hasNotificationPermission = granted || com.qbrowse.android.data.QSyncNotificationWorker.hasNotificationPermission(context)
-        if (!granted) {
+        notificationStatus = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
+        if (!granted && notificationStatus != com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY) {
             viewModel.showToast("Enable notifications in Android Settings to receive QSync pushes")
         }
     }
 
     LaunchedEffect(state.qSyncAccount.isSignedIn, state.qSyncPrefs.pushNotificationsEnabled, state.activeSheet) {
-        hasNotificationPermission = com.qbrowse.android.data.QSyncNotificationWorker.hasNotificationPermission(context)
+        notificationStatus = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             state.qSyncAccount.isSignedIn &&
             state.qSyncPrefs.pushNotificationsEnabled &&
-            !hasNotificationPermission &&
+            notificationStatus == com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.MISSING_RUNTIME_PERMISSION &&
             !askedNotifPermThisSession
         ) {
             askedNotifPermThisSession = true
@@ -311,6 +321,7 @@ fun QBrowseApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                notificationStatus = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
                 val now = System.currentTimeMillis()
                 if (state.qSyncAccount.isSignedIn && state.qSyncPrefs.autoSyncOnLaunch && (now - lastResumeSyncMs) >= 30_000L) {
                     lastResumeSyncMs = now
@@ -553,8 +564,10 @@ fun QBrowseApp(
                 val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val statusTopPx = with(density) { statusTopDp.toPx() }
                 var measuredBottomPillPx by remember { mutableIntStateOf(0) }
+                var minimalBottomPillPx by remember { mutableIntStateOf(0) }
+                var currentPillStateForToolbar by remember { mutableStateOf(PillState.MINIMAL) }
                 var measuredTopModeBottomNavPx by remember { mutableIntStateOf(0) }
-                var maxBottomToolbarPx by remember(isTopAddressBar) { mutableIntStateOf(0) }
+                var isTopNavShowing by remember { mutableStateOf(false) }
                 val isBottomBarShowingOnWeb = !isInternalComposePage &&
                     !isInPipMode &&
                     !isWebFullScreen &&
@@ -562,23 +575,21 @@ fun QBrowseApp(
                     !state.isReaderOpen &&
                     !isPillHiddenByGesture &&
                     activePageError == null
-                val rawBottomChromePx = when {
+                val fallbackMaxPillPx = with(density) { 104.dp.roundToPx() }
+                val steadyMaxToolbarPx = if (isTopAddressBar) {
+                    measuredTopModeBottomNavPx
+                } else {
+                    minimalBottomPillPx.takeIf { it > 0 }
+                        ?: measuredBottomPillPx.coerceAtMost(fallbackMaxPillPx)
+                }
+                val visibleBottomPx = when {
                     !isBottomBarShowingOnWeb -> 0
-                    isTopAddressBar -> measuredTopModeBottomNavPx
-                    else -> measuredBottomPillPx
+                    isTopAddressBar -> if (isTopNavShowing) steadyMaxToolbarPx else 0
+                    currentPillStateForToolbar == PillState.COLLAPSED ->
+                        measuredBottomPillPx.coerceIn(0, steadyMaxToolbarPx)
+                    else -> steadyMaxToolbarPx
                 }
-                var settledBottomChromePx by remember { mutableIntStateOf(0) }
-                LaunchedEffect(rawBottomChromePx, isBottomBarShowingOnWeb) {
-                    if (!isBottomBarShowingOnWeb || rawBottomChromePx == 0) {
-                        settledBottomChromePx = 0
-                    } else {
-                        delay(200L)
-                        settledBottomChromePx = rawBottomChromePx
-                    }
-                }
-                if (settledBottomChromePx > maxBottomToolbarPx) {
-                    maxBottomToolbarPx = settledBottomChromePx
-                }
+                val bottomToolbarHiddenPx = (steadyMaxToolbarPx - visibleBottomPx).coerceIn(0, steadyMaxToolbarPx)
                 // Layer 1: New Tab Wallpaper (hazeSource for GPU Liquid Glass blur) + Persistent WebViewPane (BFCache preserved)
                 if (isInternalComposePage) {
                     if (isVideoWallpaper) {
@@ -618,8 +629,8 @@ fun QBrowseApp(
                         captureBackdropEnabled = qColors.isLiquidGlass,
                         useTextureViewBackend = false,
                         nativeGeckoHost = nativeGeckoHost,
-                        dynamicToolbarMaxHeightPx = maxBottomToolbarPx,
-                        bottomToolbarClippingPx = settledBottomChromePx,
+                        dynamicToolbarMaxHeightPx = if (isBottomBarShowingOnWeb || steadyMaxToolbarPx > 0) steadyMaxToolbarPx else 0,
+                        bottomToolbarHiddenPx = bottomToolbarHiddenPx,
                         onThreeFingerTap = {
                             if (
                                 !isNewTab &&
@@ -1013,8 +1024,16 @@ fun QBrowseApp(
                     onDockAction = { action ->
                         if (action == DockAction.SHARE) shareCurrentPage() else viewModel.onDockAction(action)
                     },
-                    onMeasuredHeight = { h ->
-                        if (!isTopAddressBar) measuredBottomPillPx = h
+                    onPillMetricsChanged = { pillState, h ->
+                        if (!isTopAddressBar) {
+                            currentPillStateForToolbar = pillState
+                            if (h > 0) {
+                                measuredBottomPillPx = h
+                                if (pillState == PillState.MINIMAL) {
+                                    minimalBottomPillPx = h
+                                }
+                            }
+                        }
                     },
                     modifier = Modifier.align(if (isTopAddressBar) Alignment.TopCenter else Alignment.BottomCenter),
                 )
@@ -1031,7 +1050,10 @@ fun QBrowseApp(
                     onNewTab = { viewModel.newTab() },
                     onOpenAi = { viewModel.onDockAction(DockAction.AI) },
                     onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
-                    onMeasuredHeight = { measuredTopModeBottomNavPx = it },
+                    onNavVisibilityChanged = { showing, h ->
+                        isTopNavShowing = showing
+                        if (h > 0) measuredTopModeBottomNavPx = h
+                    },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
 
@@ -1752,16 +1774,35 @@ fun QBrowseApp(
                             onOpenHistory = { viewModel.openSheet(ActiveSheet.HISTORY) },
                             onTogglePushNotifications = { enabled ->
                                 viewModel.updateQSyncPrefs { it.copy(pushNotificationsEnabled = enabled) }
-                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                if (enabled) {
+                                    val status = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
+                                    notificationStatus = status
+                                    val activity = context as? Activity
+                                    val canAskRuntime = status == com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.MISSING_RUNTIME_PERMISSION &&
+                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        (!askedNotifPermThisSession || (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)))
+                                    if (canAskRuntime) {
+                                        askedNotifPermThisSession = true
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else if (status != com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY) {
+                                        com.qbrowse.android.data.QSyncNotificationWorker.openNotificationSettings(context)
+                                    }
                                 }
                             },
                             hasNotificationPermission = hasNotificationPermission,
+                            notificationBlockMessage = notificationBlockMessage,
                             onRequestNotificationPermission = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val status = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
+                                notificationStatus = status
+                                val activity = context as? Activity
+                                val canAskRuntime = status == com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.MISSING_RUNTIME_PERMISSION &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    (!askedNotifPermThisSession || (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)))
+                                if (canAskRuntime) {
+                                    askedNotifPermThisSession = true
                                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    com.qbrowse.android.data.QSyncNotificationWorker.openNotificationSettings(context)
                                 }
                             },
                             onSendTestNotification = { viewModel.sendTestPushNotification() },
@@ -2783,10 +2824,17 @@ private fun FloatingPillOverlay(
     onNewTab: () -> Unit,
     onSwipeTab: (Int) -> Unit,
     onDockAction: (DockAction) -> Unit,
-    onMeasuredHeight: (Int) -> Unit,
+    onPillMetricsChanged: (PillState, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pillState by pillStateFlow.collectAsState()
+    var lastMeasuredPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pillState, lastMeasuredPx) {
+        if (lastMeasuredPx > 0) {
+            delay(180L)
+            onPillMetricsChanged(pillState, lastMeasuredPx)
+        }
+    }
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
@@ -2848,12 +2896,22 @@ private fun TopModeBottomNavOverlay(
     onNewTab: () -> Unit,
     onOpenAi: () -> Unit,
     onOpenQuickMenu: () -> Unit,
-    onMeasuredHeight: (Int) -> Unit,
+    onNavVisibilityChanged: (Boolean, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pillState by pillStateFlow.collectAsState()
+    val isTopNavVisible = baseVisible && pillState != PillState.COLLAPSED
+    var lastMeasuredPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isTopNavVisible, lastMeasuredPx) {
+        if (!isTopNavVisible) {
+            onNavVisibilityChanged(false, lastMeasuredPx)
+        } else if (lastMeasuredPx > 0) {
+            delay(180L)
+            onNavVisibilityChanged(true, lastMeasuredPx)
+        }
+    }
     AnimatedVisibility(
-        visible = baseVisible && pillState != PillState.COLLAPSED,
+        visible = isTopNavVisible,
         enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = QBrowseMotion.SheetEnterSpring) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
         modifier = modifier,

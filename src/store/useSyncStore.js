@@ -27,7 +27,8 @@ import {
     getPlatformDisplayLabel,
     buildDefaultDeviceName,
     resolveEffectiveDeviceName,
-    isPushedTabForDevice
+    isPushedTabForDevice,
+    resolvePushWriteTarget
 } from './sync/syncHelpers.js';
 import { saveCustomPresetsToStorage, setSavedPresetId } from '../utils/experiencePresets';
 import { qsyncWipeAllLocalData } from '../services/electronIPC';
@@ -3054,7 +3055,8 @@ const useSyncStore = create((set, get) => ({
                 await updateDoc(docRef, {
                     [`devices.${currentDeviceId}`]: deleteField(),
                     [`deviceTabs.${currentDeviceId}`]: deleteField(),
-                    [`deviceAliases.${currentDeviceId}`]: deleteField()
+                    [`deviceAliases.${currentDeviceId}`]: deleteField(),
+                    [`deviceInbox.${currentDeviceId}`]: deleteField()
                 });
             } catch (err) {
                 console.warn('[QSync Logout] Could not remove device from cloud:', err?.message || err);
@@ -3972,14 +3974,24 @@ const useSyncStore = create((set, get) => ({
             useUIStore.getState().showToast('Sign in to QSync with your passphrase to send tabs');
             return false;
         }
+        const route = resolvePushWriteTarget(targetDevice);
+        if (route.mode === 'invalid') {
+            useUIStore.getState().showToast('Could not identify target device — please refresh Connected Devices');
+            return false;
+        }
         const tabState = useTabStore.getState();
+        const activeList = typeof tabState.getActiveList === 'function' ? (tabState.getActiveList() || []) : [];
         const activeId = tabState.activeTabId;
         const allTabs = [
             ...(tabState.privateTabs || []),
             ...(tabState.workTabs || []),
             ...Object.values(tabState.customSpaceTabs || {}).flat()
         ];
-        const targetTab = tabOverride || allTabs.find(t => t && t.id === activeId);
+        const targetTab = tabOverride
+            || (typeof tabState.getActiveTab === 'function' ? tabState.getActiveTab() : null)
+            || activeList.find(t => t && t.active && !t.isClosing)
+            || allTabs.find(t => t && t.active && !t.isClosing)
+            || allTabs.find(t => t && t.id === activeId);
         const targetUrl = String(targetTab?.url || '').trim();
         if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
             useUIStore.getState().showToast('Open a web page to send it to your other devices');
@@ -4000,17 +4012,29 @@ const useSyncStore = create((set, get) => ({
                 deviceName: getDeviceName(),
                 fromPlatform: getDeviceInfo().platform,
                 fromDeviceId: currentDeviceId,
-                targetDeviceId: targetDevice?.deviceId || null,
-                targetDeviceName: targetDevice?.deviceName || null,
+                targetDeviceId: route.targetDeviceId,
+                targetDeviceName: route.mode === 'device' ? (targetDevice?.deviceName || null) : null,
                 lastSynced: nowMs
             };
             const encrypted = await encryptData(payload, masterPassword);
-            await setDoc(doc(db, 'users', user.uid), {
-                pushedTabs: { updatedAt: nowIso, encrypted },
-                lastSync: nowIso,
-                lastSyncDeviceId: currentDeviceId
-            }, { merge: true });
-            const destLabel = targetDevice?.deviceName || 'all QBrowse devices';
+            if (route.mode === 'device') {
+                await setDoc(doc(db, 'users', user.uid), {
+                    deviceInbox: {
+                        [route.targetDeviceId]: { updatedAt: nowIso, encrypted }
+                    },
+                    lastSync: nowIso,
+                    lastSyncDeviceId: currentDeviceId
+                }, { merge: true });
+            } else {
+                await setDoc(doc(db, 'users', user.uid), {
+                    pushedTabs: { updatedAt: nowIso, encrypted },
+                    lastSync: nowIso,
+                    lastSyncDeviceId: currentDeviceId
+                }, { merge: true });
+            }
+            const destLabel = route.mode === 'device'
+                ? (targetDevice?.deviceName || route.targetDeviceId)
+                : 'all QBrowse devices';
             useUIStore.getState().showToast(`Sent tab to ${destLabel}`);
             return true;
         } catch (e) {
@@ -4112,7 +4136,8 @@ const useSyncStore = create((set, get) => ({
                 await updateDoc(docRef, {
                     [`devices.${targetDeviceId}`]: deleteField(),
                     [`deviceTabs.${targetDeviceId}`]: deleteField(),
-                    [`deviceAliases.${targetDeviceId}`]: deleteField()
+                    [`deviceAliases.${targetDeviceId}`]: deleteField(),
+                    [`deviceInbox.${targetDeviceId}`]: deleteField()
                 });
             } catch (e) {
                 console.warn('[Sync] removeSyncedDevice notice:', e);
@@ -5265,12 +5290,21 @@ const useSyncStore = create((set, get) => ({
                     } catch(e) {}
                 }
 
-                // Handle incoming pushedTabs from Mobile / other Desktops
+                // Handle incoming targeted deviceInbox & broadcast pushedTabs from Mobile / other Desktops
+                const inboxEntry = data.deviceInbox && typeof data.deviceInbox === 'object'
+                    ? data.deviceInbox[currentDeviceId]
+                    : null;
+                if (inboxEntry?.encrypted) {
+                    try {
+                        const inboxPayload = await decryptData(inboxEntry.encrypted, masterPassword);
+                        handleIncomingPushedTabsPayload(inboxPayload, currentDeviceId);
+                    } catch (e) {}
+                }
                 if (data.pushedTabs?.encrypted) {
                     try {
                         const pushedPayload = await decryptData(data.pushedTabs.encrypted, masterPassword);
                         handleIncomingPushedTabsPayload(pushedPayload, currentDeviceId);
-                    } catch(e) {}
+                    } catch (e) {}
                 }
 
                 // Sync Installed PWAs (prompt user before installing any missing web apps)

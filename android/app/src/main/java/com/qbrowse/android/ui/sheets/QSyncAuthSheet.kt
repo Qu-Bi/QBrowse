@@ -113,6 +113,7 @@ fun QSyncAuthSheet(
     onOpenHistory: () -> Unit = {},
     onTogglePushNotifications: (Boolean) -> Unit = {},
     hasNotificationPermission: Boolean = true,
+    notificationBlockMessage: String? = null,
     onRequestNotificationPermission: () -> Unit = {},
     onSendTestNotification: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -402,7 +403,7 @@ fun QSyncAuthSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = "Notifications blocked by Android — allow to get QSync tab alerts",
+                                    text = notificationBlockMessage ?: "Notifications blocked by Android — allow to get QSync tab alerts",
                                     color = qColors.textPrimary,
                                     fontSize = 11.sp,
                                     lineHeight = 14.sp,
@@ -818,7 +819,7 @@ fun QSyncAuthSheet(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = "Notifications blocked by Android — allow to get QSync tab alerts",
+                                    text = notificationBlockMessage ?: "Notifications blocked by Android — allow to get QSync tab alerts",
                                     color = qColors.textPrimary,
                                     fontSize = 11.sp,
                                     lineHeight = 14.sp,

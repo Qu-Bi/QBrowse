@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome QBrowse emblem for Android status bar & heads-up notifications -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2.5C6.75,2.5 2.5,6.75 2.5,12C2.5,17.25 6.75,21.5 12,21.5C13.94,21.5 15.74,20.92 17.24,19.92L19.65,22.33C20.04,22.72 20.67,22.72 21.06,22.33L22.33,21.06C22.72,20.67 22.72,20.04 22.33,19.65L19.92,17.24C20.92,15.74 21.5,13.94 21.5,12C21.5,6.75 17.25,2.5 12,2.5ZM12,18.2C8.58,18.2 5.8,15.42 5.8,12C5.8,8.58 8.58,5.8 12,5.8C15.42,5.8 18.2,8.58 18.2,12C18.2,13.15 17.88,14.22 17.34,15.14L15.22,13.02C14.83,12.63 14.2,12.63 13.81,13.02L13.02,13.81C12.63,14.2 12.63,14.83 13.02,15.22L15.14,17.34C14.22,17.88 13.15,18.2 12,18.2Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,8.4L13.1,10.9L15.6,12L13.1,13.1L12,15.6L10.9,13.1L8.4,12L10.9,10.9Z" />
+</vector>

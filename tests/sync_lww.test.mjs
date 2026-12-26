@@ -9,7 +9,8 @@ import {
   getPlatformDisplayLabel,
   buildDefaultDeviceName,
   resolveEffectiveDeviceName,
-  isPushedTabForDevice
+  isPushedTabForDevice,
+  resolvePushWriteTarget
 } from '../src/store/sync/syncHelpers.js';
 
 let passed = 0;
@@ -130,6 +131,25 @@ test('isPushedTabForDevice filters self-echo and targeted device routing', () =>
   assert.equal(isPushedTabForDevice({ fromDeviceId: 'devB', targetDeviceId: 'devC' }, 'devA'), false);
   assert.equal(isPushedTabForDevice({ fromDeviceId: 'devB', targetDeviceId: 'android_abc' }, 'abc', ['android_abc']), true);
   assert.equal(isPushedTabForDevice({ fromDeviceId: 'android_abc', targetDeviceId: null }, 'abc', ['android_abc']), false);
+  assert.equal(isPushedTabForDevice({ fromDeviceId: 'pc-1', targetDeviceId: 'android_abc123' }, 'laptop-2'), false);
+  assert.equal(isPushedTabForDevice({ fromDeviceId: 'pc-1', targetDeviceId: 'android_abc123' }, 'android_abc123'), true);
+});
+
+test('resolvePushWriteTarget isolates targeted device pushes to deviceInbox and broadcasts to pushedTabs', () => {
+  assert.deepEqual(resolvePushWriteTarget(null), { mode: 'broadcast', targetDeviceId: null, field: 'pushedTabs' });
+  assert.deepEqual(resolvePushWriteTarget(undefined), { mode: 'broadcast', targetDeviceId: null, field: 'pushedTabs' });
+  assert.deepEqual(resolvePushWriteTarget({ deviceId: 'android_abc123', deviceName: 'Pixel' }), {
+    mode: 'device',
+    targetDeviceId: 'android_abc123',
+    field: 'deviceInbox'
+  });
+  assert.deepEqual(resolvePushWriteTarget('laptop-2'), {
+    mode: 'device',
+    targetDeviceId: 'laptop-2',
+    field: 'deviceInbox'
+  });
+  assert.deepEqual(resolvePushWriteTarget({ deviceName: 'Broken' }), { mode: 'invalid', targetDeviceId: null, field: null });
+  assert.deepEqual(resolvePushWriteTarget('   '), { mode: 'invalid', targetDeviceId: null, field: null });
 });
 
 console.log(`${passed} sync unit tests passed.`);

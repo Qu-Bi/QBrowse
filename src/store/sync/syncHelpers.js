@@ -292,3 +292,22 @@ export function isPushedTabForDevice(payload, currentDeviceId, altDeviceIds = []
     if (targetId && !ownIds.has(targetId)) return false;
     return true;
 }
+
+export function resolvePushWriteTarget(targetDevice = null) {
+    if (targetDevice === null || targetDevice === undefined) {
+        return { mode: 'broadcast', targetDeviceId: null, field: 'pushedTabs' };
+    }
+    if (typeof targetDevice === 'string') {
+        const cleaned = targetDevice.trim();
+        return cleaned
+            ? { mode: 'device', targetDeviceId: cleaned, field: 'deviceInbox' }
+            : { mode: 'invalid', targetDeviceId: null, field: null };
+    }
+    if (typeof targetDevice === 'object') {
+        const cleaned = String(targetDevice.deviceId || '').trim();
+        return cleaned
+            ? { mode: 'device', targetDeviceId: cleaned, field: 'deviceInbox' }
+            : { mode: 'invalid', targetDeviceId: null, field: null };
+    }
+    return { mode: 'invalid', targetDeviceId: null, field: null };
+}
