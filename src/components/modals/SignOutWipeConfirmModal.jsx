@@ -81,7 +81,7 @@ export default function SignOutWipeConfirmModal() {
                         {t(
                             'pop.sync.signOutWipeBody',
                             null,
-                            'Signing out of QBrowse Cloud will permanently erase all local tabs, browsing history, QVault passwords, settings, presets, GitHub integration tokens, profiles, extensions, cookies, and site data from this device.'
+                            'Signing out of QBrowse Cloud will permanently erase all local tabs, browsing history, QVault passwords, settings, presets, GitHub integration tokens, profiles, extensions, cookies, and site data from this device, and unregister this device from QSync.'
                         )}
                     </p>
                     <p className={`flex items-center gap-1.5 text-[11px] font-medium ${isBright ? 'text-emerald-700' : 'text-emerald-300/90'}`}>

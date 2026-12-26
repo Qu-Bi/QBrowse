@@ -3046,6 +3046,20 @@ const useSyncStore = create((set, get) => ({
         localSettingsDirty = false;
         localTabsDirty = false;
         localPresetsDirty = false;
+        const activeUser = get().user || auth.currentUser;
+        const currentDeviceId = getOrCreateDeviceId();
+        if (activeUser?.uid && currentDeviceId) {
+            try {
+                const docRef = doc(db, 'users', activeUser.uid);
+                await updateDoc(docRef, {
+                    [`devices.${currentDeviceId}`]: deleteField(),
+                    [`deviceTabs.${currentDeviceId}`]: deleteField(),
+                    [`deviceAliases.${currentDeviceId}`]: deleteField()
+                });
+            } catch (err) {
+                console.warn('[QSync Logout] Could not remove device from cloud:', err?.message || err);
+            }
+        }
         try { await signOut(auth); } catch (_) {}
         try { await saveWrappedPassphrase(''); } catch (_) {}
 
@@ -3103,6 +3117,7 @@ const useSyncStore = create((set, get) => ({
             syncedItemsCount: 0,
             cloudBackups: [],
             remoteDeviceTabs: [],
+            deviceAliases: {},
             syncStatus: 'offline',
             authError: null,
             pendingSignOutConfirm: false,

@@ -79,7 +79,6 @@ export default function UserProfilePopover({ isClosing }) {
     const setCurrentDeviceName = useSyncStore(state => state.setCurrentDeviceName);
     const renameDevice = useSyncStore(state => state.renameDevice);
     const removeSyncedDevice = useSyncStore(state => state.removeSyncedDevice);
-    const removeStaleDevices = useSyncStore(state => state.removeStaleDevices);
     const sendTabToDevices = useSyncStore(state => state.sendTabToDevices);
     const refreshCloudTabs = useSyncStore(state => state.refreshCloudTabs);
     const userProfileTabRequest = useUIStore(state => state.userProfileTabRequest);
@@ -1082,8 +1081,6 @@ export default function UserProfilePopover({ isClosing }) {
                 {activeCategory === 'tabs' && (() => {
                     const selfMeta = getOsBadgeMeta(localDeviceInfo.platform, localDeviceInfo.osLabel);
                     const SelfIcon = selfMeta.icon;
-                    const staleCutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
-                    const staleCount = displayDevices.filter(d => (d.lastSynced || 0) > 0 && d.lastSynced < staleCutoff).length;
 
                     const commitRename = async (deviceId) => {
                         const val = editingDeviceName.trim();
@@ -1216,20 +1213,6 @@ export default function UserProfilePopover({ isClosing }) {
                                         </span>
                                     </div>
                                     <div className="flex items-center gap-1.5 shrink-0">
-                                        {staleCount > 0 && (
-                                            <button
-                                                type="button"
-                                                onClick={() => removeStaleDevices(14)}
-                                                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold transition cursor-pointer active:scale-95 ${
-                                                    isBright
-                                                        ? 'bg-red-500/10 hover:bg-red-500/18 text-red-700 border-red-500/20'
-                                                        : 'bg-red-500/15 hover:bg-red-500/25 text-red-300 border-red-500/25'
-                                                }`}
-                                                title={t('pop.profile.pruneStaleTitle', null, 'Remove devices inactive for 14+ days')}
-                                            >
-                                                {t('pop.profile.pruneStale', { count: staleCount }, 'Prune ({count})')}
-                                            </button>
-                                        )}
                                         <button
                                             type="button"
                                             onClick={async () => {

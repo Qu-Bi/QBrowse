@@ -2425,10 +2425,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun signOutQSync() {
+        val prevSession = qSyncSession
+        val prevToken = cachedIdToken
+        val ownDevKey = "android_${getAndroidSyncDeviceId()}"
+        foregroundSyncJob?.cancel()
+        foregroundSyncJob = null
         qSyncSession = QSyncSession()
         cachedIdToken = ""
         cachedIdTokenAtMs = 0L
-        viewModelScope.launch { prefsRepo.clearQSyncSession() }
+        viewModelScope.launch {
+            if (prevSession.uid.isNotBlank()) {
+                runCatching {
+                    val token = prevToken.ifBlank {
+                        if (prevSession.refreshToken.isNotBlank()) {
+                            QSyncClient.refreshIdToken(prevSession.refreshToken).takeIf { it.ok }?.idToken.orEmpty()
+                        } else {
+                            ""
+                        }
+                    }
+                    if (token.isNotBlank()) {
+                        QSyncClient.removeRemoteDevice(prevSession.uid, token, ownDevKey)
+                    }
+                }
+            }
+            prefsRepo.clearQSyncSession()
+        }
         QSyncNotificationWorker.schedule(getApplication<Application>().applicationContext, false)
         _uiState.update {
             it.copy(
