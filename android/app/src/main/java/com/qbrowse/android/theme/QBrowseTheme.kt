@@ -96,6 +96,8 @@ val LocalWebScrollYState = staticCompositionLocalOf<androidx.compose.runtime.Int
 val LocalWebBackdropState = staticCompositionLocalOf<androidx.compose.runtime.State<com.qbrowse.android.model.BackdropSnapshot?>> {
     androidx.compose.runtime.mutableStateOf(null)
 }
+val LocalLiveGlassRegistry = staticCompositionLocalOf<com.qbrowse.android.ui.components.LiveGlassRegistry?> { null }
+val LocalLiveGlGlassActive = staticCompositionLocalOf { false }
 
 object QBrowseMotion {
     val EaseOutExpo = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)

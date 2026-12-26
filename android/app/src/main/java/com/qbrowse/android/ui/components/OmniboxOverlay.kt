@@ -78,6 +78,7 @@ import com.qbrowse.android.model.BrowserTab
 import com.qbrowse.android.model.HistoryEntry
 import com.qbrowse.android.model.RecentSearchEntry
 import com.qbrowse.android.model.SearchEngine
+import com.qbrowse.android.theme.LocalLiveGlGlassActive
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.liquidGlassSurface
@@ -188,10 +189,11 @@ fun OmniboxOverlay(
         bookmarkMatches.isNotEmpty() ||
         historyMatches.isNotEmpty()
 
+    val isGlGlass = LocalLiveGlGlassActive.current
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x7004060A))
+            .background(if (isGlGlass) Color(0x4004060A) else Color(0x7004060A))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -209,6 +211,7 @@ fun OmniboxOverlay(
                 shape = RoundedCornerShape(26.dp),
                 webBackdrop = null,
                 borderColor = qColors.spaceAccent.copy(alpha = 0.55f),
+                tintScale = 0.72f,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp),

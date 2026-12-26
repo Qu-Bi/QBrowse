@@ -1,0 +1,520 @@
+package com.qbrowse.android.engine
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.SparseArray
+import android.util.TypedValue
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceControl
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewStructure
+import android.view.autofill.AutofillValue
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.qbrowse.android.ui.components.LiveGlassRegistry
+import org.mozilla.geckoview.Autofill
+import org.mozilla.geckoview.BasicSelectionActionDelegate
+import org.mozilla.geckoview.GeckoDisplay
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import java.lang.ref.WeakReference
+
+/**
+ * Custom public-API GeckoView host backed by a [SurfaceView].
+ * - In [SurfaceMode.LIQUID_GLASS] (`liveGlassRequested == true`): renders Gecko's [SurfaceTexture]
+ *   through [DualKawaseGlRenderer] on a dedicated GL thread for true 120 FPS live frosted glass
+ *   with zero Compose/HWUI wakeups while scrolling.
+ * - In Eco / AMOLED (or on GL fallback): binds the [SurfaceView] directly to [GeckoDisplay]
+ *   for zero-copy SurfaceFlinger scanout.
+ */
+class QBrowseGeckoView(
+    context: Context,
+    val liveGlassRegistry: LiveGlassRegistry,
+) : FrameLayout(context) {
+    companion object {
+        private val BASE_BG_COLOR = Color.parseColor("#080B10")
+    }
+
+    private val surfaceView = SurfaceView(context).apply {
+        layoutParams = LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        setBackgroundColor(BASE_BG_COLOR)
+        holder.setFormat(PixelFormat.OPAQUE)
+    }
+
+    var session: GeckoSession? = null
+        private set
+
+    private var geckoDisplay: GeckoDisplay? = null
+    private var glRenderer: DualKawaseGlRenderer? = null
+    private var liveGlassRequested = true
+    private var glFailed = false
+    private var glFirstFrameShown = false
+    private var peakRefreshRate = 0f
+
+    private var currentSurface: Surface? = null
+    private var currentSurfaceControl: SurfaceControl? = null
+    private var surfaceW = 0
+    private var surfaceH = 0
+    private var windowSurfaceValid = false
+    private var windowSurfaceW = 0
+    private var windowSurfaceH = 0
+
+    private var lastMaxToolbarHeightPx = 0
+    private var lastVerticalClippingPx = 0
+    private var lastOriginX = Int.MIN_VALUE
+    private var lastOriginY = Int.MIN_VALUE
+    private val originScratch = IntArray(2)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var selectionDelegate: BasicSelectionActionDelegate? = findActivity(context)?.let {
+        BasicSelectionActionDelegate(it)
+    }
+    private var autofillSessionRef: WeakReference<Autofill.Session>? = null
+    private var onLiveGlStateChanged: ((Boolean) -> Unit)? = null
+
+    private val surfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            if (width <= 0 || height <= 0) return
+            windowSurfaceValid = true
+            windowSurfaceW = width
+            windowSurfaceH = height
+            applySurfaceFrameRate(holder.surface)
+            surfaceView.getLocationInWindow(originScratch)
+            val ox = originScratch[0]
+            val oy = originScratch[1]
+            if (liveGlassRequested && !glFailed) {
+                val renderer = ensureGlRenderer()
+                renderer.onWindowSurfaceChanged(holder.surface, width, height, ox, oy)
+                notifyLiveGlState()
+            } else {
+                currentSurface = holder.surface
+                currentSurfaceControl = if (Build.VERSION.SDK_INT >= 29) surfaceView.surfaceControl else null
+                surfaceW = width
+                surfaceH = height
+                pushSurfaceInfoToDisplay()
+                notifyOriginAndInsets()
+            }
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            windowSurfaceValid = false
+            windowSurfaceW = 0
+            windowSurfaceH = 0
+            val renderer = glRenderer
+            if (renderer != null && liveGlassRequested && !glFailed) {
+                renderer.onWindowSurfaceDestroyed()
+            } else {
+                currentSurface = null
+                currentSurfaceControl = null
+                surfaceW = 0
+                surfaceH = 0
+                geckoDisplay?.surfaceDestroyed()
+            }
+        }
+    }
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+        setWillNotDraw(false)
+        setBackgroundColor(BASE_BG_COLOR)
+        addView(surfaceView)
+        surfaceView.holder.addCallback(surfaceCallback)
+
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            val disp = geckoDisplay
+            if (disp != null) {
+                disp.windowInsetsChanged(insets)
+                val safe = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                )
+                disp.safeAreaInsetsChanged(safe.top, safe.right, safe.bottom, safe.left)
+            }
+            insets
+        }
+    }
+
+    fun isLiveGlGlassActive(): Boolean = liveGlassRequested && !glFailed && glRenderer?.isReady == true
+
+    fun setOnLiveGlStateChanged(cb: ((Boolean) -> Unit)?) {
+        onLiveGlStateChanged = cb
+        cb?.invoke(isLiveGlGlassActive())
+    }
+
+    fun setLiveGlassMode(enabled: Boolean) {
+        if (enabled == liveGlassRequested && (!enabled || glRenderer != null || glFailed)) {
+            return
+        }
+        liveGlassRequested = enabled
+        if (enabled && !glFailed) {
+            val renderer = ensureGlRenderer()
+            if (windowSurfaceValid && windowSurfaceW > 0 && windowSurfaceH > 0) {
+                val surf = surfaceView.holder.surface
+                if (surf != null && surf.isValid) {
+                    surfaceView.getLocationInWindow(originScratch)
+                    renderer.onWindowSurfaceChanged(
+                        surf,
+                        windowSurfaceW,
+                        windowSurfaceH,
+                        originScratch[0],
+                        originScratch[1],
+                    )
+                }
+            }
+        } else {
+            val oldRenderer = glRenderer
+            glRenderer = null
+            oldRenderer?.release()
+            glFirstFrameShown = false
+            liveGlassRegistry.clearAllActive()
+            if (windowSurfaceValid && windowSurfaceW > 0 && windowSurfaceH > 0) {
+                val surf = surfaceView.holder.surface
+                if (surf != null && surf.isValid) {
+                    currentSurface = surf
+                    currentSurfaceControl = if (Build.VERSION.SDK_INT >= 29) surfaceView.surfaceControl else null
+                    surfaceW = windowSurfaceW
+                    surfaceH = windowSurfaceH
+                    pushSurfaceInfoToDisplay()
+                    notifyOriginAndInsets()
+                }
+            } else {
+                currentSurface = null
+                currentSurfaceControl = null
+                surfaceW = 0
+                surfaceH = 0
+                geckoDisplay?.surfaceDestroyed()
+            }
+        }
+        notifyLiveGlState()
+    }
+
+    fun applyHighRefreshRate(refreshRate: Float) {
+        peakRefreshRate = refreshRate
+        if (Build.VERSION.SDK_INT >= 35) {
+            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+        }
+        if (windowSurfaceValid) {
+            applySurfaceFrameRate(surfaceView.holder.surface)
+        }
+    }
+
+    fun setSession(newSession: GeckoSession) {
+        if (newSession === session) return
+        releaseSession()
+        session = newSession
+        newSession.compositorController.setClearColor(BASE_BG_COLOR)
+        newSession.compositorController.setFirstPaintCallback {
+            post {
+                if (!liveGlassRequested || glFailed || glFirstFrameShown) {
+                    uncover()
+                }
+            }
+        }
+
+        val dm = context.resources.displayMetrics
+        val tv = TypedValue()
+        val scrollFactor = if (context.theme.resolveAttribute(android.R.attr.listPreferredItemHeight, tv, true)) {
+            tv.getDimension(dm)
+        } else {
+            0.075f * dm.densityDpi
+        }
+        newSession.panZoomController.setScrollFactor(scrollFactor)
+
+        newSession.overscrollEdgeEffect.setTheme(context)
+        newSession.overscrollEdgeEffect.setInvalidationCallback { postInvalidateOnAnimation() }
+
+        if (newSession.textInput.view == null) {
+            newSession.textInput.setView(this)
+        }
+        if (newSession.accessibility.view == null) {
+            newSession.accessibility.setView(this)
+        }
+        if (newSession.selectionActionDelegate == null) {
+            selectionDelegate?.let { newSession.selectionActionDelegate = it }
+        }
+
+        geckoDisplay = newSession.acquireDisplay()
+        if (currentSurface != null && surfaceW > 0 && surfaceH > 0) {
+            pushSurfaceInfoToDisplay()
+            notifyOriginAndInsets()
+            geckoDisplay?.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
+            geckoDisplay?.setVerticalClipping(lastVerticalClippingPx)
+        }
+        ViewCompat.requestApplyInsets(this)
+    }
+
+    fun releaseSession(): GeckoSession? {
+        val old = session ?: return null
+        val disp = geckoDisplay
+        geckoDisplay = null
+        if (disp != null) {
+            runCatching { disp.surfaceDestroyed() }
+            runCatching { old.releaseDisplay(disp) }
+        }
+        runCatching { old.compositorController.setFirstPaintCallback(null) }
+        runCatching { old.overscrollEdgeEffect.setInvalidationCallback(null) }
+        if (old.textInput.view === this) {
+            runCatching { old.textInput.setView(null) }
+        }
+        if (old.accessibility.view === this) {
+            runCatching { old.accessibility.setView(null) }
+        }
+        session = null
+        return old
+    }
+
+    fun setDynamicToolbarMaxHeight(heightPx: Int) {
+        val safe = heightPx.coerceAtLeast(0)
+        lastMaxToolbarHeightPx = safe
+        lastVerticalClippingPx = 0
+        geckoDisplay?.let { disp ->
+            disp.setVerticalClipping(0)
+            disp.setDynamicToolbarMaxHeight(safe)
+        }
+    }
+
+    fun setVerticalClipping(clippingPx: Int) {
+        lastVerticalClippingPx = clippingPx
+        geckoDisplay?.setVerticalClipping(clippingPx)
+    }
+
+    fun capturePixels(): GeckoResult<Bitmap> {
+        val disp = geckoDisplay
+            ?: return GeckoResult.fromException(IllegalStateException("Display not ready"))
+        return disp.capturePixels()
+    }
+
+    fun destroy() {
+        releaseSession()
+        surfaceView.holder.removeCallback(surfaceCallback)
+        onLiveGlStateChanged = null
+        val renderer = glRenderer
+        glRenderer = null
+        renderer?.release()
+        liveGlassRegistry.clearAllActive()
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        notifyOriginAndInsets()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Build.VERSION.SDK_INT >= 35) {
+            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+        }
+        notifyOriginAndInsets()
+        ViewCompat.requestApplyInsets(this)
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        session?.setFocused(gainFocus && hasWindowFocus())
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        session?.setFocused(hasWindowFocus && isFocused)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        session?.overscrollEdgeEffect?.draw(canvas)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            requestFocus()
+        }
+        val sess = session ?: return false
+        sess.panZoomController.onTouchEvent(event)
+        return true
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val sess = session ?: return super.onGenericMotionEvent(event)
+        sess.panZoomController.onMotionEvent(event)
+        return true
+    }
+
+    override fun getHandler(): Handler =
+        session?.textInput?.getHandler(super.getHandler() ?: mainHandler) ?: (super.getHandler() ?: mainHandler)
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
+        session?.textInput?.onCreateInputConnection(outAttrs)
+
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean =
+        super.onKeyPreIme(keyCode, event) || (session?.textInput?.onKeyPreIme(keyCode, event) == true)
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        super.onKeyDown(keyCode, event) || (session?.textInput?.onKeyDown(keyCode, event) == true)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        super.onKeyUp(keyCode, event) || (session?.textInput?.onKeyUp(keyCode, event) == true)
+
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean =
+        super.onKeyLongPress(keyCode, event) || (session?.textInput?.onKeyLongPress(keyCode, event) == true)
+
+    override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean =
+        super.onKeyMultiple(keyCode, repeatCount, event) ||
+            (session?.textInput?.onKeyMultiple(keyCode, repeatCount, event) == true)
+
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+        val sess = session ?: return
+        val af = sess.autofillSession
+        autofillSessionRef = WeakReference(af)
+        af.fillViewStructure(this, structure, flags)
+    }
+
+    override fun autofill(values: SparseArray<AutofillValue>) {
+        val af = autofillSessionRef?.get() ?: return
+        val textValues = SparseArray<CharSequence>(values.size())
+        for (i in 0 until values.size()) {
+            val v = values.valueAt(i)
+            if (v != null && v.isText) {
+                textValues.put(values.keyAt(i), v.textValue)
+            }
+        }
+        af.autofill(textValues)
+    }
+
+    private fun ensureGlRenderer(): DualKawaseGlRenderer {
+        glRenderer?.let { return it }
+        val renderer = DualKawaseGlRenderer(
+            registry = liveGlassRegistry,
+            onGeckoSurfaceReady = { geckoSurf, w, h ->
+                if (!liveGlassRequested || glFailed) return@DualKawaseGlRenderer
+                currentSurface = geckoSurf
+                currentSurfaceControl = null
+                surfaceW = w
+                surfaceH = h
+                pushSurfaceInfoToDisplay()
+                notifyOriginAndInsets()
+                notifyLiveGlState()
+            },
+            onFirstGeckoFrame = {
+                glFirstFrameShown = true
+                uncover()
+                notifyLiveGlState()
+            },
+            onGlError = {
+                glFailed = true
+                val old = glRenderer
+                glRenderer = null
+                old?.release()
+                liveGlassRegistry.clearAllActive()
+                if (windowSurfaceValid && windowSurfaceW > 0 && windowSurfaceH > 0) {
+                    val surf = surfaceView.holder.surface
+                    if (surf != null && surf.isValid) {
+                        currentSurface = surf
+                        currentSurfaceControl = if (Build.VERSION.SDK_INT >= 29) surfaceView.surfaceControl else null
+                        surfaceW = windowSurfaceW
+                        surfaceH = windowSurfaceH
+                        pushSurfaceInfoToDisplay()
+                        notifyOriginAndInsets()
+                    }
+                }
+                notifyLiveGlState()
+            },
+        )
+        glRenderer = renderer
+        renderer.start()
+        return renderer
+    }
+
+    private fun pushSurfaceInfoToDisplay() {
+        val disp = geckoDisplay ?: return
+        val surf = currentSurface ?: return
+        if (!surf.isValid || surfaceW <= 0 || surfaceH <= 0) return
+        val builder = GeckoDisplay.SurfaceInfo.Builder(surf)
+            .size(surfaceW, surfaceH)
+        currentSurfaceControl?.let { builder.surfaceControl(it) }
+        disp.surfaceChanged(builder.build())
+        disp.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
+        disp.setVerticalClipping(lastVerticalClippingPx)
+    }
+
+    private fun notifyOriginAndInsets() {
+        surfaceView.getLocationInWindow(originScratch)
+        val winX = originScratch[0]
+        val winY = originScratch[1]
+        glRenderer?.updateSurfaceOrigin(winX, winY)
+        val disp = geckoDisplay ?: return
+        surfaceView.getLocationOnScreen(originScratch)
+        val scrX = originScratch[0]
+        val scrY = originScratch[1]
+        if (scrX != lastOriginX || scrY != lastOriginY) {
+            lastOriginX = scrX
+            lastOriginY = scrY
+            disp.screenOriginChanged(scrX, scrY)
+        }
+        val rootInsets = ViewCompat.getRootWindowInsets(this)
+        if (rootInsets != null) {
+            val safe = rootInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            disp.safeAreaInsetsChanged(safe.top, safe.right, safe.bottom, safe.left)
+        }
+    }
+
+    private fun uncover() {
+        surfaceView.setBackgroundColor(Color.TRANSPARENT)
+    }
+
+    private fun applySurfaceFrameRate(surface: Surface?) {
+        if (surface == null || !surface.isValid || peakRefreshRate <= 0f) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    surface.setFrameRate(
+                        peakRefreshRate,
+                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
+                    )
+                } else {
+                    surface.setFrameRate(
+                        peakRefreshRate,
+                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun notifyLiveGlState() {
+        onLiveGlStateChanged?.invoke(isLiveGlGlassActive())
+    }
+
+    private tailrec fun findActivity(ctx: Context): Activity? = when (ctx) {
+        is Activity -> ctx
+        is ContextWrapper -> findActivity(ctx.baseContext)
+        else -> null
+    }
+}

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -57,6 +58,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -65,6 +67,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +86,8 @@ import com.qbrowse.android.model.DockAction
 import com.qbrowse.android.model.PillState
 import com.qbrowse.android.model.SpaceType
 import com.qbrowse.android.theme.LocalBackdropBlurAvailable
+import com.qbrowse.android.theme.LocalLiveGlGlassActive
+import com.qbrowse.android.theme.LocalLiveGlassRegistry
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.LocalWebBackdropState
 import com.qbrowse.android.theme.LocalWebScrollYState
@@ -711,8 +718,90 @@ internal fun LiveWebBackdropLayer(
     modifier: Modifier = Modifier,
     explicitBackdrop: BackdropSnapshot? = null,
     useBottomLuminance: Boolean = false,
+    tintScale: Float = 1f,
 ) {
     val qColors = LocalQBrowseColors.current
+    val useGlGlass = LocalLiveGlGlassActive.current
+    val glRegistry = LocalLiveGlassRegistry.current
+
+    if (useGlGlass && glRegistry != null && explicitBackdrop == null) {
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val slotId = remember(glRegistry) { glRegistry.acquireSlot() }
+        DisposableEffect(glRegistry, slotId) {
+            onDispose { glRegistry.releaseSlot(slotId) }
+        }
+        Box(
+            modifier = modifier
+                .onGloballyPositioned { coords ->
+                    if (slotId < 0 || !coords.isAttached) return@onGloballyPositioned
+                    val b = coords.boundsInWindow()
+                    val sz = Size(b.width, b.height)
+                    val rTL: Float
+                    val rTR: Float
+                    val rBR: Float
+                    val rBL: Float
+                    if (shape is RoundedCornerShape) {
+                        val sTopStart = shape.topStart.toPx(sz, density)
+                        val sTopEnd = shape.topEnd.toPx(sz, density)
+                        val sBotEnd = shape.bottomEnd.toPx(sz, density)
+                        val sBotStart = shape.bottomStart.toPx(sz, density)
+                        if (layoutDirection == LayoutDirection.Ltr) {
+                            rTL = sTopStart
+                            rTR = sTopEnd
+                            rBR = sBotEnd
+                            rBL = sBotStart
+                        } else {
+                            rTL = sTopEnd
+                            rTR = sTopStart
+                            rBR = sBotStart
+                            rBL = sBotEnd
+                        }
+                    } else {
+                        rTL = 0f
+                        rTR = 0f
+                        rBR = 0f
+                        rBL = 0f
+                    }
+                    glRegistry.updateSlot(
+                        slotId = slotId,
+                        leftPx = b.left,
+                        topPx = b.top,
+                        rightPx = b.right,
+                        bottomPx = b.bottom,
+                        rTopRightPx = rTR,
+                        rBottomRightPx = rBR,
+                        rTopLeftPx = rTL,
+                        rBottomLeftPx = rBL,
+                        alphaVal = 1f,
+                        tintScaleVal = tintScale,
+                    )
+                }
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.12f),
+                            Color.Transparent,
+                        ),
+                    ),
+                    shape,
+                )
+                .border(
+                    1.dp,
+                    borderColor?.let { Brush.linearGradient(listOf(it, it.copy(alpha = 0.55f))) }
+                        ?: Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.09f),
+                                Color.White.copy(alpha = 0.14f),
+                            ),
+                        ),
+                    shape,
+                ),
+        )
+        return
+    }
+
     val snap = explicitBackdrop ?: LocalWebBackdropState.current.value
     val luma = if (snap == null) 0.25f else if (useBottomLuminance) snap.bottomBarLuminance else snap.averageLuminance
     val brightPageBoost = ((luma - 0.35f).coerceIn(0f, 0.65f)) * 0.56f
@@ -820,6 +909,7 @@ fun WebBackdropGlassContainer(
     modifier: Modifier = Modifier,
     borderColor: Color? = null,
     tintAlphaMultiplier: Float = 0.44f,
+    tintScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
@@ -834,6 +924,7 @@ fun WebBackdropGlassContainer(
                 blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                 borderColor = borderColor,
                 explicitBackdrop = webBackdrop,
+                tintScale = tintScale,
                 modifier = Modifier.matchParentSize(),
             )
         } else {

@@ -170,6 +170,8 @@ import org.json.JSONObject
 import com.qbrowse.android.theme.LocalBackdropBlurAvailable
 import com.qbrowse.android.theme.LocalHazeState
 import com.qbrowse.android.theme.LocalHideStatusBar
+import com.qbrowse.android.theme.LocalLiveGlGlassActive
+import com.qbrowse.android.theme.LocalLiveGlassRegistry
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.LocalWebBackdropState
 import com.qbrowse.android.theme.LocalWebScrollYState
@@ -421,6 +423,28 @@ fun QBrowseApp(
             )
         val activePageError = activeTab?.id?.let { state.pageErrorsByTabId[it] }
         val qColorsPre = LocalQBrowseColors.current
+        var liveGlGlassReady by remember(nativeGeckoHost) {
+            mutableStateOf(nativeGeckoHost?.geckoView?.isLiveGlGlassActive() == true)
+        }
+        DisposableEffect(nativeGeckoHost) {
+            val host = nativeGeckoHost?.geckoView
+            host?.setOnLiveGlStateChanged { ready -> liveGlGlassReady = ready }
+            onDispose { host?.setOnLiveGlStateChanged(null) }
+        }
+        LaunchedEffect(nativeGeckoHost, qColorsPre.isLiquidGlass, qColorsPre.glassBlurDp, qColorsPre.glassTintOpacity) {
+            nativeGeckoHost?.updateLiveGlass(
+                enabled = qColorsPre.isLiquidGlass,
+                blurRadiusDp = qColorsPre.glassBlurDp,
+                tintOpacity = qColorsPre.glassTintOpacity,
+            )
+        }
+        val isLiveGlGlassActive = qColorsPre.isLiquidGlass &&
+            !isInternalComposePage &&
+            !state.isTabSwitcherOpen &&
+            !state.isReaderOpen &&
+            activePageError == null &&
+            !state.isQrScannerOpen &&
+            liveGlGlassReady
         // Avoid TextureView + Haze re-blurring on every frame (eliminates flicker & power drain)
         val useLiveWebHaze = false
         val resolvedHighlightHex = if (state.textHighlightHex.equals("accent", ignoreCase = true)) {
@@ -435,6 +459,8 @@ fun QBrowseApp(
             LocalHazeState provides hazeState,
             LocalBackdropBlurAvailable provides (isInternalComposePage && !isVideoWallpaper),
             LocalWebBackdropState provides webBackdropState,
+            LocalLiveGlassRegistry provides nativeGeckoHost?.liveGlassRegistry,
+            LocalLiveGlGlassActive provides isLiveGlGlassActive,
             LocalWebViewBlurred provides isOverlayOverWeb,
             LocalHapticsEnabled provides state.hapticsEnabled,
             LocalHideStatusBar provides state.hideStatusBar,
@@ -824,7 +850,7 @@ fun QBrowseApp(
                     )
                 }
 
-                // Crisp dimmed scrim over live GeckoView (no stretched low-res snapshot, no full-screen Haze GPU pass)
+                // Crisp dimmed scrim over live GeckoView (softer when GL Dual-Kawase glass is active)
                 AnimatedVisibility(
                     visible = isOverlayOverWeb && !isInternalComposePage && activePageError == null,
                     enter = fadeIn(tween(180)),
@@ -838,6 +864,7 @@ fun QBrowseApp(
                                 Color(0xFF06080E).copy(
                                     alpha = when {
                                         qColors.isAmoled -> 0.72f
+                                        isLiveGlGlassActive -> 0.24f
                                         qColors.isLiquidGlass -> 0.42f
                                         else -> 0.60f
                                     },
@@ -1450,7 +1477,9 @@ fun QBrowseApp(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.26f))
+                            .background(
+                                if (isLiveGlGlassActive) Color.Transparent else Color.Black.copy(alpha = 0.26f),
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,

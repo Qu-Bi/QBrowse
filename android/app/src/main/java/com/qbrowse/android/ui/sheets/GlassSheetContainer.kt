@@ -185,6 +185,7 @@ fun GlassSheetContainer(
                     shape = sheetShape,
                     blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                     borderColor = null,
+                    tintScale = 0.68f,
                     modifier = Modifier.matchParentSize(),
                 )
             } else {

@@ -28,20 +28,27 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.fragment.app.FragmentActivity
 import com.qbrowse.android.data.AppIconManager
 import com.qbrowse.android.engine.GeckoEngine
+import com.qbrowse.android.engine.QBrowseGeckoView
 import com.qbrowse.android.ui.QBrowseApp
+import com.qbrowse.android.ui.components.LiveGlassRegistry
 import com.qbrowse.android.viewmodel.BrowserViewModel
 import com.qbrowse.android.widget.QBrowseSearchWidgetProvider
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
-import org.mozilla.geckoview.GeckoView
 
 class NativeGeckoHost(
     val container: FrameLayout,
-    val geckoView: GeckoView,
+    val geckoView: QBrowseGeckoView,
+    val liveGlassRegistry: LiveGlassRegistry,
     private val onInsetConfigChanged: (hideStatusBar: Boolean, applyStatusTopInset: Boolean) -> Unit,
+    private val onLiveGlassConfigChanged: (enabled: Boolean, blurRadiusDp: Float, tintOpacity: Float) -> Unit,
 ) {
     fun updateInsets(hideStatusBar: Boolean, applyStatusTopInset: Boolean) {
         onInsetConfigChanged(hideStatusBar, applyStatusTopInset)
+    }
+
+    fun updateLiveGlass(enabled: Boolean, blurRadiusDp: Float, tintOpacity: Float) {
+        onLiveGlassConfigChanged(enabled, blurRadiusDp, tintOpacity)
     }
 }
 
@@ -49,7 +56,7 @@ class MainActivity : FragmentActivity() {
     private val viewModel: BrowserViewModel by viewModels()
     private var pendingGeckoResult: GeckoResult<Intent>? = null
     private val isInPipModeState = mutableStateOf(false)
-    private var hostGeckoView: GeckoView? = null
+    private var hostGeckoView: QBrowseGeckoView? = null
 
     private val geckoIntentSenderLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
@@ -112,20 +119,13 @@ class MainActivity : FragmentActivity() {
             )
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
-        // Leave GeckoView on its default BACKEND_SURFACE_VIEW (never call setViewBackend(1),
-        // which hits a GeckoView 153 bug that drops SurfaceHolder.Callback).
-        val geckoView = GeckoView(this).apply {
+        val liveGlassRegistry = LiveGlassRegistry()
+        val geckoView = QBrowseGeckoView(this, liveGlassRegistry).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(baseBgColor)
-            coverUntilFirstPaint(baseBgColor)
             setDynamicToolbarMaxHeight(0)
-            setActivityContextDelegate { this@MainActivity.takeUnless { it.isFinishing || it.isDestroyed } }
-            if (Build.VERSION.SDK_INT >= 35) {
-                requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-            }
             visibility = View.INVISIBLE
         }
         hostGeckoView = geckoView
@@ -149,14 +149,23 @@ class MainActivity : FragmentActivity() {
             applyHostPadding()
             insets
         }
-        val nativeGeckoHost = NativeGeckoHost(geckoHost, geckoView) { hideStatus, applyTop ->
-            if (hideStatusBarFlag != hideStatus || applyStatusTopFlag != applyTop) {
-                hideStatusBarFlag = hideStatus
-                applyStatusTopFlag = applyTop
-                applyHostPadding()
-                ViewCompat.requestApplyInsets(geckoHost)
-            }
-        }
+        val nativeGeckoHost = NativeGeckoHost(
+            container = geckoHost,
+            geckoView = geckoView,
+            liveGlassRegistry = liveGlassRegistry,
+            onInsetConfigChanged = { hideStatus, applyTop ->
+                if (hideStatusBarFlag != hideStatus || applyStatusTopFlag != applyTop) {
+                    hideStatusBarFlag = hideStatus
+                    applyStatusTopFlag = applyTop
+                    applyHostPadding()
+                    ViewCompat.requestApplyInsets(geckoHost)
+                }
+            },
+            onLiveGlassConfigChanged = { enabled, blurRadiusDp, tintOpacity ->
+                liveGlassRegistry.updateStyle(blurRadiusDp, tintOpacity)
+                geckoView.setLiveGlassMode(enabled)
+            },
+        )
 
         val composeView = ComposeView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -226,8 +235,8 @@ class MainActivity : FragmentActivity() {
             if (Build.VERSION.SDK_INT >= 35) {
                 window.setFrameRateBoostOnTouchEnabled(true)
                 window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-                hostGeckoView?.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
             }
+            hostGeckoView?.applyHighRefreshRate(bestMode.refreshRate)
         }
     }
 
@@ -262,6 +271,8 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        hostGeckoView?.destroy()
+        hostGeckoView = null
         GeckoEngine.detachActivityDelegate(this)
         super.onDestroy()
     }

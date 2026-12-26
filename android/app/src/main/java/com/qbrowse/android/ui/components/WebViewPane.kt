@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qbrowse.android.engine.GeckoEngine
+import com.qbrowse.android.engine.QBrowseGeckoView
 import com.qbrowse.android.media.MediaPlaybackController
 import com.qbrowse.android.model.BackdropSnapshot
 import com.qbrowse.android.model.BrowserTab
@@ -181,7 +182,7 @@ fun WebViewPane(
     val runtime = remember(context) { GeckoEngine.getRuntime(context) }
     val sessionCache = remember { mutableStateMapOf<Long, GeckoTabHolder>() }
     val sessionLruOrder = remember { mutableListOf<Long>() }
-    var geckoViewRef by remember { mutableStateOf<GeckoView?>(null) }
+    var geckoViewRef by remember { mutableStateOf<QBrowseGeckoView?>(null) }
 
     val latestShieldSettings by rememberUpdatedState(shieldSettings)
     val latestPausedDomains by rememberUpdatedState(pausedShieldDomains)
@@ -495,7 +496,7 @@ fun WebViewPane(
                     if (gv.session === session) {
                         gv.postDelayed({
                             captureGeckoThumbnail(holder.tabId, gv)
-                            if (latestCaptureBackdropEnabled && latestIsVisible && gv.visibility == View.VISIBLE && !isTouchingWebView.get()) {
+                            if (latestCaptureBackdropEnabled && !gv.isLiveGlGlassActive() && latestIsVisible && gv.visibility == View.VISIBLE && !isTouchingWebView.get()) {
                                 backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
                             }
                         }, 280L)
@@ -579,7 +580,7 @@ fun WebViewPane(
 
             override fun onFirstComposite(session: GeckoSession) {
                 geckoViewRef?.let { gv ->
-                    if (gv.session === session && latestCaptureBackdropEnabled && latestIsVisible && gv.visibility == View.VISIBLE && !isTouchingWebView.get()) {
+                    if (gv.session === session && latestCaptureBackdropEnabled && !gv.isLiveGlGlassActive() && latestIsVisible && gv.visibility == View.VISIBLE && !isTouchingWebView.get()) {
                         backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, minIntervalMs = 800L, force = false) { latestOnWebBackdrop(it) }
                     }
                 }
@@ -609,7 +610,7 @@ fun WebViewPane(
                 latestOnScroll(dy, scrollY)
                 if (latestCaptureBackdropEnabled && latestIsVisible && !isTouchingWebView.get()) {
                     geckoViewRef?.let { gv ->
-                        if (gv.session === session && gv.visibility == View.VISIBLE) {
+                        if (gv.session === session && gv.visibility == View.VISIBLE && !gv.isLiveGlGlassActive()) {
                             backdropCapturer.scheduleSettleCaptureFast(
                                 gv,
                                 delayMs = 950L,
@@ -1027,21 +1028,22 @@ fun WebViewPane(
         }
     }
 
-    // Refresh tiny blurred pill backdrop when a web tab becomes visible
+    // Refresh tiny blurred pill backdrop when a web tab becomes visible (Eco/fallback only — GL mode is live 120 FPS)
     LaunchedEffect(activeTab?.id, activeTab?.url, isVisible, captureBackdropEnabled) {
         if (!captureBackdropEnabled || !isVisible || activeTab == null || activeTab.isNewTab) return@LaunchedEffect
         delay(220L)
         if (isTouchingWebView.get()) return@LaunchedEffect
         val gv = geckoViewRef ?: return@LaunchedEffect
-        if (gv.visibility != View.VISIBLE) return@LaunchedEffect
+        if (gv.isLiveGlGlassActive() || gv.visibility != View.VISIBLE) return@LaunchedEffect
         val holder = activeHolder ?: return@LaunchedEffect
         backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
     }
 
-    // Capture a single crisp ARGB_8888 backdrop snapshot only when an overlay/sheet opens over the webpage
+    // Capture a single crisp ARGB_8888 backdrop snapshot only when an overlay/sheet opens over the webpage (fallback only)
     LaunchedEffect(blurBackdrop) {
         if (!captureBackdropEnabled || !blurBackdrop) return@LaunchedEffect
         val gv = geckoViewRef ?: return@LaunchedEffect
+        if (gv.isLiveGlGlassActive()) return@LaunchedEffect
         val holder = activeHolder ?: return@LaunchedEffect
         backdropCapturer.captureNow(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
     }
@@ -1213,6 +1215,7 @@ fun WebViewPane(
             if (hostGv != null) {
                 hostGv.setOnTouchListener(null)
                 hostGv.visibility = View.INVISIBLE
+                hostGv.liveGlassRegistry.clearAllActive()
             }
             backdropCapturer.dispose()
             geckoViewRef?.releaseSession()
@@ -1265,22 +1268,8 @@ fun WebViewPane(
     } else {
         AndroidView(
             factory = { ctx ->
-                GeckoView(ctx).apply {
-                    val baseBg = android.graphics.Color.parseColor("#080B10")
-                    setBackgroundColor(baseBg)
-                    coverUntilFirstPaint(baseBg)
-                    // Never call setViewBackend(BACKEND_SURFACE_VIEW) — GeckoView 153 drops SurfaceHolder.Callback.
-                    if (useTextureViewBackend) {
-                        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
-                        tag = GeckoView.BACKEND_TEXTURE_VIEW
-                    } else {
-                        tag = GeckoView.BACKEND_SURFACE_VIEW
-                    }
+                QBrowseGeckoView(ctx, LiveGlassRegistry()).apply {
                     setDynamicToolbarMaxHeight(0)
-                    setActivityContextDelegate { ctx.findActivity()?.takeUnless { it.isFinishing || it.isDestroyed } }
-                    if (Build.VERSION.SDK_INT >= 35) {
-                        requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-                    }
                     attachGeckoTouchListener(
                         gv = this,
                         isTouchingWebView = isTouchingWebView,
@@ -1298,10 +1287,6 @@ fun WebViewPane(
                 val targetVis = if (shouldShow) View.VISIBLE else View.INVISIBLE
                 if (gv.visibility != targetVis) {
                     gv.visibility = targetVis
-                }
-                if (useTextureViewBackend && gv.tag != GeckoView.BACKEND_TEXTURE_VIEW) {
-                    gv.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
-                    gv.tag = GeckoView.BACKEND_TEXTURE_VIEW
                 }
                 if (activeHolder != null && gv.session !== activeHolder.session) {
                     gv.releaseSession()
@@ -1337,7 +1322,7 @@ fun WebViewPane(
 }
 
 private fun attachGeckoTouchListener(
-    gv: GeckoView,
+    gv: QBrowseGeckoView,
     isTouchingWebView: AtomicBoolean,
     backdropCapturer: GeckoBackdropCapturer,
     lastScrollYProvider: () -> Int,
@@ -1471,7 +1456,7 @@ private fun attachGeckoTouchListener(
     }
 }
 
-private fun captureGeckoThumbnail(tabId: Long, gv: GeckoView) {
+private fun captureGeckoThumbnail(tabId: Long, gv: QBrowseGeckoView) {
     if (gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow) return
     val tv = findTextureView(gv)
     if (tv != null && tv.isAvailable) {
@@ -1505,7 +1490,7 @@ private fun captureGeckoThumbnail(tabId: Long, gv: GeckoView) {
     )
 }
 
-private suspend fun captureGeckoPixelsSuspend(gv: GeckoView): Bitmap? =
+private suspend fun captureGeckoPixelsSuspend(gv: QBrowseGeckoView): Bitmap? =
     suspendCancellableCoroutine { cont ->
         runCatching {
             gv.capturePixels().accept(
@@ -1518,7 +1503,7 @@ private suspend fun captureGeckoPixelsSuspend(gv: GeckoView): Bitmap? =
     }
 
 private suspend fun captureFullPageScrollshot(
-    gv: GeckoView,
+    gv: QBrowseGeckoView,
     holder: GeckoTabHolder,
     context: Context,
     pendingResponses: MutableMap<String, CompletableDeferred<JSONObject>>,
@@ -1726,7 +1711,7 @@ private class GeckoBackdropCapturer(
     }
 
     fun scheduleSettleCaptureFast(
-        gv: GeckoView,
+        gv: QBrowseGeckoView,
         delayMs: Long = 950L,
         minIntervalMs: Long = 1500L,
         isTouchingProvider: () -> Boolean = { false },
@@ -1752,7 +1737,7 @@ private class GeckoBackdropCapturer(
     }
 
     fun captureFast(
-        gv: GeckoView,
+        gv: QBrowseGeckoView,
         scrollY: Int = 0,
         minIntervalMs: Long = 80L,
         force: Boolean = false,
@@ -1798,7 +1783,7 @@ private class GeckoBackdropCapturer(
     }
 
     fun captureNow(
-        gv: GeckoView,
+        gv: QBrowseGeckoView,
         scrollY: Int = 0,
         force: Boolean = false,
         onCaptured: (BackdropSnapshot) -> Unit,
