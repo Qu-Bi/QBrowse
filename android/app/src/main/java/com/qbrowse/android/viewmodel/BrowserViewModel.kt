@@ -18,6 +18,7 @@ import com.qbrowse.android.data.OfflineReadingStore
 import com.qbrowse.android.data.PreferencesRepository
 import com.qbrowse.android.data.QSyncClient
 import com.qbrowse.android.data.QSyncNotificationWorker
+import com.qbrowse.android.data.QSyncPushService
 import com.qbrowse.android.data.QSyncSession
 import com.qbrowse.android.data.TorManager
 import com.qbrowse.android.data.VaultPinHelper
@@ -2027,6 +2028,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             getApplication<Application>().applicationContext,
             signedIn && next.pushNotificationsEnabled,
         )
+        syncPushServiceState()
     }
 
     fun updateGlobalScratchpad(text: String) {
@@ -2090,12 +2092,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         return refreshed.idToken
     }
 
+    fun syncPushServiceState() {
+        val appCtx = getApplication<Application>().applicationContext
+        val signedIn = qSyncSession.uid.isNotBlank() &&
+            qSyncSession.refreshToken.isNotBlank() &&
+            qSyncSession.passphrase.isNotBlank()
+        val shouldRun = signedIn && _uiState.value.qSyncPrefs.pushNotificationsEnabled
+        QSyncPushService.syncState(appCtx, shouldRun = shouldRun, allowStart = isAppInForeground)
+    }
+
     private suspend fun handleIncomingPushedTabs(items: List<PushedTabItem>) {
-        if (items.isEmpty()) return
-        val unseen = items.filter { it.id !in seenPushedTabIds && (it.url.startsWith("http://", true) || it.url.startsWith("https://", true)) }
+        val unseen = QSyncNotificationWorker.claimUnseenPushedTabs(prefsRepo, items)
         if (unseen.isEmpty()) return
         seenPushedTabIds = (seenPushedTabIds + unseen.map { it.id }).distinct().takeLast(50).toMutableList()
-        prefsRepo.setSeenPushedTabIds(seenPushedTabIds)
         val appCtx = getApplication<Application>().applicationContext
         val first = unseen.first()
         if (_uiState.value.qSyncPrefs.pushNotificationsEnabled && QSyncNotificationWorker.hasNotificationPermission(appCtx)) {
@@ -2165,6 +2174,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppForegrounded() {
         isAppInForeground = true
+        QSyncPushService.setUiForeground(true)
+        syncPushServiceState()
         foregroundSyncJob?.cancel()
         foregroundSyncJob = viewModelScope.launch {
             delay(600L)
@@ -2194,29 +2205,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppBackgrounded() {
         isAppInForeground = false
+        QSyncPushService.setUiForeground(false)
         foregroundSyncJob?.cancel()
+        foregroundSyncJob = null
         val session = qSyncSession
         val pushEnabled = _uiState.value.qSyncPrefs.pushNotificationsEnabled
         if (session.uid.isBlank() || session.refreshToken.isBlank() || session.passphrase.isBlank() || !pushEnabled) {
-            foregroundSyncJob = null
             return
         }
-        QSyncNotificationWorker.scheduleBurstChecks(getApplication<Application>().applicationContext, step = 0)
-        foregroundSyncJob = viewModelScope.launch {
-            repeat(12) {
-                delay(15_000L)
-                if (isAppInForeground || !isActive) return@launch
-                val cur = qSyncSession
-                if (cur.uid.isBlank() || cur.refreshToken.isBlank() || cur.passphrase.isBlank()) return@launch
-                val token = getFreshIdToken(cur.refreshToken) ?: return@launch
-                val pushed = QSyncClient.pullPushedTabsOnly(
-                    uid = cur.uid,
-                    idToken = token,
-                    passphrase = cur.passphrase,
-                    currentAndroidDeviceId = getAndroidSyncDeviceId(),
-                )
-                handleIncomingPushedTabs(pushed)
-            }
+        val appCtx = getApplication<Application>().applicationContext
+        if (!QSyncPushService.isRunning) {
+            QSyncNotificationWorker.scheduleBurstChecks(appCtx, step = 0)
         }
     }
 
@@ -2414,6 +2413,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             getApplication<Application>().applicationContext,
             syncPrefs.pushNotificationsEnabled,
         )
+        syncPushServiceState()
 
         val filteredRemoteTabs = filterActiveRemoteTabs(
             tabs = pull.desktopTabs,
@@ -2522,6 +2522,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             prefsRepo.clearQSyncSession()
         }
         QSyncNotificationWorker.schedule(getApplication<Application>().applicationContext, false)
+        QSyncPushService.stop(getApplication<Application>().applicationContext)
         _uiState.update {
             it.copy(
                 syncedDesktopTabs = emptyList(),

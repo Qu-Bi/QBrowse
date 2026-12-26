@@ -90,6 +90,10 @@
             android:name=".media.QBrowseMediaService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name=".data.QSyncPushService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <receiver
             android:name=".widget.QBrowseSearchWidgetProvider"
             android:exported="true"

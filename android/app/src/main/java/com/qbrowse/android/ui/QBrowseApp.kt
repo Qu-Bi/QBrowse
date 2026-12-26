@@ -293,7 +293,9 @@ fun QBrowseApp(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         notificationStatus = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
-        if (!granted && notificationStatus != com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY) {
+        if (notificationStatus == com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY) {
+            viewModel.syncPushServiceState()
+        } else if (!granted) {
             viewModel.showToast("Enable notifications in Android Settings to receive QSync pushes")
         }
     }
@@ -322,6 +324,9 @@ fun QBrowseApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationStatus = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
+                if (notificationStatus == com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY) {
+                    viewModel.syncPushServiceState()
+                }
                 val now = System.currentTimeMillis()
                 if (state.qSyncAccount.isSignedIn && state.qSyncPrefs.autoSyncOnLaunch && (now - lastResumeSyncMs) >= 30_000L) {
                     lastResumeSyncMs = now

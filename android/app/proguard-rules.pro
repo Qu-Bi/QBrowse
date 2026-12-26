@@ -32,6 +32,7 @@
 -keep class androidx.work.impl.WorkDatabase_Impl { *; }
 -keep class androidx.work.** { *; }
 -keep class com.qbrowse.android.data.QSyncNotificationWorker { *; }
+-keep class com.qbrowse.android.data.QSyncPushService { *; }
 
 # Mozilla GeckoView
 -keep class org.mozilla.geckoview.** { *; }

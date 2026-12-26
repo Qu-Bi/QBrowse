@@ -8,7 +8,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
@@ -29,7 +28,10 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.qbrowse.android.MainActivity
 import com.qbrowse.android.R
+import com.qbrowse.android.model.PushedTabItem
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
 class QSyncNotificationWorker(
@@ -74,10 +76,8 @@ class QSyncNotificationWorker(
             currentAndroidDeviceId = devId,
         )
 
-        val seenPushIds = stored.seenPushedTabIds
-        val unseenPushed = pushedTabs.filter { it.id !in seenPushIds }
+        val unseenPushed = claimUnseenPushedTabs(prefsRepo, pushedTabs)
         if (unseenPushed.isNotEmpty()) {
-            prefsRepo.setSeenPushedTabIds((seenPushIds + unseenPushed.map { it.id }).distinct().takeLast(50))
             val firstPush = unseenPushed.first()
             postNewTabsNotification(
                 context = applicationContext,
@@ -104,6 +104,25 @@ class QSyncNotificationWorker(
         private const val MAX_BURST_STEPS = 12
         const val CHANNEL_ID = "qbrowse_qsync_push_v3"
         const val EXTRA_OPEN_IN_NEW_TAB = "qbrowse_open_in_new_tab"
+
+        private val pushedTabDedupeMutex = Mutex()
+
+        suspend fun claimUnseenPushedTabs(
+            prefsRepo: PreferencesRepository,
+            items: List<PushedTabItem>,
+        ): List<PushedTabItem> = pushedTabDedupeMutex.withLock {
+            if (items.isEmpty()) return@withLock emptyList()
+            val valid = items.filter {
+                it.url.startsWith("http://", ignoreCase = true) ||
+                    it.url.startsWith("https://", ignoreCase = true)
+            }
+            if (valid.isEmpty()) return@withLock emptyList()
+            val seen = prefsRepo.preferencesFlow.first().seenPushedTabIds
+            val unseen = valid.filter { it.id !in seen }
+            if (unseen.isEmpty()) return@withLock emptyList()
+            prefsRepo.setSeenPushedTabIds((seen + unseen.map { it.id }).distinct().takeLast(50))
+            unseen
+        }
 
         fun getNotificationStatus(context: Context): NotificationStatus {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -240,12 +259,8 @@ class QSyncNotificationWorker(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val headline = if (count == 1) "Tab from $sourceName: $title" else "$count tabs sent from $sourceName"
-            val largeIcon = runCatching {
-                BitmapFactory.decodeResource(context.resources, R.drawable.qbrowse_logo)
-            }.getOrNull()
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_qbrowse)
-                .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
+                .setSmallIcon(R.drawable.qbrowse_logo)
                 .setColor(0xFF6366F1.toInt())
                 .setContentTitle(headline)
                 .setContentText(url)
@@ -255,7 +270,7 @@ class QSyncNotificationWorker(
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentIntent(pendingIntent)
-                .addAction(R.drawable.ic_stat_qbrowse, "Open Tab", pendingIntent)
+                .addAction(0, "Open Tab", pendingIntent)
                 .setAutoCancel(true)
                 .build()
 
@@ -280,12 +295,8 @@ class QSyncNotificationWorker(
                 launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val largeIcon = runCatching {
-                BitmapFactory.decodeResource(context.resources, R.drawable.qbrowse_logo)
-            }.getOrNull()
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_qbrowse)
-                .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
+                .setSmallIcon(R.drawable.qbrowse_logo)
                 .setColor(0xFF6366F1.toInt())
                 .setContentTitle("QSync Push Active")
                 .setContentText("Push notifications from QBrowse Desktop are working!")
