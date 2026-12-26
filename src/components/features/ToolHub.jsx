@@ -205,6 +205,7 @@ export default function ToolHub() {
     const annotations = useMemo(() => deduplicateAnnotationList(rawAnnotations), [rawAnnotations]);
     const removeAnnotation = useAnnotationStore(state => state.removeAnnotation);
     const updateAnnotation = useAnnotationStore(state => state.updateAnnotation);
+    const exportToMarkdown = useAnnotationStore(state => state.exportToMarkdown);
     const activeSpace = useTabStore(state => state.activeSpace);
     const customSpaces = useUIStore(state => state.settings?.customSpaces) || [
         { id: 'personal', name: 'Personal', icon: 'User' },

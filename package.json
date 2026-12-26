@@ -28,7 +28,9 @@
     "build:linux:arm64": "npm run build && electron-builder build --linux --arm64 --publish never",
     "build:mac": "npm run build && electron-builder build --mac --arm64 --publish never",
     "build:all": "npm run build && electron-builder build -w -l --x64 --publish never",
-    "build:installer": "node scripts/build-installer.cjs"
+    "build:installer": "node scripts/build-installer.cjs",
+    "lint": "eslint src electron scripts",
+    "test:unit": "node tests/sync_lww.test.mjs && node tests/zoom_pinch.test.mjs"
   },
   "dependencies": {
     "cross-fetch": "^4.1.0",
@@ -46,7 +48,10 @@
     "electron-builder": "^26.18.1",
     "electron-is-dev": "^3.0.1",
     "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "firebase": "^13.5.0",
+    "globals": "^17.15.1",
     "lucide-react": "^1.91.0",
     "pdfjs-dist": "^6.5.438",
     "postcss": "^8.5.35",
@@ -78,6 +83,7 @@
     "postcss-selector-parser": "^6.1.6",
     "protobufjs": "^7.6.6",
     "rimraf": "^6.1.5",
+    "semver@>=7.0.0 <7.8.6": "^7.8.6",
     "sharp": "^0.35.6",
     "shell-quote": "^1.12.0",
     "source-map-js": "^1.2.4",

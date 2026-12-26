@@ -4185,7 +4185,12 @@ app.whenReady().then(async () => {
       getDeveloperMode: () => Boolean(settingsStore.extensionDeveloperMode),
       setDeveloperMode: (val) => {
           settingsStore.extensionDeveloperMode = Boolean(val);
-          saveSettingsToDisk();
+          try {
+              if (!settingsPath) {
+                  settingsPath = path.join(app.getPath('userData'), 'settings.json');
+              }
+              fsSync.writeFileSync(settingsPath, JSON.stringify(settingsStore, null, 2), 'utf8');
+          } catch (_) {}
       }
   }).catch(err => {
       console.warn('[ExtensionEngine] Init warning:', err.message);

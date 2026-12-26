@@ -157,6 +157,8 @@ jobs:
           cargo test --workspace --release --manifest-path rust/Cargo.toml
           node test_linux_updater.cjs
           node tests/verify_rust_parity.cjs
+          npm run lint
+          npm run test:unit
 
       - name: Download Linux AI Binaries
         run: |
@@ -347,3 +349,95 @@ jobs:
           identifier: QuBI.QBrowse
           installers-regex: '^QBrowse-Setup-.*-x64\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
+
+  publish-homebrew:
+    name: Publish to Homebrew Tap
+    needs: [publish-release]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+    steps:
+      - name: Check Homebrew Tap Token
+        id: check-token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "HOMEBREW_TAP_TOKEN secret is not configured; skipping Homebrew tap update."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.check-token.outputs.enabled == 'true'
+
+      - name: Download macOS Artifact
+        if: steps.check-token.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: qbrowse-macos
+          path: mac-dist
+
+      - name: Generate & Push Cask to Qu-Bi/homebrew-tap
+        if: steps.check-token.outputs.enabled == 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          DMG_FILE="$(ls mac-dist/QBrowse-*-arm64.dmg | head -n 1)"
+          SHA256="$(sha256sum "$DMG_FILE" | awk '{print $1}')"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/Qu-Bi/homebrew-tap.git" homebrew-tap
+          node scripts/generate-homebrew-cask.cjs --version "$VERSION" --sha256 "$SHA256" --out homebrew-tap/Casks/qbrowse.rb
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/qbrowse.rb
+          git diff --cached --quiet || (git commit -m "qbrowse ${VERSION}" && git push)
+
+  publish-aur:
+    name: Publish to Arch AUR
+    needs: [publish-release]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+    steps:
+      - name: Check AUR SSH Key
+        id: check-key
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -n "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "AUR_SSH_PRIVATE_KEY secret is not configured; skipping AUR publish."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.check-key.outputs.enabled == 'true'
+
+      - name: Download Linux Artifact
+        if: steps.check-key.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: qbrowse-linux
+          path: linux-dist
+
+      - name: Generate & Push PKGBUILD to AUR
+        if: steps.check-key.outputs.enabled == 'true'
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          DEB_FILE="$(ls linux-dist/qbrowse_*_amd64.deb | head -n 1)"
+          SHA256="$(sha256sum "$DEB_FILE" | awk '{print $1}')"
+          mkdir -p ~/.ssh
+          echo "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur_key
+          chmod 600 ~/.ssh/aur_key
+          ssh-keyscan aur.archlinux.org >> ~/.ssh/known_hosts
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/aur_key -o IdentitiesOnly=yes" git clone ssh://aur@aur.archlinux.org/qbrowse-bin.git aur-repo
+          node scripts/generate-aur-pkgbuild.cjs --version "$VERSION" --sha256 "$SHA256" --outdir aur-repo
+          cd aur-repo
+          git config user.name "QuBI"
+          git config user.email "qu@qubirpi3b.tk"
+          git add PKGBUILD .SRCINFO
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/aur_key -o IdentitiesOnly=yes" bash -c 'git diff --cached --quiet || (git commit -m "Update to '"${VERSION}"'" && git push)'

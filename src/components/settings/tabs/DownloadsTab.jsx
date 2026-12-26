@@ -479,6 +479,24 @@ export default function DownloadsTab(props) {
                     </div>
                 </div>
             </div>
+
+            <div className="space-y-3 pt-2">
+                <SectionHeader
+                    icon={Play}
+                    title={t('cfg.downloads.mediaPlaybackTitle', null, 'Media Playback')}
+                    description={t('cfg.downloads.mediaPlaybackDesc', null, 'Control video Picture-in-Picture behavior when multitasking across tabs.')}
+                />
+                <SettingCard
+                    icon={Play}
+                    title={t('cfg.downloads.autoPipTitle', null, 'Auto Picture-in-Picture on Tab Switch')}
+                    description={t('cfg.downloads.autoPipDesc', null, 'Automatically pop out playing videos when you switch to another tab, and dock them back when you return.')}
+                >
+                    <SettingToggle
+                        isChecked={settings.autoPipOnTabSwitch !== false}
+                        onToggle={() => setSettingValue('autoPipOnTabSwitch', settings.autoPipOnTabSwitch === false)}
+                    />
+                </SettingCard>
+            </div>
         </div>
     );
 }

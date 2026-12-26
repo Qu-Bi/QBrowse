@@ -37,6 +37,9 @@ export default function PinnedStackPopup() {
     const handleCloseTab = useTabStore(state => state.handleCloseTab);
     const handleUnpinTab = useTabStore(state => state.handleUnpinTab);
     const addTab = useTabStore(state => state.addTab);
+    const getTabsForSpace = useTabStore(state => state.getTabsForSpace);
+    const setTabsForSpace = useTabStore(state => state.setTabsForSpace);
+    const openPinInSplitView = useTabStore(state => state.openPinInSplitView);
 
     const popupRef = useRef(null);
 
@@ -100,9 +103,6 @@ export default function PinnedStackPopup() {
     const { pin, rect } = displayedStack;
 
     // Get current space tabs (including custom spaces)
-    const getTabsForSpace = useTabStore(state => state.getTabsForSpace);
-    const setTabsForSpace = useTabStore(state => state.setTabsForSpace);
-    const openPinInSplitView = useTabStore(state => state.openPinInSplitView);
     const currentTabs = getTabsForSpace ? (getTabsForSpace(activeSpace) || []) : (
         activeSpace === 'personal' ? privateTabs :
         (activeSpace === 'work' ? workTabs :

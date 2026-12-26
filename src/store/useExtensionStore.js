@@ -263,7 +263,7 @@ const useExtensionStore = create((set, get) => ({
         }
 
         const pid = getActiveProfileId(profileId);
-        recentlyRemovedExtIds.delete(extId.toLowerCase());
+        clearExtTombstone(extId);
         set({ isInstalling: true, installError: null });
 
         try {
@@ -298,7 +298,7 @@ const useExtensionStore = create((set, get) => ({
         const pending = get().pendingInstall;
         if (!pending?.id) return { ok: false, error: 'No pending installation' };
 
-        recentlyRemovedExtIds.delete(String(pending.id).toLowerCase());
+        clearExtTombstone(pending.id);
         set({ isInstalling: true, installError: null });
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
@@ -336,7 +336,6 @@ const useExtensionStore = create((set, get) => ({
 
     pickAndInstallUnpacked: async (profileId) => {
         const pid = getActiveProfileId(profileId);
-        recentlyRemovedExtIds.delete(extId.toLowerCase());
         set({ isInstalling: true, installError: null });
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
@@ -354,6 +353,8 @@ const useExtensionStore = create((set, get) => ({
                 set({ isInstalling: false, installError: res.error || 'Failed to load unpacked extension' });
                 return { ok: false, error: res.error };
             }
+            const installedId = res?.extension?.id || res?.id;
+            if (installedId) clearExtTombstone(installedId);
             set({ isInstalling: false, installError: null });
             await get().refreshExtensions(pid);
             return { ok: true, extension: res?.extension || res };

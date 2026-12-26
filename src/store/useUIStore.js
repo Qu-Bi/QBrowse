@@ -18,6 +18,7 @@ import {
     setSavedPresetId 
 } from '../utils/experiencePresets.js';
 import { getNextZoomStep, MIN_ZOOM, MAX_ZOOM, DEFAULT_ZOOM } from '../utils/zoomSteps.js';
+import { normalizeZoomHost, resolveZoomForUrl } from '../utils/zoomHelpers.js';
 import { applyAppFont } from '../utils/appFontManager.js';
 import { applyTextHighlightToDocument } from '../utils/textHighlight.js';
 import {
@@ -335,6 +336,7 @@ const defaultSettings = {
     wallpaperVideoCrossfadeDuration: 1.2, // seconds (0.4 - 2.5)
     closeWindowOnLastTab: true,
     restoreTabsOnStartup: true,
+    autoPipOnTabSwitch: true,
     visualTabSwitcher: true, // Show Windows-style visual card switcher overlay on Ctrl+Tab
     tabSwitcherOrder: 'mru', // 'mru' (Recently Used) | 'sidebar' (Sidebar Order)
     touchpadSwipeNavigation: true,
@@ -429,8 +431,11 @@ const loadSettings = () => {
             if (parsed.wallpaperBlur === undefined) {
                 parsed.wallpaperBlur = 24;
             }
-            if (parsed.uiGlassBlur === undefined) {
+            if (typeof parsed.uiGlassBlur === 'undefined') {
                 parsed.uiGlassBlur = 24;
+            }
+            if (typeof parsed.autoPipOnTabSwitch !== 'boolean') {
+                parsed.autoPipOnTabSwitch = true;
             }
             if (parsed.blurWallpaper === undefined) {
                 parsed.blurWallpaper = false;
@@ -1484,7 +1489,12 @@ const useUIStore = create((set, get) => ({
 
 
   currentUrl: '',
-  setCurrentUrl: (url) => set({ currentUrl: url }),
+  setCurrentUrl: (url) => {
+    const nextUrl = url || '';
+    const host = normalizeZoomHost(nextUrl);
+    const nextZoom = resolveZoomForUrl(nextUrl, get().zoomByHost, 100);
+    set({ currentUrl: nextUrl, zoomLevel: nextZoom, zoomHostLabel: host });
+  },
 
   isRefreshing: false,
   refresh: () => {
@@ -2444,10 +2454,6 @@ const useUIStore = create((set, get) => ({
   },
 
 
-  // Hover Preview
-  hoverPreview: null,
-  setHoverPreview: (preview) => set({ hoverPreview: preview }),
-
   // Passkey Prompt
   passkeyPrompt: null,
   setPasskeyPrompt: (prompt) => set({ passkeyPrompt: prompt }),
@@ -2781,10 +2787,6 @@ const useUIStore = create((set, get) => ({
               window.electronAPI.saveSetting({ key: 'adblockEnabled', value: active });
           }
       } catch (_) {}
-      try {
-          const { ipcRenderer } = require('electron');
-          ipcRenderer.send('set-adblock', active);
-      } catch(e) {}
   },
   setAdblockEnabled: (val) => {
       const active = Boolean(val);
@@ -2796,10 +2798,6 @@ const useUIStore = create((set, get) => ({
               window.electronAPI.saveSetting({ key: 'adblockEnabled', value: active });
           }
       } catch (_) {}
-      try {
-          const { ipcRenderer } = require('electron');
-          ipcRenderer.send('set-adblock', active);
-      } catch(e) {}
   },
   toggleAdblock: () => {
       const current = get().isAdblockEnabled ?? get().isAdblockActive ?? true;
@@ -2812,10 +2810,6 @@ const useUIStore = create((set, get) => ({
               window.electronAPI.saveSetting({ key: 'adblockEnabled', value: nextVal });
           }
       } catch (_) {}
-      try {
-          const { ipcRenderer } = require('electron');
-          ipcRenderer.send('set-adblock', nextVal);
-      } catch(e) {}
   },
   
   adblockStats: (() => {
@@ -4203,35 +4197,73 @@ const useUIStore = create((set, get) => ({
   },
 
   zoomLevel: 100,
+  zoomHostLabel: '',
+  zoomByHost: (() => {
+    try {
+      const raw = localStorage.getItem('qbrowse_zoom_by_host');
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  })(),
   isZoomHUDVisible: false,
-  setZoomLevel: (val) => {
+  syncZoomForUrl: (url) => {
+    const host = normalizeZoomHost(url);
+    const resolved = resolveZoomForUrl(url, get().zoomByHost, 100);
+    set({ zoomLevel: resolved, zoomHostLabel: host });
+  },
+  setZoomLevel: (val, hostOverride = undefined) => {
     const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(val)));
+    const host = hostOverride !== undefined
+      ? String(hostOverride || '').toLowerCase().replace(/^www\./, '')
+      : normalizeZoomHost(get().currentUrl);
     const prev = get().zoomLevel;
-    if (prev === clamped && get().isZoomHUDVisible) {
+    const prevHost = get().zoomHostLabel;
+    if (host) {
+      const nextMap = { ...(get().zoomByHost || {}) };
+      if (clamped === DEFAULT_ZOOM) delete nextMap[host];
+      else nextMap[host] = clamped;
+      try {
+        localStorage.setItem('qbrowse_zoom_by_host', JSON.stringify(nextMap));
+        localStorage.setItem('qbrowse_settings_updated_at', String(Date.now()));
+      } catch { /* ignore */ }
+      if (typeof window !== 'undefined' && window.electronAPI?.saveSetting) {
+        window.electronAPI.saveSetting('zoomByHost', nextMap);
+      }
+      set((state) => ({
+        zoomByHost: nextMap,
+        settings: { ...(state.settings || {}), zoomByHost: nextMap }
+      }));
+    }
+    if (prev === clamped && prevHost === host && get().isZoomHUDVisible) {
       if (globalZoomTimeout) clearTimeout(globalZoomTimeout);
       globalZoomTimeout = setTimeout(() => {
         set({ isZoomHUDVisible: false });
       }, 1800);
       return;
     }
-    set({ zoomLevel: clamped, isZoomHUDVisible: true });
+    set({ zoomLevel: clamped, zoomHostLabel: host, isZoomHUDVisible: true });
     if (globalZoomTimeout) clearTimeout(globalZoomTimeout);
     globalZoomTimeout = setTimeout(() => {
       set({ isZoomHUDVisible: false });
     }, 1800);
   },
-  zoomIn: () => {
-    const current = get().zoomLevel;
+  zoomIn: (hostOverride = undefined) => {
+    const host = hostOverride !== undefined ? hostOverride : normalizeZoomHost(get().currentUrl);
+    const current = host ? resolveZoomForUrl(`https://${host}`, get().zoomByHost, get().zoomLevel) : get().zoomLevel;
     const next = getNextZoomStep(current, 1);
-    get().setZoomLevel(next);
+    get().setZoomLevel(next, host);
   },
-  zoomOut: () => {
-    const current = get().zoomLevel;
+  zoomOut: (hostOverride = undefined) => {
+    const host = hostOverride !== undefined ? hostOverride : normalizeZoomHost(get().currentUrl);
+    const current = host ? resolveZoomForUrl(`https://${host}`, get().zoomByHost, get().zoomLevel) : get().zoomLevel;
     const next = getNextZoomStep(current, -1);
-    get().setZoomLevel(next);
+    get().setZoomLevel(next, host);
   },
-  resetZoom: () => {
-    get().setZoomLevel(DEFAULT_ZOOM);
+  resetZoom: (hostOverride = undefined) => {
+    const host = hostOverride !== undefined ? hostOverride : normalizeZoomHost(get().currentUrl);
+    get().setZoomLevel(DEFAULT_ZOOM, host);
   },
   hideZoomHUD: () => {
     if (globalZoomTimeout) clearTimeout(globalZoomTimeout);
@@ -4784,12 +4816,6 @@ const useUIStore = create((set, get) => ({
   setReaderSetting: (key, val) => {
     get().setSettingValue(key, val);
   },
-
-  // Read Aloud (Text-to-Speech Accessibility Player)
-  isReadAloudOpen: false,
-  openReadAloud: () => set({ isReadAloudOpen: true }),
-  closeReadAloud: () => set({ isReadAloudOpen: false }),
-  toggleReadAloud: () => set(state => ({ isReadAloudOpen: !state.isReadAloudOpen })),
 
   // Hardware-Aware Performance Scaling System
   hardwareProfile: null,

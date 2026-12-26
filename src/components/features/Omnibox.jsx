@@ -4,13 +4,16 @@ import {
     VolumeX, Volume2, Cpu, Zap, Moon, Sun, PanelLeft, Layers, Puzzle,
     Trash2, XCircle, Sparkles, SplitSquareHorizontal,
     RotateCw, Plus, Settings, History, Download, Maximize, Key, Activity, HardDrive, Users,
-    Printer, FileDown, Camera, Crop, X, Video, Code, BookOpen, MessageSquare, Code2, ShoppingBag, MapPin, Package, FileText, Bot, Folder
+    Printer, FileDown, Camera, Crop, X, Video, Code, BookOpen, MessageSquare, Code2, ShoppingBag, MapPin, Package, FileText, Bot, Folder,
+    AppWindow, Send, PictureInPicture2, Palette, RefreshCw, Briefcase, EyeOff, RotateCcw, User
 } from 'lucide-react';
 import useUIStore, { getAnimationTimeout } from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import useHistoryStore from '../../store/useHistoryStore';
 import useAIStore from '../../store/useAIStore';
 import useTorStore from '../../store/useTorStore';
+import usePwaStore from '../../store/usePwaStore';
+import useSyncStore from '../../store/useSyncStore';
 import OmniboxSuggestionsDropdown from '../common/OmniboxSuggestionsDropdown';
 import OmniboxLeadingIcon from '../common/OmniboxLeadingIcon';
 import { topSites } from '../../utils/topSites';
@@ -49,26 +52,39 @@ const availableCommands = [
     { id: 'wake', title: 'Wake all background tabs', cmd: 'wake tabs', icon: Zap, color: 'text-yellow-400' },
     { id: 'dark', title: 'Enable Smart Dark Mode', cmd: 'dark mode', icon: Moon, color: 'text-indigo-400' },
     { id: 'light', title: 'Enable Light Mode', cmd: 'light mode', icon: Sun, color: 'text-yellow-500' },
-    { id: 'zen', title: 'Toggle Zen Mode (Hide/Show Sidebar)', cmd: 'zen mode', icon: PanelLeft, color: 'text-emerald-400' },
-    { id: 'tab_map', title: 'Open Tab Map (Mission Control)', cmd: 'tab map', icon: Layers, color: 'text-purple-400' },
-    { id: 'tool_hub', title: 'Toggle Tool Hub (Notes/AI)', cmd: 'tool hub', icon: Puzzle, color: 'text-fuchsia-400' },
-    { id: 'split', title: 'Toggle Split Screen (Ctrl+\\ or ⇧⌘D)', cmd: 'split screen', icon: SplitSquareHorizontal, color: 'text-cyan-400' },
+    { id: 'zen', title: 'Toggle Zen Mode (Hide/Show Sidebar)', cmd: 'zen mode', shortcut: 'Ctrl+Alt+F', icon: PanelLeft, color: 'text-emerald-400' },
+    { id: 'tab_map', title: 'Open Tab Map (Mission Control)', cmd: 'tab map', shortcut: 'Ctrl+E', icon: Layers, color: 'text-purple-400' },
+    { id: 'tool_hub', title: 'Toggle Tool Hub (Notes/AI)', cmd: 'tool hub', shortcut: 'Ctrl+J', icon: Puzzle, color: 'text-fuchsia-400' },
+    { id: 'split', title: 'Toggle Split Screen', cmd: 'split screen', shortcut: 'Ctrl+\\', icon: SplitSquareHorizontal, color: 'text-cyan-400' },
     { id: 'settings', title: 'Open Browser Settings', cmd: 'settings', icon: Settings, color: 'text-slate-400' },
+    { id: 'apps', title: 'Manage Installed Web Apps (PWAs)', cmd: 'apps', icon: AppWindow, color: 'text-sky-400' },
+    { id: 'install_pwa', title: 'Install Current Site as Desktop App (PWA)', cmd: 'install pwa', icon: AppWindow, color: 'text-emerald-400' },
+    { id: 'send_tab', title: 'Send Current Tab to Another Device (QSync)', cmd: 'send tab', icon: Send, color: 'text-accent' },
+    { id: 'sync', title: 'Sync All Data with QSync Cloud Now', cmd: 'sync now', icon: RefreshCw, color: 'text-emerald-400' },
+    { id: 'pip', title: 'Pop Out Active Video (Picture-in-Picture)', cmd: 'pip', icon: PictureInPicture2, color: 'text-pink-400' },
+    { id: 'read_aloud', title: 'Toggle Read Aloud Assistant', cmd: 'read aloud', shortcut: 'Alt+R', icon: Volume2, color: 'text-amber-400' },
+    { id: 'recolor', title: 'Open Site Colors Studio', cmd: 'recolor', shortcut: 'Ctrl+Shift+P', icon: Palette, color: 'text-fuchsia-400' },
+    { id: 'perf', title: 'Cycle Performance Mode (Auto / Eco / Balanced / Ultra)', cmd: 'perf mode', icon: Zap, color: 'text-yellow-400' },
+    { id: 'reset_zoom', title: 'Reset Page Zoom for Current Site', cmd: 'reset zoom', shortcut: 'Ctrl+0', icon: RotateCcw, color: 'text-cyan-400' },
+    { id: 'space_personal', title: 'Switch to Personal Space', cmd: 'space personal', icon: User, color: 'text-sky-400' },
+    { id: 'space_work', title: 'Switch to Work Space', cmd: 'space work', icon: Briefcase, color: 'text-amber-400' },
+    { id: 'space_ghost', title: 'Switch to Ghost Incognito Space', cmd: 'space ghost', icon: EyeOff, color: 'text-zinc-400' },
+    { id: 'space_tor', title: 'Switch to Tor Onion Space', cmd: 'space tor', icon: Globe, color: 'text-purple-400' },
     { id: 'history', title: 'Open Browsing History', cmd: 'history', icon: History, color: 'text-orange-400' },
     { id: 'downloads', title: 'Open Downloads Manager', cmd: 'downloads', icon: Download, color: 'text-lime-400' },
-    { id: 'fullscreen', title: 'Toggle Fullscreen Mode', cmd: 'fullscreen', icon: Maximize, color: 'text-violet-400' },
+    { id: 'fullscreen', title: 'Toggle Fullscreen Mode', cmd: 'fullscreen', shortcut: 'F11', icon: Maximize, color: 'text-violet-400' },
     { id: 'vault', title: 'Open QVault Passwords & Passkeys', cmd: 'vault', icon: Key, color: 'text-blue-400' },
     { id: 'profiles', title: 'Manage Browser Profiles & Cloud Sync', cmd: 'profiles', icon: Users, color: 'text-amber-400' },
     { id: 'profile', title: 'Manage Browser Profiles & Cloud Sync', cmd: 'profile', icon: Users, color: 'text-amber-400' },
     { id: 'tor', title: 'Toggle Tor Onion Routing Mode', cmd: 'tor', icon: Globe, color: 'text-purple-400' },
     { id: 'newnym', title: 'Request new Tor identity (SIGNAL NEWNYM)', cmd: 'newnym', icon: RotateCw, color: 'text-purple-400' },
     { id: 'circuit', title: 'Open Tor Circuit & Security HUD', cmd: 'circuit', icon: Terminal, color: 'text-purple-400' },
-    { id: 'find', title: 'Find in page (Ctrl+F)', cmd: 'find', icon: Search, color: 'text-amber-400' },
-    { id: 'print', title: 'Print active page (Ctrl+P)', cmd: 'print', icon: Printer, color: 'text-indigo-400' },
+    { id: 'find', title: 'Find in page', cmd: 'find', shortcut: 'Ctrl+F', icon: Search, color: 'text-amber-400' },
+    { id: 'print', title: 'Print active page', cmd: 'print', shortcut: 'Ctrl+P', icon: Printer, color: 'text-indigo-400' },
     { id: 'pdf', title: 'Save page as Clean PDF', cmd: 'pdf', icon: FileDown, color: 'text-rose-400' },
-    { id: 'screenshot', title: 'Capture Webpage Screenshot (Ctrl+Shift+S)', cmd: 'screenshot', icon: Camera, color: 'text-pink-400' },
-    { id: 'snip', title: 'Interactive Snip Area (Ctrl+Shift+S)', cmd: 'snip', icon: Crop, color: 'text-rose-400' },
-    { id: 'reader', title: 'Toggle Distraction-Free Reader Mode (Ctrl+Alt+R)', cmd: 'reader', icon: BookOpen, color: 'text-amber-400' },
+    { id: 'screenshot', title: 'Capture Webpage Screenshot', cmd: 'screenshot', shortcut: 'Ctrl+Shift+S', icon: Camera, color: 'text-pink-400' },
+    { id: 'snip', title: 'Interactive Snip Area', cmd: 'snip', shortcut: 'Ctrl+Shift+S', icon: Crop, color: 'text-rose-400' },
+    { id: 'reader', title: 'Toggle Distraction-Free Reader Mode', cmd: 'reader', shortcut: 'Ctrl+Alt+R', icon: BookOpen, color: 'text-amber-400' },
     { id: 'hide', title: 'Hide Distracting Items on page', cmd: 'hide items', icon: XCircle, color: 'text-amber-400' }
 ];
 
@@ -843,6 +859,100 @@ export default function Omnibox() {
             case 'circuit':
                 uiStore.openPopover('tor');
                 showToast(t('chrome.toastCmdCircuit', null, 'Terminal: Tor Circuit HUD opened'));
+                break;
+
+            case 'apps':
+                uiStore.openSettings('apps');
+                break;
+
+            case 'install_pwa': {
+                const activeTab = spaceTabs.find(t => t.active);
+                const pageUrl = activeTab?.url || '';
+                if (!/^https?:\/\//i.test(pageUrl)) {
+                    showToast('Open a website to install it as a desktop app');
+                    break;
+                }
+                const pwaStore = usePwaStore.getState();
+                const existing = pwaStore.findInstalledForUrl?.(pageUrl);
+                if (existing) {
+                    pwaStore.launchPwa(existing.id);
+                } else {
+                    let origin = '';
+                    let fallbackName = pageUrl;
+                    try {
+                        const u = new URL(pageUrl);
+                        origin = u.origin;
+                        fallbackName = activeTab?.title || u.hostname.replace(/^www\./i, '');
+                    } catch { /* ignore */ }
+                    pwaStore.openInstallModal(activeTab?.pwaManifest || {
+                        name: fallbackName,
+                        shortName: fallbackName,
+                        startUrl: pageUrl,
+                        origin,
+                        scope: origin ? `${origin}/` : pageUrl,
+                        iconUrl: origin ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(new URL(origin).hostname)}&sz=128` : ''
+                    });
+                }
+                break;
+            }
+
+            case 'send_tab':
+                useSyncStore.getState().sendTabToDevices();
+                break;
+
+            case 'sync':
+                useSyncStore.getState().syncNow({ silent: false }).catch(() => {});
+                break;
+
+            case 'pip': {
+                const activeTab = spaceTabs.find(t => t.active);
+                const wv = activeTab ? document.querySelector(`webview#webview-${activeTab.id}`) : null;
+                if (wv && typeof wv.executeJavaScript === 'function') {
+                    wv.executeJavaScript(`(() => {
+                        if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(()=>{}); return 'exit'; }
+                        const vids = Array.from(document.querySelectorAll('video')).filter(v => v.readyState >= 2 && !v.disablePictureInPicture);
+                        vids.sort((a, b) => (b.getBoundingClientRect().width * b.getBoundingClientRect().height) - (a.getBoundingClientRect().width * a.getBoundingClientRect().height));
+                        if (vids[0] && typeof vids[0].requestPictureInPicture === 'function') { vids[0].requestPictureInPicture().catch(()=>{}); return 'ok'; }
+                        return 'none';
+                    })()`).then((res) => {
+                        if (res === 'none') showToast('No video available for Picture-in-Picture');
+                    }).catch(() => {});
+                } else {
+                    showToast('No active video page found');
+                }
+                break;
+            }
+
+            case 'read_aloud':
+                uiStore.openReadAloud?.();
+                break;
+
+            case 'recolor':
+                uiStore.toggleSiteRecolorStudio?.();
+                break;
+
+            case 'perf':
+                uiStore.cyclePerformanceMode?.();
+                break;
+
+            case 'reset_zoom':
+                uiStore.resetZoom?.();
+                break;
+
+            case 'space_personal':
+                tabStore.setActiveSpace('personal');
+                break;
+
+            case 'space_work':
+                tabStore.setActiveSpace('work');
+                break;
+
+            case 'space_ghost':
+                tabStore.setActiveSpace('ghost');
+                break;
+
+            case 'space_tor':
+                tabStore.setActiveSpace('tor');
                 break;
 
             default:

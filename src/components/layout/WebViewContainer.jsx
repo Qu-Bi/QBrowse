@@ -25,6 +25,7 @@ import { isUrlExcludedFromDarkMode } from '../../utils/darkModeWhitelist';
 import { consumeHardwareNavEvent } from '../../utils/navDedup';
 import { isLocalViewerUrl } from '../../utils/fileUrlHelpers';
 import { useTranslation, t as tStatic } from '../../i18n/index';
+import { normalizeZoomHost, resolveZoomForUrl } from '../../utils/zoomHelpers';
 import {
     getSlotRectCss,
     getFocusedSlotIndex,
@@ -1016,8 +1017,9 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 const dir = e.args && e.args[0];
                 if (typeof dir === 'number') {
                     const ui = useUIStore.getState();
-                    if (dir > 0) ui.zoomIn();
-                    else if (dir < 0) ui.zoomOut();
+                    const host = normalizeZoomHost(tab.url);
+                    if (dir > 0) ui.zoomIn(host);
+                    else if (dir < 0) ui.zoomOut(host);
                 }
             } else if (e.channel === 'webview-canvas-zoom-changed') {
                 const pct = e.args && e.args[0];
@@ -1935,6 +1937,45 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         };
     }, []);
 
+    // Auto Picture-in-Picture on tab switch (when enabled and tab is playing video/audio)
+    const wasVisibleForPipRef = useRef(isVisible);
+    const autoPipActiveRef = useRef(false);
+    useEffect(() => {
+        const wv = wvRef.current;
+        const wasVisible = wasVisibleForPipRef.current;
+        wasVisibleForPipRef.current = isVisible;
+        if (!wv || typeof wv.executeJavaScript !== 'function' || !isDomReadyRef.current) return;
+        const autoPipEnabled = useUIStore.getState().settings?.autoPipOnTabSwitch !== false;
+        if (wasVisible && !isVisible && autoPipEnabled && !tab.isClosing && !tab.suspended) {
+            let isAudibleNow = Boolean(tab.isAudible);
+            try {
+                if (!isAudibleNow && typeof wv.isCurrentlyAudible === 'function') {
+                    isAudibleNow = Boolean(wv.isCurrentlyAudible());
+                }
+            } catch { /* ignore */ }
+            if (isAudibleNow) {
+                wv.executeJavaScript(`(() => {
+                    if (document.pictureInPictureElement) return 'already';
+                    const vids = Array.from(document.querySelectorAll('video')).filter(v => {
+                        if (!v || v.readyState < 2 || v.paused || v.ended || v.muted || v.disablePictureInPicture) return false;
+                        const r = v.getBoundingClientRect();
+                        return r.width >= 180 && r.height >= 100;
+                    });
+                    vids.sort((a, b) => (b.getBoundingClientRect().width * b.getBoundingClientRect().height) - (a.getBoundingClientRect().width * a.getBoundingClientRect().height));
+                    if (vids[0] && typeof vids[0].requestPictureInPicture === 'function') {
+                        return vids[0].requestPictureInPicture().then(() => 'entered').catch(() => 'denied');
+                    }
+                    return 'none';
+                })()`).then((status) => {
+                    if (status === 'entered') autoPipActiveRef.current = true;
+                }).catch(() => {});
+            }
+        } else if (!wasVisible && isVisible && autoPipActiveRef.current) {
+            autoPipActiveRef.current = false;
+            wv.executeJavaScript('if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); }').catch(() => {});
+        }
+    }, [isVisible, tab.isAudible, tab.isClosing, tab.suspended]);
+
     // Sync Audio Muting with webview
     useEffect(() => {
         const wv = wvRef.current;
@@ -2576,7 +2617,7 @@ export default function WebViewContainer({ space }) {
   } = useTabStore();
   const { 
     isSplitView, splitRightTabId, splitPaneTabIds, splitOrientation, focusedPane,
-    isDraggingSplit, isSplitAxisAnimating, isSplitClosing, closingSplitSnapshot, zoomLevel,
+    isDraggingSplit, isSplitAxisAnimating, isSplitClosing, closingSplitSnapshot, zoomLevel, zoomByHost,
     isForceDark, darkExclusions,
     activePopover, isPopoverClosing, activeModal, isModalClosing, 
     isOmniboxOpen, activePinnedStack, isPinnedStackClosing, theme,
@@ -2671,7 +2712,7 @@ export default function WebViewContainer({ space }) {
                   isFocusedPane={isFocusedPane}
                   isSpaceActive={isSpaceActive}
                   setSpaceTabs={setSpaceTabs}
-                  zoomLevel={isVisible ? zoomLevel : 100}
+                  zoomLevel={isVisible ? resolveZoomForUrl(tab.url, zoomByHost, zoomLevel) : 100}
                   isForceDark={isForceDark}
                   darkExclusions={darkExclusions}
                   theme={theme}

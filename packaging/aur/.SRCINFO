@@ -1,0 +1,22 @@
+pkgbase = qbrowse-bin
+	pkgdesc = Privacy-first desktop browser powered by an in-process Rust core
+	pkgver = 1.6.5
+	pkgrel = 1
+	url = https://github.com/Qu-Bi/QBrowse
+	arch = x86_64
+	license = MIT
+	depends = gtk3
+	depends = nss
+	depends = alsa-lib
+	depends = libxss
+	depends = libxtst
+	depends = libnotify
+	depends = libsecret
+	optdepends = tor: system Tor daemon fallback
+	provides = qbrowse
+	conflicts = qbrowse
+	options = !strip
+	source = qbrowse_1.6.5_amd64.deb::https://github.com/Qu-Bi/QBrowse/releases/download/v1.6.5/qbrowse_1.6.5_amd64.deb
+	sha256sums = SKIP
+
+pkgname = qbrowse-bin

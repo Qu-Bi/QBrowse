@@ -714,6 +714,7 @@ export default function MainFrame() {
     const closePopover = useUIStore(state => state.closePopover);
     const isSwipeEnabled = useUIStore(state => state.isSwipeEnabled);
     const zoomLevel = useUIStore(state => state.zoomLevel);
+    const zoomHostLabel = useUIStore(state => state.zoomHostLabel);
     const isZoomHUDVisible = useUIStore(state => state.isZoomHUDVisible);
     const setZoomLevel = useUIStore(state => state.setZoomLevel);
     const zoomIn = useUIStore(state => state.zoomIn);
@@ -2683,6 +2684,11 @@ export default function MainFrame() {
                         className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl transition-all ${getLiquidGlassSurfaceClasses(isBright)}`}
                     >
                         <ZoomIn size={14} className="text-accent" />
+                        {zoomHostLabel && (
+                            <span className={`text-[10px] font-medium max-w-[120px] truncate select-none ${isBright ? 'text-zinc-500' : 'text-white/55'}`}>
+                                {zoomHostLabel}
+                            </span>
+                        )}
                         <span className={`text-xs font-bold font-mono tracking-tight min-w-[42px] text-center select-none ${isBright ? 'text-zinc-900' : 'text-white'}`}>
                             {zoomLevel}%
                         </span>

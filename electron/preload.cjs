@@ -164,11 +164,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('ai-stream-done', handler);
         return () => ipcRenderer.removeListener('ai-stream-done', handler);
     },
-    fetchSuggestions: (query) => ipcRenderer.invoke('fetch-suggestions', query),
-    setFullscreen: (value) => {
-        ipcRenderer.send('window-set-fullscreen', value);
-        ipcRenderer.send('set-fullscreen', value);
-    },
     setWebviewColorScheme: (webContentsId, colorScheme) => ipcRenderer.send('set-webview-color-scheme', { webContentsId, colorScheme }),
     recoverWebviewFocus: (webContentsId) => ipcRenderer.send('webview-recover-focus', webContentsId),
     syncThemeSource: (theme) => ipcRenderer.send('sync-theme-source', theme),
@@ -515,9 +510,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('updater-event', handler);
         return () => ipcRenderer.removeListener('updater-event', handler);
     },
-
-    // Insecure & Certificate Bypass
-    allowInsecureHost: (hostname) => ipcRenderer.invoke('allow-insecure-host', hostname),
 
     // GitHub Work Mode Integration
     githubGetData: (profileId, force = false) => ipcRenderer.invoke('github-get-data', { profileId, force }),

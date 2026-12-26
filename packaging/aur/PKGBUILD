@@ -1,0 +1,23 @@
+# Maintainer: QuBI <qu@qubirpi3b.tk>
+pkgname=qbrowse-bin
+pkgver=1.6.5
+pkgrel=1
+pkgdesc="Privacy-first desktop browser powered by an in-process Rust core"
+arch=('x86_64')
+url="https://github.com/Qu-Bi/QBrowse"
+license=('MIT')
+depends=('gtk3' 'nss' 'alsa-lib' 'libxss' 'libxtst' 'libnotify' 'libsecret')
+optdepends=('tor: system Tor daemon fallback')
+provides=('qbrowse')
+conflicts=('qbrowse')
+options=('!strip')
+source=("qbrowse_${pkgver}_amd64.deb::https://github.com/Qu-Bi/QBrowse/releases/download/v${pkgver}/qbrowse_${pkgver}_amd64.deb")
+sha256sums=('SKIP')
+
+package() {
+  bsdtar -xf "${srcdir}/qbrowse_${pkgver}_amd64.deb" data.tar.*
+  bsdtar -xf data.tar.* -C "${pkgdir}"
+  chmod 4755 "${pkgdir}/opt/QBrowse/chrome-sandbox" 2>/dev/null || true
+  install -dm755 "${pkgdir}/usr/bin"
+  ln -sf /opt/QBrowse/QBrowse "${pkgdir}/usr/bin/qbrowse"
+}

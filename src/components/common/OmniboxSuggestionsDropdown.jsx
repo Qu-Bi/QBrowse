@@ -146,6 +146,8 @@ export default function OmniboxSuggestionsDropdown({
                         {filteredCommands.map((cmd, i) => {
                             const isSelected = i === selectedIndex;
                             const CmdIcon = cmd.icon || Terminal;
+                            const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '');
+                            const shortcutLabel = cmd.shortcut ? (isMac ? cmd.shortcut.replace(/\bCtrl\b/gi, 'Cmd') : cmd.shortcut) : '';
                             return (
                                 <button
                                     key={`cmd-${i}-${cmd.id}`}
@@ -153,7 +155,8 @@ export default function OmniboxSuggestionsDropdown({
                                     data-selected={isSelected}
                                     onClick={() => onSelectCommand?.(cmd.id)}
                                     onMouseMove={(e) => onOptionMouseMove?.(i, e)}
-                                    className={`w-full flex items-center gap-3 ${itemPadding} rounded-2xl transition-all duration-150 ease-out group text-left cursor-pointer border ${
+                                    style={{ animationDelay: `${Math.min(i, 8) * 20}ms` }}
+                                    className={`w-full flex items-center gap-3 ${itemPadding} rounded-2xl transition-all duration-150 ease-out group text-left cursor-pointer border animate-slide-down-fade ${
                                         isSelected
                                             ? (isBright 
                                                 ? 'bg-yellow-500/15 border-yellow-500/30 shadow-[0_4px_14px_rgba(234,179,8,0.10),inset_0_1px_0_rgba(255,255,255,0.8)]' 
@@ -184,6 +187,13 @@ export default function OmniboxSuggestionsDropdown({
                                     </div>
                                     {isSelected ? (
                                         <div className="flex items-center gap-1.5 flex-shrink-0 animate-fade-in">
+                                            {shortcutLabel && (
+                                                <kbd className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded-md border ${
+                                                    isBright ? 'border-black/10 bg-white/70 text-zinc-700' : 'border-white/15 bg-black/30 text-white/70'
+                                                }`}>
+                                                    {shortcutLabel}
+                                                </kbd>
+                                            )}
                                             <span className={`border text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded-lg shadow-2xs ${
                                                 isBright 
                                                     ? 'border-yellow-600/30 bg-yellow-500/15 text-yellow-800' 
@@ -193,6 +203,12 @@ export default function OmniboxSuggestionsDropdown({
                                             </span>
                                             <Zap size={13} className="text-yellow-500" />
                                         </div>
+                                    ) : shortcutLabel ? (
+                                        <kbd className={`flex-shrink-0 text-[9px] font-mono font-medium px-1.5 py-0.5 rounded-md border opacity-75 ${
+                                            isBright ? 'border-black/10 bg-black/[0.03] text-zinc-600' : 'border-white/10 bg-white/[0.05] text-white/50'
+                                        }`}>
+                                            {shortcutLabel}
+                                        </kbd>
                                     ) : null}
                                 </button>
                             );

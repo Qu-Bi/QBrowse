@@ -12,6 +12,18 @@ import useUserscriptStore from './useUserscriptStore';
 import useAnnotationStore from './useAnnotationStore';
 import useAIStore from './useAIStore';
 import useProfileStore from './useProfileStore';
+import usePwaStore from './usePwaStore';
+import {
+    parseTimestampMs,
+    pruneTombstoneObject,
+    normalizeVaultTombstones,
+    mergeVaultTombstones,
+    mergeIdTombstones,
+    normalizeRemoteHistoryItems,
+    shouldApplyRemoteSettings,
+    normalizeWallpaperForSync,
+    diffSyncedPwas
+} from './sync/syncHelpers.js';
 import { saveCustomPresetsToStorage, setSavedPresetId } from '../utils/experiencePresets';
 import { qsyncWipeAllLocalData } from '../services/electronIPC';
 import { auth, db } from '../services/firebase';
@@ -655,7 +667,8 @@ let lastSyncedSignatures = {
     extensions: '',
     userscripts: '',
     annotations: '',
-    profile: ''
+    profile: '',
+    pwas: ''
 };
 
 function getLocalProfileSyncPayload() {
@@ -713,6 +726,7 @@ function applyRemoteProfileToLocal(remoteProfile, remoteUpdatedAtMs) {
 function handleIncomingPushedTabsPayload(payload, currentDeviceId) {
     if (!payload || typeof payload !== 'object') return;
     if (payload.fromDeviceId && payload.fromDeviceId === currentDeviceId) return;
+    if (payload.targetDeviceId && payload.targetDeviceId !== currentDeviceId) return;
     const tabs = Array.isArray(payload.tabs) ? payload.tabs : [];
     if (tabs.length === 0) return;
 
@@ -758,23 +772,6 @@ let lastObservedPresetsSig = '';
 let lastObservedPresetIds = new Set();
 let lastObservedAnnotationSig = '';
 let lastObservedHistorySig = '';
-
-function parseTimestampMs(value) {
-    if (typeof value === 'number') {
-        return Number.isFinite(value) && value > 0 ? value : 0;
-    }
-    if (typeof value === 'string') {
-        const trimmed = value.trim();
-        if (!trimmed) return 0;
-        if (/^\d+(\.\d+)?$/.test(trimmed)) {
-            const num = Number(trimmed);
-            return Number.isFinite(num) && num > 0 ? num : 0;
-        }
-        const parsed = Date.parse(trimmed);
-        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-    }
-    return 0;
-}
 
 function getEffectiveCustomSpaces(uiState, tabState) {
     const settingsSpaces = uiState?.settings?.customSpaces;
@@ -845,32 +842,17 @@ function computeVaultPrefsSignature(vaultState) {
 const MAX_SYNC_FONT_DATA_BYTES = 700 * 1024;
 
 function buildSyncedSettingsPayload(uiState, tabState, vaultState, aiState, deletedPresetIds = null) {
-    const uiSettings = { ...(uiState?.settings || {}) };
-    delete uiSettings.syncedCloudSettings;
-    if (uiSettings.appFontType === 'file' && typeof uiSettings.appFontFileData === 'string' && uiSettings.appFontFileData) {
-        if (uiSettings.appFontFileData.length > MAX_SYNC_FONT_DATA_BYTES) {
-            delete uiSettings.appFontFileData;
-            uiSettings._syncAppFontFileSkippedTooLarge = true;
-            uiSettings._syncAppFontFileName = uiSettings.appFontFileName || '';
+    const rawSettings = { ...(uiState?.settings || {}) };
+    delete rawSettings.syncedCloudSettings;
+    if (rawSettings.appFontType === 'file' && typeof rawSettings.appFontFileData === 'string' && rawSettings.appFontFileData) {
+        if (rawSettings.appFontFileData.length > MAX_SYNC_FONT_DATA_BYTES) {
+            delete rawSettings.appFontFileData;
+            rawSettings._syncAppFontFileSkippedTooLarge = true;
+            rawSettings._syncAppFontFileName = rawSettings.appFontFileName || '';
         }
     }
-    const origWpUrl = typeof uiSettings.customWallpaperOriginalUrl === 'string' && /^https?:\/\//i.test(uiSettings.customWallpaperOriginalUrl)
-        ? uiSettings.customWallpaperOriginalUrl
-        : '';
-    const directWpUrl = typeof uiSettings.customWallpaper === 'string' && /^https?:\/\//i.test(uiSettings.customWallpaper)
-        ? uiSettings.customWallpaper
-        : '';
-    const canonicalWpUrl = origWpUrl || directWpUrl;
-    if (uiSettings.customWallpaperSource === 'url' || canonicalWpUrl) {
-        if (canonicalWpUrl) {
-            uiSettings.customWallpaperSource = 'url';
-            uiSettings.customWallpaper = canonicalWpUrl;
-            uiSettings.customWallpaperOriginalUrl = canonicalWpUrl;
-        }
-    } else {
-        delete uiSettings.customWallpaper;
-        delete uiSettings.customWallpaperOriginalUrl;
-    }
+    const uiSettings = normalizeWallpaperForSync(rawSettings);
+    uiSettings._syncZoomByHost = (uiState?.zoomByHost && typeof uiState.zoomByHost === 'object') ? uiState.zoomByHost : {};
     uiSettings._syncActivePresetId = uiState?.activePresetId || uiState?.activePreset || 'default';
     uiSettings._syncActivePreset = uiSettings._syncActivePresetId;
     uiSettings._syncCustomPresets = uiState?.customPresets || [];
@@ -1007,74 +989,6 @@ function buildLocalVaultSnapshotMap(passwords) {
     return map;
 }
 
-function normalizeVaultTombstones(input) {
-    const deletedIds = {};
-    const deletedKeys = {};
-    if (!input) return { deletedIds, deletedKeys };
-    const addEntry = (targetMap, k, ts) => {
-        if (!k) return;
-        const key = String(k);
-        const ms = parseTimestampMs(ts) || Date.now();
-        if (!targetMap[key] || ms > targetMap[key]) {
-            targetMap[key] = ms;
-        }
-    };
-    if (Array.isArray(input)) {
-        input.forEach(entry => {
-            if (typeof entry === 'string' || typeof entry === 'number') {
-                addEntry(deletedIds, entry, Date.now());
-            } else if (entry && typeof entry === 'object') {
-                addEntry(deletedIds, entry.id, entry.deletedAt || entry.updatedAt);
-                if (entry.stableKey) addEntry(deletedKeys, entry.stableKey, entry.deletedAt || entry.updatedAt);
-            }
-        });
-        return { deletedIds, deletedKeys };
-    }
-    if (typeof input === 'object') {
-        if (input.deletedIds && typeof input.deletedIds === 'object') {
-            Object.entries(input.deletedIds).forEach(([k, v]) => addEntry(deletedIds, k, v));
-        }
-        if (input.deletedKeys && typeof input.deletedKeys === 'object') {
-            Object.entries(input.deletedKeys).forEach(([k, v]) => addEntry(deletedKeys, k, v));
-        }
-        if (!input.deletedIds && !input.deletedKeys) {
-            Object.entries(input).forEach(([k, v]) => {
-                if (typeof v === 'number' || typeof v === 'string') {
-                    addEntry(deletedIds, k, v);
-                } else if (v && typeof v === 'object') {
-                    addEntry(deletedIds, k, v.deletedAt || v.updatedAt);
-                    if (v.stableKey) addEntry(deletedKeys, v.stableKey, v.deletedAt || v.updatedAt);
-                }
-            });
-        }
-    }
-    return { deletedIds, deletedKeys };
-}
-
-function pruneTombstoneObject(obj, maxEntries = 500) {
-    const entries = Object.entries(obj || {});
-    if (entries.length <= maxEntries) return { ...(obj || {}) };
-    entries.sort((a, b) => parseTimestampMs(b[1]) - parseTimestampMs(a[1]));
-    return Object.fromEntries(entries.slice(0, maxEntries));
-}
-
-function mergeVaultTombstones(a, b) {
-    const normA = normalizeVaultTombstones(a);
-    const normB = normalizeVaultTombstones(b);
-    const mergedIds = { ...normA.deletedIds };
-    const mergedKeys = { ...normA.deletedKeys };
-    Object.entries(normB.deletedIds).forEach(([k, ts]) => {
-        if (!mergedIds[k] || ts > mergedIds[k]) mergedIds[k] = ts;
-    });
-    Object.entries(normB.deletedKeys).forEach(([k, ts]) => {
-        if (!mergedKeys[k] || ts > mergedKeys[k]) mergedKeys[k] = ts;
-    });
-    return {
-        deletedIds: pruneTombstoneObject(mergedIds),
-        deletedKeys: pruneTombstoneObject(mergedKeys)
-    };
-}
-
 function getLocalVaultTombstones() {
     try {
         const raw = localStorage.getItem(VAULT_DELETED_IDS_KEY);
@@ -1143,57 +1057,6 @@ function saveLocalDeletedPresetIds(map) {
     try {
         localStorage.setItem(PRESETS_DELETED_IDS_KEY, JSON.stringify(pruneTombstoneObject(map)));
     } catch (_) {}
-}
-
-function mergeIdTombstones(localMap, remoteInput) {
-    const out = { ...(localMap || {}) };
-    if (Array.isArray(remoteInput)) {
-        remoteInput.forEach(entry => {
-            if (typeof entry === 'string' || typeof entry === 'number') {
-                const id = String(entry);
-                if (!out[id]) out[id] = Date.now();
-            } else if (entry && entry.id) {
-                const id = String(entry.id);
-                const ms = parseTimestampMs(entry.deletedAt || entry.updatedAt) || Date.now();
-                if (!out[id] || ms > out[id]) out[id] = ms;
-            }
-        });
-    } else if (remoteInput && typeof remoteInput === 'object') {
-        Object.entries(remoteInput).forEach(([k, v]) => {
-            const ms = parseTimestampMs(v) || 1;
-            if (!out[k] || ms > out[k]) out[k] = ms;
-        });
-    }
-    return pruneTombstoneObject(out);
-}
-
-function normalizeRemoteHistoryItems(items) {
-    if (!Array.isArray(items)) return [];
-    const out = [];
-    for (const item of items) {
-        if (!item || typeof item !== 'object') continue;
-        const url = item.url || '';
-        if (!url && !item.id) continue;
-        const lastVisit = Math.max(
-            parseTimestampMs(item.lastVisit),
-            parseTimestampMs(item.timestamp),
-            parseTimestampMs(item.visitedAt)
-        ) || Date.now();
-        const visits = Math.max(
-            Number(item.visits) || 0,
-            Number(item.visitCount) || 0,
-            1
-        );
-        out.push({
-            ...item,
-            id: item.id || `${url}_${lastVisit}`,
-            url,
-            title: item.title || url || 'Untitled',
-            lastVisit,
-            visits
-        });
-    }
-    return out;
 }
 
 function mergeHistoryLists(localList, remoteList, limit = 200) {
@@ -1543,6 +1406,15 @@ function applyRemoteSettingsToUIStore(decryptedSettings, remoteUpdatedAtMs = 0, 
         }
         if (typeof decryptedSettings._syncReduceVisualsOnEco === 'boolean' && decryptedSettings._syncReduceVisualsOnEco !== uiStore.reduceVisualsOnEco && typeof uiStore.setReduceVisualsOnEco === 'function') {
             try { uiStore.setReduceVisualsOnEco(decryptedSettings._syncReduceVisualsOnEco); } catch (_) {}
+        }
+        if (decryptedSettings._syncZoomByHost && typeof decryptedSettings._syncZoomByHost === 'object' && !Array.isArray(decryptedSettings._syncZoomByHost)) {
+            try {
+                const mergedZoom = { ...(uiStore.zoomByHost || {}), ...decryptedSettings._syncZoomByHost };
+                if (JSON.stringify(uiStore.zoomByHost || {}) !== JSON.stringify(mergedZoom)) {
+                    localStorage.setItem('qbrowse_zoom_by_host', JSON.stringify(mergedZoom));
+                    useUIStore.setState({ zoomByHost: mergedZoom });
+                }
+            } catch (_) {}
         }
         if (Array.isArray(decryptedSettings._syncNeverSaveDomains)) {
             try {
@@ -3082,7 +2954,7 @@ const useSyncStore = create((set, get) => ({
         }
         get().stopListening();
         get().stopAutoSync();
-        lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '', userscripts: '', annotations: '' };
+        lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '', userscripts: '', annotations: '', profile: '', pwas: '' };
         lastLocalWriteIso = '';
         hasSyncedThisSession = false;
         sessionSyncedUid = '';
@@ -3357,16 +3229,13 @@ const useSyncStore = create((set, get) => ({
                             syncCategories?.settings !== false &&
                             remoteSettings &&
                             typeof remoteSettings === 'object' &&
-                            (
-                                isInitialLogin ||
-                                (
-                                    !localSettingsDirty &&
-                                    (
-                                        remoteSettingsUpdatedAt > localSettingsUpdatedAt ||
-                                        (isFirstSyncOfSession && localSettingsUpdatedAt === 0 && remoteSettingsUpdatedAt === 0)
-                                    )
-                                )
-                            )
+                            shouldApplyRemoteSettings({
+                                isInitialLogin,
+                                isFirstSyncOfSession,
+                                localSettingsDirty,
+                                localSettingsUpdatedAt,
+                                remoteSettingsUpdatedAt
+                            })
                         ) {
                             applyRemoteSettingsToUIStore(remoteSettings, remoteSettingsUpdatedAt, { forceApply: isInitialLogin });
                             pulledRemoteSettings = true;
@@ -3555,6 +3424,20 @@ const useSyncStore = create((set, get) => ({
                                 const remoteAnnotations = await decryptData(existingData.annotations.encrypted, masterPassword);
                                 if (Array.isArray(remoteAnnotations)) {
                                     useAnnotationStore.getState().mergeRemoteAnnotations?.(remoteAnnotations);
+                                }
+                            } catch (_) {}
+                        }
+
+                        // 0h. Installed PWAs sync pull (prompt user before installing missing web apps)
+                        if (existingData.pwas?.encrypted) {
+                            try {
+                                const remotePwas = await decryptData(existingData.pwas.encrypted, masterPassword);
+                                if (Array.isArray(remotePwas)) {
+                                    const pwaStore = usePwaStore.getState();
+                                    const missing = diffSyncedPwas(remotePwas, pwaStore.installedPwas, pwaStore.getDismissedSyncedPwaIds?.());
+                                    if (missing.length > 0) {
+                                        pwaStore.setPendingSyncedPwas?.(missing);
+                                    }
                                 }
                             } catch (_) {}
                         }
@@ -3839,6 +3722,32 @@ const useSyncStore = create((set, get) => ({
                 }
             } catch (_) {}
 
+            // 8. Sync Installed PWAs metadata (other desktops prompt before installing)
+            try {
+                const localPwas = (usePwaStore.getState().installedPwas || [])
+                    .filter((p) => p && p.startUrl)
+                    .map((p) => ({
+                        id: String(p.id || p.origin || p.startUrl),
+                        name: p.name || p.shortName || '',
+                        shortName: p.shortName || p.name || '',
+                        startUrl: p.startUrl,
+                        origin: p.origin || '',
+                        scope: p.scope || '',
+                        manifestUrl: p.manifestUrl || '',
+                        iconUrl: p.iconUrl || '',
+                        themeColor: p.themeColor || '',
+                        backgroundColor: p.backgroundColor || '',
+                        space: p.space || 'personal'
+                    }))
+                    .sort((a, b) => a.id.localeCompare(b.id));
+                const pwasSig = JSON.stringify(localPwas);
+                if ((!silent && localPwas.length > 0) || (localPwas.length > 0 && pwasSig !== lastSyncedSignatures.pwas)) {
+                    const encryptedPwas = await encryptData(localPwas, masterPassword);
+                    rootBatchUpdate.pwas = { encrypted: encryptedPwas, updatedAt: nowIso };
+                    updatedSigs.pwas = pwasSig;
+                }
+            } catch (_) {}
+
             const changedCategoryKeys = Object.keys(rootBatchUpdate);
             if (changedCategoryKeys.length > 0) {
                 lastLocalWriteIso = nowIso;
@@ -3922,7 +3831,7 @@ const useSyncStore = create((set, get) => ({
         }
     },
 
-    sendTabToDevices: async (tabOverride = null) => {
+    sendTabToDevices: async (tabOverride = null, targetDevice = null) => {
         const { user, masterPassword } = get();
         if (!user || !masterPassword) {
             useUIStore.getState().showToast('Sign in to QSync with your passphrase to send tabs');
@@ -3953,8 +3862,10 @@ const useSyncStore = create((set, get) => ({
                     url: targetUrl,
                     spaceId
                 }],
-                deviceName: 'QBrowse Desktop',
+                deviceName: getDeviceName(),
                 fromDeviceId: currentDeviceId,
+                targetDeviceId: targetDevice?.deviceId || null,
+                targetDeviceName: targetDevice?.deviceName || null,
                 lastSynced: nowMs
             };
             const encrypted = await encryptData(payload, masterPassword);
@@ -3963,7 +3874,8 @@ const useSyncStore = create((set, get) => ({
                 lastSync: nowIso,
                 lastSyncDeviceId: currentDeviceId
             }, { merge: true });
-            useUIStore.getState().showToast('Tab sent to your QBrowse devices');
+            const destLabel = targetDevice?.deviceName || 'all QBrowse devices';
+            useUIStore.getState().showToast(`Sent tab to ${destLabel}`);
             return true;
         } catch (e) {
             console.warn('[Sync] sendTabToDevices error:', e);
@@ -5090,6 +5002,20 @@ const useSyncStore = create((set, get) => ({
                     try {
                         const pushedPayload = await decryptData(data.pushedTabs.encrypted, masterPassword);
                         handleIncomingPushedTabsPayload(pushedPayload, currentDeviceId);
+                    } catch(e) {}
+                }
+
+                // Sync Installed PWAs (prompt user before installing any missing web apps)
+                if (data.pwas?.encrypted) {
+                    try {
+                        const remotePwas = await decryptData(data.pwas.encrypted, masterPassword);
+                        if (Array.isArray(remotePwas)) {
+                            const pwaStore = usePwaStore.getState();
+                            const missing = diffSyncedPwas(remotePwas, pwaStore.installedPwas, pwaStore.getDismissedSyncedPwaIds?.());
+                            if (missing.length > 0) {
+                                pwaStore.setPendingSyncedPwas?.(missing);
+                            }
+                        }
                     } catch(e) {}
                 }
 

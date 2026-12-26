@@ -31,6 +31,7 @@ import WallpaperEngine from './components/common/WallpaperEngine';
 import ExtensionPopoutModal from './components/modals/ExtensionPopoutModal';
 import InstallUserscriptModal from './components/modals/InstallUserscriptModal';
 import InstallPwaModal from './components/modals/InstallPwaModal';
+import SyncedPwasPromptModal from './components/modals/SyncedPwasPromptModal';
 import usePwaStore from './store/usePwaStore';
 import SignOutWipeConfirmModal from './components/modals/SignOutWipeConfirmModal';
 import useTorrentStore from './store/useTorrentStore';
@@ -1020,6 +1021,7 @@ export default function App() {
                 <ExtensionPopoutModal />
                 <InstallUserscriptModal />
                 <InstallPwaModal />
+                <SyncedPwasPromptModal />
 
                 <Overlays />
                 <TabSwitcherOverlay />

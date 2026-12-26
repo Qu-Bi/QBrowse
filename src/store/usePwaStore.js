@@ -1,10 +1,22 @@
 import { create } from 'zustand';
 
 let listenerAttached = false;
+const DISMISSED_SYNCED_PWAS_KEY = 'qbrowse_dismissed_synced_pwas_v1';
+
+function readDismissedSyncedPwas() {
+    try {
+        const raw = localStorage.getItem(DISMISSED_SYNCED_PWAS_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
 
 const usePwaStore = create((set, get) => ({
     installedPwas: [],
     installModalDraft: null, // { name, shortName, startUrl, origin, scope, manifestUrl, iconUrl, themeColor, backgroundColor }
+    pendingSyncedPwas: [],
 
     initPwaStore: async () => {
         const api = typeof window !== 'undefined' ? window.electronAPI : null;
@@ -89,6 +101,46 @@ const usePwaStore = create((set, get) => ({
         const api = typeof window !== 'undefined' ? window.electronAPI : null;
         if (!api?.pwaLaunch) return { ok: false, error: 'PWA engine unavailable' };
         return await api.pwaLaunch(pwaId);
+    },
+
+    getDismissedSyncedPwaIds: () => readDismissedSyncedPwas(),
+
+    setPendingSyncedPwas: (list) => {
+        set({ pendingSyncedPwas: Array.isArray(list) ? list : [] });
+    },
+
+    dismissSyncedPwas: (ids = [], persist = true) => {
+        if (persist && Array.isArray(ids) && ids.length > 0) {
+            const current = readDismissedSyncedPwas();
+            const now = Date.now();
+            ids.forEach((id) => {
+                if (id) current[String(id)] = now;
+            });
+            try { localStorage.setItem(DISMISSED_SYNCED_PWAS_KEY, JSON.stringify(current)); } catch { /* ignore */ }
+        }
+        set({ pendingSyncedPwas: [] });
+    },
+
+    installSyncedPwas: async (pwas = [], profileId = 'default') => {
+        const results = [];
+        for (const p of (Array.isArray(pwas) ? pwas : [])) {
+            const res = await get().installPwa({
+                name: p.name || p.shortName || p.origin,
+                shortName: p.shortName || p.name || p.origin,
+                startUrl: p.startUrl,
+                origin: p.origin,
+                scope: p.scope || `${p.origin}/`,
+                manifestUrl: p.manifestUrl || '',
+                iconUrl: p.iconUrl || '',
+                themeColor: p.themeColor || '',
+                backgroundColor: p.backgroundColor || '',
+                profileId,
+                createDesktopShortcut: true
+            });
+            results.push({ id: p.id, ok: Boolean(res?.ok), error: res?.error });
+        }
+        set({ pendingSyncedPwas: [] });
+        return results;
     }
 }));
 

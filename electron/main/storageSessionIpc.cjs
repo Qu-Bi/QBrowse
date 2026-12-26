@@ -704,26 +704,83 @@ module.exports = function registerStorageSessionIpc(ctx) {
         }
     });
 
-    // Browser Data & Bookmarks Migration
-    function getBrowserBookmarksPath(browserId) {
+    // Browser Data & Bookmarks Migration (Windows, macOS, Linux — all Chromium profiles)
+    function getBrowserUserDataDirs(browserId) {
         const isWin = process.platform === 'win32';
+        const isMac = process.platform === 'darwin';
         const local = process.env.LOCALAPPDATA || (isWin ? path.join(os.homedir(), 'AppData', 'Local') : '');
+        const roaming = process.env.APPDATA || (isWin ? path.join(os.homedir(), 'AppData', 'Roaming') : '');
         const home = os.homedir();
+        const macSupport = path.join(home, 'Library', 'Application Support');
+        const linuxConfig = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
 
-        if (browserId === 'chrome') {
-            return isWin 
-                ? path.join(local, 'Google', 'Chrome', 'User Data', 'Default', 'Bookmarks')
-                : path.join(home, '.config', 'google-chrome', 'Default', 'Bookmarks');
-        } else if (browserId === 'edge') {
-            return isWin 
-                ? path.join(local, 'Microsoft', 'Edge', 'User Data', 'Default', 'Bookmarks')
-                : path.join(home, '.config', 'microsoft-edge', 'Default', 'Bookmarks');
-        } else if (browserId === 'brave') {
-            return isWin 
-                ? path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Bookmarks')
-                : path.join(home, '.config', 'BraveSoftware', 'Brave-Browser', 'Default', 'Bookmarks');
+        const map = {
+            chrome: isWin
+                ? [path.join(local, 'Google', 'Chrome', 'User Data')]
+                : isMac
+                    ? [path.join(macSupport, 'Google', 'Chrome')]
+                    : [path.join(linuxConfig, 'google-chrome')],
+            edge: isWin
+                ? [path.join(local, 'Microsoft', 'Edge', 'User Data')]
+                : isMac
+                    ? [path.join(macSupport, 'Microsoft Edge')]
+                    : [path.join(linuxConfig, 'microsoft-edge')],
+            brave: isWin
+                ? [path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data')]
+                : isMac
+                    ? [path.join(macSupport, 'BraveSoftware', 'Brave-Browser')]
+                    : [path.join(linuxConfig, 'BraveSoftware', 'Brave-Browser')],
+            vivaldi: isWin
+                ? [path.join(local, 'Vivaldi', 'User Data')]
+                : isMac
+                    ? [path.join(macSupport, 'Vivaldi')]
+                    : [path.join(linuxConfig, 'vivaldi')],
+            opera: isWin
+                ? [path.join(roaming, 'Opera Software', 'Opera Stable'), path.join(roaming, 'Opera Software', 'Opera GX Stable')]
+                : isMac
+                    ? [path.join(macSupport, 'com.operasoftware.Opera'), path.join(macSupport, 'com.operasoftware.OperaGX')]
+                    : [path.join(linuxConfig, 'opera')],
+            arc: isWin
+                ? [path.join(local, 'Packages', 'TheBrowserCompany.Arc_ttt1ap7aakyb4', 'LocalCache', 'Local', 'Arc', 'User Data')]
+                : isMac
+                    ? [path.join(macSupport, 'Arc', 'User Data')]
+                    : [],
+            chromium: isWin
+                ? [path.join(local, 'Chromium', 'User Data')]
+                : isMac
+                    ? [path.join(macSupport, 'Chromium')]
+                    : [path.join(linuxConfig, 'chromium')]
+        };
+        return map[browserId] || [];
+    }
+
+    function getBrowserBookmarkFiles(browserId) {
+        const dirs = getBrowserUserDataDirs(browserId);
+        const files = [];
+        for (const baseDir of dirs) {
+            if (!baseDir || !fsSync.existsSync(baseDir)) continue;
+            // Opera sometimes keeps Bookmarks directly in the root dir
+            const rootBookmarks = path.join(baseDir, 'Bookmarks');
+            if (fsSync.existsSync(rootBookmarks)) {
+                files.push(rootBookmarks);
+            }
+            const defaultBookmarks = path.join(baseDir, 'Default', 'Bookmarks');
+            if (fsSync.existsSync(defaultBookmarks)) {
+                files.push(defaultBookmarks);
+            }
+            try {
+                const entries = fsSync.readdirSync(baseDir, { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.isDirectory() && /^Profile\s+\d+$/i.test(entry.name)) {
+                        const profFile = path.join(baseDir, entry.name, 'Bookmarks');
+                        if (fsSync.existsSync(profFile)) {
+                            files.push(profFile);
+                        }
+                    }
+                }
+            } catch (_) {}
         }
-        return null;
+        return Array.from(new Set(files));
     }
 
     function extractChromiumBookmarks(node, list = []) {
@@ -739,46 +796,60 @@ module.exports = function registerStorageSessionIpc(ctx) {
         return list;
     }
 
+    function readBookmarksForBrowser(browserId) {
+        const files = getBrowserBookmarkFiles(browserId);
+        const seen = new Set();
+        const deduped = [];
+        for (const file of files) {
+            try {
+                const raw = JSON.parse(fsSync.readFileSync(file, 'utf8'));
+                const list = [];
+                for (const k of Object.keys(raw.roots || {})) {
+                    extractChromiumBookmarks(raw.roots[k], list);
+                }
+                for (const item of list) {
+                    const key = String(item.url || '').trim().toLowerCase().replace(/\/$/, '');
+                    if (!key || seen.has(key)) continue;
+                    seen.add(key);
+                    deduped.push(item);
+                }
+            } catch (_) {}
+        }
+        return { bookmarks: deduped, profileCount: files.length };
+    }
+
     ipcMain.handle('import-detect-browsers', async () => {
         const browsers = [
-            { id: 'edge', name: 'Microsoft Edge', icon: 'edge' },
             { id: 'chrome', name: 'Google Chrome', icon: 'chrome' },
-            { id: 'brave', name: 'Brave Browser', icon: 'brave' }
+            { id: 'brave', name: 'Brave Browser', icon: 'brave' },
+            { id: 'edge', name: 'Microsoft Edge', icon: 'edge' },
+            { id: 'vivaldi', name: 'Vivaldi', icon: 'vivaldi' },
+            { id: 'opera', name: 'Opera / Opera GX', icon: 'opera' },
+            { id: 'arc', name: 'Arc', icon: 'arc' },
+            { id: 'chromium', name: 'Chromium', icon: 'chromium' }
         ];
 
         const results = [];
         for (const b of browsers) {
-            const p = getBrowserBookmarksPath(b.id);
-            let found = false;
-            let count = 0;
-            if (p && fsSync.existsSync(p)) {
-                try {
-                    const raw = JSON.parse(fsSync.readFileSync(p, 'utf8'));
-                    const list = [];
-                    for (const k of Object.keys(raw.roots || {})) {
-                        extractChromiumBookmarks(raw.roots[k], list);
-                    }
-                    found = true;
-                    count = list.length;
-                } catch (_) {}
-            }
-            results.push({ ...b, found, count });
+            const { bookmarks, profileCount } = readBookmarksForBrowser(b.id);
+            results.push({
+                ...b,
+                found: profileCount > 0,
+                count: bookmarks.length,
+                profileCount
+            });
         }
+        results.sort((a, b) => Number(b.found) - Number(a.found) || b.count - a.count);
         return results;
     });
 
     ipcMain.handle('import-browser-bookmarks', async (event, browserId) => {
-        const p = getBrowserBookmarksPath(browserId);
-        if (!p || !fsSync.existsSync(p)) {
+        const { bookmarks, profileCount } = readBookmarksForBrowser(browserId);
+        if (profileCount === 0) {
             return { success: false, error: 'Bookmarks not found for this browser.' };
         }
         try {
-            const raw = JSON.parse(fsSync.readFileSync(p, 'utf8'));
-            const bookmarks = [];
-            for (const k of Object.keys(raw.roots || {})) {
-                extractChromiumBookmarks(raw.roots[k], bookmarks);
-            }
-            return { success: true, count: bookmarks.length, bookmarks };
+            return { success: true, count: bookmarks.length, profileCount, bookmarks };
         } catch (e) {
             return { success: false, error: e.message };
         }

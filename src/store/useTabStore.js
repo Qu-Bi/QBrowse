@@ -837,20 +837,6 @@ const useTabStore = create((set, get) => ({
   },
 
   // Actions
-  getActiveList: () => {
-    const space = get().activeSpace;
-    if (space === 'personal') return get().privateTabs;
-    if (space === 'work') return get().workTabs;
-    if (space === 'ghost') return get().ghostTabs;
-    if (space === 'tor') return get().torTabs || [];
-    return get().customSpaceTabs?.[space] || get().privateTabs;
-  },
-  
-  getActiveTab: () => {
-    const list = get().getActiveList();
-    return list.find(t => t.active) || list[0] || null;
-  },
-
   getActiveSetList: () => {
     const space = get().activeSpace;
     if (space === 'personal') return get().setPrivateTabs;

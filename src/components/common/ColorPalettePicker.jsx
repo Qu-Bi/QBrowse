@@ -130,7 +130,6 @@ export default function ColorPalettePicker({
             setHsv(hexToHsv(resolvedHex));
         }
         setHexInput(resolvedHex.slice(1).toUpperCase());
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [resolvedHex]);
 
     // Animated mount/unmount lifecycle

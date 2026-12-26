@@ -8,11 +8,13 @@ import {
     HelpCircle, RotateCcw, RotateCw, Scissors, Clipboard, CheckSquare,
     Code, Terminal, Briefcase, User, EyeOff, Shield, FolderOpen, Plus,
     CornerDownLeft, ChevronRight, ArrowRightLeft, Bookmark, Check, ShieldCheck,
-    SlidersHorizontal, Settings, Rocket, Compass, Coffee, Folder, Heart, GitBranch, Puzzle, Palette
+    SlidersHorizontal, Settings, Rocket, Compass, Coffee, Folder, Heart, GitBranch, Puzzle, Palette,
+    Send, Smartphone, Laptop, PictureInPicture2
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import usePwaStore from '../../store/usePwaStore';
+import useSyncStore from '../../store/useSyncStore';
 import useAIStore from '../../store/useAIStore';
 import useExtensionStore from '../../store/useExtensionStore';
 import { useAnnotationStore, HIGHLIGHT_COLORS } from '../../store/useAnnotationStore';
@@ -616,6 +618,10 @@ export default function ContextMenuProvider({ children }) {
     const theme = useUIStore(state => state.theme);
     const selectionToolsMode = useUIStore(state => state.settings?.selectionToolsMode || 'popup');
     const extContextMenus = useExtensionStore(state => state.contextMenus) || [];
+    const syncUser = useSyncStore(state => state.user);
+    const syncMasterPass = useSyncStore(state => state.masterPassword);
+    const remoteDeviceTabs = useSyncStore(state => state.remoteDeviceTabs) || [];
+    const sendTabToDevices = useSyncStore(state => state.sendTabToDevices);
 
     // Tab store methods
     const activeSpace = useTabStore(state => state.activeSpace);
@@ -1053,6 +1059,50 @@ export default function ContextMenuProvider({ children }) {
                                         closeContextMenu();
                                     }}
                                 />
+                                {/^https?:\/\//i.test(linkURL) && (
+                                    <MenuItemWithSubmenu
+                                        icon={Send}
+                                        label={t('pop.ctx.sendLinkToDevice', null, 'Send Link to Device')}
+                                    >
+                                        <MenuSectionHeader label={t('pop.ctx.selectDevice', null, 'Select Device')} icon={Send} />
+                                        {syncUser && syncMasterPass ? (
+                                            <>
+                                                <MenuItem
+                                                    icon={Globe}
+                                                    label={t('pop.ctx.allDevices', null, 'All QBrowse Devices')}
+                                                    accent
+                                                    onClick={() => {
+                                                        sendTabToDevices({ id: `link_${Date.now()}`, title: linkURL, url: linkURL }, null);
+                                                        closeContextMenu();
+                                                    }}
+                                                />
+                                                {remoteDeviceTabs.map((dev) => {
+                                                    const isMobile = /android|iphone|ipad|mobile|pixel|galaxy/i.test(String(dev?.deviceName || ''));
+                                                    return (
+                                                        <MenuItem
+                                                            key={dev.deviceId}
+                                                            icon={isMobile ? Smartphone : Laptop}
+                                                            label={dev.deviceName || 'QBrowse Device'}
+                                                            onClick={() => {
+                                                                sendTabToDevices({ id: `link_${Date.now()}`, title: linkURL, url: linkURL }, dev);
+                                                                closeContextMenu();
+                                                            }}
+                                                        />
+                                                    );
+                                                })}
+                                            </>
+                                        ) : (
+                                            <MenuItem
+                                                icon={User}
+                                                label={t('pop.ctx.signInToSend', null, 'Sign in to QSync...')}
+                                                onClick={() => {
+                                                    useUIStore.getState().openPopover('userProfile');
+                                                    closeContextMenu();
+                                                }}
+                                            />
+                                        )}
+                                    </MenuItemWithSubmenu>
+                                )}
                                 <MenuItem
                                     icon={Download}
                                     label={t('pop.ctx.downloadLinkTarget', null, 'Download Link Target')}
@@ -1303,6 +1353,50 @@ export default function ContextMenuProvider({ children }) {
                                         />
                                     );
                                 })()}
+                                {pageURL && /^https?:\/\//i.test(pageURL) && (
+                                    <MenuItemWithSubmenu
+                                        icon={Send}
+                                        label={t('pop.ctx.sendPageToDevice', null, 'Send Page to Device')}
+                                    >
+                                        <MenuSectionHeader label={t('pop.ctx.selectDevice', null, 'Select Device')} icon={Send} />
+                                        {syncUser && syncMasterPass ? (
+                                            <>
+                                                <MenuItem
+                                                    icon={Globe}
+                                                    label={t('pop.ctx.allDevices', null, 'All QBrowse Devices')}
+                                                    accent
+                                                    onClick={() => {
+                                                        sendTabToDevices(activeTab || { id: `page_${Date.now()}`, title: pageURL, url: pageURL }, null);
+                                                        closeContextMenu();
+                                                    }}
+                                                />
+                                                {remoteDeviceTabs.map((dev) => {
+                                                    const isMobile = /android|iphone|ipad|mobile|pixel|galaxy/i.test(String(dev?.deviceName || ''));
+                                                    return (
+                                                        <MenuItem
+                                                            key={dev.deviceId}
+                                                            icon={isMobile ? Smartphone : Laptop}
+                                                            label={dev.deviceName || 'QBrowse Device'}
+                                                            onClick={() => {
+                                                                sendTabToDevices(activeTab || { id: `page_${Date.now()}`, title: pageURL, url: pageURL }, dev);
+                                                                closeContextMenu();
+                                                            }}
+                                                        />
+                                                    );
+                                                })}
+                                            </>
+                                        ) : (
+                                            <MenuItem
+                                                icon={User}
+                                                label={t('pop.ctx.signInToSend', null, 'Sign in to QSync...')}
+                                                onClick={() => {
+                                                    useUIStore.getState().openPopover('userProfile');
+                                                    closeContextMenu();
+                                                }}
+                                            />
+                                        )}
+                                    </MenuItemWithSubmenu>
+                                )}
                                 <MenuItem
                                     icon={Clipboard}
                                     label={t('pop.ctx.paste', null, 'Paste')}
@@ -1663,6 +1757,70 @@ export default function ContextMenuProvider({ children }) {
                                     closeTabContextMenu();
                                 }}
                             />
+                        )}
+
+                        {!tab.suspended && tab.isAudible && (
+                            <MenuItem
+                                icon={PictureInPicture2}
+                                label={t('pop.ctx.pictureInPicture', null, 'Picture-in-Picture')}
+                                onClick={() => {
+                                    const wv = document.querySelector(`webview#webview-${tab.id}`);
+                                    if (wv && typeof wv.executeJavaScript === 'function') {
+                                        wv.executeJavaScript(`(() => {
+                                            if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(()=>{}); return; }
+                                            const vids = Array.from(document.querySelectorAll('video')).filter(v => v.readyState >= 2 && !v.disablePictureInPicture);
+                                            vids.sort((a, b) => (b.getBoundingClientRect().width * b.getBoundingClientRect().height) - (a.getBoundingClientRect().width * a.getBoundingClientRect().height));
+                                            if (vids[0] && typeof vids[0].requestPictureInPicture === 'function') vids[0].requestPictureInPicture().catch(()=>{});
+                                        })()`).catch(() => {});
+                                    }
+                                    closeTabContextMenu();
+                                }}
+                            />
+                        )}
+
+                        {tab.url && /^https?:\/\//i.test(tab.url) && (
+                            <MenuItemWithSubmenu
+                                icon={Send}
+                                label={t('pop.ctx.sendToDevice', null, 'Send to Device')}
+                            >
+                                <MenuSectionHeader label={t('pop.ctx.selectDevice', null, 'Select Device')} icon={Send} />
+                                {syncUser && syncMasterPass ? (
+                                    <>
+                                        <MenuItem
+                                            icon={Globe}
+                                            label={t('pop.ctx.allDevices', null, 'All QBrowse Devices')}
+                                            accent
+                                            onClick={() => {
+                                                sendTabToDevices(tab, null);
+                                                closeAll();
+                                            }}
+                                        />
+                                        {remoteDeviceTabs.map((dev) => {
+                                            const isMobile = /android|iphone|ipad|mobile|pixel|galaxy/i.test(String(dev?.deviceName || ''));
+                                            return (
+                                                <MenuItem
+                                                    key={dev.deviceId}
+                                                    icon={isMobile ? Smartphone : Laptop}
+                                                    label={dev.deviceName || 'QBrowse Device'}
+                                                    onClick={() => {
+                                                        sendTabToDevices(tab, dev);
+                                                        closeAll();
+                                                    }}
+                                                />
+                                            );
+                                        })}
+                                    </>
+                                ) : (
+                                    <MenuItem
+                                        icon={User}
+                                        label={t('pop.ctx.signInToSend', null, 'Sign in to QSync...')}
+                                        onClick={() => {
+                                            useUIStore.getState().openPopover('userProfile');
+                                            closeAll();
+                                        }}
+                                    />
+                                )}
+                            </MenuItemWithSubmenu>
                         )}
 
                         <MenuDivider />

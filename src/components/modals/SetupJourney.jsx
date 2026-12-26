@@ -213,6 +213,7 @@ export default function SetupJourney({ onFinish, onStartTour }) {
     const vaultFileInputRef = useRef(null);
     const [isImportingVault, setIsImportingVault] = useState(false);
     const [vaultImportStats, setVaultImportStats] = useState(null);
+    const [isRescanningBrowsers, setIsRescanningBrowsers] = useState(false);
     const [showVaultPassModal, setShowVaultPassModal] = useState(false);
     const [vaultMasterPass, setVaultMasterPass] = useState('');
     const [vaultMasterPassConfirm, setVaultMasterPassConfirm] = useState('');
@@ -250,20 +251,66 @@ export default function SetupJourney({ onFinish, onStartTour }) {
         setIsCustomized(true);
     };
 
+    const mergeImportedBookmarks = (bookmarks) => {
+        if (!Array.isArray(bookmarks) || bookmarks.length === 0) return;
+        const currentPins = useTabStore.getState().pinnedTabs || [];
+        const existingPinKeys = new Set(
+            currentPins.map((p) => String(p?.url || p?.domain || '').toLowerCase().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, ''))
+        );
+        const newPins = [];
+        for (const b of bookmarks) {
+            if (!b?.url || !/^https?:\/\//i.test(b.url)) continue;
+            const normKey = b.url.toLowerCase().replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '');
+            if (existingPinKeys.has(normKey)) continue;
+            existingPinKeys.add(normKey);
+            const domain = normKey.split('/')[0];
+            newPins.push({
+                id: `imported-${Date.now()}-${newPins.length}`,
+                title: b.title || t('tools.setup.bookmarkFallback', null, 'Bookmark'),
+                url: b.url,
+                domain
+            });
+            if (newPins.length >= 8) break;
+        }
+        if (newPins.length > 0) {
+            useTabStore.getState().setPinnedTabs([...currentPins, ...newPins]);
+        }
+        // Also seed imported bookmarks into History so all of them are immediately searchable in Omnibox
+        try {
+            const histItems = bookmarks
+                .filter((b) => b?.url && /^https?:\/\//i.test(b.url))
+                .slice(0, 150)
+                .map((b, idx) => ({
+                    id: `bm_${Date.now()}_${idx}`,
+                    url: b.url,
+                    title: b.title || b.url,
+                    lastVisit: Date.now() - idx * 1000,
+                    visits: 1
+                }));
+            if (histItems.length > 0 && window.__historyStore?.getState()?.mergeRemoteHistory) {
+                window.__historyStore.getState().mergeRemoteHistory(histItems);
+            }
+        } catch { /* ignore */ }
+    };
+
+    const rescanBrowsers = async () => {
+        if (!window.electronAPI?.detectBrowsersForImport) return;
+        setIsRescanningBrowsers(true);
+        try {
+            const res = await window.electronAPI.detectBrowsersForImport();
+            if (Array.isArray(res)) setDetectedBrowsers(res);
+        } catch { /* ignore */ } finally {
+            setTimeout(() => setIsRescanningBrowsers(false), 300);
+        }
+    };
+
     const handleImportBrowser = async (browserId) => {
         if (!window.electronAPI || !window.electronAPI.importBrowserBookmarks) return;
         setImportingId(browserId);
         try {
             const res = await window.electronAPI.importBrowserBookmarks(browserId);
             if (res.success && Array.isArray(res.bookmarks)) {
-                // Add key bookmarks to pinned tabs
-                const currentPins = useTabStore.getState().pinnedTabs || [];
-                const newPins = res.bookmarks.slice(0, 8).map((b, idx) => ({
-                    id: `imported-${Date.now()}-${idx}`,
-                    title: b.title || t('tools.setup.bookmarkFallback', null, 'Bookmark'),
-                    domain: (b.url || '').replace(/^https?:\/\//i, '').split('/')[0]
-                }));
-                useTabStore.getState().setPinnedTabs([...currentPins, ...newPins]);
+                mergeImportedBookmarks(res.bookmarks);
                 setImportedStats(prev => ({ ...prev, [browserId]: res.count }));
                 showToast(t('tools.setup.toasts.bookmarksImported', { count: res.count }, `Successfully imported ${res.count} bookmarks!`));
             } else {
@@ -281,13 +328,7 @@ export default function SetupJourney({ onFinish, onStartTour }) {
         try {
             const res = await window.electronAPI.pickAndParseHtmlBookmarks();
             if (res.success && Array.isArray(res.bookmarks)) {
-                const currentPins = useTabStore.getState().pinnedTabs || [];
-                const newPins = res.bookmarks.slice(0, 8).map((b, idx) => ({
-                    id: `html-imported-${Date.now()}-${idx}`,
-                    title: b.title || t('tools.setup.bookmarkFallback', null, 'Bookmark'),
-                    domain: (b.url || '').replace(/^https?:\/\//i, '').split('/')[0]
-                }));
-                useTabStore.getState().setPinnedTabs([...currentPins, ...newPins]);
+                mergeImportedBookmarks(res.bookmarks);
                 const filename = res.filename || t('tools.setup.htmlFileFallback', null, 'HTML file');
                 showToast(t('tools.setup.toasts.htmlImported', { count: res.count, filename }, `Imported ${res.count} bookmarks from ${filename}!`));
                 setImportedStats(prev => ({ ...prev, html: res.count }));
@@ -896,20 +937,43 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                             {/* TAB 1: BOOKMARKS */}
                             {importTab === 'bookmarks' && (
                                 <div className="space-y-3 animate-tab-fade">
+                                    <div className="flex items-center justify-between px-1">
+                                        <span className={`text-[11px] font-medium ${isBright ? 'text-zinc-500' : 'text-white/45'}`}>
+                                            {t('tools.setup.allProfilesScanned', null, 'Scans all browser profiles on Windows, macOS & Linux')}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={rescanBrowsers}
+                                            disabled={isRescanningBrowsers}
+                                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition cursor-pointer active:scale-95 ${
+                                                isBright ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/10 text-zinc-700' : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/10 text-white/75'
+                                            }`}
+                                        >
+                                            <RefreshCw size={11} className={isRescanningBrowsers ? 'animate-spin' : ''} />
+                                            <span>{t('chrome.refresh', null, 'Rescan')}</span>
+                                        </button>
+                                    </div>
                                     {detectedBrowsers.length > 0 ? (
-                                        detectedBrowsers.map((b) => (
+                                        detectedBrowsers.map((b, idx) => (
                                             <div 
                                                 key={b.id}
-                                                className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between hover:bg-white/[0.06] transition"
+                                                style={{ animationDelay: `${Math.min(idx, 6) * 35}ms` }}
+                                                className={`p-4 rounded-2xl border flex items-center justify-between transition animate-tile-in ${
+                                                    isBright
+                                                        ? 'bg-black/[0.03] border-black/[0.08] hover:bg-black/[0.05]'
+                                                        : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.06]'
+                                                }`}
                                             >
                                                 <div className="flex items-center gap-3.5">
-                                                    <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-accent">
+                                                    <div className={`w-10 h-10 rounded-xl border flex items-center justify-center text-accent ${isBright ? 'bg-black/[0.04] border-black/10' : 'bg-white/5 border-white/10'}`}>
                                                         <Globe size={20} />
                                                     </div>
                                                     <div>
-                                                        <h4 className="text-sm font-bold text-white">{b.name}</h4>
-                                                        <p className="text-xs text-white/40">
-                                                            {b.found ? t('tools.setup.bookmarksFound', { count: b.count }, `${b.count} bookmarks found`) : t('tools.setup.notDetected', null, 'Not detected on this machine')}
+                                                        <h4 className={`text-sm font-bold ${isBright ? 'text-zinc-900' : 'text-white'}`}>{b.name}</h4>
+                                                        <p className={`text-xs ${isBright ? 'text-zinc-500' : 'text-white/40'}`}>
+                                                            {b.found
+                                                                ? `${t('tools.setup.bookmarksFound', { count: b.count }, `${b.count} bookmarks found`)}${b.profileCount > 1 ? ` • ${b.profileCount} profiles` : ''}`
+                                                                : t('tools.setup.notDetected', null, 'Not detected on this machine')}
                                                         </p>
                                                     </div>
                                                 </div>
@@ -920,7 +984,7 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                                                         disabled={importingId === b.id || importedStats[b.id]}
                                                         className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                                                             importedStats[b.id]
-                                                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 animate-pop-in'
                                                                 : 'bg-accent text-black hover:scale-105 active:scale-95 shadow-sm'
                                                         }`}
                                                     >
@@ -939,7 +1003,7 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                                             </div>
                                         ))
                                     ) : (
-                                        <div className="p-6 rounded-2xl bg-white/5 border border-white/10 text-center text-white/50 text-xs">
+                                        <div className={`p-6 rounded-2xl border text-center text-xs ${isBright ? 'bg-black/[0.03] border-black/10 text-zinc-500' : 'bg-white/5 border-white/10 text-white/50'}`}>
                                             {t('tools.setup.scanningBrowsers', null, 'Scanning for existing browsers...')}
                                         </div>
                                     )}
@@ -947,7 +1011,11 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                                     {/* HTML Bookmarks Picker */}
                                     <div 
                                         onClick={handleImportHtmlFile}
-                                        className="p-4 rounded-2xl border border-dashed border-white/20 hover:border-accent/40 bg-white/[0.02] hover:bg-white/[0.05] transition flex items-center justify-center gap-3 cursor-pointer text-white/70 hover:text-white"
+                                        className={`p-4 rounded-2xl border border-dashed transition flex items-center justify-center gap-3 cursor-pointer ${
+                                            isBright
+                                                ? 'border-black/20 hover:border-accent/60 bg-black/[0.02] hover:bg-black/[0.04] text-zinc-700 hover:text-zinc-950'
+                                                : 'border-white/20 hover:border-accent/40 bg-white/[0.02] hover:bg-white/[0.05] text-white/70 hover:text-white'
+                                        }`}
                                     >
                                         <FolderInput size={18} className="text-accent" />
                                         <span className="text-xs font-semibold">

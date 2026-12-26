@@ -133,9 +133,17 @@ Prebuilt installers and packages are published on [GitHub Releases](https://gith
 - **`.deb`**: Debian, Ubuntu, Linux Mint, Pop!_OS.
 - **`.rpm`**: Fedora, RHEL, openSUSE.
 - **`.pacman`**: Arch Linux, Manjaro, EndeavourOS.
+- **AUR (Arch Linux)**:
+  ```bash
+  yay -S qbrowse-bin
+  ```
 - **`.tar.gz`**: Portable archive.
 
 ### macOS (Apple Silicon)
+- **Homebrew Cask**:
+  ```bash
+  brew install --cask --no-quarantine qu-bi/tap/qbrowse
+  ```
 - **`.dmg` / `.zip` (`QBrowse-*-arm64.dmg`)**: Apple Silicon (`arm64`) desktop build with Touch ID support for QVault.
 - Builds are currently **ad-hoc signed** (no Apple Developer ID notarization). After dragging `QBrowse.app` into `/Applications`, run this once in Terminal if macOS Gatekeeper reports it as damaged or unverified:
   ```bash
@@ -186,8 +194,7 @@ node test_linux_updater.cjs
 
 ---
 
-## Security, Code Signing, and License
+## Security and License
 
 - **Security Policy**: Supported versions and private vulnerability reporting instructions are in [SECURITY.md](SECURITY.md).
-- **Code Signing**: Official Windows releases are built in GitHub Actions and signed with certificates provided by the [SignPath Foundation](https://signpath.org). See [CODE_SIGNING.md](CODE_SIGNING.md).
 - **License**: [MIT License](LICENSE).

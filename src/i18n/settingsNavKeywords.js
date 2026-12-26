@@ -12,7 +12,7 @@ export default {
     "privacy": "tor onion ghost incognito doh dns over https history cache clear browsing data vault passwords autofill passkey passkeys webauthn yubikey fido2 hardware security key https telemetry webrtc leak",
     "cookies": "cookies permissions camera microphone geolocation location notifications popups storage data site data",
     "search": "search engine google duckduckgo bing brave ecosia custom search bangs shortcuts omnibox suggestions autocomplete weather calculator",
-    "downloads": "downloads download folder ask where to save media player audio video pdf files shelf",
+    "downloads": "downloads download folder ask where to save media player audio video pdf files shelf pip picture in picture auto pip",
     "workmode": "github pull requests prs issues notifications token pat git work developer",
     "ai": "ai gemma llama model local ai chat summarize reader llm gpu layers threads context length",
     "engine": "gpu hardware acceleration performance eco mode ultra mode memory ram tab suspension bfcache instant cache battery cpu power",
