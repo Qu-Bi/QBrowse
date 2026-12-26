@@ -119,7 +119,7 @@ fun WebViewPane(
     useTextureViewBackend: Boolean = false,
     nativeGeckoHost: com.qbrowse.android.NativeGeckoHost? = null,
     dynamicToolbarMaxHeightPx: Int = 0,
-    bottomToolbarClippingPx: Int = 0,
+    bottomToolbarHiddenPx: Int = 0,
     onThreeFingerTap: () -> Unit = {},
     textHighlightHex: String = "#D4BC94",
     javaScriptEnabled: Boolean = true,
@@ -1196,7 +1196,7 @@ fun WebViewPane(
 
     val latestActiveHolder by rememberUpdatedState(activeHolder)
     var lastMaxToolbarPx by remember { mutableIntStateOf(-1) }
-    var lastBottomClippingPx by remember { mutableIntStateOf(-1) }
+    var lastBottomHiddenPx by remember { mutableIntStateOf(-1) }
     val hostGv = nativeGeckoHost?.geckoView
 
     DisposableEffect(hostGv) {
@@ -1230,7 +1230,7 @@ fun WebViewPane(
     }
 
     if (hostGv != null) {
-        LaunchedEffect(hostGv, isVisible, activeHolder, dynamicToolbarMaxHeightPx, bottomToolbarClippingPx) {
+        LaunchedEffect(hostGv, isVisible, activeHolder, dynamicToolbarMaxHeightPx, bottomToolbarHiddenPx) {
             geckoViewRef = hostGv
             val shouldShow = isVisible && activeHolder != null
             val targetVis = if (shouldShow) View.VISIBLE else View.INVISIBLE
@@ -1241,18 +1241,18 @@ fun WebViewPane(
                 hostGv.releaseSession()
                 hostGv.setSession(activeHolder.session)
                 lastMaxToolbarPx = -1
-                lastBottomClippingPx = -1
+                lastBottomHiddenPx = -1
             }
             val safeMaxPx = dynamicToolbarMaxHeightPx.coerceAtLeast(0)
-            val safeClipPx = bottomToolbarClippingPx.coerceIn(0, safeMaxPx)
+            val safeHiddenPx = bottomToolbarHiddenPx.coerceIn(0, safeMaxPx)
             val maxChanged = safeMaxPx != lastMaxToolbarPx
             if (maxChanged) {
                 lastMaxToolbarPx = safeMaxPx
                 hostGv.setDynamicToolbarMaxHeight(safeMaxPx)
             }
-            if (maxChanged || safeClipPx != lastBottomClippingPx) {
-                lastBottomClippingPx = safeClipPx
-                hostGv.setVerticalClipping(-safeClipPx)
+            if (maxChanged || safeHiddenPx != lastBottomHiddenPx) {
+                lastBottomHiddenPx = safeHiddenPx
+                hostGv.setVerticalClipping(-safeHiddenPx)
             }
             val targetSess = activeHolder?.session ?: hostGv.session
             val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
@@ -1292,18 +1292,18 @@ fun WebViewPane(
                     gv.releaseSession()
                     gv.setSession(activeHolder.session)
                     lastMaxToolbarPx = -1
-                    lastBottomClippingPx = -1
+                    lastBottomHiddenPx = -1
                 }
                 val safeMaxPx = dynamicToolbarMaxHeightPx.coerceAtLeast(0)
-                val safeClipPx = bottomToolbarClippingPx.coerceIn(0, safeMaxPx)
+                val safeHiddenPx = bottomToolbarHiddenPx.coerceIn(0, safeMaxPx)
                 val maxChanged = safeMaxPx != lastMaxToolbarPx
                 if (maxChanged) {
                     lastMaxToolbarPx = safeMaxPx
                     gv.setDynamicToolbarMaxHeight(safeMaxPx)
                 }
-                if (maxChanged || safeClipPx != lastBottomClippingPx) {
-                    lastBottomClippingPx = safeClipPx
-                    gv.setVerticalClipping(-safeClipPx)
+                if (maxChanged || safeHiddenPx != lastBottomHiddenPx) {
+                    lastBottomHiddenPx = safeHiddenPx
+                    gv.setVerticalClipping(-safeHiddenPx)
                 }
                 val targetSess = activeHolder?.session ?: gv.session
                 val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)

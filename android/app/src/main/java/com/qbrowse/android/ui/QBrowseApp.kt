@@ -2879,7 +2879,7 @@ private fun FloatingPillOverlay(
             onSwipeTab = onSwipeTab,
             onDockAction = onDockAction,
             onGesturePulse = {},
-            modifier = Modifier.onSizeChanged { onMeasuredHeight(it.height) },
+            modifier = Modifier.onSizeChanged { lastMeasuredPx = it.height },
         )
     }
 }
@@ -2926,7 +2926,7 @@ private fun TopModeBottomNavOverlay(
             onNewTab = onNewTab,
             onOpenAi = onOpenAi,
             onOpenQuickMenu = onOpenQuickMenu,
-            modifier = Modifier.onSizeChanged { onMeasuredHeight(it.height) },
+            modifier = Modifier.onSizeChanged { lastMeasuredPx = it.height },
         )
     }
 }

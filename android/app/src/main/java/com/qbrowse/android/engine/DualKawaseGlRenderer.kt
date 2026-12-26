@@ -66,7 +66,8 @@ class DualKawaseGlRenderer(
             uniform vec2 uHalfPixel;
             varying vec2 vUv;
             vec2 toOesUv(vec2 baseUv) {
-                return (uTexMatrix * vec4(baseUv, 0.0, 1.0)).xy;
+                vec2 clamped = clamp(baseUv, vec2(0.001), vec2(0.999));
+                return (uTexMatrix * vec4(clamped, 0.0, 1.0)).xy;
             }
             void main() {
                 vec3 sum = texture2D(uTex, toOesUv(vUv)).rgb * 4.0;
@@ -124,9 +125,24 @@ class DualKawaseGlRenderer(
             uniform vec2 uViewportSize;
             uniform float uHasGeckoFrame;
             uniform int uRegionCount;
-            uniform vec4 uRects[6];
-            uniform vec4 uRadii[6];
-            uniform vec2 uParams[6];
+            uniform vec4 uRect0;
+            uniform vec4 uRect1;
+            uniform vec4 uRect2;
+            uniform vec4 uRect3;
+            uniform vec4 uRect4;
+            uniform vec4 uRect5;
+            uniform vec4 uRad0;
+            uniform vec4 uRad1;
+            uniform vec4 uRad2;
+            uniform vec4 uRad3;
+            uniform vec4 uRad4;
+            uniform vec4 uRad5;
+            uniform vec2 uParam0;
+            uniform vec2 uParam1;
+            uniform vec2 uParam2;
+            uniform vec2 uParam3;
+            uniform vec2 uParam4;
+            uniform vec2 uParam5;
             uniform float uTintOpacity;
             varying vec2 vUv;
 
@@ -172,12 +188,12 @@ class DualKawaseGlRenderer(
                 float activeVFrac = 0.0;
                 float activeTintScale = 1.0;
 
-                if (uRegionCount > 0) evalRegion(fragTopLeft, uRects[0], uRadii[0], uParams[0], bestCov, activeVFrac, activeTintScale);
-                if (uRegionCount > 1) evalRegion(fragTopLeft, uRects[1], uRadii[1], uParams[1], bestCov, activeVFrac, activeTintScale);
-                if (uRegionCount > 2) evalRegion(fragTopLeft, uRects[2], uRadii[2], uParams[2], bestCov, activeVFrac, activeTintScale);
-                if (uRegionCount > 3) evalRegion(fragTopLeft, uRects[3], uRadii[3], uParams[3], bestCov, activeVFrac, activeTintScale);
-                if (uRegionCount > 4) evalRegion(fragTopLeft, uRects[4], uRadii[4], uParams[4], bestCov, activeVFrac, activeTintScale);
-                if (uRegionCount > 5) evalRegion(fragTopLeft, uRects[5], uRadii[5], uParams[5], bestCov, activeVFrac, activeTintScale);
+                if (uRegionCount > 0) evalRegion(fragTopLeft, uRect0, uRad0, uParam0, bestCov, activeVFrac, activeTintScale);
+                if (uRegionCount > 1) evalRegion(fragTopLeft, uRect1, uRad1, uParam1, bestCov, activeVFrac, activeTintScale);
+                if (uRegionCount > 2) evalRegion(fragTopLeft, uRect2, uRad2, uParam2, bestCov, activeVFrac, activeTintScale);
+                if (uRegionCount > 3) evalRegion(fragTopLeft, uRect3, uRad3, uParam3, bestCov, activeVFrac, activeTintScale);
+                if (uRegionCount > 4) evalRegion(fragTopLeft, uRect4, uRad4, uParam4, bestCov, activeVFrac, activeTintScale);
+                if (uRegionCount > 5) evalRegion(fragTopLeft, uRect5, uRad5, uParam5, bestCov, activeVFrac, activeTintScale);
 
                 if (bestCov <= 0.002) {
                     gl_FragColor = vec4(sharp, 1.0);
@@ -186,9 +202,9 @@ class DualKawaseGlRenderer(
 
                 vec3 blurred = texture2D(uBlurTex, vUv).rgb;
                 float luma = dot(blurred, vec3(0.299, 0.587, 0.114));
-                vec3 vibrant = clamp(mix(vec3(luma), blurred, 1.18), 0.0, 1.0);
+                vec3 vibrant = clamp(mix(vec3(luma), blurred, 1.22), 0.0, 1.0);
                 float brightBoost = clamp(luma - 0.35, 0.0, 0.65) * 0.56;
-                float tintMix = clamp((uTintOpacity * 0.86 + brightBoost) * activeTintScale, 0.18, 0.86);
+                float tintMix = clamp((uTintOpacity * 0.84 + brightBoost) * activeTintScale, 0.18, 0.86);
                 vec3 baseDark = mix(vec3(0.055, 0.067, 0.094), vec3(0.031, 0.039, 0.063), activeVFrac);
                 vec3 glass = mix(vibrant, baseDark, tintMix);
                 gl_FragColor = vec4(mix(sharp, glass, bestCov), 1.0);
@@ -209,6 +225,7 @@ class DualKawaseGlRenderer(
     private val geckoFramePending = AtomicBoolean(false)
     private val overlayDirty = AtomicBoolean(false)
     private val blurDirty = AtomicBoolean(true)
+    private var blurTexValid = false
     private val frameScheduled = AtomicBoolean(false)
 
     @Volatile
@@ -272,9 +289,9 @@ class DualKawaseGlRenderer(
     private var compViewportLoc = -1
     private var compHasFrameLoc = -1
     private var compCountLoc = -1
-    private var compRectsLoc = -1
-    private var compRadiiLoc = -1
-    private var compParamsLoc = -1
+    private val compRectLocs = IntArray(MAX_REGIONS) { -1 }
+    private val compRadLocs = IntArray(MAX_REGIONS) { -1 }
+    private val compParamLocs = IntArray(MAX_REGIONS) { -1 }
     private var compTintLoc = -1
 
     private var choreographer: Choreographer? = null
@@ -502,6 +519,12 @@ class DualKawaseGlRenderer(
                 return
             }
 
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+            GLES20.glDisable(GLES20.GL_BLEND)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            blurTexValid = false
+
             oesDownProgram = linkProgram(VERT_STANDARD, FRAG_OES_DOWN)
             oesDownPosLoc = GLES20.glGetAttribLocation(oesDownProgram, "aPos")
             oesDownUvLoc = GLES20.glGetAttribLocation(oesDownProgram, "aUv")
@@ -530,9 +553,11 @@ class DualKawaseGlRenderer(
             compViewportLoc = GLES20.glGetUniformLocation(compositeProgram, "uViewportSize")
             compHasFrameLoc = GLES20.glGetUniformLocation(compositeProgram, "uHasGeckoFrame")
             compCountLoc = GLES20.glGetUniformLocation(compositeProgram, "uRegionCount")
-            compRectsLoc = GLES20.glGetUniformLocation(compositeProgram, "uRects")
-            compRadiiLoc = GLES20.glGetUniformLocation(compositeProgram, "uRadii")
-            compParamsLoc = GLES20.glGetUniformLocation(compositeProgram, "uParams")
+            for (i in 0 until MAX_REGIONS) {
+                compRectLocs[i] = GLES20.glGetUniformLocation(compositeProgram, "uRect$i")
+                compRadLocs[i] = GLES20.glGetUniformLocation(compositeProgram, "uRad$i")
+                compParamLocs[i] = GLES20.glGetUniformLocation(compositeProgram, "uParam$i")
+            }
             compTintLoc = GLES20.glGetUniformLocation(compositeProgram, "uTintOpacity")
 
             val texIds = IntArray(1)
@@ -574,7 +599,9 @@ class DualKawaseGlRenderer(
         }
 
         val gotNewFrame = geckoFramePending.getAndSet(false)
-        val needBlurRebuild = gotNewFrame || blurDirty.getAndSet(false)
+        if (gotNewFrame || blurDirty.getAndSet(false)) {
+            blurTexValid = false
+        }
         overlayDirty.set(false)
 
         if (gotNewFrame) {
@@ -604,7 +631,7 @@ class DualKawaseGlRenderer(
             viewportH.toFloat(),
         )
 
-        if (hasGeckoFrame && regionCount > 0 && needBlurRebuild && fboHalf != 0 && fboQuarter != 0 && fboOut != 0) {
+        if (hasGeckoFrame && regionCount > 0 && !blurTexValid && fboHalf != 0 && fboQuarter != 0 && fboOut != 0) {
             val blurDp = registry.blurRadiusDp.coerceIn(6f, 36f)
             val spread = (blurDp / 16f).coerceIn(0.40f, 2.25f)
 
@@ -667,6 +694,7 @@ class DualKawaseGlRenderer(
                 )
                 drawQuad(kawaseUpPosLoc, kawaseUpUvLoc)
             }
+            blurTexValid = true
         }
 
         // Final pass: composite crisp webpage + SDF rounded frosted glass regions onto SurfaceView
@@ -686,10 +714,28 @@ class DualKawaseGlRenderer(
         GLES20.glUniform2f(compViewportLoc, viewportW.toFloat(), viewportH.toFloat())
         GLES20.glUniform1f(compHasFrameLoc, if (hasGeckoFrame) 1f else 0f)
         GLES20.glUniform1i(compCountLoc, regionCount)
-        if (regionCount > 0) {
-            GLES20.glUniform4fv(compRectsLoc, MAX_REGIONS, snapRects, 0)
-            GLES20.glUniform4fv(compRadiiLoc, MAX_REGIONS, snapRadii, 0)
-            GLES20.glUniform2fv(compParamsLoc, MAX_REGIONS, snapParams, 0)
+        for (i in 0 until regionCount) {
+            val rBase = i * 4
+            GLES20.glUniform4f(
+                compRectLocs[i],
+                snapRects[rBase],
+                snapRects[rBase + 1],
+                snapRects[rBase + 2],
+                snapRects[rBase + 3],
+            )
+            GLES20.glUniform4f(
+                compRadLocs[i],
+                snapRadii[rBase],
+                snapRadii[rBase + 1],
+                snapRadii[rBase + 2],
+                snapRadii[rBase + 3],
+            )
+            val pBase = i * 2
+            GLES20.glUniform2f(
+                compParamLocs[i],
+                snapParams[pBase],
+                snapParams[pBase + 1],
+            )
         }
         GLES20.glUniform1f(compTintLoc, registry.tintOpacity.coerceIn(0.22f, 0.85f))
         drawQuad(compPosLoc, compUvLoc)
@@ -735,6 +781,7 @@ class DualKawaseGlRenderer(
         val o = createFbo(halfW, halfH)
         fboOut = o.first
         texOut = o.second
+        blurTexValid = false
     }
 
     private fun createFbo(w: Int, h: Int): Pair<Int, Int> {
@@ -767,11 +814,16 @@ class DualKawaseGlRenderer(
             tex[0],
             0,
         )
+        val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
+        if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+            Log.w(TAG, "Framebuffer incomplete for ${w}x${h}: status=0x${status.toString(16)}")
+        }
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         return fbo[0] to tex[0]
     }
 
     private fun deleteFbos() {
+        blurTexValid = false
         val fbos = intArrayOf(fboHalf, fboQuarter, fboOut)
         val texs = intArrayOf(texHalf, texQuarter, texOut)
         for (id in fbos) {

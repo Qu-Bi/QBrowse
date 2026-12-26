@@ -309,6 +309,10 @@ class QBrowseGeckoView(
         return disp.capturePixels()
     }
 
+    fun refreshWindowOrigin() {
+        notifyOriginAndInsets()
+    }
+
     fun destroy() {
         releaseSession()
         surfaceView.holder.removeCallback(surfaceCallback)
