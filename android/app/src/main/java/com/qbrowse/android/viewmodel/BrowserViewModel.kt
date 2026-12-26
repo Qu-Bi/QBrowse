@@ -41,6 +41,7 @@ import com.qbrowse.android.model.LocalAiTier
 import com.qbrowse.android.model.PendingSaveCredential
 import com.qbrowse.android.model.PillState
 import com.qbrowse.android.model.PinnedSite
+import com.qbrowse.android.model.PushedTabItem
 import com.qbrowse.android.model.QSyncAccountState
 import com.qbrowse.android.model.QSyncPreferences
 import com.qbrowse.android.model.QSyncProfile
@@ -48,6 +49,7 @@ import com.qbrowse.android.model.ReaderContent
 import com.qbrowse.android.model.SiteCookieItem
 import com.qbrowse.android.model.SiteDataSnapshot
 import com.qbrowse.android.model.SmartDarkSiteMode
+import com.qbrowse.android.model.SyncedDeviceInfo
 import com.qbrowse.android.model.TabFolder
 import com.qbrowse.android.model.filterActiveRemoteTabs
 import com.qbrowse.android.model.RecentSearchEntry
@@ -84,6 +86,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -146,6 +149,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
+    private val _pillState = MutableStateFlow(PillState.DOCK_EXPANDED)
+    val pillState: StateFlow<PillState> = _pillState.asStateFlow()
+
     private val _webCommands = MutableSharedFlow<WebViewCommand>(extraBufferCapacity = 32)
     val webCommands: SharedFlow<WebViewCommand> = _webCommands.asSharedFlow()
 
@@ -163,6 +169,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val downloadSpeedHistory = mutableMapOf<Long, MutableList<Long>>()
     private val downloadLastBytes = mutableMapOf<Long, Long>()
     private var qSyncSession = QSyncSession()
+    private var cachedIdToken: String = ""
+    private var cachedIdTokenAtMs: Long = 0L
+    private var foregroundSyncJob: Job? = null
+    private var lastFullSyncAtMs: Long = 0L
+    private var seenPushedTabIds: MutableList<String> = mutableListOf()
+    private var isAppInForeground: Boolean = false
     private var vaultPinSalt: String = ""
     private var vaultPinHash: String = ""
     private var vaultUnlockedAtMs: Long = 0L
@@ -271,6 +283,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         ),
                         qSyncPrefs = stored.qSyncPrefs,
                         qSyncProfile = stored.qSyncProfile,
+                        qSyncDeviceName = stored.qSyncDeviceName,
                         addressBarPosition = stored.addressBarPosition,
                         erasedSelectorsByHost = stored.erasedSelectorsByHost,
                         dismissedRemoteDeviceIds = stored.dismissedRemoteDeviceIds,
@@ -297,6 +310,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // Auto-sync QSync once on launch if already signed in
         viewModelScope.launch {
             val stored = prefsRepo.preferencesFlow.first()
+            seenPushedTabIds = stored.seenPushedTabIds.toMutableList()
             val hasGemma = withContext(Dispatchers.IO) { localAiEngine.findGemmaModelFile() != null }
             _uiState.update { it.copy(gemmaModelLoaded = hasGemma) }
             val signedIn = stored.qSyncSession.uid.isNotBlank() && stored.qSyncSession.refreshToken.isNotBlank()
@@ -334,6 +348,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val targetTab = updatedTabs.firstOrNull { it.id == targetTabId }
             val nextNormalId = if (targetSpace != SpaceType.GHOST) cleanId else state.lastNormalSpaceId
             val nextNormal = if (targetSpace != SpaceType.GHOST) targetSpace else state.lastNormalSpace
+            _pillState.value = if (targetTab?.isNewTab != false) PillState.DOCK_EXPANDED else PillState.MINIMAL
             state.copy(
                 activeSpace = targetSpace,
                 lastNormalSpace = nextNormal,
@@ -344,7 +359,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 tabs = updatedTabs,
                 activeTabIdBySpace = state.activeTabIdBySpace + (targetSpace to targetTabId),
                 activeTabIdBySpaceId = state.activeTabIdBySpaceId + (cleanId to targetTabId),
-                pillState = if (targetTab?.isNewTab != false) PillState.DOCK_EXPANDED else PillState.MINIMAL,
                 statusBanner = null,
             )
         }
@@ -400,7 +414,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // --- Morphing Pill & Navigation ---
 
     fun setPillState(pillState: PillState) {
-        _uiState.update { it.copy(pillState = pillState) }
+        _pillState.value = pillState
     }
 
     fun onWebScrollDelta(dy: Int, scrollY: Int = 0) {
@@ -414,12 +428,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         lastScrollEventMs = now
         scrollAccumY += dy
 
-        if (current.pillState != PillState.COLLAPSED && scrollAccumY >= 72 && scrollY > 40) {
+        val curPill = _pillState.value
+        if (curPill != PillState.COLLAPSED && scrollAccumY >= 72 && scrollY > 40) {
             scrollAccumY = 0
-            _uiState.update { it.copy(pillState = PillState.COLLAPSED) }
-        } else if (current.pillState == PillState.COLLAPSED && (scrollAccumY <= -220 || scrollY <= 16)) {
+            _pillState.value = PillState.COLLAPSED
+        } else if (curPill == PillState.COLLAPSED && (scrollAccumY <= -220 || scrollY <= 16)) {
             scrollAccumY = 0
-            _uiState.update { it.copy(pillState = PillState.MINIMAL) }
+            _pillState.value = PillState.MINIMAL
         }
     }
 
@@ -497,12 +512,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 state.vaultUnlocked &&
                 state.vaultAutoLockMinutes > 0 &&
                 (System.currentTimeMillis() - vaultUnlockedAtMs) > state.vaultAutoLockMinutes * 60_000L
+            if (!isHome && _pillState.value == PillState.DOCK_EXPANDED) {
+                _pillState.value = PillState.MINIMAL
+            }
             state.copy(
                 activeSheet = sheet,
                 downloadsTab = downloadsTab ?: state.downloadsTab,
                 isOmniboxOpen = false,
                 vaultUnlocked = if (shouldAutoLockVault) false else state.vaultUnlocked,
-                pillState = if (!isHome && state.pillState == PillState.DOCK_EXPANDED) PillState.MINIMAL else state.pillState,
             )
         }
         if (sheet == ActiveSheet.DOWNLOADS && (downloadsTab == DownloadsTab.TORRENTS || _uiState.value.downloadsTab == DownloadsTab.TORRENTS)) {
@@ -721,6 +738,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             isDesktopMode = _uiState.value.defaultDesktopMode,
         )
         _uiState.update { state ->
+            _pillState.value = if (normalized.isBlank()) PillState.DOCK_EXPANDED else PillState.MINIMAL
             state.copy(
                 activeSpace = resolvedSpace,
                 activeSpaceId = effectiveSpaceId,
@@ -731,7 +749,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeTabIdBySpaceId = state.activeTabIdBySpaceId + (effectiveSpaceId to newId),
                 isTabSwitcherOpen = false,
                 isOmniboxOpen = false,
-                pillState = if (normalized.isBlank()) PillState.DOCK_EXPANDED else PillState.MINIMAL,
             )
         }
         persistTabsAsync()
@@ -745,6 +762,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val spId = tab.effectiveSpaceId
         _uiState.update { state ->
             val now = System.currentTimeMillis()
+            _pillState.value = if (tab.isNewTab) PillState.DOCK_EXPANDED else PillState.MINIMAL
             state.copy(
                 tabs = state.tabs.map { t ->
                     if (t.id == tabId) t.copy(isHibernated = false, lastActiveAt = now) else t
@@ -757,7 +775,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeTabIdBySpaceId = state.activeTabIdBySpaceId + (spId to tabId),
                 isTabSwitcherOpen = false,
                 isOmniboxOpen = false,
-                pillState = if (tab.isNewTab) PillState.DOCK_EXPANDED else PillState.MINIMAL,
             )
         }
     }
@@ -788,6 +805,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 state.recentlyClosedTabs
             }
+            if (nextTab?.isNewTab != false) _pillState.value = PillState.DOCK_EXPANDED
             state.copy(
                 tabs = finalTabs,
                 activeTabIdBySpace = state.activeTabIdBySpace + (target.space to nextActive),
@@ -796,7 +814,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 pageErrorsByTabId = state.pageErrorsByTabId - tabId,
                 torEnabledInGhost = if (stoppingGhostTor) false else state.torEnabledInGhost,
                 torState = if (stoppingGhostTor) TorConnectionState() else state.torState,
-                pillState = if (nextTab?.isNewTab != false) PillState.DOCK_EXPANDED else state.pillState,
             )
         }
         persistTabsAsync()
@@ -820,6 +837,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val toClose = state.tabs.filter { it.effectiveSpaceId == spaceId && it.space != SpaceType.GHOST && !it.isNewTab }
             val remaining = state.tabs.filterNot { it.effectiveSpaceId == spaceId }
             val fresh = BrowserTab(id = newId, space = space, spaceId = spaceId)
+            _pillState.value = PillState.DOCK_EXPANDED
             state.copy(
                 tabs = remaining + fresh,
                 activeTabIdBySpace = state.activeTabIdBySpace + (space to newId),
@@ -827,7 +845,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 recentlyClosedTabs = (toClose.reversed() + state.recentlyClosedTabs).take(10),
                 torEnabledInGhost = if (space == SpaceType.GHOST) false else state.torEnabledInGhost,
                 torState = if (space == SpaceType.GHOST) TorConnectionState() else state.torState,
-                pillState = PillState.DOCK_EXPANDED,
                 statusBanner = "Closed all tabs in $spaceLabel",
             )
         }
@@ -853,11 +870,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         val resolvedUrl = normalizeInputToUrl(trimmed)
         val isGhostGame = resolvedUrl.equals("qbrowse://ghost", ignoreCase = true)
+        _pillState.value = PillState.MINIMAL
         _uiState.update { state ->
             state.copy(
                 isOmniboxOpen = false,
                 liveSuggestions = emptyList(),
-                pillState = PillState.MINIMAL,
                 pageErrorsByTabId = state.pageErrorsByTabId - tab.id,
                 tabs = state.tabs.map {
                     if (it.id == tab.id) {
@@ -949,13 +966,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun navigateHome() {
         val tab = _uiState.value.activeTab ?: return
-        if (tab.isNewTab) {
-            _uiState.update { it.copy(pillState = PillState.DOCK_EXPANDED) }
-            return
-        }
+        _pillState.value = PillState.DOCK_EXPANDED
+        if (tab.isNewTab) return
         _uiState.update { state ->
             state.copy(
-                pillState = PillState.DOCK_EXPANDED,
                 isFindInPageOpen = false,
                 pageErrorsByTabId = state.pageErrorsByTabId - tab.id,
                 tabs = state.tabs.map {
@@ -2054,11 +2068,94 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun getAndroidSyncDeviceId(): String = runCatching {
+        Settings.Secure.getString(getApplication<Application>().contentResolver, Settings.Secure.ANDROID_ID)
+    }.getOrNull()?.take(10) ?: "pixel"
+
+    private fun getResolvedAndroidDeviceName(): String =
+        _uiState.value.qSyncDeviceName.trim().ifBlank { QSyncClient.defaultAndroidDeviceName() }
+
+    private suspend fun getFreshIdToken(refreshToken: String): String? {
+        val now = System.currentTimeMillis()
+        if (cachedIdToken.isNotBlank() && now - cachedIdTokenAtMs < 45 * 60 * 1000L) {
+            return cachedIdToken
+        }
+        val refreshed = QSyncClient.refreshIdToken(refreshToken)
+        if (!refreshed.ok) return null
+        cachedIdToken = refreshed.idToken
+        cachedIdTokenAtMs = now
+        val updatedSession = qSyncSession.copy(refreshToken = refreshed.refreshToken)
+        qSyncSession = updatedSession
+        prefsRepo.saveQSyncSession(updatedSession)
+        return refreshed.idToken
+    }
+
+    private suspend fun handleIncomingPushedTabs(items: List<PushedTabItem>) {
+        if (items.isEmpty()) return
+        val unseen = items.filter { it.id !in seenPushedTabIds && (it.url.startsWith("http://", true) || it.url.startsWith("https://", true)) }
+        if (unseen.isEmpty()) return
+        seenPushedTabIds = (seenPushedTabIds + unseen.map { it.id }).distinct().takeLast(50).toMutableList()
+        prefsRepo.setSeenPushedTabIds(seenPushedTabIds)
+        withContext(Dispatchers.Main) {
+            unseen.forEach { item ->
+                val space = spaceTypeFromId(item.spaceId)
+                newTab(space = space, url = item.url, spaceId = item.spaceId)
+            }
+            val first = unseen.first()
+            _uiState.update {
+                it.copy(
+                    statusBanner = if (unseen.size == 1) {
+                        "Opened tab from ${first.fromDeviceName}: ${first.title}"
+                    } else {
+                        "Opened ${unseen.size} tabs from ${first.fromDeviceName}"
+                    },
+                )
+            }
+        }
+    }
+
+    fun onAppForegrounded() {
+        isAppInForeground = true
+        foregroundSyncJob?.cancel()
+        foregroundSyncJob = viewModelScope.launch {
+            delay(600L)
+            while (isActive && isAppInForeground) {
+                val session = qSyncSession
+                if (session.uid.isNotBlank() && session.refreshToken.isNotBlank() && session.passphrase.isNotBlank()) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastFullSyncAtMs > 60_000L && _uiState.value.qSyncPrefs.autoSyncOnLaunch) {
+                        syncQSyncNow(silent = true)
+                    } else {
+                        val token = getFreshIdToken(session.refreshToken)
+                        if (token != null) {
+                            val pushed = QSyncClient.pullPushedTabsOnly(
+                                uid = session.uid,
+                                idToken = token,
+                                passphrase = session.passphrase,
+                                currentAndroidDeviceId = getAndroidSyncDeviceId(),
+                            )
+                            handleIncomingPushedTabs(pushed)
+                        }
+                    }
+                }
+                delay(15_000L)
+            }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        isAppInForeground = false
+        foregroundSyncJob?.cancel()
+        foregroundSyncJob = null
+    }
+
     private suspend fun performQSyncPullAndPush(uid: String, idToken: String, passphrase: String, silent: Boolean) {
         val syncPrefs = _uiState.value.qSyncPrefs
-        val devId = runCatching {
-            Settings.Secure.getString(getApplication<Application>().contentResolver, Settings.Secure.ANDROID_ID)
-        }.getOrNull()?.take(10) ?: "pixel"
+        val devId = getAndroidSyncDeviceId()
+        val ownDevKey = "android_$devId"
+        cachedIdToken = idToken
+        cachedIdTokenAtMs = System.currentTimeMillis()
+        lastFullSyncAtMs = System.currentTimeMillis()
         val pull = QSyncClient.pullAndDecryptUserDoc(uid, idToken, passphrase, currentAndroidDeviceId = devId)
         if (!pull.ok) {
             _uiState.update {
@@ -2066,9 +2163,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
             return
         }
-        if (syncPrefs.syncTabs && syncPrefs.pushMobileTabs) {
-            QSyncClient.pushAndroidTabs(uid, idToken, passphrase, devId, _uiState.value.tabs, _uiState.value.customSpaces)
+        val ownRemoteAlias = pull.deviceAliases[ownDevKey]?.trim().orEmpty()
+        val resolvedDevName = if (ownRemoteAlias.isNotBlank()) {
+            prefsRepo.setQSyncDeviceName(ownRemoteAlias)
+            ownRemoteAlias
+        } else {
+            getResolvedAndroidDeviceName()
         }
+        if (syncPrefs.syncTabs && syncPrefs.pushMobileTabs) {
+            QSyncClient.pushAndroidTabs(uid, idToken, passphrase, devId, _uiState.value.tabs, _uiState.value.customSpaces, deviceName = resolvedDevName)
+        }
+        handleIncomingPushedTabs(pull.pushedTabs)
 
         val nowLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         val updatedSession = qSyncSession.copy(lastSyncLabel = nowLabel)
@@ -2291,6 +2396,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeSpace = spaceTypeFromId(safeActiveSpaceId),
                 lastNormalSpace = spaceTypeFromId(safeLastNormalId),
                 syncedDesktopTabs = if (syncPrefs.syncTabs) pull.desktopTabs else state.syncedDesktopTabs,
+                syncedDevices = pull.remoteDevices.filterNot { it.deviceId in state.dismissedRemoteDeviceIds },
+                qSyncDeviceName = if (ownRemoteAlias.isNotBlank()) ownRemoteAlias else state.qSyncDeviceName,
                 pinnedSites = appliedPinned ?: state.pinnedSites,
                 history = mergedHistory,
                 bookmarks = mergedBookmarks,
@@ -2319,14 +2426,74 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun signOutQSync() {
         qSyncSession = QSyncSession()
+        cachedIdToken = ""
+        cachedIdTokenAtMs = 0L
         viewModelScope.launch { prefsRepo.clearQSyncSession() }
         QSyncNotificationWorker.schedule(getApplication<Application>().applicationContext, false)
         _uiState.update {
             it.copy(
                 syncedDesktopTabs = emptyList(),
+                syncedDevices = emptyList(),
                 qSyncAccount = QSyncAccountState(),
                 statusBanner = "Signed out of QSync",
             )
+        }
+    }
+
+    fun setLocalDeviceName(rawName: String) {
+        val cleaned = rawName.trim().take(60)
+        val effective = cleaned.ifBlank { QSyncClient.defaultAndroidDeviceName() }
+        _uiState.update {
+            it.copy(
+                qSyncDeviceName = cleaned,
+                statusBanner = "Device name set to \"$effective\"",
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.setQSyncDeviceName(cleaned)
+            val session = qSyncSession
+            if (session.uid.isNotBlank() && session.refreshToken.isNotBlank() && session.passphrase.isNotBlank()) {
+                val token = getFreshIdToken(session.refreshToken) ?: return@launch
+                val devId = getAndroidSyncDeviceId()
+                QSyncClient.saveDeviceAlias(session.uid, token, "android_$devId", cleaned)
+                QSyncClient.pushAndroidTabs(session.uid, token, session.passphrase, devId, _uiState.value.tabs, _uiState.value.customSpaces, deviceName = effective)
+            }
+        }
+    }
+
+    fun renameRemoteDevice(targetDeviceId: String, rawName: String) {
+        val cleaned = rawName.trim().take(60)
+        _uiState.update { state ->
+            state.copy(
+                syncedDevices = state.syncedDevices.map {
+                    if (it.deviceId == targetDeviceId && cleaned.isNotBlank()) it.copy(deviceName = cleaned) else it
+                },
+                statusBanner = if (cleaned.isNotBlank()) "Renamed device to \"$cleaned\"" else "Reset device name",
+            )
+        }
+        viewModelScope.launch {
+            val session = qSyncSession
+            if (session.uid.isNotBlank() && session.refreshToken.isNotBlank()) {
+                val token = getFreshIdToken(session.refreshToken) ?: return@launch
+                QSyncClient.saveDeviceAlias(session.uid, token, targetDeviceId, cleaned)
+            }
+        }
+    }
+
+    fun removeRemoteDevice(targetDeviceId: String) {
+        _uiState.update { state ->
+            state.copy(
+                syncedDevices = state.syncedDevices.filterNot { it.deviceId == targetDeviceId },
+                syncedDesktopTabs = state.syncedDesktopTabs.filterNot { it.deviceId == targetDeviceId },
+                statusBanner = "Removed device from QSync",
+            )
+        }
+        viewModelScope.launch {
+            val session = qSyncSession
+            if (session.uid.isNotBlank() && session.refreshToken.isNotBlank()) {
+                val token = getFreshIdToken(session.refreshToken) ?: return@launch
+                QSyncClient.removeRemoteDevice(session.uid, token, targetDeviceId)
+            }
         }
     }
 
@@ -3121,7 +3288,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         navigateActiveTab(origUrl)
     }
 
-    fun sendCurrentTabToDevices() {
+    fun sendCurrentTabToDevices(targetDevice: SyncedDeviceInfo? = null) {
         val tab = _uiState.value.activeTab
         if (tab == null || tab.isNewTab || !tab.url.startsWith("http")) {
             _uiState.update { it.copy(statusBanner = "Open a webpage to send to your devices") }
@@ -3138,15 +3305,27 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         viewModelScope.launch {
-            val tok = QSyncClient.refreshIdToken(session.refreshToken)
+            val token = getFreshIdToken(session.refreshToken)
             val spaceId = tab.effectiveSpaceId
-            val ok = if (tok.ok) {
-                QSyncClient.pushTabToDevices(session.uid, tok.idToken, session.passphrase, tab.title, tab.url, spaceId)
+            val ok = if (token != null) {
+                QSyncClient.pushTabToDevices(
+                    uid = session.uid,
+                    idToken = token,
+                    passphrase = session.passphrase,
+                    title = tab.title,
+                    tabUrl = tab.url,
+                    spaceId = spaceId,
+                    deviceId = getAndroidSyncDeviceId(),
+                    deviceName = getResolvedAndroidDeviceName(),
+                    targetDeviceId = targetDevice?.deviceId,
+                    targetDeviceName = targetDevice?.deviceName,
+                )
             } else {
                 false
             }
+            val destLabel = targetDevice?.deviceName ?: "your QSync devices"
             _uiState.update {
-                it.copy(statusBanner = if (ok) "Sent \"${tab.displayHost}\" to your QSync devices" else "Failed to send tab")
+                it.copy(statusBanner = if (ok) "Sent \"${tab.displayHost}\" to $destLabel" else "Failed to send tab")
             }
         }
     }

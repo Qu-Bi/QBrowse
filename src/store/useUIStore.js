@@ -2067,7 +2067,14 @@ const useUIStore = create((set, get) => ({
   // Popovers & Context Menus
   activePopover: null,
   isPopoverClosing: false,
+  userProfileTabRequest: null,
   openPopover: (popover) => set({ activePopover: popover, isPopoverClosing: false, isTopBarOmniboxActive: false }),
+  openUserProfileTab: (tabId = 'tabs') => set({
+    activePopover: 'userProfile',
+    isPopoverClosing: false,
+    isTopBarOmniboxActive: false,
+    userProfileTabRequest: { tab: tabId, ts: Date.now() }
+  }),
   closePopover: () => {
     const isReduced = Boolean(get().settings?.a11yReducedMotion || get().isSystemReducedMotion);
     if (isReduced) {

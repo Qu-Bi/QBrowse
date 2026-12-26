@@ -43,8 +43,26 @@ class QSyncNotificationWorker(
         val updatedSession = session.copy(refreshToken = refreshed.refreshToken)
         prefsRepo.saveQSyncSession(updatedSession)
 
-        val pull = QSyncClient.pullAndDecryptUserDoc(session.uid, refreshed.idToken, session.passphrase)
+        val devId = runCatching {
+            android.provider.Settings.Secure.getString(applicationContext.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        }.getOrNull()?.take(10) ?: "pixel"
+        val pull = QSyncClient.pullAndDecryptUserDoc(session.uid, refreshed.idToken, session.passphrase, currentAndroidDeviceId = devId)
         if (!pull.ok) return Result.retry()
+
+        val seenPushIds = stored.seenPushedTabIds
+        val unseenPushed = pull.pushedTabs.filter { it.id !in seenPushIds }
+        if (unseenPushed.isNotEmpty()) {
+            prefsRepo.setSeenPushedTabIds((seenPushIds + unseenPushed.map { it.id }).distinct().takeLast(50))
+            val firstPush = unseenPushed.first()
+            postNewTabsNotification(
+                context = applicationContext,
+                title = firstPush.title,
+                url = firstPush.url,
+                count = unseenPushed.size,
+                sourceName = firstPush.fromDeviceName,
+            )
+            return Result.success()
+        }
 
         val currentUrls = pull.desktopTabs.map { it.url }.toSet()
         val seenUrls = stored.lastNotifiedDesktopTabUrls
@@ -104,6 +122,7 @@ class QSyncNotificationWorker(
             title: String,
             url: String,
             count: Int,
+            sourceName: String = "Desktop",
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -120,7 +139,7 @@ class QSyncNotificationWorker(
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val headline = if (count == 1) "Tab from Desktop: $title" else "$count new Desktop tabs synced"
+            val headline = if (count == 1) "Tab from $sourceName: $title" else "$count tabs sent from $sourceName"
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.qbrowse_logo)
                 .setContentTitle(headline)

@@ -115,9 +115,11 @@ fun WebViewPane(
     blurBackdrop: Boolean = false,
     blurRadiusDp: Float = 28f,
     captureBackdropEnabled: Boolean = true,
-    useTextureViewBackend: Boolean = true,
+    useTextureViewBackend: Boolean = false,
+    nativeGeckoHost: com.qbrowse.android.NativeGeckoHost? = null,
     dynamicToolbarMaxHeightPx: Int = 0,
     bottomToolbarClippingPx: Int = 0,
+    onThreeFingerTap: () -> Unit = {},
     textHighlightHex: String = "#D4BC94",
     javaScriptEnabled: Boolean = true,
     backdropRefreshKey: Any = Unit,
@@ -210,6 +212,8 @@ fun WebViewPane(
     val latestOnScreenshotCaptured by rememberUpdatedState(onScreenshotCaptured)
     val latestOnWebBackdrop by rememberUpdatedState(onWebBackdropCaptured)
     val latestCaptureBackdropEnabled by rememberUpdatedState(captureBackdropEnabled)
+    val latestIsVisible by rememberUpdatedState(isVisible)
+    val latestOnThreeFingerTap by rememberUpdatedState(onThreeFingerTap)
     val latestOnPasskeyGetRequest by rememberUpdatedState(onPasskeyGetRequest)
     val latestOnPasskeyCreateRequest by rememberUpdatedState(onPasskeyCreateRequest)
     val latestOnPasskeySaved by rememberUpdatedState(onPasskeySaved)
@@ -491,7 +495,7 @@ fun WebViewPane(
                     if (gv.session === session) {
                         gv.postDelayed({
                             captureGeckoThumbnail(holder.tabId, gv)
-                            if (latestCaptureBackdropEnabled && isVisible) {
+                            if (latestCaptureBackdropEnabled && latestIsVisible && gv.visibility == View.VISIBLE && !isTouchingWebView.get()) {
                                 backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
                             }
                         }, 280L)
@@ -575,8 +579,8 @@ fun WebViewPane(
 
             override fun onFirstComposite(session: GeckoSession) {
                 geckoViewRef?.let { gv ->
-                    if (gv.session === session && latestCaptureBackdropEnabled && isVisible) {
-                        backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
+                    if (gv.session === session && latestCaptureBackdropEnabled && latestIsVisible && gv.visibility == View.VISIBLE && !isTouchingWebView.get()) {
+                        backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, minIntervalMs = 800L, force = false) { latestOnWebBackdrop(it) }
                     }
                 }
             }
@@ -603,12 +607,13 @@ fun WebViewPane(
                 val dy = scrollY - holder.lastScrollY
                 holder.lastScrollY = scrollY
                 latestOnScroll(dy, scrollY)
-                if (latestCaptureBackdropEnabled && isVisible && !isTouchingWebView.get()) {
+                if (latestCaptureBackdropEnabled && latestIsVisible && !isTouchingWebView.get()) {
                     geckoViewRef?.let { gv ->
-                        if (gv.session === session) {
+                        if (gv.session === session && gv.visibility == View.VISIBLE) {
                             backdropCapturer.scheduleSettleCaptureFast(
                                 gv,
-                                delayMs = 480L,
+                                delayMs = 950L,
+                                minIntervalMs = 1500L,
                                 isTouchingProvider = { isTouchingWebView.get() },
                                 scrollYProvider = { holder.lastScrollY },
                             ) { latestOnWebBackdrop(it) }
@@ -1025,8 +1030,10 @@ fun WebViewPane(
     // Refresh tiny blurred pill backdrop when a web tab becomes visible
     LaunchedEffect(activeTab?.id, activeTab?.url, isVisible, captureBackdropEnabled) {
         if (!captureBackdropEnabled || !isVisible || activeTab == null || activeTab.isNewTab) return@LaunchedEffect
-        delay(120L)
+        delay(220L)
+        if (isTouchingWebView.get()) return@LaunchedEffect
         val gv = geckoViewRef ?: return@LaunchedEffect
+        if (gv.visibility != View.VISIBLE) return@LaunchedEffect
         val holder = activeHolder ?: return@LaunchedEffect
         backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, force = true) { latestOnWebBackdrop(it) }
     }
@@ -1185,8 +1192,28 @@ fun WebViewPane(
         }
     }
 
-    DisposableEffect(Unit) {
+    val latestActiveHolder by rememberUpdatedState(activeHolder)
+    var lastMaxToolbarPx by remember { mutableIntStateOf(-1) }
+    var lastBottomClippingPx by remember { mutableIntStateOf(-1) }
+    val hostGv = nativeGeckoHost?.geckoView
+
+    DisposableEffect(hostGv) {
+        if (hostGv != null) {
+            geckoViewRef = hostGv
+            attachGeckoTouchListener(
+                gv = hostGv,
+                isTouchingWebView = isTouchingWebView,
+                backdropCapturer = backdropCapturer,
+                lastScrollYProvider = { latestActiveHolder?.lastScrollY ?: 0 },
+                onPullToRefreshProgress = { prog, trig -> latestOnPullToRefreshProgress(prog, trig) },
+                onThreeFingerTap = { latestOnThreeFingerTap() },
+            )
+        }
         onDispose {
+            if (hostGv != null) {
+                hostGv.setOnTouchListener(null)
+                hostGv.visibility = View.INVISIBLE
+            }
             backdropCapturer.dispose()
             geckoViewRef?.releaseSession()
             sessionCache.values.forEach { holder ->
@@ -1199,85 +1226,17 @@ fun WebViewPane(
         }
     }
 
-    val latestActiveHolder by rememberUpdatedState(activeHolder)
-    var lastMaxToolbarPx by remember { mutableIntStateOf(-1) }
-    var lastBottomClippingPx by remember { mutableIntStateOf(-1) }
-
-    AndroidView(
-        factory = { ctx ->
-            val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
-            GeckoView(ctx).apply {
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                setViewBackend(targetBackend)
-                setDynamicToolbarMaxHeight(0)
-                setActivityContextDelegate { ctx.findActivity()?.takeUnless { it.isFinishing || it.isDestroyed } }
-                if (Build.VERSION.SDK_INT >= 35) {
-                    requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-                }
-                tag = targetBackend
-                var ptrDownX = 0f
-                var ptrDownY = 0f
-                var ptrTracking = false
-                var ptrActive = false
-                var ptrProgress = 0f
-                setOnTouchListener { _, ev ->
-                    when (ev.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            isTouchingWebView.set(true)
-                            ptrDownX = ev.rawX
-                            ptrDownY = ev.rawY
-                            ptrTracking = (latestActiveHolder?.lastScrollY ?: 0) <= 2 && ev.pointerCount == 1
-                            ptrActive = false
-                            ptrProgress = 0f
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            if (ptrTracking && ev.pointerCount == 1) {
-                                val dx = ev.rawX - ptrDownX
-                                val dy = ev.rawY - ptrDownY
-                                if (!ptrActive && dy > 22f && dy > kotlin.math.abs(dx) * 1.4f && (latestActiveHolder?.lastScrollY ?: 0) <= 2) {
-                                    ptrActive = true
-                                }
-                                if (ptrActive) {
-                                    ptrProgress = ((dy - 22f) / 180f).coerceIn(0f, 1.15f)
-                                    latestOnPullToRefreshProgress(ptrProgress, false)
-                                } else if (dy < -12f || kotlin.math.abs(dx) > 40f) {
-                                    ptrTracking = false
-                                }
-                            } else if (ptrActive) {
-                                ptrTracking = false
-                                ptrActive = false
-                                ptrProgress = 0f
-                                latestOnPullToRefreshProgress(0f, false)
-                            }
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            isTouchingWebView.set(false)
-                            if (ptrActive) {
-                                val triggered = ev.actionMasked == MotionEvent.ACTION_UP && ptrProgress >= 1.0f
-                                latestOnPullToRefreshProgress(0f, triggered)
-                            }
-                            ptrTracking = false
-                            ptrActive = false
-                            ptrProgress = 0f
-                        }
-                    }
-                    false
-                }
-                geckoViewRef = this
-            }
-        },
-        update = { gv ->
-            geckoViewRef = gv
+    if (hostGv != null) {
+        LaunchedEffect(hostGv, isVisible, activeHolder, dynamicToolbarMaxHeightPx, bottomToolbarClippingPx) {
+            geckoViewRef = hostGv
             val shouldShow = isVisible && activeHolder != null
-            val targetBackend = if (useTextureViewBackend) GeckoView.BACKEND_TEXTURE_VIEW else GeckoView.BACKEND_SURFACE_VIEW
-            if (gv.tag != targetBackend) {
-                gv.setViewBackend(targetBackend)
-                gv.tag = targetBackend
+            val targetVis = if (shouldShow) View.VISIBLE else View.INVISIBLE
+            if (hostGv.visibility != targetVis) {
+                hostGv.visibility = targetVis
             }
-            gv.visibility = if (shouldShow) View.VISIBLE else View.INVISIBLE
-            if (activeHolder != null && gv.session !== activeHolder.session) {
-                gv.releaseSession()
-                gv.setSession(activeHolder.session)
+            if (activeHolder != null && hostGv.session !== activeHolder.session) {
+                hostGv.releaseSession()
+                hostGv.setSession(activeHolder.session)
                 lastMaxToolbarPx = -1
                 lastBottomClippingPx = -1
             }
@@ -1286,13 +1245,13 @@ fun WebViewPane(
             val maxChanged = safeMaxPx != lastMaxToolbarPx
             if (maxChanged) {
                 lastMaxToolbarPx = safeMaxPx
-                gv.setDynamicToolbarMaxHeight(safeMaxPx)
+                hostGv.setDynamicToolbarMaxHeight(safeMaxPx)
             }
             if (maxChanged || safeClipPx != lastBottomClippingPx) {
                 lastBottomClippingPx = safeClipPx
-                gv.setVerticalClipping(-safeClipPx)
+                hostGv.setVerticalClipping(-safeClipPx)
             }
-            val targetSess = activeHolder?.session ?: gv.session
+            val targetSess = activeHolder?.session ?: hostGv.session
             val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
             if (activeHolder != null) {
                 if (activeHolder.lastActiveSent != wantActive) {
@@ -1302,9 +1261,214 @@ fun WebViewPane(
             } else {
                 targetSess?.setActive(wantActive)
             }
-        },
-        modifier = modifier,
-    )
+        }
+    } else {
+        AndroidView(
+            factory = { ctx ->
+                GeckoView(ctx).apply {
+                    val baseBg = android.graphics.Color.parseColor("#080B10")
+                    setBackgroundColor(baseBg)
+                    coverUntilFirstPaint(baseBg)
+                    // Never call setViewBackend(BACKEND_SURFACE_VIEW) — GeckoView 153 drops SurfaceHolder.Callback.
+                    if (useTextureViewBackend) {
+                        setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                        tag = GeckoView.BACKEND_TEXTURE_VIEW
+                    } else {
+                        tag = GeckoView.BACKEND_SURFACE_VIEW
+                    }
+                    setDynamicToolbarMaxHeight(0)
+                    setActivityContextDelegate { ctx.findActivity()?.takeUnless { it.isFinishing || it.isDestroyed } }
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                    }
+                    attachGeckoTouchListener(
+                        gv = this,
+                        isTouchingWebView = isTouchingWebView,
+                        backdropCapturer = backdropCapturer,
+                        lastScrollYProvider = { latestActiveHolder?.lastScrollY ?: 0 },
+                        onPullToRefreshProgress = { prog, trig -> latestOnPullToRefreshProgress(prog, trig) },
+                        onThreeFingerTap = { latestOnThreeFingerTap() },
+                    )
+                    geckoViewRef = this
+                }
+            },
+            update = { gv ->
+                geckoViewRef = gv
+                val shouldShow = isVisible && activeHolder != null
+                val targetVis = if (shouldShow) View.VISIBLE else View.INVISIBLE
+                if (gv.visibility != targetVis) {
+                    gv.visibility = targetVis
+                }
+                if (useTextureViewBackend && gv.tag != GeckoView.BACKEND_TEXTURE_VIEW) {
+                    gv.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                    gv.tag = GeckoView.BACKEND_TEXTURE_VIEW
+                }
+                if (activeHolder != null && gv.session !== activeHolder.session) {
+                    gv.releaseSession()
+                    gv.setSession(activeHolder.session)
+                    lastMaxToolbarPx = -1
+                    lastBottomClippingPx = -1
+                }
+                val safeMaxPx = dynamicToolbarMaxHeightPx.coerceAtLeast(0)
+                val safeClipPx = bottomToolbarClippingPx.coerceIn(0, safeMaxPx)
+                val maxChanged = safeMaxPx != lastMaxToolbarPx
+                if (maxChanged) {
+                    lastMaxToolbarPx = safeMaxPx
+                    gv.setDynamicToolbarMaxHeight(safeMaxPx)
+                }
+                if (maxChanged || safeClipPx != lastBottomClippingPx) {
+                    lastBottomClippingPx = safeClipPx
+                    gv.setVerticalClipping(-safeClipPx)
+                }
+                val targetSess = activeHolder?.session ?: gv.session
+                val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
+                if (activeHolder != null) {
+                    if (activeHolder.lastActiveSent != wantActive) {
+                        activeHolder.lastActiveSent = wantActive
+                        targetSess?.setActive(wantActive)
+                    }
+                } else {
+                    targetSess?.setActive(wantActive)
+                }
+            },
+            modifier = modifier,
+        )
+    }
+}
+
+private fun attachGeckoTouchListener(
+    gv: GeckoView,
+    isTouchingWebView: AtomicBoolean,
+    backdropCapturer: GeckoBackdropCapturer,
+    lastScrollYProvider: () -> Int,
+    onPullToRefreshProgress: (progress: Float, triggered: Boolean) -> Unit,
+    onThreeFingerTap: () -> Unit,
+) {
+    var ptrDownX = 0f
+    var ptrDownY = 0f
+    var ptrTracking = false
+    var ptrActive = false
+    var ptrProgress = 0f
+    var tfActive = false
+    var tfStartMs = 0L
+    var tfMaxPointers = 0
+    var tfMaxDriftSq = 0f
+    val tfStartX = FloatArray(4)
+    val tfStartY = FloatArray(4)
+    val tfIds = IntArray(4) { -1 }
+    var tfCount = 0
+
+    gv.setOnTouchListener { _, ev ->
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                isTouchingWebView.set(true)
+                backdropCapturer.cancelPending()
+                ptrDownX = ev.rawX
+                ptrDownY = ev.rawY
+                ptrTracking = lastScrollYProvider() <= 2 && ev.pointerCount == 1
+                ptrActive = false
+                ptrProgress = 0f
+                tfActive = false
+                tfMaxPointers = 1
+                tfMaxDriftSq = 0f
+                tfCount = 0
+                tfStartMs = ev.eventTime
+                tfIds[0] = ev.getPointerId(0)
+                tfStartX[0] = ev.getX(0)
+                tfStartY[0] = ev.getY(0)
+                tfCount = 1
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (ptrActive) {
+                    ptrTracking = false
+                    ptrActive = false
+                    ptrProgress = 0f
+                    onPullToRefreshProgress(0f, false)
+                } else {
+                    ptrTracking = false
+                }
+                val pCount = ev.pointerCount
+                if (pCount > tfMaxPointers) tfMaxPointers = pCount
+                val idx = ev.actionIndex
+                if (tfCount < 4) {
+                    tfIds[tfCount] = ev.getPointerId(idx)
+                    tfStartX[tfCount] = ev.getX(idx)
+                    tfStartY[tfCount] = ev.getY(idx)
+                    tfCount += 1
+                }
+                if (pCount >= 3 && !tfActive) {
+                    tfActive = true
+                    tfStartMs = ev.eventTime
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (ptrTracking && ev.pointerCount == 1) {
+                    val dx = ev.rawX - ptrDownX
+                    val dy = ev.rawY - ptrDownY
+                    if (!ptrActive && dy > 22f && dy > kotlin.math.abs(dx) * 1.4f && lastScrollYProvider() <= 2) {
+                        ptrActive = true
+                    }
+                    if (ptrActive) {
+                        ptrProgress = ((dy - 22f) / 180f).coerceIn(0f, 1.15f)
+                        onPullToRefreshProgress(ptrProgress, false)
+                    } else if (dy < -12f || kotlin.math.abs(dx) > 40f) {
+                        ptrTracking = false
+                    }
+                } else if (ptrActive) {
+                    ptrTracking = false
+                    ptrActive = false
+                    ptrProgress = 0f
+                    onPullToRefreshProgress(0f, false)
+                }
+                if (tfActive) {
+                    val pCount = ev.pointerCount
+                    for (i in 0 until pCount) {
+                        val id = ev.getPointerId(i)
+                        for (j in 0 until tfCount) {
+                            if (tfIds[j] == id) {
+                                val dx = ev.getX(i) - tfStartX[j]
+                                val dy = ev.getY(i) - tfStartY[j]
+                                val dSq = dx * dx + dy * dy
+                                if (dSq > tfMaxDriftSq) tfMaxDriftSq = dSq
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                isTouchingWebView.set(false)
+                if (ptrActive) {
+                    val triggered = ptrProgress >= 1.0f
+                    onPullToRefreshProgress(0f, triggered)
+                }
+                if (tfActive && tfMaxPointers >= 3 && (ev.eventTime - tfStartMs) < 420L && tfMaxDriftSq < 2500f) {
+                    onThreeFingerTap()
+                }
+                ptrTracking = false
+                ptrActive = false
+                ptrProgress = 0f
+                tfActive = false
+                tfMaxPointers = 0
+                tfMaxDriftSq = 0f
+                tfCount = 0
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                isTouchingWebView.set(false)
+                if (ptrActive) {
+                    onPullToRefreshProgress(0f, false)
+                }
+                ptrTracking = false
+                ptrActive = false
+                ptrProgress = 0f
+                tfActive = false
+                tfMaxPointers = 0
+                tfMaxDriftSq = 0f
+                tfCount = 0
+            }
+        }
+        false
+    }
 }
 
 private fun captureGeckoThumbnail(tabId: Long, gv: GeckoView) {
@@ -1563,7 +1727,8 @@ private class GeckoBackdropCapturer(
 
     fun scheduleSettleCaptureFast(
         gv: GeckoView,
-        delayMs: Long = 480L,
+        delayMs: Long = 950L,
+        minIntervalMs: Long = 1500L,
         isTouchingProvider: () -> Boolean = { false },
         scrollYProvider: () -> Int,
         onCaptured: (BackdropSnapshot) -> Unit,
@@ -1572,8 +1737,14 @@ private class GeckoBackdropCapturer(
         settleRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             settleRunnable = null
-            if (!disposed && !isTouchingProvider()) {
-                captureFast(gv, scrollY = scrollYProvider(), force = true, onCaptured = onCaptured)
+            if (!disposed && !isTouchingProvider() && gv.visibility == View.VISIBLE) {
+                captureFast(
+                    gv,
+                    scrollY = scrollYProvider(),
+                    minIntervalMs = minIntervalMs,
+                    force = false,
+                    onCaptured = onCaptured,
+                )
             }
         }
         settleRunnable = r
@@ -1588,11 +1759,12 @@ private class GeckoBackdropCapturer(
         onCaptured: (BackdropSnapshot) -> Unit,
     ) {
         if (disposed || gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow || gv.session == null) return
+        if (!force && gv.visibility != View.VISIBLE) return
         val now = System.currentTimeMillis()
         if (!force && now - lastFastCaptureMs < minIntervalMs) return
         val tv = findTextureView(gv)
         if (tv == null || !tv.isAvailable) {
-            if (force || now - lastCaptureMs >= 450L) {
+            if (force || now - lastCaptureMs >= minIntervalMs.coerceAtLeast(900L)) {
                 captureNow(gv, scrollY = scrollY, force = force, onCaptured = onCaptured)
             }
             return
@@ -1632,6 +1804,7 @@ private class GeckoBackdropCapturer(
         onCaptured: (BackdropSnapshot) -> Unit,
     ) {
         if (disposed || gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow || gv.session == null) return
+        if (!force && gv.visibility != View.VISIBLE) return
         val now = System.currentTimeMillis()
         if (!force && now - lastCaptureMs < 260L) return
         val loc = IntArray(2)

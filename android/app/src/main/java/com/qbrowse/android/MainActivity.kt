@@ -8,10 +8,16 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.Display
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.qbrowse.android.media.MediaPlaybackController
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,11 +33,23 @@ import com.qbrowse.android.viewmodel.BrowserViewModel
 import com.qbrowse.android.widget.QBrowseSearchWidgetProvider
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoView
+
+class NativeGeckoHost(
+    val container: FrameLayout,
+    val geckoView: GeckoView,
+    private val onInsetConfigChanged: (hideStatusBar: Boolean, applyStatusTopInset: Boolean) -> Unit,
+) {
+    fun updateInsets(hideStatusBar: Boolean, applyStatusTopInset: Boolean) {
+        onInsetConfigChanged(hideStatusBar, applyStatusTopInset)
+    }
+}
 
 class MainActivity : FragmentActivity() {
     private val viewModel: BrowserViewModel by viewModels()
     private var pendingGeckoResult: GeckoResult<Intent>? = null
     private val isInPipModeState = mutableStateOf(false)
+    private var hostGeckoView: GeckoView? = null
 
     private val geckoIntentSenderLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
@@ -79,13 +97,87 @@ class MainActivity : FragmentActivity() {
         )
         handleIncomingIntent(intent)
         publishDynamicShortcuts()
-        setContent {
-            QBrowseApp(
-                viewModel = viewModel,
-                isInPipMode = isInPipModeState.value,
-                onEnterPip = { enterBrowserPip() },
+        val baseBgColor = android.graphics.Color.parseColor("#080B10")
+        val rootContainer = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            setBackgroundColor(baseBgColor)
         }
+        val geckoHost = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        }
+        // Leave GeckoView on its default BACKEND_SURFACE_VIEW (never call setViewBackend(1),
+        // which hits a GeckoView 153 bug that drops SurfaceHolder.Callback).
+        val geckoView = GeckoView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(baseBgColor)
+            coverUntilFirstPaint(baseBgColor)
+            setDynamicToolbarMaxHeight(0)
+            setActivityContextDelegate { this@MainActivity.takeUnless { it.isFinishing || it.isDestroyed } }
+            if (Build.VERSION.SDK_INT >= 35) {
+                requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            }
+            visibility = View.INVISIBLE
+        }
+        hostGeckoView = geckoView
+        geckoHost.addView(geckoView)
+
+        var lastStatusTop = 0
+        var lastImeBottom = 0
+        var hideStatusBarFlag = false
+        var applyStatusTopFlag = false
+        fun applyHostPadding() {
+            val topPad = if (applyStatusTopFlag && !hideStatusBarFlag) lastStatusTop else 0
+            if (geckoHost.paddingTop != topPad || geckoHost.paddingBottom != lastImeBottom ||
+                geckoHost.paddingLeft != 0 || geckoHost.paddingRight != 0
+            ) {
+                geckoHost.setPadding(0, topPad, 0, lastImeBottom)
+            }
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(geckoHost) { _, insets ->
+            lastStatusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            lastImeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            applyHostPadding()
+            insets
+        }
+        val nativeGeckoHost = NativeGeckoHost(geckoHost, geckoView) { hideStatus, applyTop ->
+            if (hideStatusBarFlag != hideStatus || applyStatusTopFlag != applyTop) {
+                hideStatusBarFlag = hideStatus
+                applyStatusTopFlag = applyTop
+                applyHostPadding()
+                ViewCompat.requestApplyInsets(geckoHost)
+            }
+        }
+
+        val composeView = ComposeView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                QBrowseApp(
+                    viewModel = viewModel,
+                    nativeGeckoHost = nativeGeckoHost,
+                    isInPipMode = isInPipModeState.value,
+                    onEnterPip = { enterBrowserPip() },
+                )
+            }
+        }
+        rootContainer.addView(geckoHost, 0)
+        rootContainer.addView(composeView, 1)
+        setContentView(rootContainer)
+        ViewCompat.requestApplyInsets(geckoHost)
         window.decorView.post {
             if (!isDestroyed) enableHighRefreshRate()
         }
@@ -104,6 +196,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         enableHighRefreshRate()
+        viewModel.onAppForegrounded()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -132,12 +225,14 @@ class MainActivity : FragmentActivity() {
             }
             if (Build.VERSION.SDK_INT >= 35) {
                 window.setFrameRateBoostOnTouchEnabled(true)
-                window.decorView.requestedFrameRate = android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                hostGeckoView?.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
             }
         }
     }
 
     override fun onStop() {
+        viewModel.onAppBackgrounded()
         super.onStop()
         AppIconManager.applyPendingIconIfNeeded(applicationContext)
     }

@@ -225,6 +225,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun QBrowseApp(
     viewModel: BrowserViewModel,
+    nativeGeckoHost: com.qbrowse.android.NativeGeckoHost? = null,
     isInPipMode: Boolean = false,
     onEnterPip: () -> Unit = {},
 ) {
@@ -480,10 +481,27 @@ fun QBrowseApp(
                 }
             }
 
+            val showOpaqueComposeBackground = isInternalComposePage ||
+                state.isTabSwitcherOpen ||
+                state.isReaderOpen ||
+                activePageError != null ||
+                state.isQrScannerOpen
+            LaunchedEffect(nativeGeckoHost, state.hideStatusBar, isInternalComposePage) {
+                nativeGeckoHost?.updateInsets(
+                    hideStatusBar = state.hideStatusBar,
+                    applyStatusTopInset = !isInternalComposePage,
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(if (qColors.isAmoled) Color.Black else Color(0xFF080B10)),
+                    .then(
+                        if (showOpaqueComposeBackground) {
+                            Modifier.background(if (qColors.isAmoled) Color.Black else Color(0xFF080B10))
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 val density = LocalDensity.current
                 val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -516,260 +534,226 @@ fun QBrowseApp(
                     maxBottomToolbarPx = settledBottomChromePx
                 }
                 // Layer 1: New Tab Wallpaper (hazeSource for GPU Liquid Glass blur) + Persistent WebViewPane (BFCache preserved)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(isNewTab, state.isTabSwitcherOpen, state.isOmniboxOpen, state.activeSheet) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val first = awaitPointerEvent(PointerEventPass.Initial)
-                                    val downChanges = first.changes.filter { it.pressed }
-                                    if (downChanges.size < 3) continue
-                                    val startTime = System.currentTimeMillis()
-                                    val startPos = downChanges.associate { it.id.value to it.position }.toMutableMap()
-                                    var maxPointers = downChanges.size
-                                    var maxMoveSq = 0f
-                                    while (true) {
-                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                        val active = ev.changes.filter { it.pressed }
-                                        if (active.size > maxPointers) maxPointers = active.size
-                                        active.forEach { ch ->
-                                            val origin = startPos.getOrPut(ch.id.value) { ch.position }
-                                            val dx = ch.position.x - origin.x
-                                            val dy = ch.position.y - origin.y
-                                            val dSq = dx * dx + dy * dy
-                                            if (dSq > maxMoveSq) maxMoveSq = dSq
-                                        }
-                                        if (active.isEmpty()) break
-                                    }
-                                    val elapsed = System.currentTimeMillis() - startTime
-                                    if (
-                                        maxPointers >= 3 &&
-                                        elapsed < 420L &&
-                                        maxMoveSq < 2500f &&
-                                        !isNewTab &&
-                                        !state.isTabSwitcherOpen &&
-                                        !state.isOmniboxOpen &&
-                                        state.activeSheet == ActiveSheet.NONE
-                                    ) {
-                                        isPillHiddenByGesture = !isPillHiddenByGesture
-                                        viewModel.showToast(
-                                            if (isPillHiddenByGesture) "URL bar hidden • 3-finger tap to restore"
-                                            else "URL bar restored",
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                ) {
-                    if (isInternalComposePage) {
-                        if (isVideoWallpaper) {
+                if (isInternalComposePage) {
+                    if (isVideoWallpaper) {
+                        WallpaperBackdrop(wallpaper = state.wallpaper)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = hazeState),
+                        ) {
                             WallpaperBackdrop(wallpaper = state.wallpaper)
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .hazeSource(state = hazeState),
-                            ) {
-                                WallpaperBackdrop(wallpaper = state.wallpaper)
-                            }
                         }
                     }
-                    if (hasAnyWebTab || !isInternalComposePage) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                        val qvaultPasskeyRps = remember(state.vaultItems, state.activeSpace, state.isTorActive) {
-                            if (state.activeSpace == SpaceType.GHOST || state.isTorActive) {
-                                emptyList()
-                            } else {
-                                state.vaultItems
-                                    .filter { it.itemType == "passkey" && !it.passkeyCredentialId.isNullOrBlank() && !it.passkeyPrivateKeyJson.isNullOrBlank() }
-                                    .mapNotNull { (it.passkeyRpId ?: extractHost(it.domain)).trim().lowercase().trimEnd('.').takeIf { rp -> rp.isNotBlank() } }
-                                    .distinct()
-                            }
+                }
+                if (hasAnyWebTab || !isInternalComposePage) {
+                    val qvaultPasskeyRps = remember(state.vaultItems, state.activeSpace, state.isTorActive) {
+                        if (state.activeSpace == SpaceType.GHOST || state.isTorActive) {
+                            emptyList()
+                        } else {
+                            state.vaultItems
+                                .filter { it.itemType == "passkey" && !it.passkeyCredentialId.isNullOrBlank() && !it.passkeyPrivateKeyJson.isNullOrBlank() }
+                                .mapNotNull { (it.passkeyRpId ?: extractHost(it.domain)).trim().lowercase().trimEnd('.').takeIf { rp -> rp.isNotBlank() } }
+                                .distinct()
                         }
-                        WebViewPane(
-                            activeTab = if (!isInternalComposePage) activeTab else null,
-                            allOpenTabIds = allOpenTabIds,
-                            hibernatedTabIds = hibernatedTabIds,
-                            isVisible = !isInternalComposePage && !state.isTabSwitcherOpen && activePageError == null,
-                            shieldSettings = state.shieldSettings,
-                            pausedShieldDomains = effectivePausedDomains,
-                            smartDarkSettings = state.smartDarkSettings,
-                            pageZoomPercent = state.pageZoomPercent,
-                            blurBackdrop = isOverlayOverWeb,
-                            blurRadiusDp = state.glassBlurDp,
-                            captureBackdropEnabled = qColors.isLiquidGlass,
-                            useTextureViewBackend = true,
-                            dynamicToolbarMaxHeightPx = maxBottomToolbarPx,
-                            bottomToolbarClippingPx = settledBottomChromePx,
-                            textHighlightHex = resolvedHighlightHex,
-                            javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
-                            backdropRefreshKey = Unit,
-                            erasedSelectors = state.erasedSelectorsByHost[activeHost.lowercase()].orEmpty(),
-                            qvaultPasskeyRps = qvaultPasskeyRps,
-                            isElementEraserActive = state.isElementEraserActive && !isNewTab,
-                            onElementErased = { h, sel -> viewModel.addErasedSelector(h, sel) },
-                            onScreenshotCaptured = { uri -> viewModel.onScreenshotCaptured(uri) },
-                            onWebBackdropCaptured = { webBackdropState.value = it },
-                            commands = viewModel.webCommands,
-                            onScrollDelta = { dy, scrollY ->
-                                val clampedY = scrollY.coerceIn(0, (statusTopPx * 2f).toInt().coerceAtLeast(160))
-                                if (activeWebScrollYState.intValue != clampedY) {
-                                    activeWebScrollYState.intValue = clampedY
-                                }
-                                viewModel.onWebScrollDelta(dy, scrollY)
-                            },
-                            onNavigationChanged = { id, url, title, loading, prog, back, fwd ->
-                                viewModel.updateTabNavigationState(id, url, title, loading, prog, back, fwd)
-                            },
-                            onAdBlocked = { viewModel.incrementBlockedCount(it) },
-                            onTlsInfoReady = { viewModel.updateActiveTlsInfo(it) },
-                            onLongPressContext = {
-                                haptics.longPress()
-                                viewModel.showWebContextMenu(it)
-                            },
-                            onMagnetLink = { magnet ->
-                                viewModel.addMagnetTorrent(magnet)
-                                viewModel.openSheet(ActiveSheet.DOWNLOADS, DownloadsTab.TORRENTS)
-                            },
-                            onDownloadRequested = { name, url, ua, mime ->
-                                viewModel.enqueueStandardDownload(name, url, ua, mime)
-                            },
-                            onReaderHtmlReady = { html, baseUrl ->
-                                viewModel.onHtmlExtractedForReader(html, baseUrl)
-                            },
-                            onAiHtmlReady = { html, baseUrl ->
-                                viewModel.onHtmlExtractedForAi(html, baseUrl)
-                            },
-                            onFindResult = { ord, count ->
-                                viewModel.updateFindResult(ord, count)
-                            },
-                            onShowFileChooser = { callback ->
-                                pendingFileCallback?.invoke(emptyArray())
-                                pendingFileCallback = callback
-                                fileChooserLauncher.launch(arrayOf("*/*"))
-                            },
-                            onFullScreenChanged = { fs -> isWebFullScreen = fs },
-                            onRenderProcessCrash = {
-                                viewModel.showToast("Page renderer recovered cleanly")
-                            },
-                            onPageLoadError = { id, err ->
-                                viewModel.setTabPageError(id, err)
-                            },
-                            onLoginFormFocus = { host, focused ->
-                                viewModel.onLoginFormFocusChanged(host, focused)
-                            },
-                            onLoginFormSubmitted = { host, url, title, username, password ->
-                                viewModel.onLoginFormSubmitted(host, url, title, username, password)
-                            },
-                            onPullToRefreshProgress = { prog, triggered ->
-                                pullRefreshProgress.floatValue = prog
-                                if (triggered) {
-                                    haptics.pillSnap()
-                                    pullRefreshTriggered = true
-                                    viewModel.refreshOrStopActiveTab()
-                                }
-                            },
-                            onSiteDataInspected = { host, cookies, lsCount, ssCount ->
-                                viewModel.onSiteDataInspected(host, cookies, lsCount, ssCount)
-                            },
-                            onPasskeyGetRequest = { reqId, rpId, allowCredIds, reply ->
-                                val matches = viewModel.findMatchingQVaultPasskeys(rpId, allowCredIds)
-                                if (matches.isEmpty()) {
-                                    reply(JSONObject().put("fallbackToSystem", true))
-                                } else {
-                                    pendingPasskeyPrompt = PasskeyPromptRequest(
-                                        requestId = reqId,
-                                        mode = "get",
-                                        rpId = rpId,
-                                        matchingPasskeys = matches,
-                                        selectedPasskeyId = matches.first().id,
-                                        onResolve = { decision ->
-                                            pendingPasskeyPrompt = null
-                                            when (decision) {
-                                                is PasskeyPromptDecision.UseQVaultPasskey -> {
-                                                    val item = decision.item
-                                                    val privObj = runCatching {
-                                                        JSONObject(item.passkeyPrivateKeyJson.orEmpty())
-                                                    }.getOrNull()
-                                                    if (privObj == null || item.passkeyCredentialId.isNullOrBlank()) {
-                                                        reply(JSONObject().put("fallbackToSystem", true))
-                                                    } else {
-                                                        reply(
-                                                            JSONObject()
-                                                                .put("useQVault", true)
-                                                                .put("credIdHex", item.passkeyCredentialId)
-                                                                .put("privateKeyJwk", privObj)
-                                                                .put("userHandleHex", item.passkeyUserHandle.orEmpty())
-                                                                .put("backupEligible", item.passkeyBackupEligible),
-                                                        )
-                                                    }
-                                                }
-                                                PasskeyPromptDecision.FallbackToSystem -> {
+                    }
+                    WebViewPane(
+                        activeTab = if (!isInternalComposePage) activeTab else null,
+                        allOpenTabIds = allOpenTabIds,
+                        hibernatedTabIds = hibernatedTabIds,
+                        isVisible = !isInternalComposePage && !state.isTabSwitcherOpen && activePageError == null,
+                        shieldSettings = state.shieldSettings,
+                        pausedShieldDomains = effectivePausedDomains,
+                        smartDarkSettings = state.smartDarkSettings,
+                        pageZoomPercent = state.pageZoomPercent,
+                        blurBackdrop = isOverlayOverWeb,
+                        blurRadiusDp = state.glassBlurDp,
+                        captureBackdropEnabled = qColors.isLiquidGlass,
+                        useTextureViewBackend = false,
+                        nativeGeckoHost = nativeGeckoHost,
+                        dynamicToolbarMaxHeightPx = maxBottomToolbarPx,
+                        bottomToolbarClippingPx = settledBottomChromePx,
+                        onThreeFingerTap = {
+                            if (
+                                !isNewTab &&
+                                !state.isTabSwitcherOpen &&
+                                !state.isOmniboxOpen &&
+                                state.activeSheet == ActiveSheet.NONE
+                            ) {
+                                isPillHiddenByGesture = !isPillHiddenByGesture
+                                viewModel.showToast(
+                                    if (isPillHiddenByGesture) "URL bar hidden • 3-finger tap to restore"
+                                    else "URL bar restored",
+                                )
+                            }
+                        },
+                        textHighlightHex = resolvedHighlightHex,
+                        javaScriptEnabled = state.shieldSettings.javaScriptEnabled,
+                        backdropRefreshKey = Unit,
+                        erasedSelectors = state.erasedSelectorsByHost[activeHost.lowercase()].orEmpty(),
+                        qvaultPasskeyRps = qvaultPasskeyRps,
+                        isElementEraserActive = state.isElementEraserActive && !isNewTab,
+                        onElementErased = { h, sel -> viewModel.addErasedSelector(h, sel) },
+                        onScreenshotCaptured = { uri -> viewModel.onScreenshotCaptured(uri) },
+                        onWebBackdropCaptured = { webBackdropState.value = it },
+                        commands = viewModel.webCommands,
+                        onScrollDelta = { dy, scrollY ->
+                            val clampedY = scrollY.coerceIn(0, (statusTopPx * 2f).toInt().coerceAtLeast(160))
+                            if (activeWebScrollYState.intValue != clampedY) {
+                                activeWebScrollYState.intValue = clampedY
+                            }
+                            viewModel.onWebScrollDelta(dy, scrollY)
+                        },
+                        onNavigationChanged = { id, url, title, loading, prog, back, fwd ->
+                            viewModel.updateTabNavigationState(id, url, title, loading, prog, back, fwd)
+                        },
+                        onAdBlocked = { viewModel.incrementBlockedCount(it) },
+                        onTlsInfoReady = { viewModel.updateActiveTlsInfo(it) },
+                        onLongPressContext = {
+                            haptics.longPress()
+                            viewModel.showWebContextMenu(it)
+                        },
+                        onMagnetLink = { magnet ->
+                            viewModel.addMagnetTorrent(magnet)
+                            viewModel.openSheet(ActiveSheet.DOWNLOADS, DownloadsTab.TORRENTS)
+                        },
+                        onDownloadRequested = { name, url, ua, mime ->
+                            viewModel.enqueueStandardDownload(name, url, ua, mime)
+                        },
+                        onReaderHtmlReady = { html, baseUrl ->
+                            viewModel.onHtmlExtractedForReader(html, baseUrl)
+                        },
+                        onAiHtmlReady = { html, baseUrl ->
+                            viewModel.onHtmlExtractedForAi(html, baseUrl)
+                        },
+                        onFindResult = { ord, count ->
+                            viewModel.updateFindResult(ord, count)
+                        },
+                        onShowFileChooser = { callback ->
+                            pendingFileCallback?.invoke(emptyArray())
+                            pendingFileCallback = callback
+                            fileChooserLauncher.launch(arrayOf("*/*"))
+                        },
+                        onFullScreenChanged = { fs -> isWebFullScreen = fs },
+                        onRenderProcessCrash = {
+                            viewModel.showToast("Page renderer recovered cleanly")
+                        },
+                        onPageLoadError = { id, err ->
+                            viewModel.setTabPageError(id, err)
+                        },
+                        onLoginFormFocus = { host, focused ->
+                            viewModel.onLoginFormFocusChanged(host, focused)
+                        },
+                        onLoginFormSubmitted = { host, url, title, username, password ->
+                            viewModel.onLoginFormSubmitted(host, url, title, username, password)
+                        },
+                        onPullToRefreshProgress = { prog, triggered ->
+                            pullRefreshProgress.floatValue = prog
+                            if (triggered) {
+                                haptics.pillSnap()
+                                pullRefreshTriggered = true
+                                viewModel.refreshOrStopActiveTab()
+                            }
+                        },
+                        onSiteDataInspected = { host, cookies, lsCount, ssCount ->
+                            viewModel.onSiteDataInspected(host, cookies, lsCount, ssCount)
+                        },
+                        onPasskeyGetRequest = { reqId, rpId, allowCredIds, reply ->
+                            val matches = viewModel.findMatchingQVaultPasskeys(rpId, allowCredIds)
+                            if (matches.isEmpty()) {
+                                reply(JSONObject().put("fallbackToSystem", true))
+                            } else {
+                                pendingPasskeyPrompt = PasskeyPromptRequest(
+                                    requestId = reqId,
+                                    mode = "get",
+                                    rpId = rpId,
+                                    matchingPasskeys = matches,
+                                    selectedPasskeyId = matches.first().id,
+                                    onResolve = { decision ->
+                                        pendingPasskeyPrompt = null
+                                        when (decision) {
+                                            is PasskeyPromptDecision.UseQVaultPasskey -> {
+                                                val item = decision.item
+                                                val privObj = runCatching {
+                                                    JSONObject(item.passkeyPrivateKeyJson.orEmpty())
+                                                }.getOrNull()
+                                                if (privObj == null || item.passkeyCredentialId.isNullOrBlank()) {
                                                     reply(JSONObject().put("fallbackToSystem", true))
-                                                }
-                                                else -> {
-                                                    reply(JSONObject().put("denied", true))
+                                                } else {
+                                                    reply(
+                                                        JSONObject()
+                                                            .put("useQVault", true)
+                                                            .put("credIdHex", item.passkeyCredentialId)
+                                                            .put("privateKeyJwk", privObj)
+                                                            .put("userHandleHex", item.passkeyUserHandle.orEmpty())
+                                                            .put("backupEligible", item.passkeyBackupEligible),
+                                                    )
                                                 }
                                             }
-                                        },
-                                    )
-                                }
-                            },
-                            onPasskeyCreateRequest = { reqId, rpId, rpName, username, displayName, reply ->
-                                if (state.activeSpace == SpaceType.GHOST || state.isTorActive) {
-                                    reply(JSONObject().put("fallbackToSystem", true))
-                                } else {
-                                    pendingPasskeyPrompt = PasskeyPromptRequest(
-                                        requestId = reqId,
-                                        mode = "create",
-                                        rpId = rpId,
-                                        rpName = rpName,
-                                        username = username,
-                                        displayName = displayName,
-                                        onResolve = { decision ->
-                                            pendingPasskeyPrompt = null
-                                            when (decision) {
-                                                PasskeyPromptDecision.CreateInQVault -> {
-                                                    reply(JSONObject().put("useQVault", true))
-                                                }
-                                                PasskeyPromptDecision.FallbackToSystem -> {
-                                                    reply(JSONObject().put("fallbackToSystem", true))
-                                                }
-                                                else -> {
-                                                    reply(JSONObject().put("denied", true))
-                                                }
+                                            PasskeyPromptDecision.FallbackToSystem -> {
+                                                reply(JSONObject().put("fallbackToSystem", true))
                                             }
-                                        },
-                                    )
-                                }
-                            },
-                            onPasskeySaved = { rpId, rpName, username, displayName, credIdHex, userHandleHex, pubJwkJson, privJwkJson, backupEligible ->
-                                viewModel.saveCreatedQVaultPasskey(
+                                            else -> {
+                                                reply(JSONObject().put("denied", true))
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                        onPasskeyCreateRequest = { reqId, rpId, rpName, username, displayName, reply ->
+                            if (state.activeSpace == SpaceType.GHOST || state.isTorActive) {
+                                reply(JSONObject().put("fallbackToSystem", true))
+                            } else {
+                                pendingPasskeyPrompt = PasskeyPromptRequest(
+                                    requestId = reqId,
+                                    mode = "create",
                                     rpId = rpId,
                                     rpName = rpName,
                                     username = username,
                                     displayName = displayName,
-                                    credentialIdHex = credIdHex,
-                                    userHandleHex = userHandleHex,
-                                    publicKeyJson = pubJwkJson,
-                                    privateKeyJson = privJwkJson,
-                                    backupEligible = backupEligible,
+                                    onResolve = { decision ->
+                                        pendingPasskeyPrompt = null
+                                        when (decision) {
+                                            PasskeyPromptDecision.CreateInQVault -> {
+                                                reply(JSONObject().put("useQVault", true))
+                                            }
+                                            PasskeyPromptDecision.FallbackToSystem -> {
+                                                reply(JSONObject().put("fallbackToSystem", true))
+                                            }
+                                            else -> {
+                                                reply(JSONObject().put("denied", true))
+                                            }
+                                        }
+                                    },
                                 )
-                            },
-                            onPasskeySystemBlocked = { rpId, _ ->
-                                viewModel.showToast("System passkey blocked on $rpId — Google Password Manager restricts 3rd-party browsers; use QVault Passkeys or password sign-in")
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (!state.hideStatusBar && !isInternalComposePage) Modifier.qStatusBarsPadding()
-                                    else Modifier,
-                                )
-                                .imePadding(),
-                        )
-                        }
-                    }
+                            }
+                        },
+                        onPasskeySaved = { rpId, rpName, username, displayName, credIdHex, userHandleHex, pubJwkJson, privJwkJson, backupEligible ->
+                            viewModel.saveCreatedQVaultPasskey(
+                                rpId = rpId,
+                                rpName = rpName,
+                                username = username,
+                                displayName = displayName,
+                                credentialIdHex = credIdHex,
+                                userHandleHex = userHandleHex,
+                                publicKeyJson = pubJwkJson,
+                                privateKeyJson = privJwkJson,
+                                backupEligible = backupEligible,
+                            )
+                        },
+                        onPasskeySystemBlocked = { rpId, _ ->
+                            viewModel.showToast("System passkey blocked on $rpId — Google Password Manager restricts 3rd-party browsers; use QVault Passkeys or password sign-in")
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (!state.hideStatusBar && !isInternalComposePage) Modifier.qStatusBarsPadding()
+                                else Modifier,
+                            )
+                            .imePadding(),
+                    )
                 }
 
                 // Layer 2 (above hazeSource): New Tab Page OR Native WebErrorOverlay + Ghost Hop
@@ -956,82 +940,53 @@ fun QBrowseApp(
                     }
                 }
 
-                // 3-State Morphing Floating Pill (Bottom or Top)
-                AnimatedVisibility(
+                // 3-State Morphing Floating Pill (Bottom or Top — isolated from root recomposition)
+                FloatingPillOverlay(
+                    pillStateFlow = viewModel.pillState,
                     visible = !isInPipMode && !isPillHiddenByGesture && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
-                    enter = slideInVertically(
-                        initialOffsetY = { if (isTopAddressBar) -it / 2 else it / 2 },
-                        animationSpec = QBrowseMotion.SheetEnterSpring,
-                    ) + fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo)),
-                    exit = slideOutVertically(
-                        targetOffsetY = { if (isTopAddressBar) -it / 2 else it / 2 },
-                        animationSpec = tween(160, easing = QBrowseMotion.EaseOutExpo),
-                    ) + fadeOut(tween(140)),
+                    isTopAddressBar = isTopAddressBar,
+                    tab = activeTab,
+                    activeSpace = state.activeSpace,
+                    torActive = state.isTorActive,
+                    shieldEnabled = isSiteShieldActive,
+                    dockActions = state.dockActions,
+                    spaceTabs = state.activeTabsInSpace,
+                    swipeTabsEnabled = state.swipePillTabs,
+                    addressBarPosition = state.addressBarPosition,
+                    onPillStateChange = { viewModel.setPillState(it) },
+                    onOpenOmnibox = { viewModel.openOmnibox() },
+                    onOpenSiteInfo = { viewModel.openSheet(ActiveSheet.SITE_INFO) },
+                    onGoHome = { viewModel.navigateHome() },
+                    onRefreshOrStop = { viewModel.refreshOrStopActiveTab() },
+                    onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
+                    onOpenTorPanel = { viewModel.openSheet(ActiveSheet.TOR_PANEL) },
+                    onOpenTabSwitcher = { viewModel.openTabSwitcher() },
+                    onNewTab = { viewModel.newTab() },
+                    onSwipeTab = { delta -> viewModel.swipeTabRelative(delta) },
+                    onDockAction = { action ->
+                        if (action == DockAction.SHARE) shareCurrentPage() else viewModel.onDockAction(action)
+                    },
+                    onMeasuredHeight = { h ->
+                        if (!isTopAddressBar) measuredBottomPillPx = h
+                    },
                     modifier = Modifier.align(if (isTopAddressBar) Alignment.TopCenter else Alignment.BottomCenter),
-                ) {
-                    val spaceTabs = state.activeTabsInSpace
-                    val activeIdx = spaceTabs.indexOfFirst { it.id == activeTab?.id }
-                    val prevTab = if (spaceTabs.size > 1 && activeIdx >= 0) {
-                        spaceTabs[(activeIdx - 1 + spaceTabs.size) % spaceTabs.size]
-                    } else null
-                    val nextTab = if (spaceTabs.size > 1 && activeIdx >= 0) {
-                        spaceTabs[(activeIdx + 1) % spaceTabs.size]
-                    } else null
-                    MorphingBottomPill(
-                        tab = activeTab,
-                        activeSpace = state.activeSpace,
-                        torActive = state.isTorActive,
-                        shieldEnabled = isSiteShieldActive,
-                        pillState = state.pillState,
-                        dockActions = state.dockActions,
-                        tabCountInSpace = spaceTabs.size,
-                        webBackdrop = null,
-                        swipeTabsEnabled = state.swipePillTabs,
-                        addressBarPosition = state.addressBarPosition,
-                        prevTabPreview = prevTab,
-                        nextTabPreview = nextTab,
-                        onPillStateChange = { viewModel.setPillState(it) },
-                        onOpenOmnibox = { viewModel.openOmnibox() },
-                        onOpenSiteInfo = { viewModel.openSheet(ActiveSheet.SITE_INFO) },
-                        onGoHome = { viewModel.navigateHome() },
-                        onRefreshOrStop = { viewModel.refreshOrStopActiveTab() },
-                        onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
-                        onOpenTorPanel = { viewModel.openSheet(ActiveSheet.TOR_PANEL) },
-                        onOpenTabSwitcher = { viewModel.openTabSwitcher() },
-                        onNewTab = { viewModel.newTab() },
-                        onSwipeTab = { delta -> viewModel.swipeTabRelative(delta) },
-                        onDockAction = { action ->
-                            if (action == DockAction.SHARE) shareCurrentPage() else viewModel.onDockAction(action)
-                        },
-                        onGesturePulse = {},
-                        modifier = Modifier.onSizeChanged {
-                            if (!isTopAddressBar) measuredBottomPillPx = it.height
-                        },
-                    )
-                }
+                )
 
-                // Dedicated Slim Bottom Nav Bar when Address Bar is at Top
-                AnimatedVisibility(
-                    visible = !isPillHiddenByGesture && isTopAddressBar && state.pillState != PillState.COLLAPSED && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
-                    enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = QBrowseMotion.SheetEnterSpring) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
+                // Dedicated Slim Bottom Nav Bar when Address Bar is at Top (isolated from root recomposition)
+                TopModeBottomNavOverlay(
+                    pillStateFlow = viewModel.pillState,
+                    baseVisible = !isPillHiddenByGesture && isTopAddressBar && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
+                    tab = activeTab,
+                    tabCountInSpace = state.activeTabsInSpace.size,
+                    onBack = { viewModel.onDockAction(DockAction.BACK) },
+                    onForward = { viewModel.onDockAction(DockAction.FORWARD) },
+                    onOpenTabs = { viewModel.openTabSwitcher() },
+                    onNewTab = { viewModel.newTab() },
+                    onOpenAi = { viewModel.onDockAction(DockAction.AI) },
+                    onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
+                    onMeasuredHeight = { measuredTopModeBottomNavPx = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
-                ) {
-                    TopModeBottomNavBar(
-                        tab = activeTab,
-                        tabCountInSpace = state.activeTabsInSpace.size,
-                        webBackdrop = null,
-                        onBack = { viewModel.onDockAction(DockAction.BACK) },
-                        onForward = { viewModel.onDockAction(DockAction.FORWARD) },
-                        onOpenTabs = { viewModel.openTabSwitcher() },
-                        onNewTab = { viewModel.newTab() },
-                        onOpenAi = { viewModel.onDockAction(DockAction.AI) },
-                        onOpenQuickMenu = { viewModel.openSheet(ActiveSheet.QUICK_MENU) },
-                        modifier = Modifier.onSizeChanged {
-                            measuredTopModeBottomNavPx = it.height
-                        },
-                    )
-                }
+                )
 
                 // Element Eraser HUD Pill (Desktop ElementEraserHUD parity + Liquid Glass Done)
                 AnimatedVisibility(
@@ -1722,6 +1677,12 @@ fun QBrowseApp(
                             account = state.qSyncAccount,
                             syncPrefs = state.qSyncPrefs,
                             profile = state.qSyncProfile,
+                            currentDeviceName = state.qSyncDeviceName,
+                            syncedDevices = state.syncedDevices,
+                            onSetCurrentDeviceName = { viewModel.setLocalDeviceName(it) },
+                            onRenameRemoteDevice = { id, name -> viewModel.renameRemoteDevice(id, name) },
+                            onRemoveRemoteDevice = { viewModel.removeRemoteDevice(it) },
+                            onSendCurrentTabToDevice = { viewModel.sendCurrentTabToDevices(it) },
                             onUpdateSyncPrefs = { viewModel.updateQSyncPrefs(it) },
                             onSaveProfile = { viewModel.saveAndPushQSyncProfile(it) },
                             onPickAvatarImage = { avatarPickerLauncher.launch(arrayOf("image/*")) },
@@ -2739,6 +2700,120 @@ private fun PasskeyVerificationDialog(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun FloatingPillOverlay(
+    pillStateFlow: kotlinx.coroutines.flow.StateFlow<PillState>,
+    visible: Boolean,
+    isTopAddressBar: Boolean,
+    tab: com.qbrowse.android.model.BrowserTab?,
+    activeSpace: SpaceType,
+    torActive: Boolean,
+    shieldEnabled: Boolean,
+    dockActions: List<DockAction>,
+    spaceTabs: List<com.qbrowse.android.model.BrowserTab>,
+    swipeTabsEnabled: Boolean,
+    addressBarPosition: AddressBarPosition,
+    onPillStateChange: (PillState) -> Unit,
+    onOpenOmnibox: () -> Unit,
+    onOpenSiteInfo: () -> Unit,
+    onGoHome: () -> Unit,
+    onRefreshOrStop: () -> Unit,
+    onOpenQuickMenu: () -> Unit,
+    onOpenTorPanel: () -> Unit,
+    onOpenTabSwitcher: () -> Unit,
+    onNewTab: () -> Unit,
+    onSwipeTab: (Int) -> Unit,
+    onDockAction: (DockAction) -> Unit,
+    onMeasuredHeight: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillState by pillStateFlow.collectAsState()
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(
+            initialOffsetY = { if (isTopAddressBar) -it / 2 else it / 2 },
+            animationSpec = QBrowseMotion.SheetEnterSpring,
+        ) + fadeIn(tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo)),
+        exit = slideOutVertically(
+            targetOffsetY = { if (isTopAddressBar) -it / 2 else it / 2 },
+            animationSpec = tween(160, easing = QBrowseMotion.EaseOutExpo),
+        ) + fadeOut(tween(140)),
+        modifier = modifier,
+    ) {
+        val activeIdx = spaceTabs.indexOfFirst { it.id == tab?.id }
+        val prevTab = if (spaceTabs.size > 1 && activeIdx >= 0) {
+            spaceTabs[(activeIdx - 1 + spaceTabs.size) % spaceTabs.size]
+        } else null
+        val nextTab = if (spaceTabs.size > 1 && activeIdx >= 0) {
+            spaceTabs[(activeIdx + 1) % spaceTabs.size]
+        } else null
+        MorphingBottomPill(
+            tab = tab,
+            activeSpace = activeSpace,
+            torActive = torActive,
+            shieldEnabled = shieldEnabled,
+            pillState = pillState,
+            dockActions = dockActions,
+            tabCountInSpace = spaceTabs.size,
+            webBackdrop = null,
+            swipeTabsEnabled = swipeTabsEnabled,
+            addressBarPosition = addressBarPosition,
+            prevTabPreview = prevTab,
+            nextTabPreview = nextTab,
+            onPillStateChange = onPillStateChange,
+            onOpenOmnibox = onOpenOmnibox,
+            onOpenSiteInfo = onOpenSiteInfo,
+            onGoHome = onGoHome,
+            onRefreshOrStop = onRefreshOrStop,
+            onOpenQuickMenu = onOpenQuickMenu,
+            onOpenTorPanel = onOpenTorPanel,
+            onOpenTabSwitcher = onOpenTabSwitcher,
+            onNewTab = onNewTab,
+            onSwipeTab = onSwipeTab,
+            onDockAction = onDockAction,
+            onGesturePulse = {},
+            modifier = Modifier.onSizeChanged { onMeasuredHeight(it.height) },
+        )
+    }
+}
+
+@Composable
+private fun TopModeBottomNavOverlay(
+    pillStateFlow: kotlinx.coroutines.flow.StateFlow<PillState>,
+    baseVisible: Boolean,
+    tab: com.qbrowse.android.model.BrowserTab?,
+    tabCountInSpace: Int,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onOpenTabs: () -> Unit,
+    onNewTab: () -> Unit,
+    onOpenAi: () -> Unit,
+    onOpenQuickMenu: () -> Unit,
+    onMeasuredHeight: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillState by pillStateFlow.collectAsState()
+    AnimatedVisibility(
+        visible = baseVisible && pillState != PillState.COLLAPSED,
+        enter = slideInVertically(initialOffsetY = { it / 2 }, animationSpec = QBrowseMotion.SheetEnterSpring) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
+        modifier = modifier,
+    ) {
+        TopModeBottomNavBar(
+            tab = tab,
+            tabCountInSpace = tabCountInSpace,
+            webBackdrop = null,
+            onBack = onBack,
+            onForward = onForward,
+            onOpenTabs = onOpenTabs,
+            onNewTab = onNewTab,
+            onOpenAi = onOpenAi,
+            onOpenQuickMenu = onOpenQuickMenu,
+            modifier = Modifier.onSizeChanged { onMeasuredHeight(it.height) },
+        )
     }
 }
 

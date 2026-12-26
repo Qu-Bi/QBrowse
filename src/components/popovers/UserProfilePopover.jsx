@@ -5,10 +5,11 @@ import {
     Lock, ArrowRight, Sliders, Palette, Layers, History, Puzzle, FileCode2, 
     Cloud, UploadCloud, DownloadCloud, Trash2, Download, Upload,
     ChevronDown, ChevronUp, Plus, ExternalLink,
-    Laptop, Monitor, Fingerprint, AlertCircle, Shield
+    Laptop, Monitor, Smartphone, Terminal, Send, RotateCcw, Fingerprint, AlertCircle, Shield
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
-import useSyncStore from '../../store/useSyncStore';
+import useSyncStore, { getDeviceInfo } from '../../store/useSyncStore';
+import { normalizeDevicePlatform, getPlatformDisplayLabel } from '../../store/sync/syncHelpers.js';
 import useTabStore, { isValidSyncTab, getCleanTabTitle } from '../../store/useTabStore';
 import useVaultStore from '../../store/useVaultStore';
 import { isLinuxPlatform } from '../../utils/platform';
@@ -73,8 +74,40 @@ export default function UserProfilePopover({ isClosing }) {
     const restoreAllCloudTabs = useTabStore(state => state.restoreAllCloudTabs);
 
     const remoteDeviceTabs = useSyncStore(state => state.remoteDeviceTabs) || [];
+    const currentDeviceId = useSyncStore(state => state.deviceId);
+    const currentDeviceName = useSyncStore(state => state.deviceName);
+    const setCurrentDeviceName = useSyncStore(state => state.setCurrentDeviceName);
+    const renameDevice = useSyncStore(state => state.renameDevice);
+    const removeSyncedDevice = useSyncStore(state => state.removeSyncedDevice);
+    const removeStaleDevices = useSyncStore(state => state.removeStaleDevices);
+    const sendTabToDevices = useSyncStore(state => state.sendTabToDevices);
     const refreshCloudTabs = useSyncStore(state => state.refreshCloudTabs);
+    const userProfileTabRequest = useUIStore(state => state.userProfileTabRequest);
     const [isRefreshingTabs, setIsRefreshingTabs] = useState(false);
+    const [editingDeviceId, setEditingDeviceId] = useState(null);
+    const [editingDeviceName, setEditingDeviceName] = useState('');
+    const [confirmRemoveDeviceId, setConfirmRemoveDeviceId] = useState(null);
+    const [expandedDevices, setExpandedDevices] = useState({});
+    const localDeviceInfo = useMemo(() => getDeviceInfo(), []);
+    const hasCustomLocalName = (() => {
+        try { return Boolean(localStorage.getItem('qbrowse_custom_device_name')?.trim()); } catch (_) { return false; }
+    })();
+
+    const getOsBadgeMeta = (platform, osLabel) => {
+        switch (platform) {
+            case 'windows':
+                return { icon: Monitor, label: osLabel || 'Windows', cls: isBright ? 'bg-sky-500/12 text-sky-700 border-sky-500/25' : 'bg-sky-500/15 text-sky-300 border-sky-500/30' };
+            case 'linux':
+                return { icon: Terminal, label: osLabel || 'Linux', cls: isBright ? 'bg-amber-500/12 text-amber-800 border-amber-500/25' : 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+            case 'macos':
+                return { icon: Laptop, label: osLabel || 'macOS', cls: isBright ? 'bg-purple-500/12 text-purple-700 border-purple-500/25' : 'bg-purple-500/15 text-purple-300 border-purple-500/30' };
+            case 'android':
+            case 'ios':
+                return { icon: Smartphone, label: osLabel || (platform === 'ios' ? 'iOS' : 'Android'), cls: isBright ? 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
+            default:
+                return { icon: Monitor, label: osLabel || 'Desktop', cls: isBright ? 'bg-black/[0.05] text-zinc-700 border-black/10' : 'bg-white/[0.07] text-zinc-300 border-white/10' };
+        }
+    };
 
     const isVaultInitialized = useVaultStore(state => state.isInitialized);
     const isVaultUnlocked = useVaultStore(state => state.isUnlocked);
@@ -102,8 +135,14 @@ export default function UserProfilePopover({ isClosing }) {
     }, [syncVaultStatus]);
 
     // Active Category Navigation: 'sync' | 'tabs' | 'backups' | 'profile'
-    const [activeCategory, setActiveCategory] = useState('sync');
+    const [activeCategory, setActiveCategory] = useState(() => userProfileTabRequest?.tab || 'sync');
     const [hoveredCategory, setHoveredCategory] = useState(null);
+
+    useEffect(() => {
+        if (userProfileTabRequest?.tab) {
+            setActiveCategory(userProfileTabRequest.tab);
+        }
+    }, [userProfileTabRequest]);
 
     // Profile state
     const [username, setUsername] = useState(() => activeProfile?.name || localStorage.getItem('qbrowse_profile_username') || (user ? user.email.split('@')[0] : t('pop.profile.defaultExplorer', null, 'Zen Explorer')));
@@ -709,7 +748,7 @@ export default function UserProfilePopover({ isClosing }) {
 
     const CATEGORIES = [
         { id: 'sync', label: t('pop.profile.tabSync', null, 'Sync'), icon: RefreshCw },
-        { id: 'tabs', label: t('pop.profile.tabTabs', null, 'Tabs'), icon: Layers },
+        { id: 'tabs', label: t('pop.profile.tabDevices', null, 'Devices'), icon: Monitor },
         { id: 'backups', label: t('pop.profile.tabBackups', null, 'Backups'), icon: Cloud },
         { id: 'profile', label: t('pop.profile.tabProfile', null, 'Profile'), icon: User },
     ];
@@ -917,9 +956,41 @@ export default function UserProfilePopover({ isClosing }) {
                                                 : 'bg-accent/15 hover:bg-accent/25 text-accent border-accent/35'
                                         }`}
                                     >
-                                        <Laptop size={13} />
+                                        <Send size={13} />
                                         <span>{t('pop.profile.sendTabToDevices', null, 'Send Current Tab to Devices')}</span>
                                     </button>
+
+                                    {/* Compact This Device Quick Link */}
+                                    {(() => {
+                                        const selfMeta = getOsBadgeMeta(localDeviceInfo.platform, localDeviceInfo.osLabel);
+                                        const SelfIcon = selfMeta.icon;
+                                        return (
+                                            <button
+                                                type="button"
+                                                onClick={() => setActiveCategory('tabs')}
+                                                className={`w-full px-2.5 py-2 rounded-xl border flex items-center justify-between gap-2 text-left transition-all cursor-pointer active:scale-[0.99] ${
+                                                    isBright
+                                                        ? 'bg-black/[0.02] hover:bg-black/[0.05] border-black/[0.06]'
+                                                        : 'bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.06]'
+                                                }`}
+                                            >
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_#10b981] shrink-0" />
+                                                    <SelfIcon size={12} className="text-accent shrink-0" />
+                                                    <span className={`text-[11px] font-medium truncate ${isBright ? 'text-zinc-800' : 'text-white/85'}`}>
+                                                        {currentDeviceName}
+                                                    </span>
+                                                    <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0 ${selfMeta.cls}`}>
+                                                        {selfMeta.label}
+                                                    </span>
+                                                </div>
+                                                <span className="text-[10px] font-semibold text-accent shrink-0 flex items-center gap-0.5">
+                                                    <span>{displayDevices.length}</span>
+                                                    <ArrowRight size={10} />
+                                                </span>
+                                            </button>
+                                        );
+                                    })()}
                                 </div>
 
                                 {/* Granular Categories - Unified Grouped Card with Hairline Dividers */}
@@ -1007,128 +1078,393 @@ export default function UserProfilePopover({ isClosing }) {
                     </div>
                 )}
 
-                {/* 2. TABS TAB (OTHER DEVICES) */}
-                {activeCategory === 'tabs' && (
-                    <div className="animate-fade-in space-y-3 text-left">
-                        <div className={`p-3.5 ${getLiquidGlassCardClasses(isBright)} border rounded-2xl space-y-3`}>
-                            {/* Section Header */}
-                            <div className={`flex items-center justify-between pb-2 border-b ${isBright ? 'border-black/[0.06]' : 'border-white/[0.06]'}`}>
-                                <div className="flex items-center gap-2">
-                                    <span className={`text-xs font-semibold flex items-center gap-1.5 ${isBright ? 'text-zinc-900' : 'text-white'}`}>
-                                        <Layers size={13} className="text-accent" /> {t('pop.profile.tabsOtherDevices', null, 'Tabs from Other Devices')} {totalCloudTabs > 0 && `(${totalCloudTabs})`}
-                                    </span>
+                {/* 2. DEVICES MANAGER & REMOTE TABS */}
+                {activeCategory === 'tabs' && (() => {
+                    const selfMeta = getOsBadgeMeta(localDeviceInfo.platform, localDeviceInfo.osLabel);
+                    const SelfIcon = selfMeta.icon;
+                    const staleCutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+                    const staleCount = displayDevices.filter(d => (d.lastSynced || 0) > 0 && d.lastSynced < staleCutoff).length;
+
+                    const commitRename = async (deviceId) => {
+                        const val = editingDeviceName.trim();
+                        if (deviceId === currentDeviceId) {
+                            await setCurrentDeviceName(val);
+                        } else {
+                            await renameDevice(deviceId, val);
+                        }
+                        setEditingDeviceId(null);
+                        setEditingDeviceName('');
+                    };
+
+                    return (
+                        <div className="animate-fade-in space-y-3 text-left">
+                            {/* This Device Card */}
+                            <div className={`p-3 ${getLiquidGlassCardClasses(isBright)} border rounded-2xl space-y-2`}>
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                        <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                                            isBright ? 'bg-accent/10 border-accent/25 text-accent' : 'bg-accent/15 border-accent/30 text-accent'
+                                        }`}>
+                                            <SelfIcon size={15} />
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_#10b981] shrink-0" />
+                                                <span className={`text-[10px] font-semibold uppercase tracking-wider ${isBright ? 'text-zinc-500' : 'text-white/45'}`}>
+                                                    {t('pop.profile.thisDevice', null, 'This Device')}
+                                                </span>
+                                                <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0 ${selfMeta.cls}`}>
+                                                    {selfMeta.label}
+                                                </span>
+                                            </div>
+                                            {editingDeviceId !== currentDeviceId && (
+                                                <p className={`text-xs font-semibold truncate mt-0.5 ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                                                    {currentDeviceName}
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+                                    {editingDeviceId !== currentDeviceId && (
+                                        <div className="flex items-center gap-1 shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setEditingDeviceId(currentDeviceId);
+                                                    setEditingDeviceName(currentDeviceName);
+                                                }}
+                                                className={`p-1.5 rounded-lg border transition cursor-pointer active:scale-95 ${
+                                                    isBright ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.08] text-zinc-700' : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-zinc-300 hover:text-white'
+                                                }`}
+                                                title={t('pop.profile.renameDevice', null, 'Rename device')}
+                                            >
+                                                <Edit3 size={11} />
+                                            </button>
+                                            {hasCustomLocalName && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setCurrentDeviceName('')}
+                                                    className={`p-1.5 rounded-lg border transition cursor-pointer active:scale-95 ${
+                                                        isBright ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.08] text-zinc-600' : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-zinc-400 hover:text-white'
+                                                    }`}
+                                                    title={t('pop.profile.resetDeviceName', null, 'Reset to default OS name')}
+                                                >
+                                                    <RotateCcw size={11} />
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
-                                <div className="flex items-center gap-1.5">
-                                    <button
-                                        type="button"
-                                        onClick={async () => {
-                                            setIsRefreshingTabs(true);
-                                            await refreshCloudTabs(true);
-                                            setIsRefreshingTabs(false);
-                                        }}
-                                        disabled={isRefreshingTabs || isSyncing}
-                                        className={`p-1.5 rounded-lg border transition-all duration-200 cursor-pointer active:scale-95 ${
-                                            isBright 
-                                                ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.08] text-zinc-700' 
-                                                : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-zinc-300 hover:text-white'
-                                        }`}
-                                        title={t('pop.profile.refreshRemoteTabs', null, 'Refresh remote tabs')}
-                                    >
-                                        <RefreshCw size={12} className={`${isRefreshingTabs || isSyncing ? 'animate-spin text-accent' : ''}`} />
-                                    </button>
-                                    {totalCloudTabs > 0 && (
+                                {editingDeviceId === currentDeviceId && (
+                                    <div className="flex items-center gap-1.5 pt-1 animate-fade-in">
+                                        <input
+                                            type="text"
+                                            value={editingDeviceName}
+                                            onChange={(e) => setEditingDeviceName(e.target.value)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') commitRename(currentDeviceId);
+                                                if (e.key === 'Escape') { setEditingDeviceId(null); setEditingDeviceName(''); }
+                                            }}
+                                            placeholder={t('pop.profile.deviceNamePlaceholder', null, 'Device name (e.g. Gaming PC)')}
+                                            autoFocus
+                                            maxLength={60}
+                                            className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs border outline-none transition ${
+                                                isBright
+                                                    ? 'bg-white/90 border-black/15 text-zinc-900 focus:border-accent'
+                                                    : 'bg-black/30 border-white/15 text-white focus:border-accent'
+                                            }`}
+                                        />
                                         <button
                                             type="button"
-                                            onClick={() => {
-                                                let count = 0;
-                                                displayDevices.forEach(d => {
-                                                    (d.tabs || []).forEach(tab => {
-                                                        if (isValidSyncTab(tab)) {
-                                                            count++;
-                                                            useTabStore.getState().addTab({
-                                                                id: `t-remote-${Date.now()}-${count}`,
-                                                                title: getCleanTabTitle(tab),
-                                                                url: tab.url,
-                                                                active: false,
-                                                                folderId: null
-                                                            }, tab.spaceId || 'personal');
-                                                        }
-                                                    });
-                                                });
-                                                showToast(t('pop.profile.openedTabsAcrossSpaces', { count }, 'Opened {count} tabs across workspaces'));
-                                            }}
-                                            className="text-accent hover:underline font-semibold text-xs cursor-pointer px-2 py-0.5 rounded-full"
+                                            onClick={() => commitRename(currentDeviceId)}
+                                            className="p-1.5 rounded-lg bg-accent text-black hover:opacity-90 transition cursor-pointer active:scale-95"
+                                            title={t('common.save', null, 'Save')}
                                         >
-                                            {t('pop.profile.openAll', null, 'Open All')}
+                                            <Check size={12} />
                                         </button>
-                                    )}
+                                        <button
+                                            type="button"
+                                            onClick={() => { setEditingDeviceId(null); setEditingDeviceName(''); }}
+                                            className={`p-1.5 rounded-lg border transition cursor-pointer active:scale-95 ${
+                                                isBright ? 'bg-black/[0.04] border-black/10 text-zinc-700' : 'bg-white/[0.06] border-white/10 text-zinc-300'
+                                            }`}
+                                            title={t('common.cancel', null, 'Cancel')}
+                                        >
+                                            <X size={12} />
+                                        </button>
+                                    </div>
+                                )}
+                                <div className={`flex items-center justify-between text-[10px] ${isBright ? 'text-zinc-500' : 'text-white/40'}`}>
+                                    <span className="truncate font-mono">
+                                        {localDeviceInfo.hostname ? `${localDeviceInfo.hostname}` : currentDeviceId.slice(0, 12)}
+                                        {localDeviceInfo.arch ? ` · ${localDeviceInfo.arch}` : ''}
+                                    </span>
+                                    <span>{t('pop.profile.localTabsCount', { count: totalLocalActiveTabs }, '{count} local tabs')}</span>
                                 </div>
                             </div>
 
-                            {totalCloudTabs === 0 ? (
-                                <div className={`text-center py-7 text-xs ${isBright ? 'text-zinc-400' : 'text-white/40'} space-y-2`}>
-                                    <div className={`w-9 h-9 rounded-xl mx-auto flex items-center justify-center ${
-                                        isBright ? 'bg-black/[0.03] text-accent/70 border border-black/[0.06]' : 'bg-white/[0.03] text-accent/70 border border-white/[0.05]'
-                                    }`}>
-                                        <Layers size={18} />
+                            {/* Connected Remote Devices Card */}
+                            <div className={`p-3.5 ${getLiquidGlassCardClasses(isBright)} border rounded-2xl space-y-3`}>
+                                {/* Section Header */}
+                                <div className={`flex items-center justify-between pb-2 border-b ${isBright ? 'border-black/[0.06]' : 'border-white/[0.06]'}`}>
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <span className={`text-xs font-semibold flex items-center gap-1.5 truncate ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                                            <Layers size={13} className="text-accent shrink-0" />
+                                            <span>{t('pop.profile.connectedDevices', null, 'Connected Devices')}</span>
+                                            <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${isBright ? 'bg-black/[0.05] text-zinc-600' : 'bg-white/[0.07] text-zinc-300'}`}>
+                                                {displayDevices.length}
+                                            </span>
+                                        </span>
                                     </div>
-                                    <p className={`font-semibold ${isBright ? 'text-zinc-700' : 'text-white/70'}`}>{t('pop.profile.noRemoteTabs', null, 'No tabs from other devices')}</p>
-                                    <p className="text-[10px] opacity-60 max-w-[260px] mx-auto leading-relaxed">
-                                        {t('pop.profile.noRemoteTabsDesc', null, 'Tabs opened on your other connected devices will appear here automatically with real-time updates.')}
-                                    </p>
-                                    <button
-                                        type="button"
-                                        onClick={async () => {
-                                            setIsRefreshingTabs(true);
-                                            await refreshCloudTabs(true);
-                                            setIsRefreshingTabs(false);
-                                        }}
-                                        className={`mt-1.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border transition cursor-pointer active:scale-95 ${
-                                            isBright ? 'bg-black/[0.05] hover:bg-black/10 text-zinc-800 border-black/10' : 'bg-white/10 hover:bg-white/15 text-white border-white/15'
-                                        }`}
-                                    >
-                                        <RefreshCw size={11} className={isRefreshingTabs || isSyncing ? 'animate-spin' : ''} />
-                                        {t('pop.profile.refreshNow', null, 'Refresh Now')}
-                                    </button>
-                                </div>
-                            ) : (
-                                <div className="space-y-3 max-h-[50vh] overflow-y-auto hide-scroll pr-0.5">
-                                    {displayDevices.map((device, devIdx) => {
-                                        const isLaptop = /Mac|Laptop|Notebook|Book/i.test(device.deviceName);
-                                        const DeviceIcon = isLaptop ? Laptop : Monitor;
-                                        const timeAgo = formatTimeAgo(device.lastSynced, t);
-                                        const devTabs = (device.tabs || []).filter(isValidSyncTab);
-
-                                        return (
-                                            <div 
-                                                key={device.deviceId || devIdx}
-                                                className={`p-2.5 rounded-xl border backdrop-blur-md transition-all duration-200 ${
-                                                    isBright 
-                                                        ? 'bg-black/[0.02] border-black/[0.06] shadow-xs' 
-                                                        : 'bg-white/[0.025] border-white/[0.06]'
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                        {staleCount > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => removeStaleDevices(14)}
+                                                className={`px-2 py-1 rounded-lg border text-[10px] font-semibold transition cursor-pointer active:scale-95 ${
+                                                    isBright
+                                                        ? 'bg-red-500/10 hover:bg-red-500/18 text-red-700 border-red-500/20'
+                                                        : 'bg-red-500/15 hover:bg-red-500/25 text-red-300 border-red-500/25'
                                                 }`}
+                                                title={t('pop.profile.pruneStaleTitle', null, 'Remove devices inactive for 14+ days')}
                                             >
-                                                {/* Device Header */}
-                                                <div className={`flex items-center justify-between gap-2 pb-1.5 mb-2 border-b ${isBright ? 'border-black/[0.05]' : 'border-white/[0.04]'}`}>
-                                                    <div className="flex items-center gap-2 min-w-0">
-                                                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                                                            isBright ? 'bg-black/[0.05] text-accent' : 'bg-white/[0.06] text-accent'
-                                                        }`}>
-                                                            <DeviceIcon size={12} />
+                                                {t('pop.profile.pruneStale', { count: staleCount }, 'Prune ({count})')}
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                setIsRefreshingTabs(true);
+                                                await refreshCloudTabs(true);
+                                                setIsRefreshingTabs(false);
+                                            }}
+                                            disabled={isRefreshingTabs || isSyncing}
+                                            className={`p-1.5 rounded-lg border transition-all duration-200 cursor-pointer active:scale-95 ${
+                                                isBright 
+                                                    ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.08] text-zinc-700' 
+                                                    : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-zinc-300 hover:text-white'
+                                            }`}
+                                            title={t('pop.profile.refreshRemoteTabs', null, 'Refresh devices & tabs')}
+                                        >
+                                            <RefreshCw size={12} className={`${isRefreshingTabs || isSyncing ? 'animate-spin text-accent' : ''}`} />
+                                        </button>
+                                        {totalCloudTabs > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    let count = 0;
+                                                    displayDevices.forEach(d => {
+                                                        (d.tabs || []).forEach(tab => {
+                                                            if (isValidSyncTab(tab)) {
+                                                                count++;
+                                                                useTabStore.getState().addTab({
+                                                                    id: `t-remote-${Date.now()}-${count}`,
+                                                                    title: getCleanTabTitle(tab),
+                                                                    url: tab.url,
+                                                                    active: false,
+                                                                    folderId: null
+                                                                }, tab.spaceId || 'personal');
+                                                            }
+                                                        });
+                                                    });
+                                                    showToast(t('pop.profile.openedTabsAcrossSpaces', { count }, 'Opened {count} tabs across workspaces'));
+                                                }}
+                                                className="text-accent hover:underline font-semibold text-[11px] cursor-pointer px-1.5 py-0.5 rounded-full"
+                                            >
+                                                {t('pop.profile.openAll', null, 'Open All')}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {displayDevices.length === 0 ? (
+                                    <div className={`text-center py-7 text-xs ${isBright ? 'text-zinc-400' : 'text-white/40'} space-y-2`}>
+                                        <div className={`w-9 h-9 rounded-xl mx-auto flex items-center justify-center ${
+                                            isBright ? 'bg-black/[0.03] text-accent/70 border border-black/[0.06]' : 'bg-white/[0.03] text-accent/70 border border-white/[0.05]'
+                                        }`}>
+                                            <Monitor size={18} />
+                                        </div>
+                                        <p className={`font-semibold ${isBright ? 'text-zinc-700' : 'text-white/70'}`}>{t('pop.profile.noOtherDevices', null, 'No other devices connected yet')}</p>
+                                        <p className="text-[10px] opacity-60 max-w-[260px] mx-auto leading-relaxed">
+                                            {t('pop.profile.noOtherDevicesDesc', null, 'Sign in to QSync on Windows, Linux, macOS, or Android to manage devices and send tabs between them.')}
+                                        </p>
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                setIsRefreshingTabs(true);
+                                                await refreshCloudTabs(true);
+                                                setIsRefreshingTabs(false);
+                                            }}
+                                            className={`mt-1.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border transition cursor-pointer active:scale-95 ${
+                                                isBright ? 'bg-black/[0.05] hover:bg-black/10 text-zinc-800 border-black/10' : 'bg-white/10 hover:bg-white/15 text-white border-white/15'
+                                            }`}
+                                        >
+                                            <RefreshCw size={11} className={isRefreshingTabs || isSyncing ? 'animate-spin' : ''} />
+                                            {t('pop.profile.refreshNow', null, 'Refresh Now')}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-2.5 max-h-[46vh] overflow-y-auto hide-scroll pr-0.5">
+                                        {displayDevices.map((device, devIdx) => {
+                                            const plat = normalizeDevicePlatform(device.platform, device.deviceId, device.deviceName);
+                                            const osMeta = getOsBadgeMeta(plat, device.osLabel || getPlatformDisplayLabel(plat));
+                                            const DeviceIcon = osMeta.icon;
+                                            const timeAgo = formatTimeAgo(device.lastSynced, t);
+                                            const devTabs = (device.tabs || []).filter(isValidSyncTab);
+                                            const isEditingThis = editingDeviceId === device.deviceId;
+                                            const isConfirmingRemove = confirmRemoveDeviceId === device.deviceId;
+                                            const isExpanded = expandedDevices[device.deviceId] !== undefined
+                                                ? expandedDevices[device.deviceId]
+                                                : (displayDevices.length <= 3 && devTabs.length > 0);
+
+                                            return (
+                                                <div 
+                                                    key={device.deviceId || devIdx}
+                                                    style={{ animationDelay: `${Math.min(devIdx, 6) * 40}ms` }}
+                                                    className={`p-2.5 rounded-xl border backdrop-blur-md transition-all duration-200 animate-slide-down-fade ${
+                                                        isBright 
+                                                            ? 'bg-black/[0.02] border-black/[0.06] shadow-xs' 
+                                                            : 'bg-white/[0.025] border-white/[0.06]'
+                                                    }`}
+                                                >
+                                                    {/* Device Header */}
+                                                    <div className={`flex items-start justify-between gap-2 ${isExpanded && devTabs.length > 0 ? `pb-2 mb-2 border-b ${isBright ? 'border-black/[0.05]' : 'border-white/[0.04]'}` : ''}`}>
+                                                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                                                            <div className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 border mt-0.5 ${
+                                                                isBright ? 'bg-black/[0.04] border-black/[0.06] text-accent' : 'bg-white/[0.05] border-white/[0.08] text-accent'
+                                                            }`}>
+                                                                <DeviceIcon size={13} />
+                                                            </div>
+                                                            <div className="min-w-0 flex-1">
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                    <span className={`text-xs font-semibold truncate max-w-[160px] ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                                                                        {device.deviceName || t('pop.profile.remoteDevice', null, 'Remote Device')}
+                                                                    </span>
+                                                                    <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0 ${osMeta.cls}`}>
+                                                                        {osMeta.label}
+                                                                    </span>
+                                                                </div>
+                                                                <p className={`text-[10px] mt-0.5 truncate ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>
+                                                                    {timeAgo}
+                                                                    {device.hostname && !String(device.deviceName || '').toLowerCase().includes(device.hostname.toLowerCase()) ? ` · ${device.hostname}` : ''}
+                                                                    {` · ${devTabs.length} ${devTabs.length === 1 ? 'tab' : 'tabs'}`}
+                                                                </p>
+                                                            </div>
                                                         </div>
-                                                        <span className={`text-xs font-semibold truncate ${isBright ? 'text-zinc-900' : 'text-white'}`}>
-                                                            {device.deviceName || t('pop.profile.remoteDevice', null, 'Remote Device')}
-                                                        </span>
+
+                                                        <div className="flex items-center gap-1 flex-shrink-0">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => sendTabToDevices(null, device)}
+                                                                className={`p-1.5 rounded-lg border transition cursor-pointer active:scale-95 ${
+                                                                    isBright ? 'bg-accent/10 hover:bg-accent/20 border-accent/25 text-accent' : 'bg-accent/15 hover:bg-accent/25 border-accent/30 text-accent'
+                                                                }`}
+                                                                title={t('pop.profile.sendActiveTabTo', { device: device.deviceName }, `Send current tab to ${device.deviceName}`)}
+                                                            >
+                                                                <Send size={11} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setConfirmRemoveDeviceId(null);
+                                                                    setEditingDeviceId(device.deviceId);
+                                                                    setEditingDeviceName(device.deviceName || '');
+                                                                }}
+                                                                className={`p-1.5 rounded-lg border transition cursor-pointer active:scale-95 ${
+                                                                    isBright ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/[0.08] text-zinc-700' : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-zinc-300 hover:text-white'
+                                                                }`}
+                                                                title={t('pop.profile.renameDevice', null, 'Rename device')}
+                                                            >
+                                                                <Edit3 size={11} />
+                                                            </button>
+                                                            {isConfirmingRemove ? (
+                                                                <div className="flex items-center gap-1 animate-pop-in">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={async () => {
+                                                                            await removeSyncedDevice(device.deviceId);
+                                                                            setConfirmRemoveDeviceId(null);
+                                                                        }}
+                                                                        className="px-2 py-1 rounded-lg bg-red-500/85 hover:bg-red-500 text-white text-[10px] font-semibold transition cursor-pointer active:scale-95"
+                                                                    >
+                                                                        {t('common.remove', null, 'Remove')}
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setConfirmRemoveDeviceId(null)}
+                                                                        className={`p-1 rounded-lg border transition cursor-pointer active:scale-95 ${
+                                                                            isBright ? 'bg-black/[0.04] border-black/10 text-zinc-600' : 'bg-white/[0.06] border-white/10 text-zinc-300'
+                                                                        }`}
+                                                                    >
+                                                                        <X size={10} />
+                                                                    </button>
+                                                                </div>
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setConfirmRemoveDeviceId(device.deviceId)}
+                                                                    className={`p-1.5 rounded-lg border transition cursor-pointer active:scale-95 ${
+                                                                        isBright ? 'bg-black/[0.04] hover:bg-red-500/12 border-black/[0.08] text-zinc-600 hover:text-red-700 hover:border-red-500/25' : 'bg-white/[0.04] hover:bg-red-500/20 border-white/[0.08] text-zinc-400 hover:text-red-300 hover:border-red-500/30'
+                                                                    }`}
+                                                                    title={t('pop.profile.removeDevice', null, 'Remove device from QSync')}
+                                                                >
+                                                                    <Trash2 size={11} />
+                                                                </button>
+                                                            )}
+                                                        </div>
                                                     </div>
-                                                    <div className="flex items-center gap-2 flex-shrink-0">
-                                                        <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                                                            isBright 
-                                                                ? 'bg-black/[0.04] text-zinc-500 border-black/[0.06]' 
-                                                                : 'bg-white/[0.04] text-zinc-400 border-white/[0.06]'
-                                                        }`}>
-                                                            {timeAgo}
-                                                        </span>
-                                                        {devTabs.length > 0 && (
+
+                                                    {/* Inline Rename Form */}
+                                                    {isEditingThis && (
+                                                        <div className="flex items-center gap-1.5 pt-2 animate-fade-in">
+                                                            <input
+                                                                type="text"
+                                                                value={editingDeviceName}
+                                                                onChange={(e) => setEditingDeviceName(e.target.value)}
+                                                                onKeyDown={(e) => {
+                                                                    if (e.key === 'Enter') commitRename(device.deviceId);
+                                                                    if (e.key === 'Escape') { setEditingDeviceId(null); setEditingDeviceName(''); }
+                                                                }}
+                                                                placeholder={t('pop.profile.deviceNamePlaceholder', null, 'Device name')}
+                                                                autoFocus
+                                                                maxLength={60}
+                                                                className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs border outline-none transition ${
+                                                                    isBright
+                                                                        ? 'bg-white/90 border-black/15 text-zinc-900 focus:border-accent'
+                                                                        : 'bg-black/30 border-white/15 text-white focus:border-accent'
+                                                                }`}
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => commitRename(device.deviceId)}
+                                                                className="p-1.5 rounded-lg bg-accent text-black hover:opacity-90 transition cursor-pointer active:scale-95"
+                                                            >
+                                                                <Check size={12} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => { setEditingDeviceId(null); setEditingDeviceName(''); }}
+                                                                className={`p-1.5 rounded-lg border transition cursor-pointer active:scale-95 ${
+                                                                    isBright ? 'bg-black/[0.04] border-black/10 text-zinc-700' : 'bg-white/[0.06] border-white/10 text-zinc-300'
+                                                                }`}
+                                                            >
+                                                                <X size={12} />
+                                                            </button>
+                                                        </div>
+                                                    )}
+
+                                                    {/* Expand / Open All Row */}
+                                                    {devTabs.length > 0 && (
+                                                        <div className="flex items-center justify-between mt-1.5 pt-1">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setExpandedDevices(prev => ({ ...prev, [device.deviceId]: !isExpanded }))}
+                                                                className={`inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer transition ${
+                                                                    isBright ? 'text-zinc-600 hover:text-zinc-900' : 'text-zinc-400 hover:text-white'
+                                                                }`}
+                                                            >
+                                                                {isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                                                                <span>{isExpanded ? t('pop.profile.hideTabs', null, 'Hide tabs') : t('pop.profile.showTabs', { count: devTabs.length }, `Show ${devTabs.length} tabs`)}</span>
+                                                            </button>
                                                             <button
                                                                 type="button"
                                                                 onClick={() => {
@@ -1145,77 +1481,79 @@ export default function UserProfilePopover({ isClosing }) {
                                                                     });
                                                                     showToast(t('pop.profile.openedTabsFromDevice', { count, device: device.deviceName }, 'Opened {count} tabs from {device}'));
                                                                 }}
-                                                                className="text-accent hover:underline font-medium text-[11px] cursor-pointer"
+                                                                className="text-accent hover:underline font-medium text-[10px] cursor-pointer"
                                                             >
                                                                 {t('pop.profile.openAll', null, 'Open All')}
                                                             </button>
-                                                        )}
-                                                    </div>
-                                                </div>
+                                                        </div>
+                                                    )}
 
-                                                {/* Tab List */}
-                                                <div className="space-y-1">
-                                                    {devTabs.map((tab, idx) => {
-                                                        const cleanTitle = getCleanTabTitle(tab);
-                                                        return (
-                                                            <div 
-                                                                key={tab.id || idx}
-                                                                onClick={() => {
-                                                                    useTabStore.getState().addTab({
-                                                                        id: `t-${Date.now()}-${idx}`,
-                                                                        title: cleanTitle,
-                                                                        url: tab.url,
-                                                                        active: true,
-                                                                        folderId: null
-                                                                    }, tab.spaceId || 'personal');
-                                                                    showToast(t('pop.profile.openedTab', { title: cleanTitle }, 'Opened: {title}'));
-                                                                }}
-                                                                className={`px-2.5 py-1.5 rounded-lg border transition cursor-pointer flex items-center justify-between group active:scale-[0.99] ${
-                                                                    isBright 
-                                                                        ? 'bg-white/60 hover:bg-white/95 border-black/[0.04] hover:border-black/[0.1]' 
-                                                                        : 'bg-white/[0.02] hover:bg-white/[0.05] border-white/[0.03] hover:border-accent/40'
-                                                                }`}
-                                                            >
-                                                                <div className="flex items-center gap-2 min-w-0 pr-2">
-                                                                    {getSafeFaviconUrl(tab.url, settings, 32) ? (
-                                                                        <img 
-                                                                            src={getSafeFaviconUrl(tab.url, settings, 32)} 
-                                                                            alt="" 
-                                                                            className="w-3.5 h-3.5 rounded-xs flex-shrink-0"
-                                                                            onError={e => { e.target.style.display = 'none'; }} 
-                                                                        />
-                                                                    ) : (
-                                                                        <Globe size={12} className="opacity-40 flex-shrink-0" />
-                                                                    )}
-                                                                    <span className={`text-xs block font-medium truncate ${
-                                                                        isBright ? 'text-zinc-800' : 'text-zinc-200'
-                                                                    } group-hover:text-accent transition-colors`}>
-                                                                        {cleanTitle}
-                                                                    </span>
-                                                                    {tab.spaceName && (
-                                                                        <span className={`text-[9px] uppercase tracking-wider font-mono px-1.5 py-0.2 rounded-xs flex-shrink-0 ${
-                                                                            isBright ? 'bg-black/[0.05] text-zinc-600' : 'bg-white/[0.06] text-zinc-400'
-                                                                        }`}>
-                                                                            {tab.spaceName}
+                                                    {/* Tab List */}
+                                                    {isExpanded && devTabs.length > 0 && (
+                                                        <div className="space-y-1 mt-1.5 animate-fade-in">
+                                                            {devTabs.map((tab, idx) => {
+                                                                const cleanTitle = getCleanTabTitle(tab);
+                                                                return (
+                                                                    <div 
+                                                                        key={tab.id || idx}
+                                                                        onClick={() => {
+                                                                            useTabStore.getState().addTab({
+                                                                                id: `t-${Date.now()}-${idx}`,
+                                                                                title: cleanTitle,
+                                                                                url: tab.url,
+                                                                                active: true,
+                                                                                folderId: null
+                                                                            }, tab.spaceId || 'personal');
+                                                                            showToast(t('pop.profile.openedTab', { title: cleanTitle }, 'Opened: {title}'));
+                                                                        }}
+                                                                        className={`px-2.5 py-1.5 rounded-lg border transition cursor-pointer flex items-center justify-between group active:scale-[0.99] ${
+                                                                            isBright 
+                                                                                ? 'bg-white/60 hover:bg-white/95 border-black/[0.04] hover:border-black/[0.1]' 
+                                                                                : 'bg-white/[0.02] hover:bg-white/[0.05] border-white/[0.03] hover:border-accent/40'
+                                                                        }`}
+                                                                    >
+                                                                        <div className="flex items-center gap-2 min-w-0 pr-2">
+                                                                            {getSafeFaviconUrl(tab.url, settings, 32) ? (
+                                                                                <img 
+                                                                                    src={getSafeFaviconUrl(tab.url, settings, 32)} 
+                                                                                    alt="" 
+                                                                                    className="w-3.5 h-3.5 rounded-xs flex-shrink-0"
+                                                                                    onError={e => { e.target.style.display = 'none'; }} 
+                                                                                />
+                                                                            ) : (
+                                                                                <Globe size={12} className="opacity-40 flex-shrink-0" />
+                                                                            )}
+                                                                            <span className={`text-xs block font-medium truncate ${
+                                                                                isBright ? 'text-zinc-800' : 'text-zinc-200'
+                                                                            } group-hover:text-accent transition-colors`}>
+                                                                                {cleanTitle}
+                                                                            </span>
+                                                                            {tab.spaceName && (
+                                                                                <span className={`text-[9px] uppercase tracking-wider font-mono px-1.5 py-0.2 rounded-xs flex-shrink-0 ${
+                                                                                    isBright ? 'bg-black/[0.05] text-zinc-600' : 'bg-white/[0.06] text-zinc-400'
+                                                                                }`}>
+                                                                                    {tab.spaceName}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                        <span className="inline-flex items-center gap-1 text-[11px] text-accent opacity-0 group-hover:opacity-100 transition-opacity font-medium shrink-0">
+                                                                            <span>{t('pop.profile.open', null, 'Open')}</span>
+                                                                            <ExternalLink size={10} />
                                                                         </span>
-                                                                    )}
-                                                                </div>
-                                                                <span className="inline-flex items-center gap-1 text-[11px] text-accent opacity-0 group-hover:opacity-100 transition-opacity font-medium shrink-0">
-                                                                    <span>{t('pop.profile.open', null, 'Open')}</span>
-                                                                    <ExternalLink size={10} />
-                                                                </span>
-                                                            </div>
-                                                        );
-                                                    })}
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
                                                 </div>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            )}
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
                         </div>
-                    </div>
-                )}
+                    );
+                })()}
 
                 {/* 3. BACKUPS TAB */}
                 {activeCategory === 'backups' && (

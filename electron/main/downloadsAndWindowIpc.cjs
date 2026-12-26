@@ -601,8 +601,32 @@ module.exports = function registerDownloadsAndWindowIpc(ctx) {
         const os = require('os');
         return {
             threads: os.cpus().length,
-            totalMemoryGB: Math.round(os.totalmem() / (1024 * 1024 * 1024))
+            totalMemoryGB: Math.round(os.totalmem() / (1024 * 1024 * 1024)),
+            hostname: os.hostname() || '',
+            platform: process.platform,
+            arch: process.arch
         };
+    });
+
+    ipcMain.on('get-device-info-sync', (event) => {
+        try {
+            const os = require('os');
+            event.returnValue = {
+                hostname: os.hostname() || '',
+                platform: process.platform,
+                arch: process.arch,
+                release: os.release() || '',
+                appVersion: app.getVersion ? app.getVersion() : ''
+            };
+        } catch (_) {
+            event.returnValue = {
+                hostname: '',
+                platform: process.platform,
+                arch: process.arch,
+                release: '',
+                appVersion: ''
+            };
+        }
     });
 
     // Auto-Updater & GitHub Releases Synchronization Engine

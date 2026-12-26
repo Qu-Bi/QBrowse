@@ -22,7 +22,12 @@ import {
     normalizeRemoteHistoryItems,
     shouldApplyRemoteSettings,
     normalizeWallpaperForSync,
-    diffSyncedPwas
+    diffSyncedPwas,
+    normalizeDevicePlatform,
+    getPlatformDisplayLabel,
+    buildDefaultDeviceName,
+    resolveEffectiveDeviceName,
+    isPushedTabForDevice
 } from './sync/syncHelpers.js';
 import { saveCustomPresetsToStorage, setSavedPresetId } from '../utils/experiencePresets';
 import { qsyncWipeAllLocalData } from '../services/electronIPC';
@@ -532,32 +537,87 @@ export function getOrCreateDeviceId() {
     return id;
 }
 
+let cachedHostDeviceInfo = null;
+export function getDeviceInfo() {
+    if (cachedHostDeviceInfo) return cachedHostDeviceInfo;
+    let hostname = '';
+    let rawPlatform = '';
+    let arch = '';
+    let appVersion = '';
+    try {
+        const ipcInfo = typeof window !== 'undefined' ? window.electronAPI?.getDeviceInfoSync?.() : null;
+        if (ipcInfo && typeof ipcInfo === 'object') {
+            hostname = String(ipcInfo.hostname || '').trim();
+            rawPlatform = String(ipcInfo.platform || '').trim();
+            arch = String(ipcInfo.arch || '').trim();
+            appVersion = String(ipcInfo.appVersion || '').trim();
+        }
+    } catch (_) {}
+    if (!rawPlatform && typeof window !== 'undefined' && window.electronAPI?.platform) {
+        rawPlatform = String(window.electronAPI.platform);
+    }
+    if (!rawPlatform && typeof navigator !== 'undefined') {
+        const ua = navigator.userAgent || '';
+        if (ua.includes('Windows')) rawPlatform = 'win32';
+        else if (ua.includes('Macintosh') || ua.includes('Mac OS')) rawPlatform = 'darwin';
+        else if (ua.includes('Linux') && !ua.includes('Android')) rawPlatform = 'linux';
+        else if (ua.includes('Android')) rawPlatform = 'android';
+        else if (ua.includes('iPhone') || ua.includes('iPad')) rawPlatform = 'ios';
+    }
+    const platform = normalizeDevicePlatform(rawPlatform);
+    const osLabel = getPlatformDisplayLabel(platform);
+    cachedHostDeviceInfo = { hostname, platform, osLabel, arch, appVersion, deviceType: 'desktop' };
+    return cachedHostDeviceInfo;
+}
+
+const recentlyRemovedDevices = new Map();
+const REMOVED_DEVICE_TTL_MS = 60 * 1000;
+function markDeviceRecentlyRemoved(deviceId) {
+    if (!deviceId) return;
+    recentlyRemovedDevices.set(String(deviceId), Date.now() + REMOVED_DEVICE_TTL_MS);
+}
+function isDeviceRecentlyRemoved(deviceId) {
+    if (!deviceId) return false;
+    const key = String(deviceId);
+    const expiry = recentlyRemovedDevices.get(key);
+    if (!expiry) return false;
+    if (Date.now() > expiry) {
+        recentlyRemovedDevices.delete(key);
+        return false;
+    }
+    return true;
+}
+
 export function getDeviceName() {
     try {
         const customName = localStorage.getItem('qbrowse_custom_device_name');
         if (customName && customName.trim()) return customName.trim();
-        const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-        if (ua.includes('Windows')) return 'Windows PC';
-        if (ua.includes('Macintosh') || ua.includes('Mac OS')) return 'Mac';
-        if (ua.includes('Linux') && !ua.includes('Android')) return 'Linux PC';
-        if (ua.includes('Android')) return 'Android Device';
-        if (ua.includes('iPhone') || ua.includes('iPad')) return 'iOS Device';
-        return 'Browser Client';
+        return buildDefaultDeviceName(getDeviceInfo());
     } catch (_) {
         return 'Browser Client';
     }
+}
+
+function getEffectiveRemoteAliases(data) {
+    return (data?.deviceAliases && typeof data.deviceAliases === 'object' && !Array.isArray(data.deviceAliases))
+        ? data.deviceAliases
+        : {};
 }
 
 // Aggregates remote devices from Firestore snapshot while strictly ignoring the current device
 async function parseRemoteDevicesFromSnapshot(data, masterPassword, currentDeviceId) {
     if (!data || !masterPassword) return [];
     const rawDeviceMap = { ...(data.devices || {}), ...(data.deviceTabs || {}) };
+    const aliases = getEffectiveRemoteAliases(data);
     const remoteList = [];
 
     for (const [dId, devData] of Object.entries(rawDeviceMap)) {
-        if (!devData) continue;
+        if (!devData || typeof devData !== 'object') continue;
         // Strictly ignore tabs from current device to prevent startup race & self-echo
         if (dId === currentDeviceId || devData.deviceId === currentDeviceId) {
+            continue;
+        }
+        if (isDeviceRecentlyRemoved(dId)) {
             continue;
         }
 
@@ -572,8 +632,9 @@ async function parseRemoteDevicesFromSnapshot(data, masterPassword, currentDevic
             dec = devData;
         }
 
+        let tabs = [];
         if (dec) {
-            let tabs = Array.isArray(dec.tabs) ? dec.tabs.filter(isValidSyncTab) : [];
+            tabs = Array.isArray(dec.tabs) ? dec.tabs.filter(isValidSyncTab) : [];
             if (tabs.length === 0) {
                 const p = (dec.privateTabs || []).filter(isValidSyncTab).map(tb => ({ ...tb, spaceId: 'personal', spaceName: t('stores.sync.spacePersonal', 'Personal') }));
                 const w = (dec.workTabs || []).filter(isValidSyncTab).map(tb => ({ ...tb, spaceId: 'work', spaceName: t('stores.sync.spaceWork', 'Work') }));
@@ -585,19 +646,34 @@ async function parseRemoteDevicesFromSnapshot(data, masterPassword, currentDevic
                 }
                 tabs = [...p, ...w, ...c];
             }
-
-            remoteList.push({
-                deviceId: dId,
-                deviceName: dec.deviceName || devData.deviceName || t('stores.sync.remoteDevice', 'Remote Device'),
-                lastSynced: dec.lastSynced || devData.lastSynced || (devData.updatedAt ? new Date(devData.updatedAt).getTime() : Date.now()),
-                tabs
-            });
         }
+
+        const rawDeviceName = (dec?.deviceName || devData.deviceName || '').trim() || t('stores.sync.remoteDevice', 'Remote Device');
+        const platform = normalizeDevicePlatform(dec?.platform || devData.platform || '', dId, rawDeviceName);
+        const osLabel = (dec?.osLabel || devData.osLabel || '').trim() || getPlatformDisplayLabel(platform);
+        const hostname = (dec?.hostname || devData.hostname || '').trim();
+        const deviceType = (dec?.deviceType || devData.deviceType || '').trim() || ((platform === 'android' || platform === 'ios') ? 'mobile' : 'desktop');
+        const appVersion = (dec?.appVersion || devData.appVersion || '').trim();
+        const deviceName = resolveEffectiveDeviceName({ deviceId: dId, deviceName: rawDeviceName }, aliases);
+        const lastSynced = parseTimestampMs(dec?.lastSynced) || parseTimestampMs(devData.lastSynced) || parseTimestampMs(devData.updatedAt) || 0;
+
+        remoteList.push({
+            deviceId: dId,
+            deviceName,
+            rawDeviceName,
+            platform,
+            osLabel,
+            hostname,
+            deviceType,
+            appVersion,
+            lastSynced,
+            tabs
+        });
     }
 
     // Fallback: If no structured device tabs yet, check legacy data.tabs.encrypted
     // Ensure we do NOT echo back if it was written by this same device!
-    if (remoteList.length === 0 && data.tabs?.encrypted && data.lastSyncDeviceId !== currentDeviceId) {
+    if (remoteList.length === 0 && data.tabs?.encrypted && data.lastSyncDeviceId !== currentDeviceId && !isDeviceRecentlyRemoved('legacy-remote')) {
         try {
             const dec = await decryptData(data.tabs.encrypted, masterPassword);
             if (dec) {
@@ -611,10 +687,18 @@ async function parseRemoteDevicesFromSnapshot(data, masterPassword, currentDevic
                 }
                 const tabs = [...p, ...w, ...c];
                 if (tabs.length > 0) {
+                    const fallbackPlatform = normalizeDevicePlatform(dec.platform || '', '', data.userAgent || '');
+                    const fallbackRawName = dec.deviceName || (fallbackPlatform === 'macos' ? 'Mac' : fallbackPlatform === 'windows' ? 'Windows PC' : fallbackPlatform === 'linux' ? 'Linux PC' : t('stores.sync.remoteClient', 'Remote Client'));
                     remoteList.push({
                         deviceId: 'legacy-remote',
-                        deviceName: data.userAgent?.includes('Mac') ? 'Mac' : data.userAgent?.includes('Windows') ? 'Windows PC' : t('stores.sync.remoteClient', 'Remote Client'),
-                        lastSynced: data.tabs.updatedAt ? new Date(data.tabs.updatedAt).getTime() : Date.now(),
+                        deviceName: resolveEffectiveDeviceName({ deviceId: 'legacy-remote', deviceName: fallbackRawName }, aliases),
+                        rawDeviceName: fallbackRawName,
+                        platform: fallbackPlatform,
+                        osLabel: getPlatformDisplayLabel(fallbackPlatform),
+                        hostname: dec.hostname || '',
+                        deviceType: 'desktop',
+                        appVersion: dec.appVersion || '',
+                        lastSynced: parseTimestampMs(data.tabs.updatedAt) || Date.now(),
                         tabs
                     });
                 }
@@ -622,6 +706,7 @@ async function parseRemoteDevicesFromSnapshot(data, masterPassword, currentDevic
         } catch (_) {}
     }
 
+    remoteList.sort((a, b) => (b.lastSynced || 0) - (a.lastSynced || 0));
     return remoteList;
 }
 
@@ -724,9 +809,7 @@ function applyRemoteProfileToLocal(remoteProfile, remoteUpdatedAtMs) {
 }
 
 function handleIncomingPushedTabsPayload(payload, currentDeviceId) {
-    if (!payload || typeof payload !== 'object') return;
-    if (payload.fromDeviceId && payload.fromDeviceId === currentDeviceId) return;
-    if (payload.targetDeviceId && payload.targetDeviceId !== currentDeviceId) return;
+    if (!isPushedTabForDevice(payload, currentDeviceId)) return;
     const tabs = Array.isArray(payload.tabs) ? payload.tabs : [];
     if (tabs.length === 0) return;
 
@@ -2226,6 +2309,7 @@ const useSyncStore = create((set, get) => ({
     // Cross-Device Cloud Tabs Sync
     deviceId: getOrCreateDeviceId(),
     deviceName: getDeviceName(),
+    deviceAliases: {},
     remoteDeviceTabs: [],
     isRefreshingTabs: false,
 
@@ -3322,6 +3406,14 @@ const useSyncStore = create((set, get) => ({
                         if (syncCategories?.tabs !== false) {
                             let remoteDevicesCount = 0;
                             try {
+                                const remoteAliases = getEffectiveRemoteAliases(existingData);
+                                const ownRemoteAlias = typeof remoteAliases[currentDeviceId] === 'string' ? remoteAliases[currentDeviceId].trim() : '';
+                                if (ownRemoteAlias) {
+                                    try { localStorage.setItem('qbrowse_custom_device_name', ownRemoteAlias); } catch (_) {}
+                                    set({ deviceAliases: remoteAliases, deviceName: ownRemoteAlias });
+                                } else {
+                                    set({ deviceAliases: remoteAliases });
+                                }
                                 const remoteDevices = await parseRemoteDevicesFromSnapshot(existingData, masterPassword, currentDeviceId);
                                 remoteDevicesCount = remoteDevices.length;
                                 set({ remoteDeviceTabs: remoteDevices });
@@ -3568,7 +3660,9 @@ const useSyncStore = create((set, get) => ({
                     })
                 ];
 
+                const hostInfo = getDeviceInfo();
                 const currentDeviceName = getDeviceName();
+                const syncTimestampMs = Date.now();
 
                 const foldersList = Array.isArray(tabState.folders) ? tabState.folders : [];
                 const tabsPayload = {
@@ -3582,7 +3676,12 @@ const useSyncStore = create((set, get) => ({
                     spaceOrder: spaceOrderList,
                     deviceId: currentDeviceId,
                     deviceName: currentDeviceName,
-                    lastSynced: Date.now()
+                    platform: hostInfo.platform,
+                    osLabel: hostInfo.osLabel,
+                    hostname: hostInfo.hostname,
+                    deviceType: 'desktop',
+                    appVersion: hostInfo.appVersion,
+                    lastSynced: syncTimestampMs
                 };
                 const tabsSig = JSON.stringify({
                     priv: (tabState.privateTabs || []).filter(isValidSyncTab).map(formatSigTab),
@@ -3591,35 +3690,51 @@ const useSyncStore = create((set, get) => ({
                     pins: pinnedTabsList,
                     folders: foldersList,
                     customSpaces: customSpacesList,
-                    spaceOrder: spaceOrderList
+                    spaceOrder: spaceOrderList,
+                    devName: currentDeviceName
                 });
 
                 totalItems += (tabsPayload.privateTabs.length + tabsPayload.workTabs.length + pinnedTabsList.length);
 
-                if (!silent || tabsSig !== lastSyncedSignatures.tabs) {
+                const hasOwnDeviceEntry = Boolean(existingData?.devices?.[currentDeviceId]?.platform);
+                if (!silent || tabsSig !== lastSyncedSignatures.tabs || !hasOwnDeviceEntry) {
                     const encryptedTabs = await encryptData(tabsPayload, masterPassword);
                     rootBatchUpdate.tabs = { encrypted: encryptedTabs, updatedAt: nowIso };
 
-                    // Preserve existing remote device entries alongside this device's entry
-                    const preservedDevices = {
+                    // Preserve existing remote device entries alongside this device's entry (skip recently removed)
+                    const preservedDevices = {};
+                    const existingMerged = {
                         ...(existingData?.devices && typeof existingData.devices === 'object' ? existingData.devices : {}),
                         ...(existingData?.deviceTabs && typeof existingData.deviceTabs === 'object' ? existingData.deviceTabs : {})
                     };
+                    Object.entries(existingMerged).forEach(([k, v]) => {
+                        if (!isDeviceRecentlyRemoved(k)) preservedDevices[k] = v;
+                    });
                     for (const remDev of (get().remoteDeviceTabs || [])) {
-                        if (!remDev || !remDev.deviceId || remDev.deviceId === currentDeviceId || preservedDevices[remDev.deviceId]) {
+                        if (!remDev || !remDev.deviceId || remDev.deviceId === currentDeviceId || preservedDevices[remDev.deviceId] || isDeviceRecentlyRemoved(remDev.deviceId)) {
                             continue;
                         }
                         try {
                             const remEncrypted = await encryptData({
                                 deviceId: remDev.deviceId,
-                                deviceName: remDev.deviceName || 'Remote Device',
-                                lastSynced: remDev.lastSynced || Date.now(),
+                                deviceName: remDev.rawDeviceName || remDev.deviceName || 'Remote Device',
+                                platform: remDev.platform || 'unknown',
+                                osLabel: remDev.osLabel || getPlatformDisplayLabel(remDev.platform),
+                                hostname: remDev.hostname || '',
+                                deviceType: remDev.deviceType || 'desktop',
+                                appVersion: remDev.appVersion || '',
+                                lastSynced: remDev.lastSynced || syncTimestampMs,
                                 tabs: Array.isArray(remDev.tabs) ? remDev.tabs : []
                             }, masterPassword);
                             preservedDevices[remDev.deviceId] = {
                                 deviceId: remDev.deviceId,
-                                deviceName: remDev.deviceName || 'Remote Device',
-                                lastSynced: remDev.lastSynced || Date.now(),
+                                deviceName: remDev.rawDeviceName || remDev.deviceName || 'Remote Device',
+                                platform: remDev.platform || 'unknown',
+                                osLabel: remDev.osLabel || getPlatformDisplayLabel(remDev.platform),
+                                hostname: remDev.hostname || '',
+                                deviceType: remDev.deviceType || 'desktop',
+                                appVersion: remDev.appVersion || '',
+                                lastSynced: remDev.lastSynced || syncTimestampMs,
                                 encrypted: remEncrypted,
                                 updatedAt: nowIso
                             };
@@ -3630,7 +3745,12 @@ const useSyncStore = create((set, get) => ({
                     const deviceEntry = {
                         deviceId: currentDeviceId,
                         deviceName: currentDeviceName,
-                        lastSynced: Date.now(),
+                        platform: hostInfo.platform,
+                        osLabel: hostInfo.osLabel,
+                        hostname: hostInfo.hostname,
+                        deviceType: 'desktop',
+                        appVersion: hostInfo.appVersion,
+                        lastSynced: syncTimestampMs,
                         encrypted: encryptedTabs,
                         updatedAt: nowIso
                     };
@@ -3863,6 +3983,7 @@ const useSyncStore = create((set, get) => ({
                     spaceId
                 }],
                 deviceName: getDeviceName(),
+                fromPlatform: getDeviceInfo().platform,
                 fromDeviceId: currentDeviceId,
                 targetDeviceId: targetDevice?.deviceId || null,
                 targetDeviceName: targetDevice?.deviceName || null,
@@ -3882,6 +4003,122 @@ const useSyncStore = create((set, get) => ({
             useUIStore.getState().showToast('Failed to send tab');
             return false;
         }
+    },
+
+    setCurrentDeviceName: async (rawName) => {
+        const cleaned = String(rawName || '').trim().slice(0, 60);
+        const currentDeviceId = getOrCreateDeviceId();
+        try {
+            if (cleaned) {
+                localStorage.setItem('qbrowse_custom_device_name', cleaned);
+            } else {
+                localStorage.removeItem('qbrowse_custom_device_name');
+            }
+        } catch (_) {}
+        const resolvedName = cleaned || buildDefaultDeviceName(getDeviceInfo());
+        const nextAliases = { ...(get().deviceAliases || {}) };
+        if (cleaned) nextAliases[currentDeviceId] = cleaned;
+        else delete nextAliases[currentDeviceId];
+        set({ deviceName: resolvedName, deviceAliases: nextAliases });
+
+        const { user } = get();
+        if (user) {
+            try {
+                const docRef = doc(db, 'users', user.uid);
+                await updateDoc(docRef, {
+                    [`deviceAliases.${currentDeviceId}`]: cleaned ? cleaned : deleteField(),
+                    [`devices.${currentDeviceId}.deviceName`]: resolvedName,
+                    [`deviceTabs.${currentDeviceId}.deviceName`]: resolvedName
+                }).catch(async () => {
+                    const patch = {
+                        deviceAliases: cleaned ? { [currentDeviceId]: cleaned } : {},
+                        devices: { [currentDeviceId]: { deviceName: resolvedName, deviceId: currentDeviceId, platform: getDeviceInfo().platform, osLabel: getDeviceInfo().osLabel, hostname: getDeviceInfo().hostname } }
+                    };
+                    await setDoc(docRef, patch, { merge: true });
+                });
+            } catch (e) {
+                console.warn('[Sync] setCurrentDeviceName remote update notice:', e);
+            }
+        }
+        useUIStore.getState().showToast(cleaned ? `Renamed this device to "${resolvedName}"` : `Reset device name to "${resolvedName}"`);
+        return resolvedName;
+    },
+
+    renameDevice: async (targetDeviceId, rawName) => {
+        if (!targetDeviceId) return false;
+        const currentDeviceId = getOrCreateDeviceId();
+        if (targetDeviceId === currentDeviceId) {
+            await get().setCurrentDeviceName(rawName);
+            return true;
+        }
+        const cleaned = String(rawName || '').trim().slice(0, 60);
+        const nextAliases = { ...(get().deviceAliases || {}) };
+        if (cleaned) nextAliases[targetDeviceId] = cleaned;
+        else delete nextAliases[targetDeviceId];
+        const nextRemote = (get().remoteDeviceTabs || []).map(d => {
+            if (!d || d.deviceId !== targetDeviceId) return d;
+            const nextName = cleaned || d.rawDeviceName || 'QBrowse Device';
+            return { ...d, deviceName: nextName };
+        });
+        set({ deviceAliases: nextAliases, remoteDeviceTabs: nextRemote });
+
+        const { user } = get();
+        if (user) {
+            try {
+                const docRef = doc(db, 'users', user.uid);
+                await updateDoc(docRef, {
+                    [`deviceAliases.${targetDeviceId}`]: cleaned ? cleaned : deleteField()
+                }).catch(async () => {
+                    if (cleaned) {
+                        await setDoc(docRef, { deviceAliases: { [targetDeviceId]: cleaned } }, { merge: true });
+                    }
+                });
+            } catch (e) {
+                console.warn('[Sync] renameDevice remote update notice:', e);
+            }
+        }
+        useUIStore.getState().showToast(cleaned ? `Renamed device to "${cleaned}"` : 'Reset device name to default');
+        return true;
+    },
+
+    removeSyncedDevice: async (targetDeviceId) => {
+        if (!targetDeviceId || targetDeviceId === getOrCreateDeviceId()) return false;
+        markDeviceRecentlyRemoved(targetDeviceId);
+        const target = (get().remoteDeviceTabs || []).find(d => d && d.deviceId === targetDeviceId);
+        const nextRemote = (get().remoteDeviceTabs || []).filter(d => d && d.deviceId !== targetDeviceId);
+        const nextAliases = { ...(get().deviceAliases || {}) };
+        delete nextAliases[targetDeviceId];
+        set({ remoteDeviceTabs: nextRemote, deviceAliases: nextAliases });
+
+        const { user } = get();
+        if (user) {
+            try {
+                const docRef = doc(db, 'users', user.uid);
+                await updateDoc(docRef, {
+                    [`devices.${targetDeviceId}`]: deleteField(),
+                    [`deviceTabs.${targetDeviceId}`]: deleteField(),
+                    [`deviceAliases.${targetDeviceId}`]: deleteField()
+                });
+            } catch (e) {
+                console.warn('[Sync] removeSyncedDevice notice:', e);
+            }
+        }
+        useUIStore.getState().showToast(`Removed ${target?.deviceName || 'device'} from QSync`);
+        return true;
+    },
+
+    removeStaleDevices: async (maxAgeDays = 14) => {
+        const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+        const stale = (get().remoteDeviceTabs || []).filter(d => d && d.deviceId && (d.lastSynced || 0) > 0 && d.lastSynced < cutoff);
+        if (stale.length === 0) {
+            useUIStore.getState().showToast('No stale devices found');
+            return 0;
+        }
+        for (const dev of stale) {
+            await get().removeSyncedDevice(dev.deviceId);
+        }
+        useUIStore.getState().showToast(`Removed ${stale.length} inactive device${stale.length === 1 ? '' : 's'}`);
+        return stale.length;
     },
 
     // MANUAL BACKUP PUSH
@@ -4584,6 +4821,14 @@ const useSyncStore = create((set, get) => ({
             }
             const data = snap.data();
             const currentDeviceId = getOrCreateDeviceId();
+            const remoteAliases = getEffectiveRemoteAliases(data);
+            const ownRemoteAlias = typeof remoteAliases[currentDeviceId] === 'string' ? remoteAliases[currentDeviceId].trim() : '';
+            if (ownRemoteAlias) {
+                try { localStorage.setItem('qbrowse_custom_device_name', ownRemoteAlias); } catch (_) {}
+                set({ deviceAliases: remoteAliases, deviceName: ownRemoteAlias });
+            } else {
+                set({ deviceAliases: remoteAliases });
+            }
             const remoteDevices = await parseRemoteDevicesFromSnapshot(data, masterPassword, currentDeviceId);
 
             set({ remoteDeviceTabs: remoteDevices, isRefreshingTabs: false });
@@ -4874,6 +5119,14 @@ const useSyncStore = create((set, get) => ({
                 // Sync Cross-Device Remote Tabs, Custom Spaces, Space Order & Pinned Apps
                 if (syncCategories?.tabs !== false) {
                     try {
+                        const remoteAliases = getEffectiveRemoteAliases(data);
+                        const ownRemoteAlias = typeof remoteAliases[currentDeviceId] === 'string' ? remoteAliases[currentDeviceId].trim() : '';
+                        if (ownRemoteAlias) {
+                            try { localStorage.setItem('qbrowse_custom_device_name', ownRemoteAlias); } catch (_) {}
+                            set({ deviceAliases: remoteAliases, deviceName: ownRemoteAlias });
+                        } else {
+                            set({ deviceAliases: remoteAliases });
+                        }
                         const remoteDevices = await parseRemoteDevicesFromSnapshot(data, masterPassword, currentDeviceId);
                         set({ remoteDeviceTabs: remoteDevices });
 

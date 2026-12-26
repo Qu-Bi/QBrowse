@@ -31,10 +31,19 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
@@ -63,6 +72,8 @@ import androidx.compose.ui.unit.sp
 import com.qbrowse.android.model.QSyncAccountState
 import com.qbrowse.android.model.QSyncPreferences
 import com.qbrowse.android.model.QSyncProfile
+import com.qbrowse.android.model.SyncedDeviceInfo
+import com.qbrowse.android.data.QSyncClient
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.glassCard
@@ -73,7 +84,8 @@ import com.qbrowse.android.ui.components.SlidingPillSwitcher
 
 private enum class QSyncSheetTab(val label: String) {
     OVERVIEW("Overview"),
-    SETTINGS("Sync Settings"),
+    DEVICES("Devices"),
+    SETTINGS("Settings"),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -82,6 +94,12 @@ fun QSyncAuthSheet(
     account: QSyncAccountState,
     syncPrefs: QSyncPreferences = QSyncPreferences(),
     profile: QSyncProfile = QSyncProfile(),
+    currentDeviceName: String = "",
+    syncedDevices: List<SyncedDeviceInfo> = emptyList(),
+    onSetCurrentDeviceName: (String) -> Unit = {},
+    onRenameRemoteDevice: (String, String) -> Unit = { _, _ -> },
+    onRemoveRemoteDevice: (String) -> Unit = {},
+    onSendCurrentTabToDevice: (SyncedDeviceInfo?) -> Unit = {},
     onUpdateSyncPrefs: ((QSyncPreferences) -> QSyncPreferences) -> Unit = {},
     onSaveProfile: (QSyncProfile) -> Unit = {},
     onPickAvatarImage: () -> Unit = {},
@@ -416,6 +434,294 @@ fun QSyncAuthSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text("Sign Out", color = qColors.dangerRed, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    QSyncSheetTab.DEVICES -> {
+                        val effectiveSelfName = currentDeviceName.trim().ifBlank { QSyncClient.defaultAndroidDeviceName() }
+                        var editingSelf by remember { mutableStateOf(false) }
+                        var selfDraft by remember(effectiveSelfName) { mutableStateOf(effectiveSelfName) }
+                        var editingDevId by remember { mutableStateOf<String?>(null) }
+                        var devDraft by remember { mutableStateOf("") }
+
+                        SyncCategoryHeader("THIS DEVICE")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(
+                                    shape = RoundedCornerShape(16.dp),
+                                    backgroundColor = qColors.surfaceCard,
+                                    borderColor = qColors.uniformBorder,
+                                )
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .glassCard(
+                                            shape = RoundedCornerShape(10.dp),
+                                            backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                            borderColor = qColors.spaceAccent.copy(alpha = 0.40f),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Smartphone, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(18.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = effectiveSelfName,
+                                        color = qColors.textPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = "Android • Active now",
+                                        color = qColors.textSecondary,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = qColors.surfaceElevated,
+                                            borderColor = qColors.uniformBorder,
+                                        )
+                                        .bounceClick {
+                                            editingSelf = !editingSelf
+                                            selfDraft = effectiveSelfName
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text(if (editingSelf) "Cancel" else "Rename", color = qColors.spaceAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            AnimatedVisibility(visible = editingSelf) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        QSyncField(value = selfDraft, onValueChange = { selfDraft = it }, placeholder = "Device name")
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .glassCard(
+                                                shape = RoundedCornerShape(12.dp),
+                                                backgroundColor = qColors.spaceAccent.copy(alpha = 0.22f),
+                                                borderColor = qColors.spaceAccent.copy(alpha = 0.52f),
+                                            )
+                                            .bounceClick {
+                                                onSetCurrentDeviceName(selfDraft)
+                                                editingSelf = false
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Save", tint = qColors.spaceAccent, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SyncCategoryHeader("CONNECTED DEVICES (${syncedDevices.size})")
+                            Box(
+                                modifier = Modifier
+                                    .glassCard(
+                                        shape = RoundedCornerShape(999.dp),
+                                        backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                        borderColor = qColors.spaceAccent.copy(alpha = 0.42f),
+                                    )
+                                    .bounceClick { onSendCurrentTabToDevice(null) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text("Send to All", color = qColors.spaceAccent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        if (syncedDevices.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassCard(
+                                        shape = RoundedCornerShape(16.dp),
+                                        backgroundColor = qColors.surfaceCard,
+                                        borderColor = qColors.uniformBorder,
+                                    )
+                                    .padding(16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "No other devices found yet. Sync QBrowse on Windows, Linux, or macOS to manage and send tabs.",
+                                    color = qColors.textSecondary,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                        } else {
+                            syncedDevices.forEach { dev ->
+                                val devIcon = when (dev.platform.lowercase()) {
+                                    "android", "ios" -> Icons.Rounded.Smartphone
+                                    "linux" -> Icons.Rounded.Terminal
+                                    "macos" -> Icons.Rounded.LaptopMac
+                                    else -> Icons.Rounded.Computer
+                                }
+                                val isEditingThis = editingDevId == dev.deviceId
+                                val diffMin = ((System.currentTimeMillis() - dev.lastSyncedMs) / 60_000L).coerceAtLeast(0L)
+                                val relTime = when {
+                                    dev.lastSyncedMs <= 0L -> "Never"
+                                    diffMin < 1L -> "Just now"
+                                    diffMin < 60L -> "${diffMin}m ago"
+                                    diffMin < 1440L -> "${diffMin / 60L}h ago"
+                                    else -> "${diffMin / 1440L}d ago"
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .glassCard(
+                                            shape = RoundedCornerShape(16.dp),
+                                            backgroundColor = qColors.surfaceCard,
+                                            borderColor = qColors.uniformBorder,
+                                        )
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    backgroundColor = qColors.surfaceElevated,
+                                                    borderColor = qColors.uniformBorder,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(devIcon, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(18.dp))
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = dev.deviceName,
+                                                color = qColors.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = "${dev.osLabel} • $relTime • ${dev.tabCount} tabs",
+                                                color = qColors.textSecondary,
+                                                fontSize = 10.5.sp,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                                    borderColor = qColors.spaceAccent.copy(alpha = 0.40f),
+                                                )
+                                                .bounceClick { onSendCurrentTabToDevice(dev) }
+                                                .padding(vertical = 7.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Rounded.Send, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(13.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Send Tab", color = qColors.spaceAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    backgroundColor = qColors.surfaceElevated,
+                                                    borderColor = qColors.uniformBorder,
+                                                )
+                                                .bounceClick {
+                                                    if (isEditingThis) {
+                                                        editingDevId = null
+                                                    } else {
+                                                        editingDevId = dev.deviceId
+                                                        devDraft = dev.deviceName
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isEditingThis) Icons.Rounded.Close else Icons.Rounded.Edit,
+                                                contentDescription = "Rename",
+                                                tint = qColors.textSecondary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    backgroundColor = qColors.dangerRed.copy(alpha = 0.12f),
+                                                    borderColor = qColors.dangerRed.copy(alpha = 0.30f),
+                                                )
+                                                .bounceClick { onRemoveRemoteDevice(dev.deviceId) }
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = qColors.dangerRed, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    AnimatedVisibility(visible = isEditingThis) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                QSyncField(value = devDraft, onValueChange = { devDraft = it }, placeholder = "Device name")
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .glassCard(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        backgroundColor = qColors.spaceAccent.copy(alpha = 0.22f),
+                                                        borderColor = qColors.spaceAccent.copy(alpha = 0.52f),
+                                                    )
+                                                    .bounceClick {
+                                                        onRenameRemoteDevice(dev.deviceId, devDraft)
+                                                        editingDevId = null
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(Icons.Rounded.Check, contentDescription = "Save", tint = qColors.spaceAccent, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

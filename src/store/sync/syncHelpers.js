@@ -213,3 +213,82 @@ export function diffSyncedPwas(remotePwas = [], localPwas = [], dismissedMap = {
     }
     return missing;
 }
+
+export function normalizeDevicePlatform(rawPlatform = '', deviceId = '', deviceName = '') {
+    const plat = String(rawPlatform || '').trim().toLowerCase();
+    if (plat === 'win32' || plat === 'windows' || plat === 'win') return 'windows';
+    if (plat === 'linux') return 'linux';
+    if (plat === 'darwin' || plat === 'macos' || plat === 'mac' || plat === 'osx') return 'macos';
+    if (plat === 'android') return 'android';
+    if (plat === 'ios' || plat === 'iphone' || plat === 'ipad') return 'ios';
+
+    const id = String(deviceId || '').trim().toLowerCase();
+    if (id.startsWith('android_')) return 'android';
+    if (id.startsWith('ios_')) return 'ios';
+
+    const name = String(deviceName || '').trim().toLowerCase();
+    if (/\b(android|pixel|galaxy|samsung|oneplus|xiaomi|redmi|poco|motorola|nothing phone|phone|mobile)\b/i.test(name)) return 'android';
+    if (/\b(iphone|ipad|ios)\b/i.test(name)) return 'ios';
+    if (/\b(linux|ubuntu|arch|archlinux|fedora|debian|manjaro|pop!_os|nixos|gentoo|mint|cachyos|endeavouros)\b/i.test(name)) return 'linux';
+    if (/\b(macos|macbook|imac|mac studio|mac mini|mac pro|mac)\b/i.test(name)) return 'macos';
+    if (/\b(windows|win10|win11|win32|surface)\b/i.test(name)) return 'windows';
+    return 'unknown';
+}
+
+export function getPlatformDisplayLabel(platform = '') {
+    switch (String(platform || '').toLowerCase()) {
+        case 'windows': return 'Windows';
+        case 'linux': return 'Linux';
+        case 'macos': return 'macOS';
+        case 'android': return 'Android';
+        case 'ios': return 'iOS';
+        default: return 'Desktop';
+    }
+}
+
+export function buildDefaultDeviceName({ platform = '', hostname = '' } = {}) {
+    const norm = normalizeDevicePlatform(platform);
+    const label = getPlatformDisplayLabel(norm);
+    const cleanHost = String(hostname || '').trim().replace(/\.local$/i, '');
+    const isGenericHost = !cleanHost || /^(localhost|127\.0\.0\.1|unknown|browser client)$/i.test(cleanHost);
+    if (isGenericHost) {
+        if (norm === 'windows') return 'Windows PC';
+        if (norm === 'linux') return 'Linux PC';
+        if (norm === 'macos') return 'Mac';
+        if (norm === 'android') return 'Android Device';
+        if (norm === 'ios') return 'iOS Device';
+        return 'QBrowse Desktop';
+    }
+    if (norm === 'unknown') return cleanHost;
+    const hostLower = cleanHost.toLowerCase();
+    const labelLower = label.toLowerCase();
+    if (hostLower.includes(labelLower) || (norm === 'macos' && hostLower.includes('mac'))) {
+        return cleanHost;
+    }
+    return `${cleanHost} (${label})`;
+}
+
+export function resolveEffectiveDeviceName(device = {}, deviceAliases = {}) {
+    const dId = device?.deviceId || '';
+    const alias = dId && deviceAliases && typeof deviceAliases[dId] === 'string'
+        ? deviceAliases[dId].trim()
+        : '';
+    if (alias) return alias;
+    const name = typeof device?.deviceName === 'string' ? device.deviceName.trim() : '';
+    if (name) return name;
+    return 'QBrowse Device';
+}
+
+export function isPushedTabForDevice(payload, currentDeviceId, altDeviceIds = []) {
+    if (!payload || typeof payload !== 'object') return false;
+    const ownIds = new Set(
+        [currentDeviceId, ...(Array.isArray(altDeviceIds) ? altDeviceIds : [])]
+            .map(v => String(v || '').trim())
+            .filter(Boolean)
+    );
+    const fromId = String(payload.fromDeviceId || '').trim();
+    if (fromId && ownIds.has(fromId)) return false;
+    const targetId = String(payload.targetDeviceId || '').trim();
+    if (targetId && !ownIds.has(targetId)) return false;
+    return true;
+}

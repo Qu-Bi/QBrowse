@@ -573,6 +573,29 @@ data class TorrentUiItem(
 )
 
 @Immutable
+data class SyncedDeviceInfo(
+    val deviceId: String,
+    val deviceName: String,
+    val platform: String = "unknown",
+    val osLabel: String = "Desktop",
+    val hostname: String = "",
+    val lastSyncedMs: Long = 0L,
+    val tabCount: Int = 0,
+)
+
+@Immutable
+data class PushedTabItem(
+    val id: String,
+    val title: String,
+    val url: String,
+    val spaceId: String = CustomSpace.PERSONAL_ID,
+    val fromDeviceId: String = "",
+    val fromDeviceName: String = "QBrowse Device",
+    val targetDeviceId: String? = null,
+    val timestampMs: Long = 0L,
+)
+
+@Immutable
 data class DesktopSyncedTab(
     val id: String,
     val title: String,
@@ -823,6 +846,8 @@ data class BrowserUiState(
     val history: List<HistoryEntry> = emptyList(),
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val syncedDesktopTabs: List<DesktopSyncedTab> = emptyList(),
+    val syncedDevices: List<SyncedDeviceInfo> = emptyList(),
+    val qSyncDeviceName: String = "",
     val dismissedRemoteDeviceIds: Set<String> = emptySet(),
     val qSyncAccount: QSyncAccountState = QSyncAccountState(),
     val qSyncPrefs: QSyncPreferences = QSyncPreferences(),

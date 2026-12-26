@@ -4,7 +4,12 @@ import {
   mergeVaultTombstones,
   shouldApplyRemoteSettings,
   normalizeWallpaperForSync,
-  diffSyncedPwas
+  diffSyncedPwas,
+  normalizeDevicePlatform,
+  getPlatformDisplayLabel,
+  buildDefaultDeviceName,
+  resolveEffectiveDeviceName,
+  isPushedTabForDevice
 } from '../src/store/sync/syncHelpers.js';
 
 let passed = 0;
@@ -87,6 +92,44 @@ test('diffSyncedPwas filters already-installed and dismissed PWAs', () => {
   const missing = diffSyncedPwas(remote, local, dismissed);
   assert.equal(missing.length, 1);
   assert.equal(missing[0].name, 'Figma');
+});
+
+test('normalizeDevicePlatform and getPlatformDisplayLabel distinguish Windows, Linux, macOS, and Android', () => {
+  assert.equal(normalizeDevicePlatform('win32', 'abc', 'DESKTOP-1'), 'windows');
+  assert.equal(normalizeDevicePlatform('linux', 'def', 'workstation'), 'linux');
+  assert.equal(normalizeDevicePlatform('darwin', 'ghi', 'Mac'), 'macos');
+  assert.equal(normalizeDevicePlatform('', 'android_12345', 'Device'), 'android');
+  assert.equal(normalizeDevicePlatform('', 'xyz', 'archlinux-box'), 'linux');
+  assert.equal(normalizeDevicePlatform('', 'xyz', 'QBrowse Android'), 'android');
+  assert.equal(getPlatformDisplayLabel('windows'), 'Windows');
+  assert.equal(getPlatformDisplayLabel('linux'), 'Linux');
+  assert.equal(getPlatformDisplayLabel('macos'), 'macOS');
+  assert.equal(getPlatformDisplayLabel('android'), 'Android');
+});
+
+test('buildDefaultDeviceName and resolveEffectiveDeviceName format clearly without duplication', () => {
+  assert.equal(buildDefaultDeviceName({ platform: 'win32', hostname: 'GAMING-PC' }), 'GAMING-PC (Windows)');
+  assert.equal(buildDefaultDeviceName({ platform: 'linux', hostname: 'archbox' }), 'archbox (Linux)');
+  assert.equal(buildDefaultDeviceName({ platform: 'darwin', hostname: 'MacBook-Pro.local' }), 'MacBook-Pro');
+  assert.equal(buildDefaultDeviceName({ platform: 'linux', hostname: '' }), 'Linux PC');
+  assert.equal(buildDefaultDeviceName({ platform: 'win32', hostname: 'localhost' }), 'Windows PC');
+  assert.equal(
+    resolveEffectiveDeviceName({ deviceId: 'd1', deviceName: 'Windows PC' }, { d1: 'Main Gaming Rig' }),
+    'Main Gaming Rig'
+  );
+  assert.equal(
+    resolveEffectiveDeviceName({ deviceId: 'd1', deviceName: 'archbox (Linux)' }, {}),
+    'archbox (Linux)'
+  );
+});
+
+test('isPushedTabForDevice filters self-echo and targeted device routing', () => {
+  assert.equal(isPushedTabForDevice({ fromDeviceId: 'devA', targetDeviceId: null }, 'devA'), false);
+  assert.equal(isPushedTabForDevice({ fromDeviceId: 'devB', targetDeviceId: null }, 'devA'), true);
+  assert.equal(isPushedTabForDevice({ fromDeviceId: 'devB', targetDeviceId: 'devA' }, 'devA'), true);
+  assert.equal(isPushedTabForDevice({ fromDeviceId: 'devB', targetDeviceId: 'devC' }, 'devA'), false);
+  assert.equal(isPushedTabForDevice({ fromDeviceId: 'devB', targetDeviceId: 'android_abc' }, 'abc', ['android_abc']), true);
+  assert.equal(isPushedTabForDevice({ fromDeviceId: 'android_abc', targetDeviceId: null }, 'abc', ['android_abc']), false);
 });
 
 console.log(`${passed} sync unit tests passed.`);

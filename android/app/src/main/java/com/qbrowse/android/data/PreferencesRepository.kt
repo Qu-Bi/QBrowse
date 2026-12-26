@@ -93,6 +93,8 @@ data class StoredPreferences(
     val qSyncSession: QSyncSession = QSyncSession(),
     val qSyncPrefs: QSyncPreferences = QSyncPreferences(),
     val qSyncProfile: QSyncProfile = QSyncProfile(),
+    val qSyncDeviceName: String = "",
+    val seenPushedTabIds: List<String> = emptyList(),
     val addressBarPosition: AddressBarPosition = AddressBarPosition.BOTTOM,
     val erasedSelectorsByHost: Map<String, List<String>> = emptyMap(),
     val dismissedRemoteDeviceIds: Set<String> = emptySet(),
@@ -159,6 +161,8 @@ class PreferencesRepository(private val context: Context) {
         val QSYNC_LAST = stringPreferencesKey("qsync_last_sync")
         val QSYNC_PREFS = stringPreferencesKey("qsync_prefs_json")
         val QSYNC_PROFILE = stringPreferencesKey("qsync_profile_json")
+        val QSYNC_DEVICE_NAME = stringPreferencesKey("qsync_device_name")
+        val SEEN_PUSHED_TAB_IDS = stringPreferencesKey("seen_pushed_tab_ids_json")
         val ADDRESS_BAR_POSITION = stringPreferencesKey("address_bar_position")
         val ERASED_SELECTORS_BY_HOST = stringPreferencesKey("erased_selectors_by_host_json")
         val DISMISSED_REMOTE_DEVICES = stringPreferencesKey("dismissed_remote_devices_json")
@@ -256,6 +260,10 @@ class PreferencesRepository(private val context: Context) {
         val lastNotifiedDesktopUrls = prefs[Keys.LAST_NOTIFIED_DESKTOP_URLS]?.let {
             runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()?.toSet()
         } ?: emptySet()
+        val seenPushedTabIds = prefs[Keys.SEEN_PUSHED_TAB_IDS]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        } ?: emptyList()
+        val qSyncDeviceName = prefs[Keys.QSYNC_DEVICE_NAME] ?: ""
         val globalScratchpad = prefs[Keys.GLOBAL_SCRATCHPAD] ?: ""
         val siteNotes = prefs[Keys.SITE_NOTES]?.let {
             runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
@@ -356,6 +364,8 @@ class PreferencesRepository(private val context: Context) {
             ),
             qSyncPrefs = qSyncPrefs,
             qSyncProfile = qSyncProfile,
+            qSyncDeviceName = qSyncDeviceName,
+            seenPushedTabIds = seenPushedTabIds,
             addressBarPosition = addressBarPosition,
             erasedSelectorsByHost = erasedSelectorsByHost,
             dismissedRemoteDeviceIds = dismissedRemoteDeviceIds,
@@ -551,6 +561,20 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setQSyncProfile(profile: QSyncProfile) {
         context.qbrowseDataStore.edit { it[Keys.QSYNC_PROFILE] = json.encodeToString(profile) }
+    }
+
+    suspend fun setQSyncDeviceName(name: String) {
+        context.qbrowseDataStore.edit {
+            val cleaned = name.trim().take(60)
+            if (cleaned.isNotEmpty()) it[Keys.QSYNC_DEVICE_NAME] = cleaned
+            else it.remove(Keys.QSYNC_DEVICE_NAME)
+        }
+    }
+
+    suspend fun setSeenPushedTabIds(ids: List<String>) {
+        context.qbrowseDataStore.edit {
+            it[Keys.SEEN_PUSHED_TAB_IDS] = json.encodeToString(ids.distinct().takeLast(50))
+        }
     }
 
     suspend fun setAddressBarPosition(position: AddressBarPosition) {

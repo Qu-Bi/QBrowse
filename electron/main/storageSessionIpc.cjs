@@ -704,7 +704,7 @@ module.exports = function registerStorageSessionIpc(ctx) {
         }
     });
 
-    // Browser Data & Bookmarks Migration (Windows, macOS, Linux — all Chromium profiles)
+    // Browser Data & Bookmarks Migration (Windows, macOS, Linux — all Chromium profiles + Arc StorableSidebar)
     function getBrowserUserDataDirs(browserId) {
         const isWin = process.platform === 'win32';
         const isMac = process.platform === 'darwin';
@@ -713,6 +713,32 @@ module.exports = function registerStorageSessionIpc(ctx) {
         const home = os.homedir();
         const macSupport = path.join(home, 'Library', 'Application Support');
         const linuxConfig = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+
+        const arcWinDirs = [];
+        if (isWin) {
+            const packagesDir = path.join(local, 'Packages');
+            try {
+                if (fsSync.existsSync(packagesDir)) {
+                    const pkgEntries = fsSync.readdirSync(packagesDir, { withFileTypes: true });
+                    for (const entry of pkgEntries) {
+                        if (entry.isDirectory() && /^TheBrowserCompany\.Arc/i.test(entry.name)) {
+                            arcWinDirs.push(path.join(packagesDir, entry.name, 'LocalCache', 'Local', 'Arc', 'User Data'));
+                            arcWinDirs.push(path.join(packagesDir, entry.name, 'LocalCache', 'Local', 'Arc'));
+                        }
+                    }
+                }
+            } catch (_) {}
+            arcWinDirs.push(
+                path.join(local, 'Packages', 'TheBrowserCompany.Arc_ttt1ap7aakyb4', 'LocalCache', 'Local', 'Arc', 'User Data'),
+                path.join(local, 'Packages', 'TheBrowserCompany.Arc_ttt1ap7aakyb4', 'LocalCache', 'Local', 'Arc'),
+                path.join(local, 'Arc', 'User Data'),
+                path.join(local, 'Arc'),
+                path.join(local, 'TheBrowserCompany', 'Arc', 'User Data'),
+                path.join(local, 'TheBrowserCompany', 'Arc'),
+                path.join(roaming, 'Arc', 'User Data'),
+                path.join(roaming, 'Arc')
+            );
+        }
 
         const map = {
             chrome: isWin
@@ -741,9 +767,9 @@ module.exports = function registerStorageSessionIpc(ctx) {
                     ? [path.join(macSupport, 'com.operasoftware.Opera'), path.join(macSupport, 'com.operasoftware.OperaGX')]
                     : [path.join(linuxConfig, 'opera')],
             arc: isWin
-                ? [path.join(local, 'Packages', 'TheBrowserCompany.Arc_ttt1ap7aakyb4', 'LocalCache', 'Local', 'Arc', 'User Data')]
+                ? arcWinDirs
                 : isMac
-                    ? [path.join(macSupport, 'Arc', 'User Data')]
+                    ? [path.join(macSupport, 'Arc', 'User Data'), path.join(macSupport, 'Arc')]
                     : [],
             chromium: isWin
                 ? [path.join(local, 'Chromium', 'User Data')]
@@ -751,7 +777,7 @@ module.exports = function registerStorageSessionIpc(ctx) {
                     ? [path.join(macSupport, 'Chromium')]
                     : [path.join(linuxConfig, 'chromium')]
         };
-        return map[browserId] || [];
+        return Array.from(new Set((map[browserId] || []).filter(Boolean)));
     }
 
     function getBrowserBookmarkFiles(browserId) {
@@ -783,6 +809,71 @@ module.exports = function registerStorageSessionIpc(ctx) {
         return Array.from(new Set(files));
     }
 
+    function getArcSidebarFiles(dirs) {
+        const candidateDirs = new Set();
+        for (const baseDir of dirs) {
+            if (!baseDir) continue;
+            candidateDirs.add(baseDir);
+            if (path.basename(baseDir).toLowerCase() === 'user data') {
+                candidateDirs.add(path.dirname(baseDir));
+            }
+        }
+        const files = [];
+        for (const dir of candidateDirs) {
+            if (!dir || !fsSync.existsSync(dir)) continue;
+            const rootSidebar = path.join(dir, 'StorableSidebar.json');
+            if (fsSync.existsSync(rootSidebar)) {
+                files.push(rootSidebar);
+            }
+            const defaultSidebar = path.join(dir, 'Default', 'StorableSidebar.json');
+            if (fsSync.existsSync(defaultSidebar)) {
+                files.push(defaultSidebar);
+            }
+            try {
+                const entries = fsSync.readdirSync(dir, { withFileTypes: true });
+                for (const entry of entries) {
+                    if (entry.isDirectory() && /^Profile\s+\d+$/i.test(entry.name)) {
+                        const profSidebar = path.join(dir, entry.name, 'StorableSidebar.json');
+                        if (fsSync.existsSync(profSidebar)) {
+                            files.push(profSidebar);
+                        }
+                    }
+                }
+            } catch (_) {}
+        }
+        return Array.from(new Set(files));
+    }
+
+    function extractArcSidebarBookmarks(node, list = [], visited = new WeakSet()) {
+        if (!node || typeof node !== 'object') return list;
+        if (visited.has(node)) return list;
+        visited.add(node);
+
+        if (Array.isArray(node)) {
+            for (const item of node) {
+                extractArcSidebarBookmarks(item, list, visited);
+            }
+            return list;
+        }
+
+        const savedUrl = (typeof node.savedURL === 'string' && node.savedURL.trim())
+            || (typeof node.data?.tab?.savedURL === 'string' && node.data.tab.savedURL.trim())
+            || '';
+        if (savedUrl && /^https?:\/\//i.test(savedUrl)) {
+            const title = (typeof node.title === 'string' && node.title.trim())
+                || (typeof node.data?.tab?.savedTitle === 'string' && node.data.tab.savedTitle.trim())
+                || savedUrl;
+            list.push({ title, url: savedUrl });
+        }
+
+        for (const value of Object.values(node)) {
+            if (value && typeof value === 'object') {
+                extractArcSidebarBookmarks(value, list, visited);
+            }
+        }
+        return list;
+    }
+
     function extractChromiumBookmarks(node, list = []) {
         if (!node) return list;
         if (node.type === 'url' && node.url && !node.url.startsWith('javascript:')) {
@@ -797,9 +888,20 @@ module.exports = function registerStorageSessionIpc(ctx) {
     }
 
     function readBookmarksForBrowser(browserId) {
+        const dirs = getBrowserUserDataDirs(browserId);
         const files = getBrowserBookmarkFiles(browserId);
+        const sidebarFiles = browserId === 'arc' ? getArcSidebarFiles(dirs) : [];
         const seen = new Set();
         const deduped = [];
+
+        const pushUnique = (item) => {
+            if (!item || !item.url) return;
+            const key = String(item.url || '').trim().toLowerCase().replace(/\/$/, '');
+            if (!key || seen.has(key)) return;
+            seen.add(key);
+            deduped.push({ title: item.title || item.url, url: item.url });
+        };
+
         for (const file of files) {
             try {
                 const raw = JSON.parse(fsSync.readFileSync(file, 'utf8'));
@@ -807,15 +909,34 @@ module.exports = function registerStorageSessionIpc(ctx) {
                 for (const k of Object.keys(raw.roots || {})) {
                     extractChromiumBookmarks(raw.roots[k], list);
                 }
-                for (const item of list) {
-                    const key = String(item.url || '').trim().toLowerCase().replace(/\/$/, '');
-                    if (!key || seen.has(key)) continue;
-                    seen.add(key);
-                    deduped.push(item);
-                }
+                for (const item of list) pushUnique(item);
             } catch (_) {}
         }
-        return { bookmarks: deduped, profileCount: files.length };
+
+        for (const sidebarFile of sidebarFiles) {
+            try {
+                const raw = JSON.parse(fsSync.readFileSync(sidebarFile, 'utf8'));
+                const list = [];
+                extractArcSidebarBookmarks(raw, list);
+                for (const item of list) pushUnique(item);
+            } catch (_) {}
+        }
+
+        let hasProfileDir = false;
+        for (const baseDir of dirs) {
+            if (!baseDir || !fsSync.existsSync(baseDir)) continue;
+            if (
+                fsSync.existsSync(path.join(baseDir, 'Local State')) ||
+                fsSync.existsSync(path.join(baseDir, 'Default'))
+            ) {
+                hasProfileDir = true;
+                break;
+            }
+        }
+
+        const profileCount = Math.max(files.length, sidebarFiles.length);
+        const installed = profileCount > 0 || sidebarFiles.length > 0 || hasProfileDir;
+        return { bookmarks: deduped, profileCount, installed };
     }
 
     ipcMain.handle('import-detect-browsers', async () => {
@@ -831,10 +952,10 @@ module.exports = function registerStorageSessionIpc(ctx) {
 
         const results = [];
         for (const b of browsers) {
-            const { bookmarks, profileCount } = readBookmarksForBrowser(b.id);
+            const { bookmarks, profileCount, installed } = readBookmarksForBrowser(b.id);
             results.push({
                 ...b,
-                found: profileCount > 0,
+                found: Boolean(installed || profileCount > 0),
                 count: bookmarks.length,
                 profileCount
             });
@@ -844,8 +965,8 @@ module.exports = function registerStorageSessionIpc(ctx) {
     });
 
     ipcMain.handle('import-browser-bookmarks', async (event, browserId) => {
-        const { bookmarks, profileCount } = readBookmarksForBrowser(browserId);
-        if (profileCount === 0) {
+        const { bookmarks, profileCount, installed } = readBookmarksForBrowser(browserId);
+        if (!installed && profileCount === 0 && bookmarks.length === 0) {
             return { success: false, error: 'Bookmarks not found for this browser.' };
         }
         try {

@@ -649,25 +649,28 @@ fun iconForDockAction(action: DockAction): ImageVector = when (action) {
     DockAction.MENU -> QBrowseIcons.Menu
 }
 
+private class BoundsHolder(var rect: Rect = Rect.Zero)
+
 @Composable
 fun WebBackdropBlurLayer(
     webBackdrop: BackdropSnapshot,
     blurRadiusDp: Float,
     modifier: Modifier = Modifier,
 ) {
-    var myBounds by remember { mutableStateOf(Rect.Zero) }
+    val boundsHolder = remember { BoundsHolder() }
     val version = webBackdrop.version
 
     Canvas(
         modifier = modifier
             .onGloballyPositioned { coords ->
-                myBounds = coords.boundsInWindow()
+                boundsHolder.rect = coords.boundsInWindow()
             }
             .blur(blurRadiusDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle),
     ) {
         // Read version inside draw phase so Compose updates cleanly without recomposition
         @Suppress("UNUSED_VARIABLE")
         val frameTick = version
+        val myBounds = boundsHolder.rect
         val bmp = webBackdrop.bitmap
         val bmpW = bmp.width
         val bmpH = bmp.height

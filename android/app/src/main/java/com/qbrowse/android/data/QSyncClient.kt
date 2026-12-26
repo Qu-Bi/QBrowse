@@ -7,9 +7,11 @@ import com.qbrowse.android.model.CustomSpace
 import com.qbrowse.android.model.DesktopSyncedTab
 import com.qbrowse.android.model.HistoryEntry
 import com.qbrowse.android.model.PinnedSite
+import com.qbrowse.android.model.PushedTabItem
 import com.qbrowse.android.model.QSyncProfile
 import com.qbrowse.android.model.SpaceCustomization
 import com.qbrowse.android.model.SpaceType
+import com.qbrowse.android.model.SyncedDeviceInfo
 import com.qbrowse.android.model.VaultCredentialItem
 import com.qbrowse.android.model.extractHost
 import com.qbrowse.android.model.spaceTypeFromId
@@ -69,6 +71,9 @@ data class QSyncPullResult(
     val ok: Boolean,
     val error: String? = null,
     val desktopTabs: List<DesktopSyncedTab> = emptyList(),
+    val remoteDevices: List<SyncedDeviceInfo> = emptyList(),
+    val pushedTabs: List<PushedTabItem> = emptyList(),
+    val deviceAliases: Map<String, String> = emptyMap(),
     val pinnedSites: List<PinnedSite>? = null,
     val vaultItems: List<VaultCredentialItem> = emptyList(),
     val vaultDeletedIds: Set<String> = emptySet(),
@@ -93,6 +98,81 @@ object QSyncClient {
 
     val isConfigured: Boolean
         get() = BuildConfig.FIREBASE_API_KEY.isNotBlank() && BuildConfig.FIREBASE_PROJECT_ID.isNotBlank()
+
+    fun defaultAndroidDeviceName(): String {
+        val model = android.os.Build.MODEL.orEmpty().trim()
+        val mfg = android.os.Build.MANUFACTURER.orEmpty().trim().replaceFirstChar { it.uppercase() }
+        if (model.isBlank()) return "QBrowse Android"
+        return if (mfg.isNotBlank() && !model.startsWith(mfg, ignoreCase = true)) "$mfg $model" else model
+    }
+
+    fun inferDevicePlatform(rawPlatform: String?, deviceId: String, deviceName: String): Pair<String, String> {
+        val p = rawPlatform?.trim()?.lowercase().orEmpty()
+        when (p) {
+            "win32", "windows", "win" -> return "windows" to "Windows"
+            "linux" -> return "linux" to "Linux"
+            "darwin", "macos", "mac", "osx" -> return "macos" to "macOS"
+            "android" -> return "android" to "Android"
+            "ios", "iphone", "ipad" -> return "ios" to "iOS"
+        }
+        val idLow = deviceId.trim().lowercase()
+        if (idLow.startsWith("android_")) return "android" to "Android"
+        if (idLow.startsWith("ios_")) return "ios" to "iOS"
+        val nameLow = deviceName.trim().lowercase()
+        return when {
+            Regex("\\b(android|pixel|galaxy|samsung|oneplus|xiaomi|redmi|poco|phone|mobile)\\b").containsMatchIn(nameLow) -> "android" to "Android"
+            Regex("\\b(iphone|ipad|ios)\\b").containsMatchIn(nameLow) -> "ios" to "iOS"
+            Regex("\\b(linux|ubuntu|arch|fedora|debian|manjaro|nixos|cachyos|endeavouros)\\b").containsMatchIn(nameLow) -> "linux" to "Linux"
+            Regex("\\b(macos|macbook|imac|mac studio|mac mini|mac)\\b").containsMatchIn(nameLow) -> "macos" to "macOS"
+            Regex("\\b(windows|win10|win11|win32|surface)\\b").containsMatchIn(nameLow) -> "windows" to "Windows"
+            else -> "unknown" to "Desktop"
+        }
+    }
+
+    private fun parsePushedTabsPayload(
+        rawJson: String,
+        ownDevKey: String,
+        rawAndroidDeviceId: String,
+    ): List<PushedTabItem> {
+        val trimmed = rawJson.trimStart()
+        if (!trimmed.startsWith("{")) return emptyList()
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            val fromId = obj.optNonNullString("fromDeviceId").orEmpty()
+            if (fromId.isNotBlank() && (fromId == ownDevKey || fromId == rawAndroidDeviceId)) {
+                return@runCatching emptyList()
+            }
+            val targetId = obj.optNonNullString("targetDeviceId")
+            if (!targetId.isNullOrBlank() && targetId != ownDevKey && targetId != rawAndroidDeviceId) {
+                return@runCatching emptyList()
+            }
+            val fromName = obj.optNonNullString("deviceName") ?: "QBrowse Device"
+            val ts = obj.optLong("lastSynced", System.currentTimeMillis())
+            val arr = obj.optJSONArray("tabs") ?: return@runCatching emptyList()
+            val out = mutableListOf<PushedTabItem>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val tabUrl = item.optString("url").trim()
+                if (!tabUrl.startsWith("http://", ignoreCase = true) && !tabUrl.startsWith("https://", ignoreCase = true)) {
+                    continue
+                }
+                val itemId = item.optString("id").ifBlank { "${ts}_${tabUrl.hashCode()}" }
+                out.add(
+                    PushedTabItem(
+                        id = itemId,
+                        title = item.optString("title").ifBlank { tabUrl },
+                        url = tabUrl,
+                        spaceId = item.optNonNullString("spaceId") ?: CustomSpace.PERSONAL_ID,
+                        fromDeviceId = fromId,
+                        fromDeviceName = fromName,
+                        targetDeviceId = targetId,
+                        timestampMs = ts,
+                    ),
+                )
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
 
     suspend fun signIn(email: String, password: String): QSyncAuthResult = withContext(Dispatchers.IO) {
         if (!isConfigured) {
@@ -209,12 +289,27 @@ object QSyncClient {
                 val vaultItems = mutableListOf<VaultCredentialItem>()
                 val historyEntries = mutableListOf<HistoryEntry>()
 
-                // 1. Decrypt `devices` map (tabs per desktop/device)
+                // 0. Parse deviceAliases map so renamed devices show consistently across Desktop & Mobile
+                val deviceAliases = mutableMapOf<String, String>()
+                val aliasFields = fields.optJSONObject("deviceAliases")
+                    ?.optJSONObject("mapValue")
+                    ?.optJSONObject("fields")
+                if (aliasFields != null) {
+                    val aliasKeys = aliasFields.keys()
+                    while (aliasKeys.hasNext()) {
+                        val k = aliasKeys.next()
+                        val v = aliasFields.optJSONObject(k)?.optString("stringValue")?.trim().orEmpty()
+                        if (v.isNotBlank()) deviceAliases[k] = v
+                    }
+                }
+
+                // 1. Decrypt `devices` map (tabs & metadata per desktop/device)
+                val remoteDevices = mutableListOf<SyncedDeviceInfo>()
+                val ownDevKey = if (currentAndroidDeviceId.isNotBlank()) "android_$currentAndroidDeviceId" else ""
                 val devicesMap = fields.optJSONObject("devices")
                     ?.optJSONObject("mapValue")
                     ?.optJSONObject("fields")
                 if (devicesMap != null) {
-                    val ownDevKey = if (currentAndroidDeviceId.isNotBlank()) "android_$currentAndroidDeviceId" else ""
                     val keys = devicesMap.keys()
                     while (keys.hasNext()) {
                         val devId = keys.next()
@@ -222,16 +317,30 @@ object QSyncClient {
                         val devFields = devicesMap.optJSONObject(devId)
                             ?.optJSONObject("mapValue")
                             ?.optJSONObject("fields") ?: continue
-                        val devName = devFields.optJSONObject("deviceName")?.optString("stringValue")
+                        val fieldRawName = devFields.optJSONObject("deviceName")?.optString("stringValue")
                             ?: devFields.optJSONObject("name")?.optString("stringValue")
                             ?: "Desktop"
+                        val fieldPlatform = devFields.optJSONObject("platform")?.optString("stringValue")
+                        val fieldOsLabel = devFields.optJSONObject("osLabel")?.optString("stringValue")
+                        val fieldHostname = devFields.optJSONObject("hostname")?.optString("stringValue").orEmpty()
                         val fieldLastSyncedMs = parseFirestoreTimestampMs(devFields.optJSONObject("lastSynced"))
                             ?: parseIsoToEpochMs(devFields.optJSONObject("updatedAt")?.optString("stringValue"))
                             ?: System.currentTimeMillis()
                         val encJson = decryptFirestoreField(devFields.optJSONObject("encrypted"), passphrase)
                             ?: decryptFirestoreField(devFields.optJSONObject("tabs"), passphrase)
+                        val decObj = encJson?.trimStart()?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() }
+                        val rawDevName = decObj?.optNonNullString("deviceName") ?: fieldRawName
+                        val effectiveName = deviceAliases[devId]?.takeIf { it.isNotBlank() } ?: rawDevName
+                        val (plat, inferredLabel) = inferDevicePlatform(
+                            rawPlatform = decObj?.optNonNullString("platform") ?: fieldPlatform,
+                            deviceId = devId,
+                            deviceName = rawDevName,
+                        )
+                        val resolvedOsLabel = decObj?.optNonNullString("osLabel") ?: fieldOsLabel?.takeIf { it.isNotBlank() } ?: inferredLabel
+                        val resolvedHost = decObj?.optNonNullString("hostname") ?: fieldHostname
+                        val beforeCount = desktopTabs.size
                         if (encJson != null) {
-                            parseTabsJson(encJson, devId, devName, fieldLastSyncedMs, desktopTabs)
+                            parseTabsJson(encJson, devId, effectiveName, fieldLastSyncedMs, desktopTabs)
                             val devPins = parsePinnedSitesJson(encJson, onlyFromObject = true)
                             if (devPins.sites.isNotEmpty() && fieldLastSyncedMs >= newestDevicePinnedTs) {
                                 newestDevicePinnedTs = fieldLastSyncedMs
@@ -241,8 +350,21 @@ object QSyncClient {
                                 spacesFromDevices = parseCustomSpacesFromJsonString(encJson)
                             }
                         }
+                        val tabCountForDev = (desktopTabs.size - beforeCount).coerceAtLeast(0)
+                        remoteDevices.add(
+                            SyncedDeviceInfo(
+                                deviceId = devId,
+                                deviceName = effectiveName,
+                                platform = plat,
+                                osLabel = resolvedOsLabel,
+                                hostname = resolvedHost,
+                                lastSyncedMs = decObj?.optLong("lastSynced", 0L)?.takeIf { it > 0L } ?: fieldLastSyncedMs,
+                                tabCount = tabCountForDev,
+                            ),
+                        )
                     }
                 }
+                remoteDevices.sortByDescending { it.lastSyncedMs }
 
                 // 2. Fallback: root `tabs.encrypted`
                 val rootTabsField = fields.optJSONObject("tabs")
@@ -586,15 +708,20 @@ object QSyncClient {
                     }
                 }
 
-                // 8. Pushed tabs (shared via "Send to Device")
+                // 8. Pushed tabs (shared via "Send to Device") — routed directly to open in browser
                 val pushedPlain = decryptEncryptedContainer(fields.optJSONObject("pushedTabs"), passphrase)
-                if (pushedPlain != null) {
-                    parseTabsJson(pushedPlain, "pushed_device", "Shared from Device", System.currentTimeMillis(), desktopTabs)
+                val pushedTabsList = if (pushedPlain != null) {
+                    parsePushedTabsPayload(pushedPlain, ownDevKey, currentAndroidDeviceId)
+                } else {
+                    emptyList()
                 }
 
                 QSyncPullResult(
                     ok = true,
                     desktopTabs = desktopTabs.distinctBy { "${it.deviceId}|${it.url}" },
+                    remoteDevices = remoteDevices,
+                    pushedTabs = pushedTabsList,
+                    deviceAliases = deviceAliases,
                     pinnedSites = pinnedSites,
                     vaultItems = vaultItems,
                     vaultDeletedIds = vaultDeletedIds,
@@ -609,6 +736,93 @@ object QSyncClient {
         }.getOrElse { QSyncPullResult(ok = false, error = it.message ?: "Sync failed") }
     }
 
+    suspend fun pullPushedTabsOnly(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        currentAndroidDeviceId: String = "",
+    ): List<PushedTabItem> = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext emptyList()
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?mask.fieldPaths=pushedTabs"
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val doc = JSONObject(resp.body?.string().orEmpty())
+                val fields = doc.optJSONObject("fields") ?: return@use emptyList()
+                val pushedPlain = decryptEncryptedContainer(fields.optJSONObject("pushedTabs"), passphrase)
+                    ?: return@use emptyList()
+                val ownDevKey = if (currentAndroidDeviceId.isNotBlank()) "android_$currentAndroidDeviceId" else ""
+                parsePushedTabsPayload(pushedPlain, ownDevKey, currentAndroidDeviceId)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveDeviceAlias(
+        uid: String,
+        idToken: String,
+        targetDeviceId: String,
+        alias: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || targetDeviceId.isBlank()) return@withContext false
+        val safeKey = targetDeviceId.replace("`", "")
+        val cleaned = alias.trim().take(60)
+        val encodedKey = java.net.URLEncoder.encode(safeKey, "UTF-8")
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=deviceAliases.%60$encodedKey%60"
+        val body = if (cleaned.isNotBlank()) {
+            JSONObject().put(
+                "fields",
+                JSONObject().put(
+                    "deviceAliases",
+                    JSONObject().put(
+                        "mapValue",
+                        JSONObject().put(
+                            "fields",
+                            JSONObject().put(safeKey, JSONObject().put("stringValue", cleaned)),
+                        ),
+                    ),
+                ),
+            )
+        } else {
+            JSONObject().put("fields", JSONObject())
+        }
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun removeRemoteDevice(
+        uid: String,
+        idToken: String,
+        targetDeviceId: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || targetDeviceId.isBlank()) return@withContext false
+        val safeKey = targetDeviceId.replace("`", "")
+        val encodedKey = java.net.URLEncoder.encode(safeKey, "UTF-8")
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid" +
+            "?updateMask.fieldPaths=devices.%60$encodedKey%60" +
+            "&updateMask.fieldPaths=deviceTabs.%60$encodedKey%60" +
+            "&updateMask.fieldPaths=deviceAliases.%60$encodedKey%60"
+        val body = JSONObject().put("fields", JSONObject())
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     suspend fun pushAndroidTabs(
         uid: String,
         idToken: String,
@@ -616,6 +830,7 @@ object QSyncClient {
         deviceId: String,
         tabs: List<BrowserTab>,
         customSpaces: List<CustomSpace> = CustomSpace.DEFAULT_SPACES,
+        deviceName: String = defaultAndroidDeviceName(),
     ) = withContext(Dispatchers.IO) {
         if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext
         val nonGhost = tabs.filter { it.space != SpaceType.GHOST && !it.isNewTab }
@@ -646,13 +861,20 @@ object QSyncClient {
         val orderArr = JSONArray().apply { customSpaces.forEach { put(it.id) } }
         val nowMs = System.currentTimeMillis()
         val nowIso = Instant.ofEpochMilli(nowMs).toString()
+        val resolvedName = deviceName.trim().ifBlank { defaultAndroidDeviceName() }
+        val modelName = android.os.Build.MODEL.orEmpty().trim()
         val env = QBrowseNativeBridge.syncEncrypt(
             passphrase,
             JSONObject()
                 .put("tabs", payloadArr)
                 .put("customSpaces", spacesArr)
                 .put("spaceOrder", orderArr)
-                .put("deviceName", "QBrowse Android")
+                .put("deviceName", resolvedName)
+                .put("platform", "android")
+                .put("osLabel", "Android")
+                .put("hostname", modelName)
+                .put("deviceType", "mobile")
+                .put("appVersion", BuildConfig.VERSION_NAME)
                 .put("lastSynced", nowMs)
                 .toString(),
         ) ?: return@withContext
@@ -673,7 +895,13 @@ object QSyncClient {
                                 JSONObject().put(
                                     "fields",
                                     JSONObject()
-                                        .put("deviceName", JSONObject().put("stringValue", "QBrowse Android"))
+                                        .put("deviceId", JSONObject().put("stringValue", devKey))
+                                        .put("deviceName", JSONObject().put("stringValue", resolvedName))
+                                        .put("platform", JSONObject().put("stringValue", "android"))
+                                        .put("osLabel", JSONObject().put("stringValue", "Android"))
+                                        .put("hostname", JSONObject().put("stringValue", modelName))
+                                        .put("deviceType", JSONObject().put("stringValue", "mobile"))
+                                        .put("appVersion", JSONObject().put("stringValue", BuildConfig.VERSION_NAME))
                                         .put("lastSynced", JSONObject().put("integerValue", nowMs.toString()))
                                         .put("updatedAt", JSONObject().put("stringValue", nowIso))
                                         .put(
@@ -791,6 +1019,10 @@ object QSyncClient {
         title: String,
         tabUrl: String,
         spaceId: String = "personal",
+        deviceId: String = "",
+        deviceName: String = defaultAndroidDeviceName(),
+        targetDeviceId: String? = null,
+        targetDeviceName: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
         if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank() || tabUrl.isBlank()) {
             return@withContext false
@@ -804,15 +1036,16 @@ object QSyncClient {
                 .put("url", tabUrl)
                 .put("spaceId", spaceId),
         )
-        val env = QBrowseNativeBridge.syncEncrypt(
-            passphrase,
-            JSONObject()
-                .put("tabs", arr)
-                .put("deviceName", "QBrowse Android")
-                .put("fromDeviceId", "android_${android.os.Build.MODEL.ifBlank { "mobile" }}")
-                .put("lastSynced", nowMs)
-                .toString(),
-        ) ?: return@withContext false
+        val fromId = if (deviceId.isNotBlank()) "android_$deviceId" else "android_${android.os.Build.MODEL.ifBlank { "mobile" }}"
+        val payloadObj = JSONObject()
+            .put("tabs", arr)
+            .put("deviceName", deviceName.trim().ifBlank { defaultAndroidDeviceName() })
+            .put("fromPlatform", "android")
+            .put("fromDeviceId", fromId)
+            .put("lastSynced", nowMs)
+        if (!targetDeviceId.isNullOrBlank()) payloadObj.put("targetDeviceId", targetDeviceId)
+        if (!targetDeviceName.isNullOrBlank()) payloadObj.put("targetDeviceName", targetDeviceName)
+        val env = QBrowseNativeBridge.syncEncrypt(passphrase, payloadObj.toString()) ?: return@withContext false
 
         val body = JSONObject().put(
             "fields",

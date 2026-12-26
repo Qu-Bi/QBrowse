@@ -5,7 +5,7 @@ import {
     Trash2, XCircle, SplitSquareHorizontal,
     RotateCw, Plus, Settings, History, Download, Maximize, Key, Activity, HardDrive, Users,
     Printer, FileDown, Camera, Crop, BookOpen,
-    AppWindow, Send, PictureInPicture2, Palette, RefreshCw, Briefcase, EyeOff, RotateCcw, User
+    AppWindow, Send, PictureInPicture2, Palette, RefreshCw, Briefcase, EyeOff, RotateCcw, User, Monitor
 } from 'lucide-react';
 import useUIStore, { getAnimationTimeout } from '../store/useUIStore';
 import useTabStore from '../store/useTabStore';
@@ -61,6 +61,7 @@ export const availableCommands = [
     { id: 'apps', title: 'Manage Installed Web Apps (PWAs)', cmd: 'apps', icon: AppWindow, color: 'text-sky-400' },
     { id: 'install_pwa', title: 'Install Current Site as Desktop App (PWA)', cmd: 'install pwa', icon: AppWindow, color: 'text-emerald-400' },
     { id: 'send_tab', title: 'Send Current Tab to Another Device (QSync)', cmd: 'send tab', icon: Send, color: 'text-accent' },
+    { id: 'devices', title: 'Manage Synced Devices', cmd: 'devices', icon: Monitor, color: 'text-sky-400' },
     { id: 'sync', title: 'Sync All Data with QSync Cloud Now', cmd: 'sync now', icon: RefreshCw, color: 'text-emerald-400' },
     { id: 'pip', title: 'Pop Out Active Video (Picture-in-Picture)', cmd: 'pip', icon: PictureInPicture2, color: 'text-pink-400' },
     { id: 'read_aloud', title: 'Toggle Read Aloud Assistant', cmd: 'read aloud', shortcut: 'Alt+R', icon: Volume2, color: 'text-amber-400' },
@@ -948,8 +949,18 @@ export default function useOmniboxEngine({
                 uiStore.openReadAloud?.();
                 break;
 
-            case 'recolor':
-                uiStore.toggleSiteRecolorStudio?.();
+            case 'recolor': {
+                const activeTab = spaceTabs.find(t => t.active);
+                if (!activeTab?.url || !/^https?:\/\//i.test(activeTab.url)) {
+                    showToast('Open a website first to use Site Colors Studio');
+                } else {
+                    uiStore.toggleSiteRecolor?.(true);
+                }
+                break;
+            }
+
+            case 'devices':
+                uiStore.openUserProfileTab?.('tabs');
                 break;
 
             case 'perf':

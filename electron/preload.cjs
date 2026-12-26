@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     platform: process.platform,
     arch: process.arch,
     getHardwareSpecs: () => ipcRenderer.invoke('get-hardware-specs'),
+    getDeviceInfoSync: () => ipcRenderer.sendSync('get-device-info-sync'),
 
     // Window controls
     minimize: () => ipcRenderer.send('window-minimize'),

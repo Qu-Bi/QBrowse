@@ -9,8 +9,9 @@ import {
     Code, Terminal, Briefcase, User, EyeOff, Shield, FolderOpen, Plus,
     CornerDownLeft, ChevronRight, ArrowRightLeft, Bookmark, Check, ShieldCheck,
     SlidersHorizontal, Settings, Rocket, Compass, Coffee, Folder, Heart, GitBranch, Puzzle, Palette,
-    Send, Smartphone, Laptop, PictureInPicture2
+    Send, Smartphone, Laptop, Monitor, PictureInPicture2
 } from 'lucide-react';
+import { normalizeDevicePlatform, getPlatformDisplayLabel } from '../../store/sync/syncHelpers.js';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import usePwaStore from '../../store/usePwaStore';
@@ -623,6 +624,70 @@ export default function ContextMenuProvider({ children }) {
     const remoteDeviceTabs = useSyncStore(state => state.remoteDeviceTabs) || [];
     const sendTabToDevices = useSyncStore(state => state.sendTabToDevices);
 
+    const renderSendToDeviceMenuItems = (targetTabObj, closeFn) => {
+        if (!syncUser || !syncMasterPass) {
+            return (
+                <MenuItem
+                    icon={User}
+                    label={t('pop.ctx.signInToSend', null, 'Sign in to QSync...')}
+                    onClick={() => {
+                        useUIStore.getState().openUserProfileTab?.('sync');
+                        closeFn();
+                    }}
+                />
+            );
+        }
+        return (
+            <>
+                <MenuItem
+                    icon={Globe}
+                    label={t('pop.ctx.allDevices', null, 'All QBrowse Devices')}
+                    accent
+                    onClick={() => {
+                        sendTabToDevices(targetTabObj, null);
+                        closeFn();
+                    }}
+                />
+                {remoteDeviceTabs.map((dev) => {
+                    const plat = normalizeDevicePlatform(dev?.platform, dev?.deviceId, dev?.deviceName);
+                    const osLabel = dev?.osLabel || getPlatformDisplayLabel(plat);
+                    const DevIcon = plat === 'android' || plat === 'ios'
+                        ? Smartphone
+                        : plat === 'linux'
+                            ? Terminal
+                            : plat === 'macos'
+                                ? Laptop
+                                : Monitor;
+                    const baseName = dev?.deviceName || 'QBrowse Device';
+                    const hasOsInName = osLabel && baseName.toLowerCase().includes(osLabel.toLowerCase());
+                    const label = hasOsInName || !osLabel || osLabel === 'Desktop'
+                        ? baseName
+                        : `${baseName} · ${osLabel}`;
+                    return (
+                        <MenuItem
+                            key={dev.deviceId}
+                            icon={DevIcon}
+                            label={label}
+                            onClick={() => {
+                                sendTabToDevices(targetTabObj, dev);
+                                closeFn();
+                            }}
+                        />
+                    );
+                })}
+                <MenuDivider />
+                <MenuItem
+                    icon={Settings}
+                    label={t('pop.ctx.manageDevices', null, 'Manage Devices...')}
+                    onClick={() => {
+                        useUIStore.getState().openUserProfileTab?.('tabs');
+                        closeFn();
+                    }}
+                />
+            </>
+        );
+    };
+
     // Tab store methods
     const activeSpace = useTabStore(state => state.activeSpace);
     const setActiveSpace = useTabStore(state => state.setActiveSpace);
@@ -1065,42 +1130,7 @@ export default function ContextMenuProvider({ children }) {
                                         label={t('pop.ctx.sendLinkToDevice', null, 'Send Link to Device')}
                                     >
                                         <MenuSectionHeader label={t('pop.ctx.selectDevice', null, 'Select Device')} icon={Send} />
-                                        {syncUser && syncMasterPass ? (
-                                            <>
-                                                <MenuItem
-                                                    icon={Globe}
-                                                    label={t('pop.ctx.allDevices', null, 'All QBrowse Devices')}
-                                                    accent
-                                                    onClick={() => {
-                                                        sendTabToDevices({ id: `link_${Date.now()}`, title: linkURL, url: linkURL }, null);
-                                                        closeContextMenu();
-                                                    }}
-                                                />
-                                                {remoteDeviceTabs.map((dev) => {
-                                                    const isMobile = /android|iphone|ipad|mobile|pixel|galaxy/i.test(String(dev?.deviceName || ''));
-                                                    return (
-                                                        <MenuItem
-                                                            key={dev.deviceId}
-                                                            icon={isMobile ? Smartphone : Laptop}
-                                                            label={dev.deviceName || 'QBrowse Device'}
-                                                            onClick={() => {
-                                                                sendTabToDevices({ id: `link_${Date.now()}`, title: linkURL, url: linkURL }, dev);
-                                                                closeContextMenu();
-                                                            }}
-                                                        />
-                                                    );
-                                                })}
-                                            </>
-                                        ) : (
-                                            <MenuItem
-                                                icon={User}
-                                                label={t('pop.ctx.signInToSend', null, 'Sign in to QSync...')}
-                                                onClick={() => {
-                                                    useUIStore.getState().openPopover('userProfile');
-                                                    closeContextMenu();
-                                                }}
-                                            />
-                                        )}
+                                        {renderSendToDeviceMenuItems({ id: `link_${Date.now()}`, title: linkURL, url: linkURL }, closeContextMenu)}
                                     </MenuItemWithSubmenu>
                                 )}
                                 <MenuItem
@@ -1359,42 +1389,7 @@ export default function ContextMenuProvider({ children }) {
                                         label={t('pop.ctx.sendPageToDevice', null, 'Send Page to Device')}
                                     >
                                         <MenuSectionHeader label={t('pop.ctx.selectDevice', null, 'Select Device')} icon={Send} />
-                                        {syncUser && syncMasterPass ? (
-                                            <>
-                                                <MenuItem
-                                                    icon={Globe}
-                                                    label={t('pop.ctx.allDevices', null, 'All QBrowse Devices')}
-                                                    accent
-                                                    onClick={() => {
-                                                        sendTabToDevices(activeTab || { id: `page_${Date.now()}`, title: pageURL, url: pageURL }, null);
-                                                        closeContextMenu();
-                                                    }}
-                                                />
-                                                {remoteDeviceTabs.map((dev) => {
-                                                    const isMobile = /android|iphone|ipad|mobile|pixel|galaxy/i.test(String(dev?.deviceName || ''));
-                                                    return (
-                                                        <MenuItem
-                                                            key={dev.deviceId}
-                                                            icon={isMobile ? Smartphone : Laptop}
-                                                            label={dev.deviceName || 'QBrowse Device'}
-                                                            onClick={() => {
-                                                                sendTabToDevices(activeTab || { id: `page_${Date.now()}`, title: pageURL, url: pageURL }, dev);
-                                                                closeContextMenu();
-                                                            }}
-                                                        />
-                                                    );
-                                                })}
-                                            </>
-                                        ) : (
-                                            <MenuItem
-                                                icon={User}
-                                                label={t('pop.ctx.signInToSend', null, 'Sign in to QSync...')}
-                                                onClick={() => {
-                                                    useUIStore.getState().openPopover('userProfile');
-                                                    closeContextMenu();
-                                                }}
-                                            />
-                                        )}
+                                        {renderSendToDeviceMenuItems(activeTab || { id: `page_${Date.now()}`, title: pageURL, url: pageURL }, closeContextMenu)}
                                     </MenuItemWithSubmenu>
                                 )}
                                 <MenuItem
@@ -1784,42 +1779,7 @@ export default function ContextMenuProvider({ children }) {
                                 label={t('pop.ctx.sendToDevice', null, 'Send to Device')}
                             >
                                 <MenuSectionHeader label={t('pop.ctx.selectDevice', null, 'Select Device')} icon={Send} />
-                                {syncUser && syncMasterPass ? (
-                                    <>
-                                        <MenuItem
-                                            icon={Globe}
-                                            label={t('pop.ctx.allDevices', null, 'All QBrowse Devices')}
-                                            accent
-                                            onClick={() => {
-                                                sendTabToDevices(tab, null);
-                                                closeAll();
-                                            }}
-                                        />
-                                        {remoteDeviceTabs.map((dev) => {
-                                            const isMobile = /android|iphone|ipad|mobile|pixel|galaxy/i.test(String(dev?.deviceName || ''));
-                                            return (
-                                                <MenuItem
-                                                    key={dev.deviceId}
-                                                    icon={isMobile ? Smartphone : Laptop}
-                                                    label={dev.deviceName || 'QBrowse Device'}
-                                                    onClick={() => {
-                                                        sendTabToDevices(tab, dev);
-                                                        closeAll();
-                                                    }}
-                                                />
-                                            );
-                                        })}
-                                    </>
-                                ) : (
-                                    <MenuItem
-                                        icon={User}
-                                        label={t('pop.ctx.signInToSend', null, 'Sign in to QSync...')}
-                                        onClick={() => {
-                                            useUIStore.getState().openPopover('userProfile');
-                                            closeAll();
-                                        }}
-                                    />
-                                )}
+                                {renderSendToDeviceMenuItems(tab, closeAll)}
                             </MenuItemWithSubmenu>
                         )}
 
