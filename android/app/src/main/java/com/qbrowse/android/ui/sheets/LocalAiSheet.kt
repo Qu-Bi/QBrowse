@@ -156,7 +156,7 @@ fun LocalAiSheet(
                                 )
                             }
                             Text(
-                                text = "Google restricts third-party AICore access to Pixel 9+ & Galaxy S25+ (Galaxy S24 reserves Gemini Nano for system apps).",
+                                text = "Google limits third-party AICore access to supported devices and Android builds.",
                                 color = qColors.textSecondary,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
@@ -182,7 +182,7 @@ fun LocalAiSheet(
                                 )
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "Switch to Compact LLM (GPU)",
+                                    text = "Switch to Compact LLM",
                                     color = qColors.spaceAccent,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,

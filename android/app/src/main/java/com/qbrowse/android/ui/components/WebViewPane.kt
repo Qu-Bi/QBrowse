@@ -1569,6 +1569,11 @@ private fun attachGeckoTouchListener(
     onPullToRefreshProgress: (progress: Float, triggered: Boolean) -> Unit,
     onThreeFingerTap: () -> Unit,
 ) {
+    val density = gv.resources.displayMetrics.density.coerceAtLeast(1f)
+    val startSlopPx = 56f * density
+    val triggerDistPx = 150f * density
+    val cancelUpPx = 12f * density
+    val cancelHorizPx = 28f * density
     var ptrDownX = 0f
     var ptrDownY = 0f
     var ptrTracking = false
@@ -1590,7 +1595,7 @@ private fun attachGeckoTouchListener(
                 backdropCapturer.cancelPending()
                 ptrDownX = ev.rawX
                 ptrDownY = ev.rawY
-                ptrTracking = lastScrollYProvider() <= 2 && ev.pointerCount == 1
+                ptrTracking = lastScrollYProvider() <= 0 && ev.pointerCount == 1
                 ptrActive = false
                 ptrProgress = 0f
                 tfActive = false
@@ -1628,16 +1633,32 @@ private fun attachGeckoTouchListener(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (ptrTracking && ev.pointerCount == 1) {
+                    val scrollY = lastScrollYProvider()
                     val dx = ev.rawX - ptrDownX
                     val dy = ev.rawY - ptrDownY
-                    if (!ptrActive && dy > 22f && dy > kotlin.math.abs(dx) * 1.4f && lastScrollYProvider() <= 2) {
-                        ptrActive = true
-                    }
-                    if (ptrActive) {
-                        ptrProgress = ((dy - 22f) / 180f).coerceIn(0f, 1.15f)
-                        onPullToRefreshProgress(ptrProgress, false)
-                    } else if (dy < -12f || kotlin.math.abs(dx) > 40f) {
+                    if (scrollY > 0) {
+                        if (ptrActive) {
+                            onPullToRefreshProgress(0f, false)
+                        }
                         ptrTracking = false
+                        ptrActive = false
+                        ptrProgress = 0f
+                    } else {
+                        if (!ptrActive && dy > startSlopPx && dy > kotlin.math.abs(dx) * 2.0f) {
+                            ptrActive = true
+                        }
+                        if (ptrActive) {
+                            if (dy < startSlopPx * 0.5f) {
+                                ptrActive = false
+                                ptrProgress = 0f
+                                onPullToRefreshProgress(0f, false)
+                            } else {
+                                ptrProgress = ((dy - startSlopPx) / triggerDistPx).coerceIn(0f, 1.15f)
+                                onPullToRefreshProgress(ptrProgress, false)
+                            }
+                        } else if (dy < -cancelUpPx || kotlin.math.abs(dx) > cancelHorizPx) {
+                            ptrTracking = false
+                        }
                     }
                 } else if (ptrActive) {
                     ptrTracking = false
