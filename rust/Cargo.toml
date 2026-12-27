@@ -77,7 +77,7 @@ chrono = { version = "0.4", features = ["serde"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # Shield, HTML, XML
-adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "css-validation"] }
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "css-validation"] }
 psl = "2"
 scraper = "0.20"
 ammonia = "4"
