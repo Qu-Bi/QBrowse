@@ -2770,10 +2770,12 @@ export default function WebViewContainer({ space }) {
           );
       })}
 
-      {/* Depth Focus Scrim Overlay mounted only while active Space has an open/closing overlay */}
-      {isOverlayOpenOrClosing && (
-        <div 
-          className={`absolute inset-0 z-20 pointer-events-none transition-opacity duration-200 ease-out will-change-[opacity] ${
+      {/* Depth Focus Scrim Overlay kept warm on active Space only for hitch-free fade transitions */}
+      {isSpaceActive && (
+        <div
+          className={`absolute inset-0 z-20 pointer-events-none transition-opacity duration-200 ease-out ${
+            isOverlayOpenOrClosing ? 'will-change-[opacity]' : ''
+          } ${
             isBright ? 'bg-black/[0.04]' : 'bg-black/[0.12]'
           } backdrop-blur-[1.5px] ${
             isWebviewBlurred ? 'opacity-100' : 'opacity-0'

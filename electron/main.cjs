@@ -1290,13 +1290,14 @@ app.commandLine.appendSwitch('num-raster-threads', String(Math.max(2, Math.min(4
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'default_public_interface_only');
 
-// On Linux, protect against small /dev/shm (tmpfs) causing SIGBUS / OOM crashes in Chromium renderers
+// On Linux, protect against genuinely tiny container /dev/shm (e.g. 64 MiB Docker tmpfs) causing SIGBUS/OOM
+// without pushing normal 4-8 GB laptops (512-768 MiB /dev/shm) onto disk-backed /tmp
 if (process.platform === 'linux') {
     try {
         if (typeof fsSync.statfsSync === 'function') {
             const shm = fsSync.statfsSync('/dev/shm');
             const totalShmBytes = (Number(shm.blocks) || 0) * (Number(shm.bsize) || 0);
-            if (totalShmBytes > 0 && totalShmBytes < 1024 * 1024 * 1024) {
+            if (totalShmBytes > 0 && totalShmBytes < 256 * 1024 * 1024) {
                 app.commandLine.appendSwitch('disable-dev-shm-usage');
             }
         }
@@ -1353,11 +1354,8 @@ const enabledChromiumFeatures = new Set([
 ]);
 
 if (shouldEnableBfcache) enabledChromiumFeatures.add('BackForwardCache');
-if (process.platform === 'linux' && isFlagOn('hardware-acceleration', true)) {
-    enabledChromiumFeatures.add('VaapiVideoDecodeLinuxGL');
-    enabledChromiumFeatures.add('VaapiVideoDecoder');
-    enabledChromiumFeatures.add('AcceleratedVideoDecodeLinuxZeroCopyGL');
-}
+// Electron 45 / Chromium handles native Linux Wayland video decode automatically.
+// Forcing VaapiVideoDecodeLinuxGL / AcceleratedVideoDecodeLinuxZeroCopyGL causes AMD Mesa EGL/GBM pipeline stalls.
 
 if (isFlagOn('enable-vulkan', false)) enabledChromiumFeatures.add('Vulkan');
 if (isFlagOn('force-dark-contents', false)) enabledChromiumFeatures.add('WebContentsForceDark');
@@ -1723,9 +1721,6 @@ function createWindow(options = {}) {
 
   win.on('blur', () => {
     syncPhysicalCtrlToWindowWebviews(win, false);
-    if (!hasActiveMediaPlayback()) {
-      try { win.webContents.setBackgroundThrottling(true); } catch (_) {}
-    }
     emitWindowFocusState(win, { isFocused: false });
     try {
       if (!win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {

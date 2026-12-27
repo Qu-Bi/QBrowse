@@ -1565,10 +1565,8 @@ html.no-glass .liquid-glass-surface {
   -webkit-backdrop-filter: none !important;
 }
 
-html.eco-mode [class*="backdrop-blur"],
 html.eco-mode [data-context-menu],
-html.eco-mode .liquid-glass-surface,
-html.eco-mode [style*="backdrop-filter"] {
+html.eco-mode .liquid-glass-surface {
   backdrop-filter: blur(10px) saturate(1.18) !important;
   -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
