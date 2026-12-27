@@ -17,6 +17,7 @@ import com.qbrowse.android.data.LocalAiEngine
 import com.qbrowse.android.data.OfflineReadingStore
 import com.qbrowse.android.data.PreferencesRepository
 import com.qbrowse.android.data.QSyncClient
+import com.qbrowse.android.data.FcmTokenRegistrar
 import com.qbrowse.android.data.QSyncNotificationWorker
 import com.qbrowse.android.data.QSyncSession
 import com.qbrowse.android.data.TorManager
@@ -2028,10 +2029,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(qSyncPrefs = next) }
         viewModelScope.launch { prefsRepo.setQSyncPrefs(next) }
         val signedIn = qSyncSession.uid.isNotBlank() && qSyncSession.refreshToken.isNotBlank()
+        val appCtx = getApplication<Application>().applicationContext
         QSyncNotificationWorker.schedule(
-            getApplication<Application>().applicationContext,
+            appCtx,
             signedIn && next.pushNotificationsEnabled,
         )
+        if (signedIn) {
+            viewModelScope.launch {
+                val token = getFreshIdToken(qSyncSession.refreshToken) ?: return@launch
+                FcmTokenRegistrar.syncTokenToFirestore(
+                    context = appCtx,
+                    uid = qSyncSession.uid,
+                    idToken = token,
+                    deviceId = getAndroidSyncDeviceId(),
+                    enabled = next.pushNotificationsEnabled,
+                )
+            }
+        }
     }
 
     fun updateGlobalScratchpad(text: String) {
@@ -2398,9 +2412,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
 
         prefsRepo.setLastNotifiedDesktopTabUrls(pull.desktopTabs.map { it.url }.toSet())
+        val appCtx = getApplication<Application>().applicationContext
         QSyncNotificationWorker.schedule(
-            getApplication<Application>().applicationContext,
+            appCtx,
             syncPrefs.pushNotificationsEnabled,
+        )
+        FcmTokenRegistrar.syncTokenToFirestore(
+            context = appCtx,
+            uid = uid,
+            idToken = idToken,
+            deviceId = devId,
+            enabled = syncPrefs.pushNotificationsEnabled,
         )
 
         val filteredRemoteTabs = filterActiveRemoteTabs(

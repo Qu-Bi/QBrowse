@@ -4,6 +4,10 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
 }
 
+if (file("google-services.json").exists()) {
+  apply(plugin = "com.google.gms.google-services")
+}
+
 android {
   namespace = "com.qbrowse.android"
   compileSdk = 36
@@ -135,6 +139,8 @@ dependencies {
   implementation("androidx.work:work-runtime-ktx:2.10.0")
   implementation("com.google.mlkit:genai-prompt:1.0.0")
   implementation("com.google.mediapipe:tasks-genai:0.10.35")
+  implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+  implementation("com.google.firebase:firebase-messaging")
 
   // CameraX + ZXing for built-in Omnibox QR & Barcode Scanner
   implementation("androidx.camera:camera-core:1.4.2")

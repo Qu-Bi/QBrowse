@@ -836,7 +836,68 @@ object QSyncClient {
             "?updateMask.fieldPaths=devices.%60$encodedKey%60" +
             "&updateMask.fieldPaths=deviceTabs.%60$encodedKey%60" +
             "&updateMask.fieldPaths=deviceAliases.%60$encodedKey%60" +
-            "&updateMask.fieldPaths=deviceInbox.%60$encodedKey%60"
+            "&updateMask.fieldPaths=deviceInbox.%60$encodedKey%60" +
+            "&updateMask.fieldPaths=fcmTokens.%60$encodedKey%60"
+        val body = JSONObject().put("fields", JSONObject())
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun saveFcmToken(
+        uid: String,
+        idToken: String,
+        deviceKey: String,
+        token: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || deviceKey.isBlank() || token.isBlank()) {
+            return@withContext false
+        }
+        val safeKey = deviceKey.replace("`", "")
+        val encodedKey = java.net.URLEncoder.encode(safeKey, "UTF-8")
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=fcmTokens.%60$encodedKey%60"
+        val nowIso = java.time.Instant.now().toString()
+        val entryFields = JSONObject()
+            .put("token", JSONObject().put("stringValue", token.trim()))
+            .put("updatedAt", JSONObject().put("stringValue", nowIso))
+            .put("platform", JSONObject().put("stringValue", "android"))
+        val body = JSONObject().put(
+            "fields",
+            JSONObject().put(
+                "fcmTokens",
+                JSONObject().put(
+                    "mapValue",
+                    JSONObject().put(
+                        "fields",
+                        JSONObject().put(safeKey, JSONObject().put("mapValue", JSONObject().put("fields", entryFields))),
+                    ),
+                ),
+            ),
+        )
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $idToken")
+                .patch(body.toString().toRequestBody(jsonMedia))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    suspend fun removeFcmToken(
+        uid: String,
+        idToken: String,
+        deviceKey: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || deviceKey.isBlank()) return@withContext false
+        val safeKey = deviceKey.replace("`", "")
+        val encodedKey = java.net.URLEncoder.encode(safeKey, "UTF-8")
+        val url = "https://firestore.googleapis.com/v1/projects/${BuildConfig.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/$uid?updateMask.fieldPaths=fcmTokens.%60$encodedKey%60"
         val body = JSONObject().put("fields", JSONObject())
         runCatching {
             val req = Request.Builder()

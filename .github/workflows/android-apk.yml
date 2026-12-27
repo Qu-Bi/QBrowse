@@ -100,6 +100,18 @@ jobs:
           fi
           keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -iE 'Owner|SHA256' || true
 
+      - name: Restore Firebase google-services.json (if configured)
+        shell: bash
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+            echo "Restored android/app/google-services.json from secret (FCM enabled)."
+          else
+            echo "ANDROID_GOOGLE_SERVICES_JSON_BASE64 not set — building without google-services.json."
+          fi
+
       - name: Run Unit Tests & Build Release APK (arm64-v8a)
         shell: bash
         run: |
