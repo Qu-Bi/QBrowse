@@ -1,0 +1,686 @@
+name: Electron & Chromium Security Maintenance
+
+on:
+  schedule:
+    # Twice weekly: Mondays and Thursdays at 09:00 UTC
+    - cron: "0 9 * * 1,4"
+  workflow_dispatch:
+    inputs:
+      force_refresh_release:
+        description: "Rebuild and refresh latest release installers even if Electron is already up to date"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: electron-maintenance
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-electron:
+    name: Check Upstream Electron Releases
+    runs-on: ubuntu-latest
+    outputs:
+      current_version: ${{ steps.check.outputs.current_version }}
+      current_major: ${{ steps.check.outputs.current_major }}
+      has_patch_update: ${{ steps.check.outputs.has_patch_update }}
+      patch_version: ${{ steps.check.outputs.patch_version }}
+      patch_chrome: ${{ steps.check.outputs.patch_chrome }}
+      has_major_update: ${{ steps.check.outputs.has_major_update }}
+      major_version: ${{ steps.check.outputs.major_version }}
+      major_chrome: ${{ steps.check.outputs.major_chrome }}
+      latest_release_tag: ${{ steps.check.outputs.latest_release_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch release tags
+        run: git fetch --tags --force
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.x"
+
+      - name: Inspect Electron releases
+        id: check
+        run: node scripts/check-electron-update.cjs --github-output
+
+  open-major-pr:
+    name: Open Manual-Review PR (Major Electron)
+    needs: [check-electron]
+    if: needs.check-electron.outputs.has_major_update == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.x"
+          cache: "npm"
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Install system build & headless display tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config xvfb
+
+      - name: Bump Electron major version on branch
+        env:
+          MAJOR_VERSION: ${{ needs.check-electron.outputs.major_version }}
+        run: |
+          BRANCH="chore/electron-major-v${MAJOR_VERSION}"
+          git checkout -B "$BRANCH"
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.devDependencies.electron = '^' + process.env.MAJOR_VERSION;
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+          npm install
+          chmod +x node_modules/.bin/vite node_modules/.bin/electron-builder || true
+
+      - name: Build Rust Core, Preload & Web Bundle
+        id: build
+        continue-on-error: true
+        run: |
+          npm run build:rust
+          npm run build:preload
+          npx vite build
+
+      - name: Run Lint & Unit Tests
+        id: tests
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          npm run lint
+          npm run test:unit
+
+      - name: Run Electron Runtime Smoke Test
+        id: smoke
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: npm run test:smoke
+
+      - name: Push branch and open/update manual-review PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAJOR_VERSION: ${{ needs.check-electron.outputs.major_version }}
+          MAJOR_CHROME: ${{ needs.check-electron.outputs.major_chrome }}
+          CURRENT_VERSION: ${{ needs.check-electron.outputs.current_version }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+        run: |
+          BRANCH="chore/electron-major-v${MAJOR_VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git diff --cached --quiet || git commit -m "chore(electron): bump Electron to v${MAJOR_VERSION} (Chromium ${MAJOR_CHROME}) [manual review]"
+          git push --force-with-lease origin "$BRANCH"
+
+          cat > pr-body.md <<EOF
+          ## Major Electron / Chromium Upgrade — Manual Review Required
+
+          - **Electron:** \`v${CURRENT_VERSION}\` → \`v${MAJOR_VERSION}\`
+          - **Chromium:** \`${MAJOR_CHROME || 'see Electron release notes'}\`
+          - **Automated checks:**
+            - Build (Rust + preload + Vite): \`${BUILD_OUTCOME}\`
+            - Lint + Unit tests: \`${TEST_OUTCOME}\`
+            - Runtime smoke test (\`npm run test:smoke\`): \`${SMOKE_OUTCOME}\`
+
+          > **Note:** Major Electron updates are **never** auto-merged and never modify existing release artifacts.
+
+          ### Manual Audit Checklist
+          - [ ] Review Electron \`v${MAJOR_VERSION}\` breaking changes and \`electron-builder\` compatibility
+          - [ ] Audit Chromium command-line flags in \`electron/main.cjs\` (\`FedCm*\`, \`BackForwardCache\`, \`V8VmFuture\`, \`PostQuantumKyber\`, GPU/Wayland flags)
+          - [ ] Sanity-test on Windows and Linux Wayland (animations, blur, `<webview>`, OAuth popups, DevTools)
+          - [ ] Merge manually once verified, then cut the next release tag when ready
+          EOF
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          TITLE="chore(electron): upgrade Electron to v${MAJOR_VERSION} (Chromium ${MAJOR_CHROME || 'major'})"
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "$TITLE" --body-file pr-body.md
+          else
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file pr-body.md
+          fi
+
+  commit-patch-main:
+    name: Verify & Apply Same-Major Electron Patch on main
+    needs: [check-electron]
+    if: needs.check-electron.outputs.has_patch_update == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.x"
+          cache: "npm"
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Install system build & headless display tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config xvfb
+
+      - name: Bump Electron patch/minor version
+        env:
+          PATCH_VERSION: ${{ needs.check-electron.outputs.patch_version }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.devDependencies.electron = '^' + process.env.PATCH_VERSION;
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+          npm install
+          chmod +x node_modules/.bin/vite node_modules/.bin/electron-builder || true
+
+      - name: Build, Test & Smoke-Test Patched Electron
+        run: |
+          npm run build:rust
+          npm run build:preload
+          npx vite build
+          npm run lint
+          npm run test:unit
+          npm run test:smoke
+
+      - name: Commit & push Electron security update to main
+        env:
+          PATCH_VERSION: ${{ needs.check-electron.outputs.patch_version }}
+          PATCH_CHROME: ${{ needs.check-electron.outputs.patch_chrome }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(electron): security update Electron to v${PATCH_VERSION} (Chromium ${PATCH_CHROME}) [skip ci]"
+          git push origin main
+
+  refresh-windows:
+    name: Refresh Windows Release Installers
+    needs: [check-electron, commit-patch-main]
+    if: always() && needs.check-electron.result == 'success' && (needs.commit-patch-main.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.force_refresh_release && needs.commit-patch-main.result == 'skipped')) && needs.check-electron.outputs.latest_release_tag != ''
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check-electron.outputs.latest_release_tag }}
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.x"
+          cache: "npm"
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Apply target Electron version on release tag workspace
+        shell: bash
+        env:
+          HAS_PATCH: ${{ needs.check-electron.outputs.has_patch_update }}
+          PATCH_VERSION: ${{ needs.check-electron.outputs.patch_version }}
+          CURRENT_VERSION: ${{ needs.check-electron.outputs.current_version }}
+        run: |
+          if [ "$HAS_PATCH" = "true" ]; then
+            TARGET="$PATCH_VERSION"
+          else
+            TARGET="$CURRENT_VERSION"
+          fi
+          echo "TARGET_ELECTRON=$TARGET"
+          TARGET="$TARGET" node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.devDependencies.electron = '^' + process.env.TARGET;
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+          npm install
+
+      - name: Build Rust Core & Optional Smoke Test
+        shell: bash
+        run: |
+          npm run build:rust
+          npm run build:preload
+          npx vite build
+          if [ -f scripts/run-smoke-test.cjs ]; then
+            npm run test:smoke
+          else
+            echo "scripts/run-smoke-test.cjs not present on this release tag yet (already verified on main)."
+          fi
+
+      - name: Build Windows Offline NSIS Installer
+        run: npm run build:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET || secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID || secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+
+      - name: Build Custom Rust Web Installer
+        shell: bash
+        run: |
+          npm run build:installer
+          ls -la dist_electron/QBrowse-Web-Setup-*.exe
+
+      - name: Upload Windows Patch Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbrowse-patch-windows
+          path: |
+            dist_electron/QBrowse-Setup-*.exe
+            dist_electron/QBrowse-Web-Setup-*.exe
+            dist_electron/*.blockmap
+            dist_electron/latest.yml
+
+  refresh-linux:
+    name: Refresh Linux Release Packages
+    needs: [check-electron, commit-patch-main]
+    if: always() && needs.check-electron.result == 'success' && (needs.commit-patch-main.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.force_refresh_release && needs.commit-patch-main.result == 'skipped')) && needs.check-electron.outputs.latest_release_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check-electron.outputs.latest_release_tag }}
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.x"
+          cache: "npm"
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Install system packaging & display tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libarchive-tools rpm xvfb
+
+      - name: Apply target Electron version on release tag workspace
+        env:
+          HAS_PATCH: ${{ needs.check-electron.outputs.has_patch_update }}
+          PATCH_VERSION: ${{ needs.check-electron.outputs.patch_version }}
+          CURRENT_VERSION: ${{ needs.check-electron.outputs.current_version }}
+        run: |
+          if [ "$HAS_PATCH" = "true" ]; then
+            TARGET="$PATCH_VERSION"
+          else
+            TARGET="$CURRENT_VERSION"
+          fi
+          TARGET="$TARGET" node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.devDependencies.electron = '^' + process.env.TARGET;
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+          npm install
+          chmod +x node_modules/.bin/vite node_modules/.bin/electron-builder || true
+
+      - name: Build Rust Core & Optional Smoke Test
+        run: |
+          npm run build:rust
+          npm run build:preload
+          npx vite build
+          if [ -f scripts/run-smoke-test.cjs ]; then
+            npm run test:smoke
+          else
+            echo "scripts/run-smoke-test.cjs not present on this release tag yet (already verified on main)."
+          fi
+
+      - name: Download Linux AI Binaries
+        run: |
+          mkdir -p electron/bin
+          curl -L -o /tmp/llama.zip https://github.com/ggml-org/llama.cpp/releases/download/b4528/llama-b4528-bin-ubuntu-x64.zip || true
+          unzip -o /tmp/llama.zip -d electron/bin/ || true
+          rm -f /tmp/llama.zip
+          chmod +x electron/bin/* || true
+
+      - name: Build Linux Packages
+        run: npm run build:linux
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET || secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID || secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+
+      - name: Upload Linux Patch Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbrowse-patch-linux
+          path: |
+            dist_electron/*.deb
+            dist_electron/*.rpm
+            dist_electron/*.AppImage
+            dist_electron/*.pacman
+            dist_electron/*.tar.gz
+            dist_electron/*.blockmap
+            dist_electron/latest-linux*.yml
+
+  refresh-macos:
+    name: Refresh macOS Release Packages (Apple Silicon)
+    needs: [check-electron, commit-patch-main]
+    if: always() && needs.check-electron.result == 'success' && (needs.commit-patch-main.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.force_refresh_release && needs.commit-patch-main.result == 'skipped')) && needs.check-electron.outputs.latest_release_tag != ''
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check-electron.outputs.latest_release_tag }}
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.x"
+          cache: "npm"
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Apply target Electron version on release tag workspace
+        env:
+          HAS_PATCH: ${{ needs.check-electron.outputs.has_patch_update }}
+          PATCH_VERSION: ${{ needs.check-electron.outputs.patch_version }}
+          CURRENT_VERSION: ${{ needs.check-electron.outputs.current_version }}
+        run: |
+          if [ "$HAS_PATCH" = "true" ]; then
+            TARGET="$PATCH_VERSION"
+          else
+            TARGET="$CURRENT_VERSION"
+          fi
+          TARGET="$TARGET" node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.devDependencies.electron = '^' + process.env.TARGET;
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+          npm install
+
+      - name: Build Rust Core & Optional Smoke Test
+        run: |
+          npm run build:rust
+          npm run build:preload
+          npx vite build
+          if [ -f scripts/run-smoke-test.cjs ]; then
+            npm run test:smoke
+          else
+            echo "scripts/run-smoke-test.cjs not present on this release tag yet (already verified on main)."
+          fi
+
+      - name: Build macOS Packages
+        run: npm run build:mac
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN || secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET || secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID || secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID || secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MEASUREMENT_ID: ${{ vars.VITE_FIREBASE_MEASUREMENT_ID || secrets.VITE_FIREBASE_MEASUREMENT_ID }}
+
+      - name: Verify macOS Artifacts
+        run: codesign --verify --deep --strict dist_electron/mac-arm64/QBrowse.app
+
+      - name: Upload macOS Patch Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbrowse-patch-macos
+          path: |
+            dist_electron/*.dmg
+            dist_electron/*.zip
+            dist_electron/*.blockmap
+            dist_electron/latest-mac.yml
+
+  refresh-release-assets:
+    name: Overwrite Assets on Latest GitHub Release
+    needs: [check-electron, refresh-windows, refresh-linux, refresh-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Download All Patched Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-dist
+          merge-multiple: true
+
+      - name: Prepare Metadata & Overwrite Release Assets In-Place
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check-electron.outputs.latest_release_tag }}
+          HAS_PATCH: ${{ needs.check-electron.outputs.has_patch_update }}
+          PATCH_VERSION: ${{ needs.check-electron.outputs.patch_version }}
+          PATCH_CHROME: ${{ needs.check-electron.outputs.patch_chrome }}
+          CURRENT_VERSION: ${{ needs.check-electron.outputs.current_version }}
+        run: |
+          cd release-dist
+          test -f latest.yml
+          test -f latest-linux.yml
+          cp latest.yml rust.yml
+          cp latest-linux.yml rust-linux.yml
+          ls -la
+          gh release upload "$TAG" ./* --clobber
+          cd ..
+
+          if [ "$HAS_PATCH" = "true" ]; then
+            ELEC_VER="$PATCH_VERSION"
+            CHROME_VER="$PATCH_CHROME"
+          else
+            ELEC_VER="$CURRENT_VERSION"
+            CHROME_VER=""
+          fi
+
+          gh release view "$TAG" --json body --jq '.body // ""' > current-notes.md
+          ELEC_VER="$ELEC_VER" CHROME_VER="$CHROME_VER" TAG="$TAG" node -e "
+            const fs = require('fs');
+            const { upsertSecurityRefreshNote } = require('./scripts/electron-update-utils.cjs');
+            const body = fs.readFileSync('current-notes.md', 'utf8');
+            const next = upsertSecurityRefreshNote(body, {
+              tag: process.env.TAG,
+              electronVersion: process.env.ELEC_VER,
+              chromeVersion: process.env.CHROME_VER
+            });
+            fs.writeFileSync('updated-notes.md', next, 'utf8');
+          "
+          gh release edit "$TAG" --notes-file updated-notes.md
+
+  refresh-homebrew:
+    name: Update Homebrew Tap Cask SHA-256
+    needs: [check-electron, refresh-release-assets]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Homebrew Tap Token
+        id: check-token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "HOMEBREW_TAP_TOKEN secret is not configured; skipping Homebrew tap update."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.check-token.outputs.enabled == 'true'
+        with:
+          ref: main
+
+      - name: Download macOS Patch Artifact
+        if: steps.check-token.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: qbrowse-patch-macos
+          path: mac-dist
+
+      - name: Regenerate & Push Cask
+        if: steps.check-token.outputs.enabled == 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ needs.check-electron.outputs.latest_release_tag }}
+        run: |
+          VERSION="${TAG#v}"
+          DMG_FILE="$(ls mac-dist/QBrowse-*-arm64.dmg | head -n 1)"
+          SHA256="$(sha256sum "$DMG_FILE" | awk '{print $1}')"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/Qu-Bi/homebrew-tap.git" homebrew-tap
+          node scripts/generate-homebrew-cask.cjs --version "$VERSION" --sha256 "$SHA256" --out homebrew-tap/Casks/qbrowse.rb
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/qbrowse.rb
+          git diff --cached --quiet || (git commit -m "qbrowse ${VERSION} (Electron security refresh)" && git push)
+
+  refresh-aur:
+    name: Update Arch AUR PKGBUILD & pkgrel
+    needs: [check-electron, refresh-release-assets]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check AUR SSH Key
+        id: check-key
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -n "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "AUR_SSH_PRIVATE_KEY secret is not configured; skipping AUR update."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.check-key.outputs.enabled == 'true'
+        with:
+          ref: main
+
+      - name: Download Linux Patch Artifact
+        if: steps.check-key.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: qbrowse-patch-linux
+          path: linux-dist
+
+      - name: Regenerate & Push PKGBUILD
+        if: steps.check-key.outputs.enabled == 'true'
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          TAG: ${{ needs.check-electron.outputs.latest_release_tag }}
+        run: |
+          VERSION="${TAG#v}"
+          DEB_FILE="$(ls linux-dist/qbrowse_*_amd64.deb | head -n 1)"
+          SHA256="$(sha256sum "$DEB_FILE" | awk '{print $1}')"
+          mkdir -p ~/.ssh
+          echo "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur_key
+          chmod 600 ~/.ssh/aur_key
+          ssh-keyscan aur.archlinux.org >> ~/.ssh/known_hosts
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/aur_key -o IdentitiesOnly=yes" git clone ssh://aur@aur.archlinux.org/qbrowse-bin.git aur-repo
+          OLD_VER="$(grep -E '^pkgver=' aur-repo/PKGBUILD | head -n 1 | cut -d= -f2 || true)"
+          OLD_REL="$(grep -E '^pkgrel=' aur-repo/PKGBUILD | head -n 1 | cut -d= -f2 || echo 1)"
+          if [ "$OLD_VER" = "$VERSION" ]; then
+            NEXT_PKGREL="$((OLD_REL + 1))"
+          else
+            NEXT_PKGREL="1"
+          fi
+          node scripts/generate-aur-pkgbuild.cjs --version "$VERSION" --pkgrel "$NEXT_PKGREL" --sha256 "$SHA256" --outdir aur-repo
+          cd aur-repo
+          git config user.name "QuBI"
+          git config user.email "qu@qubirpi3b.tk"
+          git add PKGBUILD .SRCINFO
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/aur_key -o IdentitiesOnly=yes" bash -c 'git diff --cached --quiet || (git commit -m "Update to '"${VERSION}-${NEXT_PKGREL}"' (Electron security refresh)" && git push)'
+
+  refresh-winget:
+    name: Submit WinGet Hash Update PR
+    needs: [check-electron, refresh-release-assets]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check WinGet Token
+        id: check-token
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -n "$WINGET_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "WINGET_TOKEN secret is not configured; skipping WinGet submission."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Submit WinGet Hash Update PR
+        id: submit-winget
+        continue-on-error: true
+        if: steps.check-token.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: QuBI.QBrowse
+          version: ${{ needs.check-electron.outputs.latest_release_tag }}
+          installers-regex: '^QBrowse-Setup-.*-x64\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}
+
+      - name: Log WinGet Result Note
+        if: steps.check-token.outputs.enabled == 'true' && steps.submit-winget.outcome == 'failure'
+        run: |
+          echo "### WinGet Hash Update Note" >> "$GITHUB_STEP_SUMMARY"
+          echo "WinGet rejected or failed to update the existing manifest hash for \`${{ needs.check-electron.outputs.latest_release_tag }}\`. Note that \`microsoft/winget-pkgs\` often restricts in-place binary hash swaps on an already-published version; cutting a new manual tag will publish cleanly." >> "$GITHUB_STEP_SUMMARY"

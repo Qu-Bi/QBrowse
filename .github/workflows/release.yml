@@ -70,6 +70,13 @@ jobs:
           cargo test --workspace --release --manifest-path rust/Cargo.toml
           node tests/verify_rust_parity.cjs
 
+      - name: Run Electron Runtime Smoke Test
+        shell: bash
+        run: |
+          npm run build:preload
+          npx vite build
+          npm run test:smoke
+
       - name: Build Windows Offline NSIS Installer
         run: npm run build:win
         env:
@@ -141,7 +148,7 @@ jobs:
       - name: Install system packaging & Rust build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libarchive-tools rpm
+          sudo apt-get install -y build-essential pkg-config libarchive-tools rpm xvfb
 
       - name: Install dependencies
         run: |
@@ -159,6 +166,12 @@ jobs:
           node tests/verify_rust_parity.cjs
           npm run lint
           npm run test:unit
+
+      - name: Run Electron Runtime Smoke Test
+        run: |
+          npm run build:preload
+          npx vite build
+          npm run test:smoke
 
       - name: Download Linux AI Binaries
         run: |
@@ -242,6 +255,12 @@ jobs:
           test -f electron/native/qbrowse-core.darwin-arm64.node
           cargo test --workspace --release --manifest-path rust/Cargo.toml
           node tests/verify_rust_parity.cjs
+
+      - name: Run Electron Runtime Smoke Test
+        run: |
+          npm run build:preload
+          npx vite build
+          npm run test:smoke
 
       - name: Build macOS Packages
         run: npm run build:mac

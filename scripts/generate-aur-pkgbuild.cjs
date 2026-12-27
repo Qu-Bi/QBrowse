@@ -7,6 +7,7 @@ function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--version' && argv[i + 1]) out.version = argv[++i].replace(/^v/, '');
+    else if (argv[i] === '--pkgrel' && argv[i + 1]) out.pkgrel = argv[++i];
     else if (argv[i] === '--sha256' && argv[i + 1]) out.sha256 = argv[++i];
     else if (argv[i] === '--outdir' && argv[i + 1]) out.outdir = argv[++i];
   }
@@ -18,12 +19,14 @@ function main() {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const args = parseArgs(process.argv.slice(2));
   const version = args.version || pkg.version;
+  const parsedPkgrel = Number.parseInt(args.pkgrel || '1', 10);
+  const pkgrel = Number.isFinite(parsedPkgrel) && parsedPkgrel > 0 ? parsedPkgrel : 1;
   const sha256 = args.sha256 || 'SKIP';
 
   const pkgbuild = `# Maintainer: QuBI <qu@qubirpi3b.tk>
 pkgname=qbrowse-bin
 pkgver=${version}
-pkgrel=1
+pkgrel=${pkgrel}
 pkgdesc="Privacy-first desktop browser powered by an in-process Rust core"
 arch=('x86_64')
 url="https://github.com/Qu-Bi/QBrowse"
@@ -48,7 +51,7 @@ package() {
   const srcinfo = `pkgbase = qbrowse-bin
 \tpkgdesc = Privacy-first desktop browser powered by an in-process Rust core
 \tpkgver = ${version}
-\tpkgrel = 1
+\tpkgrel = ${pkgrel}
 \turl = https://github.com/Qu-Bi/QBrowse
 \tarch = x86_64
 \tlicense = MIT

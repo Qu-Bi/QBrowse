@@ -1170,7 +1170,19 @@ if (process.platform === 'win32') {
 }
 
 // Single Instance Lock for Default Browser link routing
-const gotTheLock = app.requestSingleInstanceLock();
+const isSmokeTestMode = process.env.QBROWSE_SMOKE_TEST === '1';
+const smokeTestErrors = [];
+if (isSmokeTestMode && process.env.QBROWSE_SMOKE_USER_DATA) {
+    try { app.setPath('userData', process.env.QBROWSE_SMOKE_USER_DATA); } catch (_) {}
+}
+if (isSmokeTestMode) {
+    app.on('render-process-gone', (_event, wc, details) => {
+        if (details?.reason && details.reason !== 'clean-exit') {
+            smokeTestErrors.push(`render-process-gone (${wc?.getType?.() || 'unknown'}): ${details.reason}`);
+        }
+    });
+}
+const gotTheLock = isSmokeTestMode ? true : app.requestSingleInstanceLock();
 let initialUrlToOpen = null;
 
 const extractUrlFromArgs = (argv, workingDirectory = null) => {
@@ -1761,6 +1773,9 @@ function createWindow(options = {}) {
     const level = event?.level ?? 0;
     const message = event?.message ?? '';
     if (typeof message !== 'string') return;
+    if (isSmokeTestMode && (message.includes('App Crashed') || message.includes('Uncaught '))) {
+      smokeTestErrors.push(message.slice(0, 300));
+    }
     if (message.startsWith('[WebView') || message.includes('CONSOLE:')) return;
     if (level >= 3 || message.includes('App Crashed')) {
       console.log(`[Renderer] ${message}`);
@@ -4649,29 +4664,115 @@ app.whenReady().then(() => {
 
 // AI IPC
 
-if (process.env.QBROWSE_SMOKE_TEST === '1') {
-    app.whenReady().then(() => {
+if (isSmokeTestMode) {
+    app.whenReady().then(async () => {
         const startTs = Date.now();
-        setTimeout(() => {
-            try {
-                const metrics = app.getAppMetrics();
-                const totalWorkingSetKB = metrics.reduce((sum, m) => sum + (m.memory?.workingSetSize || 0), 0);
-                console.log(JSON.stringify({
-                    smokeOk: true,
-                    rustAvailable: rustBridge.isAvailable(),
-                    rustVersion: rustBridge.version(),
-                    windowCount: BrowserWindow.getAllWindows().length,
-                    processCount: metrics.length,
-                    totalWorkingSetMB: Number((totalWorkingSetKB / 1024).toFixed(2)),
-                    elapsedMs: Date.now() - startTs
-                }));
-            } catch (err) {
-                console.error('SMOKE_TEST_ERROR:', err);
-                process.exitCode = 1;
-            } finally {
-                app.quit();
+        let smokeOk = false;
+        let payload = null;
+        try {
+            const waitForMainWindow = () => new Promise((resolve) => {
+                const deadline = Date.now() + 15000;
+                const check = () => {
+                    const win = mainWindow && !mainWindow.isDestroyed()
+                        ? mainWindow
+                        : BrowserWindow.getAllWindows().find((w) => w && !w.isDestroyed());
+                    if (win && win.webContents && !win.webContents.isDestroyed()) {
+                        if (!win.webContents.isLoading()) {
+                            return resolve(win);
+                        }
+                        let settled = false;
+                        const finish = () => {
+                            if (settled) return;
+                            settled = true;
+                            resolve(win);
+                        };
+                        win.webContents.once('did-finish-load', finish);
+                        win.webContents.once('did-fail-load', finish);
+                        setTimeout(finish, Math.max(500, deadline - Date.now()));
+                        return;
+                    }
+                    if (Date.now() >= deadline) return resolve(null);
+                    setTimeout(check, 150);
+                };
+                check();
+            });
+
+            const win = await waitForMainWindow();
+            let probe = { uiRendered: false, preloadOk: false, webviewReady: false, webviewDetail: 'no-window' };
+            if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+                await new Promise((r) => setTimeout(r, 1200));
+                probe = await win.webContents.executeJavaScript(`
+                    (async () => {
+                        const root = document.getElementById('root');
+                        const uiRendered = Boolean(root && root.childElementCount > 0);
+                        const preloadOk = typeof window.electronAPI?.getAppMetrics === 'function';
+                        let webviewReady = false;
+                        let webviewDetail = 'skipped';
+                        try {
+                            const wv = document.createElement('webview');
+                            wv.setAttribute('src', 'data:text/html,<title>qbrowse-smoke-ok</title><h1>ok</h1>');
+                            wv.setAttribute('style', 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;z-index:-1;');
+                            webviewReady = await new Promise((resolve) => {
+                                let done = false;
+                                const finish = (ok, detail) => {
+                                    if (done) return;
+                                    done = true;
+                                    webviewDetail = detail;
+                                    resolve(ok);
+                                };
+                                const timer = setTimeout(() => finish(false, 'timeout'), 6000);
+                                wv.addEventListener('dom-ready', () => { clearTimeout(timer); finish(true, 'dom-ready'); }, { once: true });
+                                wv.addEventListener('did-fail-load', (e) => { clearTimeout(timer); finish(false, 'did-fail-load:' + (e && e.errorCode)); }, { once: true });
+                                document.body.appendChild(wv);
+                            });
+                            try { wv.remove(); } catch (_) {}
+                        } catch (err) {
+                            webviewDetail = String(err && err.message || err);
+                        }
+                        return { uiRendered, preloadOk, webviewReady, webviewDetail };
+                    })()
+                `, true);
             }
-        }, 3500);
+
+            const metrics = app.getAppMetrics();
+            const totalWorkingSetKB = metrics.reduce((sum, m) => sum + (m.memory?.workingSetSize || 0), 0);
+            const rustAvailable = rustBridge.isAvailable();
+            const windowCount = BrowserWindow.getAllWindows().length;
+            smokeOk = Boolean(
+                rustAvailable &&
+                windowCount > 0 &&
+                probe.uiRendered &&
+                probe.preloadOk &&
+                probe.webviewReady &&
+                smokeTestErrors.length === 0
+            );
+            payload = {
+                smokeOk,
+                electronVersion: process.versions.electron || '',
+                chromeVersion: process.versions.chrome || '',
+                nodeVersion: process.versions.node || '',
+                rustAvailable,
+                rustVersion: rustBridge.version(),
+                windowCount,
+                processCount: metrics.length,
+                uiRendered: Boolean(probe.uiRendered),
+                preloadOk: Boolean(probe.preloadOk),
+                webviewReady: Boolean(probe.webviewReady),
+                webviewDetail: probe.webviewDetail || '',
+                smokeErrors: smokeTestErrors,
+                totalWorkingSetMB: Number((totalWorkingSetKB / 1024).toFixed(2)),
+                elapsedMs: Date.now() - startTs
+            };
+            console.log(`QBROWSE_SMOKE_RESULT:${JSON.stringify(payload)}`);
+        } catch (err) {
+            console.error('SMOKE_TEST_ERROR:', err);
+            smokeOk = false;
+        } finally {
+            process.exitCode = smokeOk ? 0 : 1;
+            const exitCode = smokeOk ? 0 : 1;
+            setTimeout(() => process.exit(exitCode), 2000).unref();
+            app.quit();
+        }
     });
 }
 

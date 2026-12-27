@@ -8,6 +8,11 @@ const rustBridge = require('./rustBridge.cjs');
 
 const aiApiToken = crypto.randomBytes(32).toString('hex');
 
+function getAiUserAgent() {
+    const chromeVer = (process.versions && process.versions.chrome) || '134.0.0.0';
+    return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) QBrowse/1.0 Chrome/${chromeVer} Safari/537.36`;
+}
+
 const httpsAgent = new https.Agent({
     keepAlive: true
 });
@@ -573,7 +578,7 @@ async function startLlamaServer(options = {}, onLog, onStatusChange) {
                 const client = url.startsWith('https') ? https : http;
                 const reqOptions = {
                     headers: {
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) QBrowse/1.0 Chrome/120.0.0.0 Safari/537.36',
+                        'User-Agent': getAiUserAgent(),
                         'Accept': '*/*'
                     }
                 };
@@ -935,7 +940,7 @@ async function updateEngine(onStatusChange = null) {
             const client = url.startsWith('https') ? https : http;
             const reqOptions = {
                 headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) QBrowse/1.0 Chrome/120.0.0.0 Safari/537.36',
+                    'User-Agent': getAiUserAgent(),
                     'Accept': '*/*'
                 }
             };
@@ -1082,7 +1087,7 @@ function downloadModel(modelUrl, targetFilename, onProgress) {
             const client = url.startsWith('https') ? https : http;
             const reqOptions = {
                 headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) QBrowse/1.0 Chrome/120.0.0.0 Safari/537.36',
+                    'User-Agent': getAiUserAgent(),
                     'Accept': '*/*'
                 }
             };
