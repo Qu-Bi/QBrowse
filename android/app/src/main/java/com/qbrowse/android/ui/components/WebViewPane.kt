@@ -78,6 +78,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.MediaSession
+import org.mozilla.geckoview.PanZoomController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
@@ -1111,8 +1112,8 @@ fun WebViewPane(
         sessionCache[tab.id] = holder
         sessionLruOrder.remove(tab.id)
         sessionLruOrder.add(tab.id)
-        // Cap warm GeckoSessions to 4 to keep memory & CPU usage low
-        while (sessionLruOrder.size > 4) {
+        // Cap warm GeckoSessions to 3 to keep memory & CPU usage low
+        while (sessionLruOrder.size > 3) {
             val evictId = sessionLruOrder.firstOrNull { cid ->
                 if (cid == tab.id) return@firstOrNull false
                 val h = sessionCache[cid] ?: return@firstOrNull true
@@ -1153,6 +1154,7 @@ fun WebViewPane(
                             runCatching {
                                 h.session.setActive(false)
                                 h.session.setFocused(false)
+                                h.session.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
                             }
                         }
                     }
@@ -1160,7 +1162,10 @@ fun WebViewPane(
                 Lifecycle.Event.ON_START -> {
                     val cur = activeHolder
                     if (isVisible && cur != null) {
-                        runCatching { cur.session.setActive(true) }
+                        runCatching {
+                            cur.session.setActive(true)
+                            cur.session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                        }
                     }
                 }
                 else -> Unit
@@ -1454,6 +1459,7 @@ fun WebViewPane(
         onDispose {
             if (hostGv != null) {
                 hostGv.setOnTouchListener(null)
+                hostGv.onApzInputResult = null
                 hostGv.visibility = View.INVISIBLE
                 hostGv.liveGlassRegistry.clearAllActive()
             }
@@ -1478,6 +1484,10 @@ fun WebViewPane(
                 hostGv.visibility = targetVis
             }
             if (activeHolder != null && hostGv.session !== activeHolder.session) {
+                val oldSess = hostGv.session
+                if (oldSess != null && !MediaPlaybackController.isSessionPlaying(oldSess)) {
+                    runCatching { oldSess.setPriorityHint(GeckoSession.PRIORITY_DEFAULT) }
+                }
                 hostGv.releaseSession()
                 hostGv.setSession(activeHolder.session)
                 lastMaxToolbarPx = -1
@@ -1500,9 +1510,11 @@ fun WebViewPane(
                 if (activeHolder.lastActiveSent != wantActive) {
                     activeHolder.lastActiveSent = wantActive
                     targetSess?.setActive(wantActive)
+                    targetSess?.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
                 }
             } else {
                 targetSess?.setActive(wantActive)
+                targetSess?.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
             }
         }
     } else {
@@ -1529,6 +1541,10 @@ fun WebViewPane(
                     gv.visibility = targetVis
                 }
                 if (activeHolder != null && gv.session !== activeHolder.session) {
+                    val oldSess = gv.session
+                    if (oldSess != null && !MediaPlaybackController.isSessionPlaying(oldSess)) {
+                        runCatching { oldSess.setPriorityHint(GeckoSession.PRIORITY_DEFAULT) }
+                    }
                     gv.releaseSession()
                     gv.setSession(activeHolder.session)
                     lastMaxToolbarPx = -1
@@ -1551,9 +1567,11 @@ fun WebViewPane(
                     if (activeHolder.lastActiveSent != wantActive) {
                         activeHolder.lastActiveSent = wantActive
                         targetSess?.setActive(wantActive)
+                        targetSess?.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
                     }
                 } else {
                     targetSess?.setActive(wantActive)
+                    targetSess?.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
                 }
             },
             modifier = modifier,
@@ -1579,6 +1597,8 @@ private fun attachGeckoTouchListener(
     var ptrTracking = false
     var ptrActive = false
     var ptrProgress = 0f
+    var apzAllowsPullDown = false
+    var apzBlockedThisGesture = false
     var tfActive = false
     var tfStartMs = 0L
     var tfMaxPointers = 0
@@ -1587,6 +1607,27 @@ private fun attachGeckoTouchListener(
     val tfStartY = FloatArray(4)
     val tfIds = IntArray(4) { -1 }
     var tfCount = 0
+
+    gv.onApzInputResult = { handled, scrollable, overscroll ->
+        val canOverscrollVertically = (overscroll and PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0
+        val canScrollUp = (scrollable and PanZoomController.SCROLLABLE_FLAG_TOP) != 0
+        val allowed = (handled == PanZoomController.INPUT_RESULT_HANDLED ||
+            handled == PanZoomController.INPUT_RESULT_UNHANDLED) &&
+            !canScrollUp &&
+            canOverscrollVertically
+        if (!allowed) {
+            apzAllowsPullDown = false
+            apzBlockedThisGesture = true
+            ptrTracking = false
+            if (ptrActive) {
+                ptrActive = false
+                ptrProgress = 0f
+                onPullToRefreshProgress(0f, false)
+            }
+        } else if (!apzBlockedThisGesture) {
+            apzAllowsPullDown = true
+        }
+    }
 
     gv.setOnTouchListener { _, ev ->
         when (ev.actionMasked) {
@@ -1598,6 +1639,8 @@ private fun attachGeckoTouchListener(
                 ptrTracking = lastScrollYProvider() <= 0 && ev.pointerCount == 1
                 ptrActive = false
                 ptrProgress = 0f
+                apzAllowsPullDown = false
+                apzBlockedThisGesture = false
                 tfActive = false
                 tfMaxPointers = 1
                 tfMaxDriftSq = 0f
@@ -1609,6 +1652,8 @@ private fun attachGeckoTouchListener(
                 tfCount = 1
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                apzAllowsPullDown = false
+                apzBlockedThisGesture = false
                 if (ptrActive) {
                     ptrTracking = false
                     ptrActive = false
@@ -1636,13 +1681,22 @@ private fun attachGeckoTouchListener(
                     val scrollY = lastScrollYProvider()
                     val dx = ev.rawX - ptrDownX
                     val dy = ev.rawY - ptrDownY
-                    if (scrollY > 0) {
+                    if (scrollY > 0 || apzBlockedThisGesture) {
                         if (ptrActive) {
                             onPullToRefreshProgress(0f, false)
                         }
                         ptrTracking = false
                         ptrActive = false
                         ptrProgress = 0f
+                    } else if (!apzAllowsPullDown) {
+                        if (ptrActive) {
+                            ptrActive = false
+                            ptrProgress = 0f
+                            onPullToRefreshProgress(0f, false)
+                        }
+                        if (dy < -cancelUpPx || kotlin.math.abs(dx) > cancelHorizPx) {
+                            ptrTracking = false
+                        }
                     } else {
                         if (!ptrActive && dy > startSlopPx && dy > kotlin.math.abs(dx) * 2.0f) {
                             ptrActive = true
@@ -1694,6 +1748,8 @@ private fun attachGeckoTouchListener(
                 ptrTracking = false
                 ptrActive = false
                 ptrProgress = 0f
+                apzAllowsPullDown = false
+                apzBlockedThisGesture = false
                 tfActive = false
                 tfMaxPointers = 0
                 tfMaxDriftSq = 0f
@@ -1707,6 +1763,8 @@ private fun attachGeckoTouchListener(
                 ptrTracking = false
                 ptrActive = false
                 ptrProgress = 0f
+                apzAllowsPullDown = false
+                apzBlockedThisGesture = false
                 tfActive = false
                 tfMaxPointers = 0
                 tfMaxDriftSq = 0f

@@ -323,6 +323,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             if (stored.qSyncPrefs.autoSyncOnLaunch && signedIn) {
                 syncQSyncNow(silent = true)
             }
+            if (!stored.clearedLegacyPermsV1) {
+                viewModelScope.launch {
+                    delay(500L)
+                    GeckoEngine.clearAllPermissions(getApplication<Application>().applicationContext)
+                    prefsRepo.markLegacyPermsCleared()
+                }
+            }
         }
     }
 
@@ -2185,13 +2192,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         foregroundSyncJob?.cancel()
         foregroundSyncJob = viewModelScope.launch {
             delay(600L)
+            val appCtx = getApplication<Application>().applicationContext
+            val fcmActive = FcmTokenRegistrar.isFcmConfigured(appCtx)
+            var isFirstCheck = true
             while (isActive && isAppInForeground) {
                 val session = qSyncSession
                 if (session.uid.isNotBlank() && session.refreshToken.isNotBlank() && session.passphrase.isNotBlank()) {
                     val now = System.currentTimeMillis()
                     if (now - lastFullSyncAtMs > 60_000L && _uiState.value.qSyncPrefs.autoSyncOnLaunch) {
                         syncQSyncNow(silent = true)
-                    } else {
+                    } else if (isFirstCheck || !fcmActive) {
                         val token = getFreshIdToken(session.refreshToken)
                         if (token != null) {
                             val pushed = QSyncClient.pullPushedTabsOnly(
@@ -2204,7 +2214,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                 }
-                delay(5_000L)
+                isFirstCheck = false
+                delay(if (fcmActive) 300_000L else 45_000L)
             }
         }
     }
@@ -2219,7 +2230,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val appCtx = getApplication<Application>().applicationContext
-        QSyncNotificationWorker.scheduleBurstChecks(appCtx, step = 0)
+        if (!FcmTokenRegistrar.isFcmConfigured(appCtx)) {
+            QSyncNotificationWorker.scheduleBurstChecks(appCtx, step = 0)
+        }
     }
 
     private suspend fun performQSyncPullAndPush(uid: String, idToken: String, passphrase: String, silent: Boolean) {
@@ -2899,6 +2912,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         permKeys.forEach { key -> hostMap[key] = allowed }
         next[cleanHost] = hostMap
         _uiState.update { it.copy(sitePermissions = next) }
+        GeckoEngine.clearPermissionsForHost(cleanHost)
         viewModelScope.launch { prefsRepo.setSitePermissions(next) }
     }
 
@@ -2916,6 +2930,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 statusBanner = "Reset permissions for $cleanHost",
             )
         }
+        GeckoEngine.clearPermissionsForHost(cleanHost)
         viewModelScope.launch { prefsRepo.setSitePermissions(next) }
     }
 
@@ -2973,7 +2988,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefsRepo.setHistory(_uiState.value.history)
             prefsRepo.setRecentSearches(_uiState.value.recentSearches)
-            if (clean.isNotBlank()) prefsRepo.setSitePermissions(nextPerms)
+            if (clean.isNotBlank()) {
+                prefsRepo.setSitePermissions(nextPerms)
+                GeckoEngine.clearPermissionsForHost(clean)
+            }
             kotlinx.coroutines.delay(950L)
             _uiState.update { it.copy(burningSiteHost = null) }
             showToast("Burned ${clean.ifBlank { "site" }} session & history")

@@ -227,6 +227,21 @@ class DualKawaseGlRenderer(
     private val blurDirty = AtomicBoolean(true)
     private var blurTexValid = false
     private val frameScheduled = AtomicBoolean(false)
+    @Volatile
+    private var lowPowerMode = false
+    private var lastBlurRebuildNs = 0L
+    private val blurSettleScheduled = AtomicBoolean(false)
+    private val blurSettleRunnable = Runnable {
+        blurSettleScheduled.set(false)
+        if (!released.get()) {
+            blurDirty.set(true)
+            scheduleFrame()
+        }
+    }
+
+    fun setLowPowerMode(enabled: Boolean) {
+        lowPowerMode = enabled
+    }
 
     @Volatile
     private var surfaceOriginX = 0f
@@ -381,6 +396,9 @@ class DualKawaseGlRenderer(
             try {
                 if (frameScheduled.getAndSet(false)) {
                     choreographer?.removeFrameCallback(frameCallback)
+                }
+                if (blurSettleScheduled.getAndSet(false)) {
+                    glHandler.removeCallbacks(blurSettleRunnable)
                 }
                 if (windowSurface != EGL14.EGL_NO_SURFACE && eglDisplay != EGL14.EGL_NO_DISPLAY) {
                     EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
@@ -599,8 +617,17 @@ class DualKawaseGlRenderer(
         }
 
         val gotNewFrame = geckoFramePending.getAndSet(false)
-        if (gotNewFrame || blurDirty.getAndSet(false)) {
+        val explicitBlurDirty = blurDirty.getAndSet(false)
+        val minBlurIntervalNs = if (lowPowerMode) 33_000_000L else 16_000_000L
+        if (explicitBlurDirty || !blurTexValid) {
             blurTexValid = false
+        } else if (gotNewFrame) {
+            val nowNs = System.nanoTime()
+            if (nowNs - lastBlurRebuildNs >= minBlurIntervalNs) {
+                blurTexValid = false
+            } else if (blurSettleScheduled.compareAndSet(false, true)) {
+                glHandler.postDelayed(blurSettleRunnable, if (lowPowerMode) 40L else 22L)
+            }
         }
         overlayDirty.set(false)
 
@@ -633,7 +660,7 @@ class DualKawaseGlRenderer(
 
         if (hasGeckoFrame && regionCount > 0 && !blurTexValid && fboHalf != 0 && fboQuarter != 0 && fboOut != 0) {
             val blurDp = registry.blurRadiusDp.coerceIn(6f, 36f)
-            val spread = (blurDp / 16f).coerceIn(0.40f, 2.25f)
+            val spread = (blurDp / 13.5f).coerceIn(0.45f, 2.5f)
 
             // Pass 1: OES -> fboHalf (1/4 res)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboHalf)
@@ -666,35 +693,11 @@ class DualKawaseGlRenderer(
             GLES20.glUniform2f(kawaseUpHalfPxLoc, 1.35f * spread / quarterW.toFloat(), 1.35f * spread / quarterH.toFloat())
             drawQuad(kawaseUpPosLoc, kawaseUpUvLoc)
 
-            // Optional extra bounce for high blur radii (>= 18dp)
-            if (blurDp >= 18f) {
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboQuarter)
-                GLES20.glViewport(0, 0, quarterW, quarterH)
-                GLES20.glUseProgram(kawaseDownProgram)
-                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texOut)
-                GLES20.glUniform1i(kawaseDownTexLoc, 0)
-                GLES20.glUniform2f(
-                    kawaseDownHalfPxLoc,
-                    1.25f * spread * 1.15f / halfW.toFloat(),
-                    1.25f * spread * 1.15f / halfH.toFloat(),
-                )
-                drawQuad(kawaseDownPosLoc, kawaseDownUvLoc)
-
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboOut)
-                GLES20.glViewport(0, 0, halfW, halfH)
-                GLES20.glUseProgram(kawaseUpProgram)
-                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texQuarter)
-                GLES20.glUniform1i(kawaseUpTexLoc, 0)
-                GLES20.glUniform2f(
-                    kawaseUpHalfPxLoc,
-                    1.35f * spread * 1.15f / quarterW.toFloat(),
-                    1.35f * spread * 1.15f / quarterH.toFloat(),
-                )
-                drawQuad(kawaseUpPosLoc, kawaseUpUvLoc)
-            }
             blurTexValid = true
+            lastBlurRebuildNs = System.nanoTime()
+            if (blurSettleScheduled.getAndSet(false)) {
+                glHandler.removeCallbacks(blurSettleRunnable)
+            }
         }
 
         // Final pass: composite crisp webpage + SDF rounded frosted glass regions onto SurfaceView
@@ -889,6 +892,9 @@ class DualKawaseGlRenderer(
     private fun cleanupGlLocked() {
         if (frameScheduled.getAndSet(false)) {
             runCatching { choreographer?.removeFrameCallback(frameCallback) }
+        }
+        if (blurSettleScheduled.getAndSet(false) && started.get()) {
+            runCatching { glHandler.removeCallbacks(blurSettleRunnable) }
         }
         choreographer = null
         if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT) {

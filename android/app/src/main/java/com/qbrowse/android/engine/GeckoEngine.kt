@@ -235,7 +235,9 @@ object GeckoEngine {
             onDone()
             return
         }
-        val flags = StorageController.ClearFlags.SITE_DATA or StorageController.ClearFlags.ALL_CACHES
+        val flags = StorageController.ClearFlags.SITE_DATA or
+            StorageController.ClearFlags.ALL_CACHES or
+            StorageController.ClearFlags.PERMISSIONS
         sc.clearDataFromHost(clean, flags).accept(
             {
                 sc.clearDataFromBaseDomain(clean, flags).accept({ onDone() }, { onDone() })
@@ -244,6 +246,22 @@ object GeckoEngine {
                 sc.clearDataFromBaseDomain(clean, flags).accept({ onDone() }, { onDone() })
             },
         )
+    }
+
+    fun clearPermissionsForHost(host: String) {
+        val clean = host.trim().lowercase().removePrefix("www.")
+        if (clean.isBlank()) return
+        val sc = runtime?.storageController ?: return
+        runCatching {
+            sc.clearDataFromHost(clean, StorageController.ClearFlags.PERMISSIONS)
+            sc.clearDataFromBaseDomain(clean, StorageController.ClearFlags.PERMISSIONS)
+        }
+    }
+
+    fun clearAllPermissions(context: Context) {
+        runCatching {
+            getRuntime(context).storageController.clearData(StorageController.ClearFlags.PERMISSIONS)
+        }
     }
 
     fun listUserExtensions(context: Context, onResult: (List<InstalledAddonInfo>) -> Unit) {

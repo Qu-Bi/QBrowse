@@ -101,7 +101,7 @@ class QSyncNotificationWorker(
         private const val WORK_NAME = "qbrowse_qsync_push_sync"
         private const val IMMEDIATE_WORK_NAME = "qbrowse_qsync_push_immediate"
         private const val KEY_BURST_STEP = "qbrowse_burst_step"
-        private const val MAX_BURST_STEPS = 12
+        private const val MAX_BURST_STEPS = 4
         const val CHANNEL_ID = "qbrowse_qsync_push_v3"
         const val EXTRA_OPEN_IN_NEW_TAB = "qbrowse_open_in_new_tab"
 
@@ -185,10 +185,15 @@ class QSyncNotificationWorker(
                 return
             }
             ensureChannel(context)
+            val fcmActive = FcmTokenRegistrar.isFcmConfigured(context)
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
+                .apply {
+                    if (fcmActive) setRequiresBatteryNotLow(true)
+                }
                 .build()
-            val req = PeriodicWorkRequestBuilder<QSyncNotificationWorker>(15, TimeUnit.MINUTES)
+            val intervalMinutes = if (fcmActive) 30L else 15L
+            val req = PeriodicWorkRequestBuilder<QSyncNotificationWorker>(intervalMinutes, TimeUnit.MINUTES)
                 .setConstraints(constraints)
                 .build()
             wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)

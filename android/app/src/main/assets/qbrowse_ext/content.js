@@ -360,6 +360,7 @@
     if (ytAdTimer) return;
     ytAdTimer = setInterval(() => {
       try {
+        if (document.hidden) return;
         const player = document.querySelector(".html5-video-player");
         if (!player || !player.classList.contains("ad-showing")) return;
         const skipBtn = document.querySelector(".ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern");
@@ -373,7 +374,7 @@
           }
         }
       } catch (_) {}
-    }, 350);
+    }, 750);
   }
 
   function applyStyles(msg) {

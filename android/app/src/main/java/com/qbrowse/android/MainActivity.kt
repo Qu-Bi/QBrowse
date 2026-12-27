@@ -6,8 +6,8 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.util.Rational
-import android.view.Display
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -216,28 +216,18 @@ class MainActivity : FragmentActivity() {
 
     private fun enableHighRefreshRate() {
         runCatching {
-            val currentDisplay: Display? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                display
-            } else {
-                @Suppress("DEPRECATION")
-                windowManager.defaultDisplay
-            }
-            val activeMode = currentDisplay?.mode ?: return
-            val bestMode = currentDisplay.supportedModes
-                .filter { it.physicalWidth == activeMode.physicalWidth && it.physicalHeight == activeMode.physicalHeight }
-                .maxByOrNull { it.refreshRate }
-                ?: activeMode
+            val isPowerSave = (getSystemService(POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
             val lp = window.attributes
-            if (lp.preferredDisplayModeId != bestMode.modeId || lp.preferredRefreshRate != bestMode.refreshRate) {
-                lp.preferredDisplayModeId = bestMode.modeId
-                lp.preferredRefreshRate = bestMode.refreshRate
+            if (lp.preferredDisplayModeId != 0 || lp.preferredRefreshRate != 0f) {
+                lp.preferredDisplayModeId = 0
+                lp.preferredRefreshRate = 0f
                 window.attributes = lp
             }
             if (Build.VERSION.SDK_INT >= 35) {
-                window.setFrameRateBoostOnTouchEnabled(true)
-                window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                window.setFrameRateBoostOnTouchEnabled(!isPowerSave)
+                window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
             }
-            hostGeckoView?.applyHighRefreshRate(bestMode.refreshRate)
+            hostGeckoView?.applyAdaptiveRefreshRate(isPowerSave)
         }
     }
 

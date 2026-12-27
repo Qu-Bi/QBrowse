@@ -5,6 +5,7 @@ import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.animation.animateColorAsState
@@ -129,7 +130,11 @@ fun WallpaperBackdrop(
         WallpaperSource.LOCAL_FILE -> wallpaper.customUri?.takeIf { it.isNotBlank() } ?: preset.imageUrl
     }
 
-    val drift = if (qColors.isLiquidGlass && resolvedUri.isNullOrBlank()) {
+    val context = LocalContext.current
+    val isPowerSave = remember(context) {
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+    }
+    val drift = if (qColors.isLiquidGlass && resolvedUri.isNullOrBlank() && !isPowerSave) {
         val infinite = rememberInfiniteTransition(label = "auroraDrift")
         val value by infinite.animateFloat(
             initialValue = 0f,

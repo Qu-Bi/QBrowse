@@ -101,6 +101,10 @@ class QSyncFirebaseMessagingService : FirebaseMessagingService() {
 }
 
 object FcmTokenRegistrar {
+    fun isFcmConfigured(context: Context): Boolean = runCatching {
+        FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+    }.getOrDefault(false)
+
     suspend fun syncTokenToFirestore(
         context: Context,
         uid: String,
@@ -109,10 +113,7 @@ object FcmTokenRegistrar {
         enabled: Boolean,
     ) {
         if (uid.isBlank() || idToken.isBlank() || deviceId.isBlank()) return
-        val hasFirebase = runCatching {
-            FirebaseApp.getApps(context.applicationContext).isNotEmpty()
-        }.getOrDefault(false)
-        if (!hasFirebase) return
+        if (!isFcmConfigured(context)) return
 
         val deviceKey = "android_$deviceId"
         if (!enabled) {

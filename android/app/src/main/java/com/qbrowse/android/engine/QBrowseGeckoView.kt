@@ -69,7 +69,10 @@ class QBrowseGeckoView(
     private var liveGlassRequested = true
     private var glFailed = false
     private var glFirstFrameShown = false
-    private var peakRefreshRate = 0f
+    private var powerSaveMode = false
+    private var touchGestureSeq = 0L
+
+    var onApzInputResult: ((handledResult: Int, scrollableDirections: Int, overscrollDirections: Int) -> Unit)? = null
 
     private var currentSurface: Surface? = null
     private var currentSurfaceControl: SurfaceControl? = null
@@ -212,11 +215,12 @@ class QBrowseGeckoView(
         notifyLiveGlState()
     }
 
-    fun applyHighRefreshRate(refreshRate: Float) {
-        peakRefreshRate = refreshRate
+    fun applyAdaptiveRefreshRate(isPowerSave: Boolean) {
+        powerSaveMode = isPowerSave
+        glRenderer?.setLowPowerMode(isPowerSave)
         if (Build.VERSION.SDK_INT >= 35) {
-            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
         }
         if (windowSurfaceValid) {
             applySurfaceFrameRate(surfaceView.holder.surface)
@@ -317,6 +321,7 @@ class QBrowseGeckoView(
         releaseSession()
         surfaceView.holder.removeCallback(surfaceCallback)
         onLiveGlStateChanged = null
+        onApzInputResult = null
         val renderer = glRenderer
         glRenderer = null
         renderer?.release()
@@ -331,8 +336,8 @@ class QBrowseGeckoView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (Build.VERSION.SDK_INT >= 35) {
-            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
         }
         notifyOriginAndInsets()
         ViewCompat.requestApplyInsets(this)
@@ -355,10 +360,25 @@ class QBrowseGeckoView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            touchGestureSeq++
             requestFocus()
         }
         val sess = session ?: return false
-        sess.panZoomController.onTouchEvent(event)
+        val cb = onApzInputResult
+        if (cb != null && (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE)) {
+            val seq = touchGestureSeq
+            sess.panZoomController.onTouchEventForDetailResult(event).accept { detail ->
+                if (detail != null && seq == touchGestureSeq) {
+                    onApzInputResult?.invoke(
+                        detail.handledResult(),
+                        detail.scrollableDirections(),
+                        detail.overscrollDirections(),
+                    )
+                }
+            }
+        } else {
+            sess.panZoomController.onTouchEvent(event)
+        }
         return true
     }
 
@@ -449,6 +469,7 @@ class QBrowseGeckoView(
             },
         )
         glRenderer = renderer
+        renderer.setLowPowerMode(powerSaveMode)
         renderer.start()
         return renderer
     }
@@ -493,19 +514,20 @@ class QBrowseGeckoView(
     }
 
     private fun applySurfaceFrameRate(surface: Surface?) {
-        if (surface == null || !surface.isValid || peakRefreshRate <= 0f) return
+        if (surface == null || !surface.isValid) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val targetRate = if (powerSaveMode) 60f else 0f
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     surface.setFrameRate(
-                        peakRefreshRate,
-                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        targetRate,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
                         Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS,
                     )
                 } else {
                     surface.setFrameRate(
-                        peakRefreshRate,
-                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        targetRate,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
                     )
                 }
             }
