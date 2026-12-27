@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { 
     Terminal, Search, Calculator, Globe, ArrowRight, 
     VolumeX, Volume2, Cpu, Zap, Moon, Sun, PanelLeft, Layers, Puzzle,
@@ -222,9 +222,18 @@ export default function Omnibox() {
     const { t, resolvedLanguage } = useTranslation();
     const isOmniboxOpen = useUIStore(state => state.isOmniboxOpen);
     const isOmniboxClosing = useUIStore(state => state.isOmniboxClosing);
-    const searchQuery = useUIStore(state => state.searchQuery);
-    const setSearchQuery = useUIStore(state => state.setSearchQuery);
+    const storeSearchQuery = useUIStore(state => state.searchQuery);
     const closeOmnibox = useUIStore(state => state.closeOmnibox);
+    const [searchQuery, setSearchQuery] = useState(() => storeSearchQuery || '');
+    const [rustHistorySuggestions, setRustHistorySuggestions] = useState([]);
+    const rustSearchReqIdRef = useRef(0);
+    const handleOmniboxKeyDownRef = useRef(null);
+
+    useEffect(() => {
+        if (isOmniboxOpen) {
+            setSearchQuery(storeSearchQuery || '');
+        }
+    }, [isOmniboxOpen, storeSearchQuery]);
     const showToast = useUIStore(state => state.showToast);
     const setCurrentUrl = useUIStore(state => state.setCurrentUrl);
     
@@ -312,6 +321,7 @@ export default function Omnibox() {
     const effectiveQueryText = activeBang ? searchQuery.trim() : (detectedBang ? detectedBang.queryText : searchQuery.trim());
 
     useEffect(() => {
+        if (!isOmniboxOpen) return undefined;
         setSelectedIndex(0);
         setSelectedOptionText(null);
 
@@ -393,7 +403,36 @@ export default function Omnibox() {
                 activeScript.remove();
             }
         };
-    }, [searchQuery, isBangSuggestionMode, isTor, isIncognito, liveSearch]);
+    }, [isOmniboxOpen, searchQuery, isBangSuggestionMode, isTor, isIncognito, liveSearch]);
+
+    // Debounced async Rust SQLite history search (non-blocking during typing)
+    useEffect(() => {
+        const trimmedQ = (searchQuery || '').trim();
+        const isLocalPath = /^file:\/\//i.test(trimmedQ) || /^[a-zA-Z]:[\\/]/.test(trimmedQ) || /^(\/|~\/)/.test(trimmedQ);
+        if (!isOmniboxOpen || isTor || isIncognito || trimmedQ.length < 2 || trimmedQ.startsWith('>') || isBangSuggestionMode || isLocalPath) {
+            rustSearchReqIdRef.current += 1;
+            setRustHistorySuggestions([]);
+            return undefined;
+        }
+        if (typeof window === 'undefined' || typeof window.electronAPI?.rustSearchHistoryAsync !== 'function') {
+            return undefined;
+        }
+
+        const q = trimmedQ.toLowerCase();
+        const cleanQ = q.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
+        const reqId = ++rustSearchReqIdRef.current;
+
+        const timer = setTimeout(() => {
+            window.electronAPI.rustSearchHistoryAsync(q, cleanQ).then((res) => {
+                if (rustSearchReqIdRef.current !== reqId) return;
+                setRustHistorySuggestions(Array.isArray(res) ? res : []);
+            }).catch(() => {
+                if (rustSearchReqIdRef.current === reqId) setRustHistorySuggestions([]);
+            });
+        }, 70);
+
+        return () => clearTimeout(timer);
+    }, [isOmniboxOpen, searchQuery, isBangSuggestionMode, isTor, isIncognito]);
 
     useEffect(() => {
         if (!omniboxContainerRef.current) return;
@@ -406,7 +445,7 @@ export default function Omnibox() {
     useEffect(() => {
         if (isOmniboxOpen) {
             setSelectedOptionText(null);
-            originalQueryRef.current = searchQuery || '';
+            originalQueryRef.current = useUIStore.getState().searchQuery || '';
             const webviews = document.querySelectorAll('webview');
             webviews.forEach(wv => {
                 try { wv.blur(); } catch (err) {}
@@ -434,7 +473,7 @@ export default function Omnibox() {
         }
     }, [isOmniboxOpen]);
 
-    const getSmartPredictions = (query) => {
+    const getSmartPredictions = useCallback((query) => {
         if (!query) return [];
         const q = query.toLowerCase();
         const cleanQ = q.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
@@ -479,10 +518,10 @@ export default function Omnibox() {
 
         results.sort((a, b) => b.score - a.score);
         return results.slice(0, 10);
-    };
+    }, [isTor, isIncognito, historyStoreData]);
 
-    const mathPrediction = (() => {
-        if (smartCalc === false) return null;
+    const mathPrediction = useMemo(() => {
+        if ((!isOmniboxOpen && !isOmniboxClosing) || smartCalc === false) return null;
         const q = searchQuery.trim();
         if (/^[-+]?[0-9.()]+(?:[\s+\-*/]+[0-9.()]+)+$/.test(q)) {
             const res = safeEvalMath(q);
@@ -491,9 +530,10 @@ export default function Omnibox() {
             }
         }
         return null;
-    })();
+    }, [isOmniboxOpen, isOmniboxClosing, searchQuery, smartCalc]);
 
-    const aiPrediction = (() => {
+    const aiPrediction = useMemo(() => {
+        if (!isOmniboxOpen && !isOmniboxClosing) return null;
         const q = searchQuery.trim();
         if (q.startsWith('?')) {
             const queryText = q.slice(1).trim();
@@ -505,121 +545,127 @@ export default function Omnibox() {
             };
         }
         return null;
-    })();
+    }, [isOmniboxOpen, isOmniboxClosing, searchQuery]);
 
-    const normalizeUrl = (u) => (u || '').trim().toLowerCase().replace(/\/$/, '');
-    const normalizeTitle = (t) => (t || '').replace(/^Search [^:]+:\s*"?/i, '').replace(/"$/, '').trim().toLowerCase();
+    const filteredPredictions = useMemo(() => {
+        if (!isOmniboxOpen && !isOmniboxClosing) return [];
+        const normalizeUrl = (u) => (u || '').trim().toLowerCase().replace(/\/$/, '');
+        const normalizeTitle = (tStr) => (tStr || '').replace(/^Search [^:]+:\s*"?/i, '').replace(/"$/, '').trim().toLowerCase();
 
-    const basePredictions = getSmartPredictions(searchQuery);
-    const apiPredictions = liveSuggestions.map(s => ({
-        url: effectiveBang ? buildBangSearchUrl(effectiveBang, s) : parseUrlInput(s, null, customBangs),
-        title: s,
-        score: 50,
-        isSearch: true,
-        bang: effectiveBang
-    }));
-    
-    const merged = [];
-    const seenMergedUrls = new Set();
-    const seenMergedTitles = new Set();
-    [...basePredictions, ...apiPredictions].forEach(p => {
-        const normU = normalizeUrl(p.url);
-        const normT = normalizeTitle(p.title);
-        if ((normU && seenMergedUrls.has(normU)) || (normT && seenMergedTitles.has(normT))) return;
-        if (normU) seenMergedUrls.add(normU);
-        if (normT) seenMergedTitles.add(normT);
-        merged.push(p);
-    });
+        const basePredictions = getSmartPredictions(searchQuery);
+        const apiPredictions = liveSuggestions.map(s => ({
+            url: effectiveBang ? buildBangSearchUrl(effectiveBang, s) : parseUrlInput(s, null, customBangs),
+            title: s,
+            score: 50,
+            isSearch: true,
+            bang: effectiveBang
+        }));
+        
+        const merged = [];
+        const seenMergedUrls = new Set();
+        const seenMergedTitles = new Set();
+        [...basePredictions, ...rustHistorySuggestions, ...apiPredictions].forEach(p => {
+            const normU = normalizeUrl(p.url);
+            const normT = normalizeTitle(p.title);
+            if ((normU && seenMergedUrls.has(normU)) || (normT && seenMergedTitles.has(normT))) return;
+            if (normU) seenMergedUrls.add(normU);
+            if (normT) seenMergedTitles.add(normT);
+            merged.push(p);
+        });
 
-    const parsedInput = parseUrlInput(searchQuery, activeBang, customBangs);
-    const allEngines = getAllSearchEngines(customSearchEngines);
-    const isSearchEngineUrl = !!effectiveBang || !!keywordEngineMatch ||
-                              allEngines.some(e => {
-                                  try {
-                                      const host = new URL(e.url.replace(/%s/g, '').replace(/\{q\}/g, '')).host;
-                                      return parsedInput.includes(host);
-                                  } catch {
-                                      return false;
-                                  }
-                              }) ||
-                              parsedInput.includes('duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion');
-    const isDirectUrl = parsedInput && !isSearchEngineUrl;
-    const isLocalInput = parsedInput && parsedInput.startsWith('file://');
-    const directUrlPrediction = isDirectUrl ? { 
-        url: parsedInput, 
-        title: isLocalInput ? `Open ${parsedInput.endsWith('/') || parsedInput.endsWith('\\') ? 'Folder' : 'File'}: ${searchQuery}` : `Go to ${parsedInput}`, 
-        score: 100000,
-        isLocalFile: isLocalInput,
-        isDirectory: parsedInput.endsWith('/') || parsedInput.endsWith('\\')
-    } : null;
+        const parsedInput = parseUrlInput(searchQuery, activeBang, customBangs);
+        const allEngines = getAllSearchEngines(customSearchEngines);
+        const isSearchEngineUrl = !!effectiveBang || !!keywordEngineMatch ||
+                                  allEngines.some(e => {
+                                      try {
+                                          const host = new URL(e.url.replace(/%s/g, '').replace(/\{q\}/g, '')).host;
+                                          return parsedInput.includes(host);
+                                      } catch {
+                                          return false;
+                                      }
+                                  }) ||
+                                  parsedInput.includes('duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion');
+        const isDirectUrl = parsedInput && !isSearchEngineUrl;
+        const isLocalInput = parsedInput && parsedInput.startsWith('file://');
+        const directUrlPrediction = isDirectUrl ? { 
+            url: parsedInput, 
+            title: isLocalInput ? `Open ${parsedInput.endsWith('/') || parsedInput.endsWith('\\') ? 'Folder' : 'File'}: ${searchQuery}` : `Go to ${parsedInput}`, 
+            score: 100000,
+            isLocalFile: isLocalInput,
+            isDirectory: parsedInput.endsWith('/') || parsedInput.endsWith('\\')
+        } : null;
 
-    const searchPrediction = (!isDirectUrl && (effectiveQueryText.length > 0 || effectiveBang || keywordEngineMatch)) ? [{
-        url: effectiveBang 
-            ? buildBangSearchUrl(effectiveBang, effectiveQueryText) 
-            : (keywordEngineMatch 
-                ? buildSearchEngineUrl(keywordEngineMatch.engine, keywordEngineMatch.queryText, customSearchEngines, isTor) 
-                : parsedInput),
-        title: effectiveBang 
-            ? (effectiveQueryText ? `Search ${effectiveBang.name}: "${effectiveQueryText}"` : `Go to ${effectiveBang.name}`) 
-            : (keywordEngineMatch 
-                ? `Search ${keywordEngineMatch.engine.name}: "${keywordEngineMatch.queryText}"`
-                : `Search ${currentEngineName}: "${searchQuery.trim()}"`),
-        score: 150000,
-        isSearch: true,
-        bang: effectiveBang
-    }] : [];
+        const searchPrediction = (!isDirectUrl && (effectiveQueryText.length > 0 || effectiveBang || keywordEngineMatch)) ? [{
+            url: effectiveBang 
+                ? buildBangSearchUrl(effectiveBang, effectiveQueryText) 
+                : (keywordEngineMatch 
+                    ? buildSearchEngineUrl(keywordEngineMatch.engine, keywordEngineMatch.queryText, customSearchEngines, isTor) 
+                    : parsedInput),
+            title: effectiveBang 
+                ? (effectiveQueryText ? `Search ${effectiveBang.name}: "${effectiveQueryText}"` : `Go to ${effectiveBang.name}`) 
+                : (keywordEngineMatch 
+                    ? `Search ${keywordEngineMatch.engine.name}: "${keywordEngineMatch.queryText}"`
+                    : `Search ${currentEngineName}: "${searchQuery.trim()}"`),
+            score: 150000,
+            isSearch: true,
+            bang: effectiveBang
+        }] : [];
 
-    const localPredictions = localSuggestions.map(match => ({
-        url: match.url,
-        title: match.name,
-        subtitle: match.path,
-        rawPath: match.path,
-        score: 300000,
-        isLocalFile: true,
-        isDirectory: match.isDirectory,
-        extension: match.extension
-    }));
+        const localPredictions = localSuggestions.map(match => ({
+            url: match.url,
+            title: match.name,
+            subtitle: match.path,
+            rawPath: match.path,
+            score: 300000,
+            isLocalFile: true,
+            isDirectory: match.isDirectory,
+            extension: match.extension
+        }));
 
-    let rawFinalPredictions = [
-        ...localPredictions,
-        ...(aiPrediction 
-            ? [aiPrediction, ...merged] 
-            : mathPrediction 
-                ? [mathPrediction, ...merged] 
-                : [...searchPrediction, ...merged])
-    ];
+        let rawFinalPredictions = [
+            ...localPredictions,
+            ...(aiPrediction 
+                ? [aiPrediction, ...merged] 
+                : mathPrediction 
+                    ? [mathPrediction, ...merged] 
+                    : [...searchPrediction, ...merged])
+        ];
 
-    if (directUrlPrediction && !aiPrediction && !localPredictions.some(p => normalizeUrl(p.url) === normalizeUrl(directUrlPrediction.url))) {
-        rawFinalPredictions = [directUrlPrediction, ...rawFinalPredictions];
-    }
+        if (directUrlPrediction && !aiPrediction && !localPredictions.some(p => normalizeUrl(p.url) === normalizeUrl(directUrlPrediction.url))) {
+            rawFinalPredictions = [directUrlPrediction, ...rawFinalPredictions];
+        }
 
-    const finalPredictions = [];
-    const seenFinalUrls = new Set();
-    const seenFinalTitles = new Set();
-    rawFinalPredictions.forEach(p => {
-        if (!p) return;
-        const normU = normalizeUrl(p.url);
-        const normT = normalizeTitle(p.title);
-        if ((normU && seenFinalUrls.has(normU)) || (normT && seenFinalTitles.has(normT))) return;
-        if (normU) seenFinalUrls.add(normU);
-        if (normT) seenFinalTitles.add(normT);
-        finalPredictions.push(p);
-    });
+        const finalPredictions = [];
+        const seenFinalUrls = new Set();
+        const seenFinalTitles = new Set();
+        rawFinalPredictions.forEach(p => {
+            if (!p) return;
+            const normU = normalizeUrl(p.url);
+            const normT = normalizeTitle(p.title);
+            if ((normU && seenFinalUrls.has(normU)) || (normT && seenFinalTitles.has(normT))) return;
+            if (normU) seenFinalUrls.add(normU);
+            if (normT) seenFinalTitles.add(normT);
+            finalPredictions.push(p);
+        });
 
-    const filteredPredictions = finalPredictions.slice(0, 18);
+        return finalPredictions.slice(0, 18);
+    }, [isOmniboxOpen, isOmniboxClosing, searchQuery, activeBang, effectiveBang, effectiveQueryText, customBangs, customSearchEngines, keywordEngineMatch, currentEngineName, isTor, getSmartPredictions, rustHistorySuggestions, liveSuggestions, localSuggestions, aiPrediction, mathPrediction]);
 
     const isCommandMode = searchQuery.startsWith('>');
     const commandQuery = searchQuery.slice(1).trim().toLowerCase();
-    const localizedCommands = availableCommands.map(c => ({
-        ...c,
-        defaultTitle: c.title,
-        title: t(`chrome.cmd_${c.id}`, null, c.title)
-    }));
-    const filteredCommands = localizedCommands.filter(c =>
-        c.cmd.includes(commandQuery) ||
-        c.title.toLowerCase().includes(commandQuery) ||
-        c.defaultTitle.toLowerCase().includes(commandQuery)
-    );
+    const filteredCommands = useMemo(() => {
+        if ((!isOmniboxOpen && !isOmniboxClosing) || !isCommandMode) return [];
+        const localizedCommands = availableCommands.map(c => ({
+            ...c,
+            defaultTitle: c.title,
+            title: t(`chrome.cmd_${c.id}`, null, c.title)
+        }));
+        return localizedCommands.filter(c =>
+            c.cmd.includes(commandQuery) ||
+            c.title.toLowerCase().includes(commandQuery) ||
+            c.defaultTitle.toLowerCase().includes(commandQuery)
+        );
+    }, [isOmniboxOpen, isOmniboxClosing, isCommandMode, commandQuery, t]);
 
     const handleExecuteCommand = async (cmdId) => {
         const tabStore = useTabStore.getState();
@@ -1245,18 +1291,20 @@ export default function Omnibox() {
         }
     };
 
+    handleOmniboxKeyDownRef.current = handleOmniboxKeyDown;
+
     useEffect(() => {
-        if (!isOmniboxOpen) return;
+        if (!isOmniboxOpen) return undefined;
         const handleWindowKeyDown = (e) => {
             if (e.target === searchInputRef.current) return;
             if (e.key === 'Tab' && (e.ctrlKey || e.metaKey || e.altKey)) return;
             if (['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
-                handleOmniboxKeyDown(e);
+                handleOmniboxKeyDownRef.current?.(e);
             }
         };
         window.addEventListener('keydown', handleWindowKeyDown);
         return () => window.removeEventListener('keydown', handleWindowKeyDown);
-    }, [isOmniboxOpen, selectedIndex, filteredPredictions, filteredCommands, bangSuggestions, isCommandMode, isBangSuggestionMode, searchQuery, selectedOptionText, activeBang]);
+    }, [isOmniboxOpen]);
 
     if (!isOmniboxOpen && !isOmniboxClosing) return null;
 

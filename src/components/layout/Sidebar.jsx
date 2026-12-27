@@ -1581,7 +1581,7 @@ export default function Sidebar() {
         return null;
     }
 
-    return (
+    const floatingBackdropAndAside = (
         <>
             {isNarrowViewport && !isChromeHidden && isOverlayVisible && (
                 <div
@@ -1598,22 +1598,24 @@ export default function Sidebar() {
                         e.stopPropagation();
                     }
                 }}
-                className={`sidebar-container min-w-0 flex-shrink-0 flex flex-col ${frameCurvature === 'square'
-                    ? 'rounded-none !rounded-none'
-                    : frameCurvature === 'cohesive'
-                    ? 'rounded-2xl'
-                    : 'rounded-[2rem]'
-            } overflow-hidden relative z-10 ${
-            isBright 
-                ? 'text-zinc-900 sidebar-light' 
-                : 'text-white/90 sidebar-dark'
-        } ${
-            isFloatingOverlay
-                ? `sidebar-floating-overlay ${isBright ? 'sidebar-floating-glass-bright' : 'sidebar-floating-glass-dark'} !fixed ${sidebarPosition === 'right' ? '!right-3' : '!left-3'} ${isChromeHidden ? '!top-3' : '!top-[68px]'} !bottom-3 !z-[99980] shadow-[0_25px_70px_rgba(0,0,0,0.75)]`
-                : (isSidebarHidden
-                    ? 'is-hidden pointer-events-none shadow-none'
-                    : (isBright ? 'shadow-[0_12px_36px_rgba(15,23,42,0.08)]' : 'shadow-[0_12px_32px_rgba(0,0,0,0.28)]'))
-        }`}
+                className={`sidebar-container min-w-0 flex-shrink-0 flex flex-col ${
+                    isFloatingOverlay
+                        ? `sidebar-floating-overlay !fixed ${sidebarPosition === 'right' ? '!right-3' : '!left-3'} ${isChromeHidden ? '!top-3' : '!top-[68px]'} !bottom-3 !z-[99980] bg-transparent border-0 shadow-none overflow-visible`
+                        : `${frameCurvature === 'square'
+                            ? 'rounded-none !rounded-none'
+                            : frameCurvature === 'cohesive'
+                            ? 'rounded-2xl'
+                            : 'rounded-[2rem]'
+                        } overflow-hidden relative z-10 ${
+                            isSidebarHidden
+                                ? 'is-hidden pointer-events-none shadow-none'
+                                : (isBright ? 'shadow-[0_12px_36px_rgba(15,23,42,0.08)]' : 'shadow-[0_12px_32px_rgba(0,0,0,0.28)]')
+                        }`
+                } ${
+                    isBright
+                        ? 'text-zinc-900 sidebar-light'
+                        : 'text-white/90 sidebar-dark'
+                }`}
         style={isFloatingOverlay ? {
             position: 'fixed',
             left: sidebarPosition === 'right' ? 'auto' : '12px',
@@ -1624,16 +1626,15 @@ export default function Sidebar() {
             maxWidth: clampedSidebarWidth,
             zIndex: 99980,
             transform: isOverlayVisible
-                ? 'translate3d(0, 0, 0)' 
-                : (sidebarPosition === 'right' ? 'translate3d(calc(100% + 24px), 0, 0)' : 'translate3d(calc(-100% - 24px), 0, 0)'),
-            opacity: isOverlayVisible ? 1 : 0,
+                ? 'translate3d(0, 0, 0)'
+                : (sidebarPosition === 'right' ? 'translate3d(calc(100% + 40px), 0, 0)' : 'translate3d(calc(-100% - 40px), 0, 0)'),
             pointerEvents: isOverlayVisible ? 'auto' : 'none',
             transition: isReducedMotion
                 ? 'none'
                 : (isOverlayVisible
-                    ? 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease'
-                    : 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease'),
-            willChange: 'transform, opacity'
+                    ? 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1)'
+                    : 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)'),
+            willChange: 'transform'
         } : {
             width: isSidebarHidden ? 0 : clampedSidebarWidth,
             minWidth: 0,
@@ -1652,7 +1653,7 @@ export default function Sidebar() {
         onMouseEnter={handleSidebarMouseEnter}
         onMouseLeave={handleSidebarMouseLeave}
         >
-            {/* Fixed-Width Inner Glass Container: prevents backdrop-filter reallocation & content squishing during open/close */}
+            {/* Fixed-Width Inner Glass Container: separates backdrop-filter from outer transform/slide layer */}
             <div 
                 className={`sidebar-inner h-full flex flex-col flex-shrink-0 overflow-hidden ${
                     frameCurvature === 'square'
@@ -1662,7 +1663,9 @@ export default function Sidebar() {
                         : 'rounded-[2rem]'
                 } ${
                     isFloatingOverlay
-                        ? 'bg-transparent border-0 shadow-none'
+                        ? (isBright
+                            ? 'sidebar-floating-glass-bright shadow-[0_20px_55px_rgba(0,0,0,0.20)]'
+                            : 'sidebar-floating-glass-dark shadow-[0_25px_70px_rgba(0,0,0,0.68)]')
                         : (isBright
                             ? 'liquid-glass-bright !shadow-none'
                             : 'liquid-glass-dark !shadow-none')
@@ -1681,7 +1684,7 @@ export default function Sidebar() {
                         : (isSidebarHidden
                             ? 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease'
                             : 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease'),
-                    pointerEvents: (!isFloatingOverlay && isSidebarHidden) ? 'none' : 'auto',
+                    pointerEvents: isFloatingOverlay ? 'auto' : (isSidebarHidden ? 'none' : 'auto'),
                     willChange: isFloatingOverlay ? 'auto' : 'transform, opacity'
                 }}
             >
@@ -2635,6 +2638,14 @@ export default function Sidebar() {
                     </div>
                 </div>
             </aside>
+        </>
+    );
+
+    return (
+        <>
+            {isFloatingOverlay && typeof document !== 'undefined'
+                ? createPortal(floatingBackdropAndAside, document.body)
+                : floatingBackdropAndAside}
             {draggedItem && (
                 <div
                     ref={dragGhostRef}

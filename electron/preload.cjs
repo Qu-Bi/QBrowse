@@ -534,6 +534,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     rustEncryptSync: (jsonStr, passphrase) => ipcRenderer.invoke('rust-encrypt-sync', { jsonStr, passphrase }),
     rustDecryptSync: (envelope, passphrase) => ipcRenderer.invoke('rust-decrypt-sync', { envelope, passphrase }),
     rustSearchHistory: (query, cleanQuery, historySource) => ipcRenderer.sendSync('rust-search-history', { query, cleanQuery, historySource }),
+    rustSearchHistoryAsync: (query, cleanQuery) => ipcRenderer.invoke('rust-search-history-async', { query, cleanQuery }),
     rustMergeHistory: (localHistory, remoteHistory) => ipcRenderer.sendSync('rust-merge-history', { localHistory, remoteHistory }),
     rustParseGifInfo: (buffer) => ipcRenderer.sendSync('rust-parse-gif-info', buffer),
     rustExtractArticle: (html, url) => ipcRenderer.sendSync('rust-extract-article', { html, url }),

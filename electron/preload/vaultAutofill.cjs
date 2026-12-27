@@ -650,29 +650,34 @@ module.exports = function initVaultAutofill(ctx) {
             return Boolean(node.closest && node.closest('.qvault-autofill-dropdown, .qvault-inline-key-btn'));
         }
 
-        // Mutation observer to detect newly rendered login inputs (debounced & ignoring QVault's own badge DOM nodes)
+        function nodeAffectsLoginInputs(node) {
+            if (!node || node.nodeType !== 1 || isQVaultInternalNode(node)) return false;
+            const tag = node.tagName;
+            if (tag === 'INPUT' || tag === 'FORM') return true;
+            return Boolean(node.querySelector && node.querySelector('input'));
+        }
+
+        // Mutation observer to detect newly rendered login inputs (debounced & ignoring non-input DOM edits during typing)
         const observer = new MutationObserver((mutations) => {
-            let hasExternalElementChange = false;
+            let hasInputChange = false;
             for (let i = 0; i < mutations.length; i++) {
                 const m = mutations[i];
                 for (let j = 0; j < m.addedNodes.length; j++) {
-                    const n = m.addedNodes[j];
-                    if (n.nodeType === 1 && !isQVaultInternalNode(n)) {
-                        hasExternalElementChange = true;
+                    if (nodeAffectsLoginInputs(m.addedNodes[j])) {
+                        hasInputChange = true;
                         break;
                     }
                 }
-                if (hasExternalElementChange) break;
+                if (hasInputChange) break;
                 for (let j = 0; j < m.removedNodes.length; j++) {
-                    const n = m.removedNodes[j];
-                    if (n.nodeType === 1 && !isQVaultInternalNode(n)) {
-                        hasExternalElementChange = true;
+                    if (nodeAffectsLoginInputs(m.removedNodes[j])) {
+                        hasInputChange = true;
                         break;
                     }
                 }
-                if (hasExternalElementChange) break;
+                if (hasInputChange) break;
             }
-            if (!hasExternalElementChange) return;
+            if (!hasInputChange) return;
 
             if (mutationDebounceTimer) clearTimeout(mutationDebounceTimer);
             mutationDebounceTimer = setTimeout(() => {
@@ -681,7 +686,7 @@ module.exports = function initVaultAutofill(ctx) {
                 if (qvaultMatches.length > 0) {
                     scheduleBadgePositionsUpdate(50);
                 }
-            }, 150);
+            }, 350);
         });
 
         function syncQVaultObservers() {

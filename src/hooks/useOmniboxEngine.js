@@ -263,12 +263,14 @@ export default function useOmniboxEngine({
     const [selectedOptionText, setSelectedOptionText] = useState(null);
     const [liveSuggestions, setLiveSuggestions] = useState([]);
     const [localSuggestions, setLocalSuggestions] = useState([]);
+    const [rustHistorySuggestions, setRustHistorySuggestions] = useState([]);
     
     const inputRef = useRef(null);
     const containerRef = useRef(null);
     const dropdownRef = useRef(null);
     const originalQueryRef = useRef(initialQuery || '');
     const lastMousePosRef = useRef({ x: 0, y: 0 });
+    const rustSearchReqIdRef = useRef(0);
 
     const activeEngineObj = useMemo(() => getSearchEngineById(searchEngine, customSearchEngines), [searchEngine, customSearchEngines]);
     const keywordEngineMatch = useMemo(() => parseKeywordQuery(inputValue, customSearchEngines), [inputValue, customSearchEngines]);
@@ -291,11 +293,11 @@ export default function useOmniboxEngine({
     const isCommandMode = !activeBang && inputValue.startsWith('>');
     const commandQuery = isCommandMode ? inputValue.slice(1).trim().toLowerCase() : '';
     const filteredCommands = useMemo(() => {
-        if (!isCommandMode) return [];
+        if (!isActive || !isCommandMode) return [];
         return availableCommands
             .map(c => ({ ...c, title: t(`chrome.cmd_${c.id}`, null, c.title) }))
             .filter(c => c.cmd.includes(commandQuery) || c.title.toLowerCase().includes(commandQuery));
-    }, [isCommandMode, commandQuery]);
+    }, [isActive, isCommandMode, commandQuery]);
 
     // Live suggestion fetcher
     useEffect(() => {
@@ -384,6 +386,35 @@ export default function useOmniboxEngine({
         };
     }, [inputValue, isBangSuggestionMode, isTor, isIncognito, liveSearch, liveSuggestionsAllowed, isActive]);
 
+    // Debounced async Rust SQLite history search (never blocks keystroke rendering)
+    useEffect(() => {
+        const trimmedQ = (inputValue || '').trim();
+        const isLocalPath = /^file:\/\//i.test(trimmedQ) || /^[a-zA-Z]:[\\/]/.test(trimmedQ) || /^(\/|~\/)/.test(trimmedQ);
+        if (!isActive || isTor || isIncognito || trimmedQ.length < 2 || trimmedQ.startsWith('>') || isBangSuggestionMode || isLocalPath) {
+            rustSearchReqIdRef.current += 1;
+            setRustHistorySuggestions([]);
+            return undefined;
+        }
+        if (typeof window === 'undefined' || typeof window.electronAPI?.rustSearchHistoryAsync !== 'function') {
+            return undefined;
+        }
+
+        const q = trimmedQ.toLowerCase();
+        const cleanQ = q.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
+        const reqId = ++rustSearchReqIdRef.current;
+
+        const timer = setTimeout(() => {
+            window.electronAPI.rustSearchHistoryAsync(q, cleanQ).then((res) => {
+                if (rustSearchReqIdRef.current !== reqId) return;
+                setRustHistorySuggestions(Array.isArray(res) ? res : []);
+            }).catch(() => {
+                if (rustSearchReqIdRef.current === reqId) setRustHistorySuggestions([]);
+            });
+        }, 70);
+
+        return () => clearTimeout(timer);
+    }, [inputValue, isActive, isTor, isIncognito, isBangSuggestionMode]);
+
     // Scroll active item into view
     useEffect(() => {
         if (!dropdownRef.current) return;
@@ -410,13 +441,6 @@ export default function useOmniboxEngine({
         const historySource = rawHistory.length > 200 ? rawHistory.slice(0, 200) : rawHistory;
 
         const results = [...siteMatches];
-        if (typeof window !== 'undefined' && typeof window.electronAPI?.rustSearchHistory === 'function') {
-            try {
-                const rustResults = window.electronAPI.rustSearchHistory(q, cleanQ, historySource);
-                if (Array.isArray(rustResults)) return rustResults.slice(0, 8);
-            } catch (_) {}
-        }
-
         const now = Date.now();
 
         for (let i = 0; i < historySource.length; i++) {
@@ -476,6 +500,7 @@ export default function useOmniboxEngine({
     }, [inputValue]);
 
     const filteredPredictions = useMemo(() => {
+        if (!isActive) return [];
         const normalizeUrl = (u) => (u || '').trim().toLowerCase().replace(/\/$/, '');
         const normalizeTitle = (tStr, isSearch = false) => {
             const s = (tStr || '').trim().toLowerCase();
@@ -498,7 +523,7 @@ export default function useOmniboxEngine({
         const seenMergedUrls = new Set();
         const seenMergedTitles = new Set();
 
-        [...basePredictions, ...apiPredictions].forEach(p => {
+        [...basePredictions, ...rustHistorySuggestions, ...apiPredictions].forEach(p => {
             const normU = normalizeUrl(p.url);
             const normT = normalizeTitle(p.title, p.isSearch);
             if ((normU && seenMergedUrls.has(normU)) || (normT && seenMergedTitles.has(normT))) return;
@@ -586,7 +611,7 @@ export default function useOmniboxEngine({
         });
 
         return finalPreds.slice(0, 14);
-    }, [inputValue, activeBang, effectiveBang, effectiveQueryText, customBangs, customSearchEngines, keywordEngineMatch, currentEngineName, isTor, getSmartPredictions, liveSuggestions, localSuggestions, aiPrediction, mathPrediction]);
+    }, [isActive, inputValue, activeBang, effectiveBang, effectiveQueryText, customBangs, customSearchEngines, keywordEngineMatch, currentEngineName, isTor, getSmartPredictions, rustHistorySuggestions, liveSuggestions, localSuggestions, aiPrediction, mathPrediction]);
 
     const shouldShowDropdown = Boolean(isActive && (inputValue.trim().length > 0 || isBangSuggestionMode || activeBang));
     const [displayedDropdown, setDisplayedDropdown] = useState(false);

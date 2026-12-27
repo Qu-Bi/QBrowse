@@ -96,6 +96,24 @@ module.exports = function registerRustWorkersIpc(ctx) {
         }
     });
 
+    ipcMain.handle('rust-search-history-async', async (_event, { query, cleanQuery } = {}) => {
+        try {
+            const items = rustBridge.storageSearchHistory(String(cleanQuery || query || ''), 8, null);
+            if (Array.isArray(items) && items.length > 0) {
+                return items.map((h, idx) => ({
+                    url: h.url,
+                    title: h.title || h.url,
+                    visits: h.visitCount || 1,
+                    lastVisit: h.timestamp || Date.now(),
+                    score: 90 - idx
+                }));
+            }
+            return [];
+        } catch {
+            return [];
+        }
+    });
+
     ipcMain.on('rust-merge-history', (event, { localHistory, remoteHistory } = {}) => {
         try {
             const mergedMap = new Map();

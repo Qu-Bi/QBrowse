@@ -907,16 +907,16 @@ aside#qbrowse-sidebar.sidebar-floating-overlay {
 }
 
 .sidebar-floating-glass-dark {
-  background-color: rgba(12, 14, 22, 0.80) !important;
-  backdrop-filter: blur(var(--glass-blur, 32px)) saturate(180%);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 32px)) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background-color: rgba(16, 18, 28, 0.58) !important;
+  backdrop-filter: blur(var(--glass-blur, 28px)) saturate(185%) brightness(0.82);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(185%) brightness(0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
 }
 
 .sidebar-floating-glass-bright {
-  background-color: rgba(255, 255, 255, 0.84) !important;
-  backdrop-filter: blur(var(--glass-blur, 32px)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 32px)) saturate(160%);
+  background-color: rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(var(--glass-blur, 28px)) saturate(180%) brightness(1.04);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(180%) brightness(1.04);
   border: 1px solid rgba(0, 0, 0, 0.10) !important;
 }
 
@@ -948,6 +948,12 @@ html.eco-mode .sidebar-floating-glass-bright {
   will-change: transform, opacity;
   transform: translateZ(0);
   backface-visibility: hidden;
+}
+
+aside#qbrowse-sidebar.sidebar-floating-overlay .sidebar-inner {
+  transform: none;
+  will-change: auto;
+  backface-visibility: visible;
 }
 
 aside#qbrowse-sidebar.is-hidden {
