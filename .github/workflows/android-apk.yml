@@ -43,7 +43,7 @@ jobs:
           workspaces: "rust -> target"
 
       - name: Cache cargo-ndk binary
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         id: cargo-ndk-cache
         with:
           path: ~/.cargo/bin/cargo-ndk
@@ -71,7 +71,7 @@ jobs:
           ls -la ../android/app/src/main/jniLibs/arm64-v8a/
 
       - name: Cache testing debug keystore
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.android/debug.keystore
           key: android-testing-debug-keystore-v1
