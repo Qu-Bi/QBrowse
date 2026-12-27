@@ -1202,7 +1202,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     ) {
         if (space == SpaceType.GHOST) return
         val current = _uiState.value.history
-        val latest = current.firstOrNull { it.effectiveSpaceId == spaceId }
+        val latest = current.firstOrNull()
         if (latest != null && latest.url == url && (System.currentTimeMillis() - latest.visitedAtMs) < 10_000L) {
             return
         }
@@ -1215,7 +1215,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             spaceId = spaceId,
         )
         val updated = (listOf(entry) + current.filterNot {
-            it.effectiveSpaceId == spaceId && it.url == url && (System.currentTimeMillis() - it.visitedAtMs) < 300_000L
+            it.url == url && (System.currentTimeMillis() - it.visitedAtMs) < 300_000L
         }).take(500)
         _uiState.update { it.copy(history = updated) }
         viewModelScope.launch { prefsRepo.setHistory(updated) }
@@ -1227,11 +1227,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setHistory(updated) }
     }
 
-    fun clearHistory(space: SpaceType? = _uiState.value.activeSpace) {
-        val spaceId = _uiState.value.activeSpaceId
-        val updated = if (space == null) emptyList() else _uiState.value.history.filterNot { it.effectiveSpaceId == spaceId }
-        val banner = if (space != null) "${_uiState.value.activeSpaceDisplayName} history cleared" else "History cleared"
-        _uiState.update { it.copy(history = updated, statusBanner = banner) }
+    fun clearHistory(space: SpaceType? = null) {
+        val updated = emptyList<HistoryEntry>()
+        _uiState.update { it.copy(history = updated, statusBanner = "History cleared") }
         viewModelScope.launch { prefsRepo.setHistory(updated) }
     }
 
@@ -1239,7 +1237,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val tab = _uiState.value.activeTab ?: return
         if (tab.isNewTab || tab.space == SpaceType.GHOST) return
         val spId = tab.effectiveSpaceId
-        val existing = _uiState.value.bookmarks.firstOrNull { it.url == tab.url && it.effectiveSpaceId == spId }
+        val existing = _uiState.value.bookmarks.firstOrNull { it.url == tab.url }
         val updated = if (existing != null) {
             _uiState.value.bookmarks.filterNot { it.id == existing.id }
         } else {
@@ -1257,7 +1255,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 bookmarks = updated,
-                statusBanner = if (existing != null) "Bookmark removed" else "Bookmarked in ${tab.space.label}",
+                statusBanner = if (existing != null) "Bookmark removed" else "Bookmarked",
             )
         }
         viewModelScope.launch { prefsRepo.setBookmarks(updated) }
@@ -3509,14 +3507,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearCookies(space: SpaceType = _uiState.value.activeSpace) {
         GeckoEngine.clearSiteData()
-        _uiState.update { it.copy(statusBanner = "${space.label} cookies & site storage cleared") }
+        _uiState.update { it.copy(statusBanner = "Cookies & site storage cleared") }
     }
 
     fun clearAllBrowsingData() {
         clearWebCache()
         clearCookies(_uiState.value.activeSpace)
         clearHistory(_uiState.value.activeSpace)
-        _uiState.update { it.copy(statusBanner = "Cleared cache, cookies & history in ${_uiState.value.activeSpace.label}") }
+        _uiState.update { it.copy(statusBanner = "Cleared cache, cookies & history") }
     }
 
     fun setSearchEngine(engine: SearchEngine) {

@@ -16,10 +16,13 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
+import java.io.File
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -157,7 +160,7 @@ fun WebViewPane(
     onReaderHtmlReady: (html: String, baseUrl: String) -> Unit,
     onAiHtmlReady: (html: String, baseUrl: String) -> Unit,
     onFindResult: (activeOrdinal: Int, numberOfMatches: Int) -> Unit,
-    onShowFileChooser: ((Array<Uri>) -> Unit) -> Unit,
+    onShowFileChooser: (allowMultiple: Boolean, mimeTypes: Array<String>, onResult: (Array<Uri>) -> Unit) -> Unit,
     onFullScreenChanged: (Boolean) -> Unit = {},
     onRenderProcessCrash: () -> Unit = {},
     onPageLoadError: (tabId: Long, error: com.qbrowse.android.model.WebPageError?) -> Unit = { _, _ -> },
@@ -305,7 +308,7 @@ fun WebViewPane(
         val sessionSettings = GeckoSessionSettings.Builder()
             .usePrivateMode(tab.space == SpaceType.GHOST)
             .contextId(
-                if (tab.space == SpaceType.GHOST) null else "qbrowse_$targetSpaceId",
+                if (tab.space == SpaceType.GHOST) null else "qbrowse_personal",
             )
             .userAgentMode(
                 if (tab.isDesktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
@@ -646,11 +649,26 @@ fun WebViewPane(
                 prompt: GeckoSession.PromptDelegate.FilePrompt,
             ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
                 val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-                latestOnShowFileChooser { uris ->
-                    if (uris.isNotEmpty()) {
-                        res.complete(prompt.confirm(context, uris))
+                val allowMultiple = prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE
+                val mimes = prompt.mimeTypes?.filter { !it.isNullOrBlank() }?.toTypedArray() ?: emptyArray()
+                latestOnShowFileChooser(allowMultiple, mimes) { pickedUris ->
+                    if (pickedUris.isEmpty()) {
+                        runCatching { res.complete(prompt.dismiss()) }
                     } else {
-                        res.complete(prompt.dismiss())
+                        scope.launch(Dispatchers.IO) {
+                            val limited = if (allowMultiple) pickedUris else arrayOf(pickedUris.first())
+                            val localUris = copyContentUrisToUploadCache(context, limited)
+                            withContext(Dispatchers.Main) {
+                                val response = runCatching {
+                                    if (allowMultiple) {
+                                        prompt.confirm(context, localUris)
+                                    } else {
+                                        prompt.confirm(context, localUris.first())
+                                    }
+                                }.getOrElse { prompt.dismiss() }
+                                runCatching { res.complete(response) }
+                            }
+                        }
                     }
                 }
                 return res
@@ -1134,6 +1152,7 @@ fun WebViewPane(
     }
 
     val activeHolder = activeTab?.takeIf { !it.isNewTab }?.let { getOrCreateHolder(it) }
+    val latestActiveHolder by rememberUpdatedState(activeHolder)
 
     LaunchedEffect(activeTab?.id) {
         val id = activeTab?.id ?: return@LaunchedEffect
@@ -1152,6 +1171,7 @@ fun WebViewPane(
                     sessionCache.values.forEach { h ->
                         if (!MediaPlaybackController.isSessionPlaying(h.session)) {
                             runCatching {
+                                h.lastActiveSent = false
                                 h.session.setActive(false)
                                 h.session.setFocused(false)
                                 h.session.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
@@ -1159,12 +1179,21 @@ fun WebViewPane(
                         }
                     }
                 }
-                Lifecycle.Event.ON_START -> {
-                    val cur = activeHolder
-                    if (isVisible && cur != null) {
+                Lifecycle.Event.ON_START,
+                Lifecycle.Event.ON_RESUME -> {
+                    val cur = latestActiveHolder
+                    if (latestIsVisible && cur != null) {
                         runCatching {
                             cur.session.setActive(true)
                             cur.session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                            cur.lastActiveSent = true
+                            val gv = geckoViewRef
+                            if (gv != null) {
+                                if (gv.hasWindowFocus()) {
+                                    cur.session.setFocused(true)
+                                }
+                                gv.requestRedrawAfterResume()
+                            }
                         }
                     }
                 }
@@ -1439,7 +1468,6 @@ fun WebViewPane(
         }
     }
 
-    val latestActiveHolder by rememberUpdatedState(activeHolder)
     var lastMaxToolbarPx by remember { mutableIntStateOf(-1) }
     var lastBottomHiddenPx by remember { mutableIntStateOf(-1) }
     val hostGv = nativeGeckoHost?.geckoView
@@ -1460,6 +1488,7 @@ fun WebViewPane(
             if (hostGv != null) {
                 hostGv.setOnTouchListener(null)
                 hostGv.onApzInputResult = null
+                hostGv.shouldQueryApzDetail = null
                 hostGv.visibility = View.INVISIBLE
                 hostGv.liveGlassRegistry.clearAllActive()
             }
@@ -1607,6 +1636,8 @@ private fun attachGeckoTouchListener(
     val tfStartY = FloatArray(4)
     val tfIds = IntArray(4) { -1 }
     var tfCount = 0
+
+    gv.shouldQueryApzDetail = { ptrTracking && !apzBlockedThisGesture }
 
     gv.onApzInputResult = { handled, scrollable, overscroll ->
         val canOverscrollVertically = (overscroll and PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0
@@ -2195,6 +2226,44 @@ private class GeckoBackdropCapturer(
             inFlight.set(false)
         }
     }
+}
+
+private fun copyContentUrisToUploadCache(context: Context, uris: Array<Uri>): Array<Uri> {
+    val cacheDir = File(context.cacheDir, "gecko_uploads")
+    runCatching {
+        if (!cacheDir.exists()) cacheDir.mkdirs()
+        val cutoff = System.currentTimeMillis() - 2L * 60L * 60L * 1000L
+        cacheDir.listFiles()?.forEach { f ->
+            if (f.lastModified() < cutoff) f.delete()
+        }
+    }
+    val resolver = context.contentResolver
+    return uris.mapIndexed { idx, uri ->
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            return@mapIndexed uri
+        }
+        runCatching {
+            var displayName: String? = null
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val col = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (col >= 0) displayName = c.getString(col)
+                }
+            }
+            val safeName = if (!displayName.isNullOrBlank()) {
+                displayName!!.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            } else {
+                val ext = resolver.getType(uri)?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+                if (!ext.isNullOrBlank()) "upload_${System.currentTimeMillis()}_$idx.$ext"
+                else "upload_${System.currentTimeMillis()}_$idx"
+            }
+            val outFile = File(cacheDir, "${System.currentTimeMillis()}_${idx}_$safeName")
+            resolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: return@mapIndexed uri
+            Uri.fromFile(outFile)
+        }.getOrDefault(uri)
+    }.toTypedArray()
 }
 
 private fun saveBitmapToGallery(context: Context, bmp: Bitmap): String? {

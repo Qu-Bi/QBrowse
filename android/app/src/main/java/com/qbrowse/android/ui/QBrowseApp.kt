@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.offset
@@ -62,6 +63,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -250,8 +252,19 @@ fun QBrowseApp(
 
     var pendingFileCallback by remember { mutableStateOf<((Array<Uri>) -> Unit)?>(null) }
     val fileChooserLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        val uris = if (result.resultCode == Activity.RESULT_OK && data != null) {
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+            } else {
+                listOfNotNull(data.data)
+            }
+        } else {
+            emptyList()
+        }
         pendingFileCallback?.invoke(uris.toTypedArray())
         pendingFileCallback = null
     }
@@ -492,6 +505,7 @@ fun QBrowseApp(
             state.activeSheet != ActiveSheet.NONE ||
                 state.isOmniboxOpen ||
                 state.webContextMenu != null ||
+                state.pendingSaveCredential != null ||
                 pendingPasskeyPrompt != null ||
                 activeSitePermissionPrompt != null
             )
@@ -617,6 +631,9 @@ fun QBrowseApp(
                     applyStatusTopInset = !isInternalComposePage,
                 )
             }
+            LaunchedEffect(nativeGeckoHost, state.hapticsEnabled) {
+                nativeGeckoHost?.geckoView?.hapticsEnabled = state.hapticsEnabled
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -629,6 +646,7 @@ fun QBrowseApp(
                     ),
             ) {
                 val density = LocalDensity.current
+                val isImeVisible = WindowInsets.ime.getBottom(density) > 0
                 val statusTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val statusTopPx = with(density) { statusTopDp.toPx() }
                 var measuredBottomPillPx by remember { mutableIntStateOf(0) }
@@ -642,6 +660,7 @@ fun QBrowseApp(
                     !state.isTabSwitcherOpen &&
                     !state.isReaderOpen &&
                     !isPillHiddenByGesture &&
+                    !isImeVisible &&
                     activePageError == null
                 val fallbackMaxPillPx = with(density) { 104.dp.roundToPx() }
                 val steadyMaxToolbarPx = if (isTopAddressBar) {
@@ -697,8 +716,8 @@ fun QBrowseApp(
                         captureBackdropEnabled = qColors.isLiquidGlass,
                         useTextureViewBackend = false,
                         nativeGeckoHost = nativeGeckoHost,
-                        dynamicToolbarMaxHeightPx = if (isBottomBarShowingOnWeb || steadyMaxToolbarPx > 0) steadyMaxToolbarPx else 0,
-                        bottomToolbarHiddenPx = bottomToolbarHiddenPx,
+                        dynamicToolbarMaxHeightPx = if (!isImeVisible && (isBottomBarShowingOnWeb || steadyMaxToolbarPx > 0)) steadyMaxToolbarPx else 0,
+                        bottomToolbarHiddenPx = if (isImeVisible) 0 else bottomToolbarHiddenPx,
                         onThreeFingerTap = {
                             if (
                                 !isNewTab &&
@@ -755,10 +774,40 @@ fun QBrowseApp(
                         onFindResult = { ord, count ->
                             viewModel.updateFindResult(ord, count)
                         },
-                        onShowFileChooser = { callback ->
+                        onShowFileChooser = { allowMultiple, mimeTypes, callback ->
                             pendingFileCallback?.invoke(emptyArray())
                             pendingFileCallback = callback
-                            fileChooserLauncher.launch(arrayOf("*/*"))
+                            val normalizedMimes = mimeTypes.mapNotNull { raw ->
+                                val t = raw.trim().lowercase()
+                                when {
+                                    t.isEmpty() -> null
+                                    t.startsWith(".") -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(t.removePrefix("."))
+                                    t.contains("/") -> t
+                                    else -> null
+                                }
+                            }.distinct().toTypedArray()
+                            val pickIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                if (normalizedMimes.size == 1) {
+                                    type = normalizedMimes[0]
+                                } else {
+                                    type = "*/*"
+                                    if (normalizedMimes.size > 1) {
+                                        putExtra(Intent.EXTRA_MIME_TYPES, normalizedMimes)
+                                    }
+                                }
+                                if (allowMultiple) {
+                                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                }
+                            }
+                            runCatching {
+                                fileChooserLauncher.launch(Intent.createChooser(pickIntent, "Choose file"))
+                            }.onFailure {
+                                pendingFileCallback?.invoke(emptyArray())
+                                pendingFileCallback = null
+                                viewModel.showToast("No file picker available")
+                            }
                         },
                         onFullScreenChanged = { fs -> isWebFullScreen = fs },
                         onRenderProcessCrash = {
@@ -1075,7 +1124,7 @@ fun QBrowseApp(
                 // 3-State Morphing Floating Pill (Bottom or Top — isolated from root recomposition)
                 FloatingPillOverlay(
                     pillStateFlow = viewModel.pillState,
-                    visible = !isInPipMode && !isPillHiddenByGesture && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
+                    visible = !isInPipMode && !isPillHiddenByGesture && (isTopAddressBar || !isImeVisible) && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
                     isTopAddressBar = isTopAddressBar,
                     tab = activeTab,
                     activeSpace = state.activeSpace,
@@ -1115,7 +1164,7 @@ fun QBrowseApp(
                 // Dedicated Slim Bottom Nav Bar when Address Bar is at Top (isolated from root recomposition)
                 TopModeBottomNavOverlay(
                     pillStateFlow = viewModel.pillState,
-                    baseVisible = !isPillHiddenByGesture && isTopAddressBar && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
+                    baseVisible = !isPillHiddenByGesture && !isImeVisible && isTopAddressBar && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
                     tab = activeTab,
                     tabCountInSpace = state.activeTabsInSpace.size,
                     onBack = { viewModel.onDockAction(DockAction.BACK) },
@@ -2362,7 +2411,6 @@ fun QBrowseApp(
                             viewModel.confirmSavePendingCredential()
                         },
                         dismissLabel = "Not Now",
-                        hazeState = hazeState,
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(

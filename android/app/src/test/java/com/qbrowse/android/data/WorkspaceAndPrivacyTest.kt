@@ -36,9 +36,11 @@ class WorkspaceAndPrivacyTest {
             ),
         )
 
-        assertEquals(listOf("b2"), state.bookmarksInActiveSpace.map { it.id })
-        assertEquals(listOf("h2"), state.historyInActiveSpace.map { it.id })
-        assertEquals(listOf("r2"), state.recentSearchesInActiveSpace.map { it.id })
+        // Match Desktop: non-Ghost spaces share history, bookmarks, and recent searches,
+        // while pinned sites remain scoped per space and Ghost stays isolated.
+        assertEquals(listOf("b1", "b2"), state.bookmarksInActiveSpace.map { it.id })
+        assertEquals(listOf("h1", "h2"), state.historyInActiveSpace.map { it.id })
+        assertEquals(listOf("r1", "r2"), state.recentSearchesInActiveSpace.map { it.id })
         assertEquals(listOf("w1"), state.pinnedSitesInActiveSpace.map { it.id })
 
         val ghostState = state.copy(activeSpace = SpaceType.GHOST)

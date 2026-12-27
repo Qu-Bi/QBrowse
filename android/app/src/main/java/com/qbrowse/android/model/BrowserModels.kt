@@ -935,13 +935,13 @@ data class BrowserUiState(
         get() = smartDarkSettings.enabled
 
     val bookmarksInActiveSpace: List<BookmarkEntry>
-        get() = if (activeSpace == SpaceType.GHOST) emptyList() else bookmarks.filter { it.effectiveSpaceId == activeSpaceId }
+        get() = if (activeSpace == SpaceType.GHOST) emptyList() else bookmarks
 
     val historyInActiveSpace: List<HistoryEntry>
-        get() = if (activeSpace == SpaceType.GHOST) emptyList() else history.filter { it.effectiveSpaceId == activeSpaceId }
+        get() = if (activeSpace == SpaceType.GHOST) emptyList() else history
 
     val recentSearchesInActiveSpace: List<RecentSearchEntry>
-        get() = if (activeSpace == SpaceType.GHOST) emptyList() else recentSearches.filter { it.effectiveSpaceId == activeSpaceId }
+        get() = if (activeSpace == SpaceType.GHOST) emptyList() else recentSearches
 
     val pinnedSitesInActiveSpace: List<PinnedSite>
         get() = if (activeSpace == SpaceType.GHOST) {

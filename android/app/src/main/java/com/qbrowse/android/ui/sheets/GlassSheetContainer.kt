@@ -357,7 +357,7 @@ fun GlassModalDialog(
                         shape = dialogShape,
                         blurRadiusDp = qColors.glassBlurDp.coerceIn(6f, 36f),
                         borderColor = null,
-                        priority = 1,
+                        priority = 2,
                         modifier = Modifier.matchParentSize(),
                     )
                 } else {

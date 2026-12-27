@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.SparseArray
 import android.util.TypedValue
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
@@ -72,6 +73,8 @@ class QBrowseGeckoView(
     private var powerSaveMode = false
     private var touchGestureSeq = 0L
 
+    var hapticsEnabled: Boolean = true
+    var shouldQueryApzDetail: (() -> Boolean)? = null
     var onApzInputResult: ((handledResult: Int, scrollableDirections: Int, overscrollDirections: Int) -> Unit)? = null
 
     private var currentSurface: Surface? = null
@@ -89,8 +92,42 @@ class QBrowseGeckoView(
     private val originScratch = IntArray(2)
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var selectionDelegate: BasicSelectionActionDelegate? = findActivity(context)?.let {
-        BasicSelectionActionDelegate(it)
+    private var selectionDelegate: BasicSelectionActionDelegate? = findActivity(context)?.let { activity ->
+        object : BasicSelectionActionDelegate(activity, true) {
+            private var lastSelectedText: String? = null
+            private var hadActiveSelection = false
+
+            override fun onShowActionRequest(
+                session: GeckoSession,
+                selection: GeckoSession.SelectionActionDelegate.Selection,
+            ) {
+                super.onShowActionRequest(session, selection)
+                val text = selection.text
+                if (hapticsEnabled && !text.isNullOrEmpty()) {
+                    if (!hadActiveSelection) {
+                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    } else if (text != lastSelectedText) {
+                        performHapticFeedback(
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                HapticFeedbackConstants.TEXT_HANDLE_MOVE
+                            } else {
+                                HapticFeedbackConstants.CLOCK_TICK
+                            },
+                        )
+                    }
+                    hadActiveSelection = true
+                    lastSelectedText = text
+                }
+            }
+
+            override fun onHideAction(session: GeckoSession, reason: Int) {
+                super.onHideAction(session, reason)
+                if (reason == GeckoSession.SelectionActionDelegate.HIDE_REASON_NO_SELECTION) {
+                    hadActiveSelection = false
+                    lastSelectedText = null
+                }
+            }
+        }
     }
     private var autofillSessionRef: WeakReference<Autofill.Session>? = null
     private var onLiveGlStateChanged: ((Boolean) -> Unit)? = null
@@ -141,6 +178,7 @@ class QBrowseGeckoView(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        isHapticFeedbackEnabled = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         setWillNotDraw(false)
@@ -248,6 +286,7 @@ class QBrowseGeckoView(
             0.075f * dm.densityDpi
         }
         newSession.panZoomController.setScrollFactor(scrollFactor)
+        newSession.panZoomController.setIsLongpressEnabled(true)
 
         newSession.overscrollEdgeEffect.setTheme(context)
         newSession.overscrollEdgeEffect.setInvalidationCallback { postInvalidateOnAnimation() }
@@ -317,11 +356,23 @@ class QBrowseGeckoView(
         notifyOriginAndInsets()
     }
 
+    fun requestRedrawAfterResume() {
+        if (currentSurface != null && surfaceW > 0 && surfaceH > 0) {
+            pushSurfaceInfoToDisplay()
+            notifyOriginAndInsets()
+        }
+        glRenderer?.requestOverlayRedraw()
+        if (!liveGlassRequested || glFailed || glFirstFrameShown) {
+            uncover()
+        }
+    }
+
     fun destroy() {
         releaseSession()
         surfaceView.holder.removeCallback(surfaceCallback)
         onLiveGlStateChanged = null
         onApzInputResult = null
+        shouldQueryApzDetail = null
         val renderer = glRenderer
         glRenderer = null
         renderer?.release()
@@ -365,7 +416,11 @@ class QBrowseGeckoView(
         }
         val sess = session ?: return false
         val cb = onApzInputResult
-        if (cb != null && (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE)) {
+        val queryDetail = cb != null && (
+            event.actionMasked == MotionEvent.ACTION_DOWN ||
+                (event.actionMasked == MotionEvent.ACTION_MOVE && (shouldQueryApzDetail?.invoke() == true))
+            )
+        if (queryDetail) {
             val seq = touchGestureSeq
             sess.panZoomController.onTouchEventForDetailResult(event).accept { detail ->
                 if (detail != null && seq == touchGestureSeq) {
