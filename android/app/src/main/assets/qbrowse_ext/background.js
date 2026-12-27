@@ -45,7 +45,7 @@ const TELEMETRY_HOSTS = new Set([
 
 const ANNOYANCE_HOSTS = new Set([
   "cookielaw.org", "onetrust.com", "trustarc.com",
-  "quantcast.mgr.consensu.org", "cookiebot.com", "usercentrics.eu",
+  "quantcast.mgr.consensu.org", "cmp.inmobi.com", "cookiebot.com", "usercentrics.eu",
   "didomi.io", "osano.com", "termly.io", "iubenda.com",
   "consentmanager.net", "fundingchoicesmessages.google.com",
 ]);
