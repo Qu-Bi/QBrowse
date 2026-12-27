@@ -3717,7 +3717,7 @@ dependencies = [
  "data-encoding",
  "ed25519-dalek",
  "hex 0.4.3",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "p256",
  "rand 0.10.4",
  "scrypt",
