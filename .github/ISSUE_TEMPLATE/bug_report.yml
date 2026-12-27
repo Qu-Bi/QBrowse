@@ -24,8 +24,8 @@ body:
     id: version
     attributes:
       label: QBrowse Version
-      description: Found in Settings → About (e.g. 1.6.6)
-      placeholder: "1.6.6"
+      description: Found in Settings → About (e.g. 1.6.7)
+      placeholder: "1.6.7"
     validations:
       required: true
 

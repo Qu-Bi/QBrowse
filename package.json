@@ -9,7 +9,7 @@
   },
   "private": false,
   "license": "MIT",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -45,7 +45,7 @@
     "autoprefixer": "^10.7.1",
     "concurrently": "^10.1.0",
     "cross-env": "^10.1.0",
-    "electron": "^45.7.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.1",
     "electron-is-dev": "^3.0.1",
     "esbuild": "^0.28.2",
