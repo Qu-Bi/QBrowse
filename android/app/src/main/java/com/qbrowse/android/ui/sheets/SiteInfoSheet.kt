@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qbrowse.android.model.BrowserTab
+import com.qbrowse.android.model.SitePermissionType
 import com.qbrowse.android.model.SiteTlsInfo
 import com.qbrowse.android.model.SmartDarkSettings
 import com.qbrowse.android.model.SmartDarkSiteMode
@@ -77,6 +78,9 @@ fun SiteInfoSheet(
     onClearSiteCookies: () -> Unit = {},
     onOpenCookiesManager: () -> Unit = {},
     onBurnSite: (String) -> Unit = {},
+    sitePermissions: Map<String, Boolean> = emptyMap(),
+    onToggleSitePermission: (host: String, permKey: String, allowed: Boolean) -> Unit = { _, _, _ -> },
+    onClearSitePermissions: (host: String) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
@@ -362,6 +366,74 @@ fun SiteInfoSheet(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = "Zoom in", tint = qColors.textPrimary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                if (sitePermissions.isNotEmpty()) {
+                    GroupedGlassCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Site Permissions",
+                                    color = qColors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = qColors.spaceAccent.copy(alpha = 0.14f),
+                                            borderColor = qColors.spaceAccent.copy(alpha = 0.36f),
+                                        )
+                                        .bounceClick { onClearSitePermissions(host) }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        text = "Reset",
+                                        color = qColors.spaceAccent,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            sitePermissions.entries.forEachIndexed { idx, (key, allowed) ->
+                                if (idx > 0) GroupedGlassDivider()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = SitePermissionType.fromKey(key)?.label ?: key,
+                                            color = qColors.textPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            text = if (allowed) "Allowed" else "Blocked",
+                                            color = if (allowed) qColors.shieldGreen else qColors.dangerRed,
+                                            fontSize = 10.5.sp,
+                                        )
+                                    }
+                                    QBrowseSwitch(
+                                        checked = allowed,
+                                        onCheckedChange = { onToggleSitePermission(host, key, it) },
+                                        accentColor = qColors.spaceAccent,
+                                    )
+                                }
                             }
                         }
                     }

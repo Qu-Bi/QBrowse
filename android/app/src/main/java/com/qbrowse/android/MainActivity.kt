@@ -297,6 +297,12 @@ class MainActivity : FragmentActivity() {
             return
         }
         when (intent.action) {
+            com.qbrowse.android.data.WebNotificationManager.ACTION_WEB_NOTIFICATION_CLICK -> {
+                val clicked = com.qbrowse.android.data.WebNotificationManager.handleClickIntent(this, intent)
+                if (clicked != null) {
+                    viewModel.focusTabMatchingUrl(clicked.first, clicked.second)
+                }
+            }
             Intent.ACTION_VIEW -> {
                 val data = intent.dataString ?: return
                 if (data.startsWith("magnet:?", ignoreCase = true) ||

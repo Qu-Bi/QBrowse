@@ -18,7 +18,6 @@ import com.qbrowse.android.data.OfflineReadingStore
 import com.qbrowse.android.data.PreferencesRepository
 import com.qbrowse.android.data.QSyncClient
 import com.qbrowse.android.data.QSyncNotificationWorker
-import com.qbrowse.android.data.QSyncPushService
 import com.qbrowse.android.data.QSyncSession
 import com.qbrowse.android.data.TorManager
 import com.qbrowse.android.data.VaultPinHelper
@@ -290,6 +289,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         dismissedRemoteDeviceIds = stored.dismissedRemoteDeviceIds,
                         globalScratchpad = stored.globalScratchpad,
                         siteNotes = stored.siteNotes,
+                        sitePermissions = stored.sitePermissions,
                         spaceCustomizations = stored.spaceCustomizations,
                         appLanguage = stored.appLanguage,
                     )
@@ -2032,7 +2032,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             getApplication<Application>().applicationContext,
             signedIn && next.pushNotificationsEnabled,
         )
-        syncPushServiceState()
     }
 
     fun updateGlobalScratchpad(text: String) {
@@ -2094,15 +2093,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         qSyncSession = updatedSession
         prefsRepo.saveQSyncSession(updatedSession)
         return refreshed.idToken
-    }
-
-    fun syncPushServiceState() {
-        val appCtx = getApplication<Application>().applicationContext
-        val signedIn = qSyncSession.uid.isNotBlank() &&
-            qSyncSession.refreshToken.isNotBlank() &&
-            qSyncSession.passphrase.isNotBlank()
-        val shouldRun = signedIn && _uiState.value.qSyncPrefs.pushNotificationsEnabled
-        QSyncPushService.syncState(appCtx, shouldRun = shouldRun, allowStart = isAppInForeground)
     }
 
     private suspend fun handleIncomingPushedTabs(items: List<PushedTabItem>) {
@@ -2178,8 +2168,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppForegrounded() {
         isAppInForeground = true
-        QSyncPushService.setUiForeground(true)
-        syncPushServiceState()
         foregroundSyncJob?.cancel()
         foregroundSyncJob = viewModelScope.launch {
             delay(600L)
@@ -2209,7 +2197,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAppBackgrounded() {
         isAppInForeground = false
-        QSyncPushService.setUiForeground(false)
         foregroundSyncJob?.cancel()
         foregroundSyncJob = null
         val session = qSyncSession
@@ -2218,9 +2205,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val appCtx = getApplication<Application>().applicationContext
-        if (!QSyncPushService.isRunning) {
-            QSyncNotificationWorker.scheduleBurstChecks(appCtx, step = 0)
-        }
+        QSyncNotificationWorker.scheduleBurstChecks(appCtx, step = 0)
     }
 
     private suspend fun performQSyncPullAndPush(uid: String, idToken: String, passphrase: String, silent: Boolean) {
@@ -2417,7 +2402,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             getApplication<Application>().applicationContext,
             syncPrefs.pushNotificationsEnabled,
         )
-        syncPushServiceState()
 
         val filteredRemoteTabs = filterActiveRemoteTabs(
             tabs = pull.desktopTabs,
@@ -2526,7 +2510,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             prefsRepo.clearQSyncSession()
         }
         QSyncNotificationWorker.schedule(getApplication<Application>().applicationContext, false)
-        QSyncPushService.stop(getApplication<Application>().applicationContext)
         _uiState.update {
             it.copy(
                 syncedDesktopTabs = emptyList(),
@@ -2886,13 +2869,69 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         showToast("Cleared cookies & storage for ${clean.ifBlank { "site" }}")
     }
 
+    fun setSitePermissionsForHost(host: String, permKeys: List<String>, allowed: Boolean) {
+        val cleanHost = host.trim().lowercase()
+        if (cleanHost.isBlank() || permKeys.isEmpty()) return
+        val next = _uiState.value.sitePermissions.toMutableMap()
+        val hostMap = next[cleanHost].orEmpty().toMutableMap()
+        permKeys.forEach { key -> hostMap[key] = allowed }
+        next[cleanHost] = hostMap
+        _uiState.update { it.copy(sitePermissions = next) }
+        viewModelScope.launch { prefsRepo.setSitePermissions(next) }
+    }
+
+    fun setSitePermission(host: String, permKey: String, allowed: Boolean) {
+        setSitePermissionsForHost(host, listOf(permKey), allowed)
+    }
+
+    fun clearSitePermissions(host: String) {
+        val cleanHost = host.trim().lowercase()
+        if (cleanHost.isBlank()) return
+        val next = _uiState.value.sitePermissions.toMutableMap().apply { remove(cleanHost) }
+        _uiState.update {
+            it.copy(
+                sitePermissions = next,
+                statusBanner = "Reset permissions for $cleanHost",
+            )
+        }
+        viewModelScope.launch { prefsRepo.setSitePermissions(next) }
+    }
+
+    fun focusTabMatchingUrl(url: String, isPrivate: Boolean = false) {
+        val cleanUrl = url.trim()
+        val targetHost = extractHost(cleanUrl).lowercase()
+        val state = _uiState.value
+        val existing = state.tabs.firstOrNull { tab ->
+            val tabIsGhost = tab.space == SpaceType.GHOST
+            tabIsGhost == isPrivate && targetHost.isNotBlank() && extractHost(tab.url).lowercase() == targetHost
+        }
+        if (existing != null) {
+            if (existing.effectiveSpaceId != state.activeSpaceId) {
+                switchSpaceById(existing.effectiveSpaceId)
+            }
+            selectTab(existing.id)
+        } else if (cleanUrl.startsWith("http://", ignoreCase = true) || cleanUrl.startsWith("https://", ignoreCase = true)) {
+            if (isPrivate) {
+                newTab(space = SpaceType.GHOST, url = cleanUrl)
+            } else {
+                newTab(space = state.activeSpace, url = cleanUrl, spaceId = state.activeSpaceId)
+            }
+        }
+    }
+
     fun burnSite(host: String) {
         val clean = extractHost(host).lowercase()
         val tab = _uiState.value.activeTab
+        val nextPerms = if (clean.isBlank()) {
+            _uiState.value.sitePermissions
+        } else {
+            _uiState.value.sitePermissions.toMutableMap().apply { remove(clean) }
+        }
         _uiState.update { state ->
             state.copy(
                 activeSheet = ActiveSheet.NONE,
                 burningSiteHost = clean.ifBlank { "site" },
+                sitePermissions = nextPerms,
                 history = if (clean.isBlank()) state.history else state.history.filterNot {
                     extractHost(it.url).lowercase().contains(clean)
                 },
@@ -2912,6 +2951,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefsRepo.setHistory(_uiState.value.history)
             prefsRepo.setRecentSearches(_uiState.value.recentSearches)
+            if (clean.isNotBlank()) prefsRepo.setSitePermissions(nextPerms)
             kotlinx.coroutines.delay(950L)
             _uiState.update { it.copy(burningSiteHost = null) }
             showToast("Burned ${clean.ifBlank { "site" }} session & history")

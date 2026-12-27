@@ -85,7 +85,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Image
@@ -93,10 +95,16 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -110,6 +118,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -161,8 +170,10 @@ import com.qbrowse.android.model.DownloadsTab
 import com.qbrowse.android.model.PasskeyPromptDecision
 import com.qbrowse.android.model.PasskeyPromptRequest
 import com.qbrowse.android.model.PillState
+import com.qbrowse.android.model.SitePermissionType
 import com.qbrowse.android.model.SpaceType
 import com.qbrowse.android.model.WebContextMenuRequest
+import com.qbrowse.android.model.WebPermissionPromptRequest
 import com.qbrowse.android.model.extractHost
 import com.qbrowse.android.ui.sheets.GlassModalDialog
 import coil.compose.AsyncImage
@@ -189,6 +200,7 @@ import com.qbrowse.android.ui.components.MorphingBottomPill
 import com.qbrowse.android.ui.components.NewTabPage
 import com.qbrowse.android.ui.components.OmniboxOverlay
 import com.qbrowse.android.ui.components.QBrowseIcons
+import com.qbrowse.android.ui.components.QBrowseSwitch
 import com.qbrowse.android.ui.components.QrScannerOverlay
 import com.qbrowse.android.ui.components.ReaderOverlay
 import com.qbrowse.android.ui.components.TabSwitcherScreen
@@ -293,10 +305,56 @@ fun QBrowseApp(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         notificationStatus = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
-        if (notificationStatus == com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY) {
-            viewModel.syncPushServiceState()
-        } else if (!granted) {
+        if (!granted && notificationStatus != com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY) {
             viewModel.showToast("Enable notifications in Android Settings to receive QSync pushes")
+        }
+    }
+
+    val pendingAndroidPermQueue = remember { mutableStateListOf<Pair<Array<String>, (Boolean) -> Unit>>() }
+    var activeAndroidPermReq by remember { mutableStateOf<Pair<Array<String>, (Boolean) -> Unit>?>(null) }
+    val runtimePermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val current = activeAndroidPermReq
+        if (current != null) {
+            val reqPerms = current.first
+            val needsLoc = reqPerms.contains(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                reqPerms.contains(Manifest.permission.ACCESS_COARSE_LOCATION)
+            val locOk = !needsLoc ||
+                results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            val othersOk = reqPerms
+                .filterNot { needsLoc && (it == Manifest.permission.ACCESS_FINE_LOCATION || it == Manifest.permission.ACCESS_COARSE_LOCATION) }
+                .all { perm ->
+                    results[perm] == true ||
+                        ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+                }
+            current.second(locOk && othersOk)
+        }
+        activeAndroidPermReq = if (pendingAndroidPermQueue.isNotEmpty()) {
+            pendingAndroidPermQueue.removeAt(0)
+        } else {
+            null
+        }
+    }
+    LaunchedEffect(activeAndroidPermReq) {
+        val req = activeAndroidPermReq ?: return@LaunchedEffect
+        runtimePermissionsLauncher.launch(req.first)
+    }
+    fun requestAndroidPermissions(perms: Array<String>, onResult: (Boolean) -> Unit) {
+        val unique = perms.distinct().filter { it.isNotBlank() }.toTypedArray()
+        if (unique.isEmpty() || unique.all {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
+        ) {
+            onResult(true)
+            return
+        }
+        val req = unique to onResult
+        if (activeAndroidPermReq == null) {
+            activeAndroidPermReq = req
+        } else {
+            pendingAndroidPermQueue.add(req)
         }
     }
 
@@ -324,9 +382,6 @@ fun QBrowseApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationStatus = com.qbrowse.android.data.QSyncNotificationWorker.getNotificationStatus(context)
-                if (notificationStatus == com.qbrowse.android.data.QSyncNotificationWorker.NotificationStatus.READY) {
-                    viewModel.syncPushServiceState()
-                }
                 val now = System.currentTimeMillis()
                 if (state.qSyncAccount.isSignedIn && state.qSyncPrefs.autoSyncOnLaunch && (now - lastResumeSyncMs) >= 30_000L) {
                     lastResumeSyncMs = now
@@ -419,6 +474,8 @@ fun QBrowseApp(
         val coroutineScope = rememberCoroutineScope()
         val haptics = rememberQBrowseHaptics()
         var pendingPasskeyPrompt by remember { mutableStateOf<PasskeyPromptRequest?>(null) }
+        val pendingSitePermissions = remember { mutableStateListOf<WebPermissionPromptRequest>() }
+        val activeSitePermissionPrompt = pendingSitePermissions.firstOrNull()
         var isPillHiddenByGesture by remember { mutableStateOf(false) }
         LaunchedEffect(isInternalComposePage, activeTab?.id) {
             if (isInternalComposePage) {
@@ -435,7 +492,8 @@ fun QBrowseApp(
             state.activeSheet != ActiveSheet.NONE ||
                 state.isOmniboxOpen ||
                 state.webContextMenu != null ||
-                pendingPasskeyPrompt != null
+                pendingPasskeyPrompt != null ||
+                activeSitePermissionPrompt != null
             )
         val activePageError = activeTab?.id?.let { state.pageErrorsByTabId[it] }
         val qColorsPre = LocalQBrowseColors.current
@@ -501,6 +559,7 @@ fun QBrowseApp(
             }
 
             val canHandleBack = isWebFullScreen ||
+                activeSitePermissionPrompt != null ||
                 state.webContextMenu != null ||
                 state.activeSheet != ActiveSheet.NONE ||
                 state.isOmniboxOpen ||
@@ -521,6 +580,10 @@ fun QBrowseApp(
                     }
                     predictiveProgress.snapTo(0f)
                     when {
+                        activeSitePermissionPrompt != null -> {
+                            activeSitePermissionPrompt.onResolve(false, false, null, null)
+                            pendingSitePermissions.remove(activeSitePermissionPrompt)
+                        }
                         isWebFullScreen -> isWebFullScreen = false
                         state.webContextMenu != null -> viewModel.dismissWebContextMenu()
                         state.activeSheet != ActiveSheet.NONE -> viewModel.closeSheet()
@@ -807,6 +870,12 @@ fun QBrowseApp(
                         },
                         onPasskeySystemBlocked = { rpId, _ ->
                             viewModel.showToast("System passkey blocked on $rpId — Google Password Manager restricts 3rd-party browsers; use QVault Passkeys or password sign-in")
+                        },
+                        sitePermissions = state.sitePermissions,
+                        onRequestAndroidPermissions = { perms, cb -> requestAndroidPermissions(perms, cb) },
+                        onRequestSitePermission = { req -> pendingSitePermissions.add(req) },
+                        onRememberSitePermissions = { host, keys, allowed ->
+                            viewModel.setSitePermissionsForHost(host, keys, allowed)
                         },
                         modifier = Modifier
                             .fillMaxSize()
@@ -1860,6 +1929,9 @@ fun QBrowseApp(
                             onClearSiteCookies = { viewModel.clearCookies() },
                             onOpenCookiesManager = { viewModel.openSheet(ActiveSheet.SITE_DATA) },
                             onBurnSite = { host -> viewModel.burnSite(host) },
+                            sitePermissions = state.sitePermissions[activeHost.lowercase()].orEmpty(),
+                            onToggleSitePermission = { host, key, allowed -> viewModel.setSitePermission(host, key, allowed) },
+                            onClearSitePermissions = { host -> viewModel.clearSitePermissions(host) },
                             onDismiss = { viewModel.closeSheet() },
                         )
                         ActiveSheet.NOTES -> NotesSheet(
@@ -2091,7 +2163,8 @@ fun QBrowseApp(
                         !state.isOmniboxOpen &&
                         !state.isTabSwitcherOpen &&
                         !state.isReaderOpen &&
-                        pendingPasskeyPrompt == null,
+                        pendingPasskeyPrompt == null &&
+                        activeSitePermissionPrompt == null,
                     canGoBack = activeTab?.canGoBack == true,
                 )
 
@@ -2114,7 +2187,8 @@ fun QBrowseApp(
                     !state.isOmniboxOpen &&
                     !state.isTabSwitcherOpen &&
                     !state.isReaderOpen &&
-                    pendingPasskeyPrompt == null
+                    pendingPasskeyPrompt == null &&
+                    activeSitePermissionPrompt == null
                 if (canSwipeForward) {
                     var edgeDragPx by remember { mutableFloatStateOf(0f) }
                     Box(
@@ -2330,7 +2404,153 @@ fun QBrowseApp(
                         onDismiss = { req.onResolve(PasskeyPromptDecision.Cancel) },
                     )
                 }
+
+                // Liquid Glass Website Permission Prompt (Camera, Mic, Notifications, Location, etc.)
+                activeSitePermissionPrompt?.let { req ->
+                    SitePermissionPromptDialog(
+                        request = req,
+                        onDone = { pendingSitePermissions.remove(req) },
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun SitePermissionPromptDialog(
+    request: WebPermissionPromptRequest,
+    onDone: () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    val canRemember = !request.isPrivate && !request.permissions.contains(SitePermissionType.SCREEN_CAPTURE)
+    var rememberChoice by remember(request) { mutableStateOf(canRemember) }
+    var selectedVideoId by remember(request) { mutableStateOf(request.videoSources.firstOrNull()?.first) }
+    val selectedAudioId = remember(request) { request.audioSources.firstOrNull()?.first }
+    var resolved by remember(request) { mutableStateOf(false) }
+
+    fun resolve(allowed: Boolean) {
+        if (resolved) return
+        resolved = true
+        request.onResolve(allowed, rememberChoice && canRemember, selectedVideoId, selectedAudioId)
+        onDone()
+    }
+
+    val permSummary = remember(request.permissions) {
+        when (request.permissions.size) {
+            0 -> "access"
+            1 -> request.permissions.first().label
+            2 -> "${request.permissions[0].label} and ${request.permissions[1].label}"
+            else -> request.permissions.dropLast(1).joinToString(", ") { it.label } + " and " + request.permissions.last().label
+        }
+    }
+
+    GlassModalDialog(
+        title = "${request.host} requests access",
+        onDismiss = { resolve(false) },
+        confirmLabel = "Allow",
+        dismissLabel = "Block",
+        onConfirm = { resolve(true) },
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            request.permissions.forEach { perm ->
+                val icon = when (perm) {
+                    SitePermissionType.CAMERA -> Icons.Rounded.Videocam
+                    SitePermissionType.MICROPHONE -> Icons.Rounded.Mic
+                    SitePermissionType.SCREEN_CAPTURE -> Icons.Rounded.ScreenShare
+                    SitePermissionType.NOTIFICATIONS -> Icons.Rounded.Notifications
+                    SitePermissionType.LOCATION -> Icons.Rounded.LocationOn
+                    SitePermissionType.STORAGE_ACCESS -> Icons.Rounded.Cookie
+                    SitePermissionType.LOCAL_NETWORK -> Icons.Rounded.Devices
+                    SitePermissionType.XR -> Icons.Rounded.ViewInAr
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .glassCard(
+                            shape = RoundedCornerShape(10.dp),
+                            backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                            borderColor = qColors.spaceAccent.copy(alpha = 0.42f),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, contentDescription = perm.label, tint = qColors.spaceAccent, modifier = Modifier.size(18.dp))
+                }
+            }
+            Text(
+                text = "Allow ${request.host} to use your $permSummary?",
+                color = qColors.textPrimary,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (request.videoSources.size > 1) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                request.videoSources.forEach { (id, label) ->
+                    val selected = id == selectedVideoId
+                    Box(
+                        modifier = Modifier
+                            .glassCard(
+                                shape = RoundedCornerShape(999.dp),
+                                backgroundColor = if (selected) qColors.spaceAccent.copy(alpha = 0.20f) else qColors.surfaceCard,
+                                borderColor = if (selected) qColors.spaceAccent.copy(alpha = 0.52f) else qColors.uniformBorder,
+                            )
+                            .bounceClick { selectedVideoId = id }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) qColors.spaceAccent else qColors.textSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (canRemember) {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassCard(
+                        shape = RoundedCornerShape(14.dp),
+                        backgroundColor = qColors.surfaceCard,
+                        borderColor = qColors.uniformBorder,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Remember for this site",
+                    color = qColors.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                QBrowseSwitch(
+                    checked = rememberChoice,
+                    onCheckedChange = { rememberChoice = it },
+                    accentColor = qColors.spaceAccent,
+                )
+            }
+        } else if (request.isPrivate) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Ghost Space won't remember this decision after closing.",
+                color = qColors.textSecondary,
+                fontSize = 11.sp,
+            )
         }
     }
 }

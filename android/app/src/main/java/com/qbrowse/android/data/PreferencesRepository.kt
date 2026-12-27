@@ -104,6 +104,7 @@ data class StoredPreferences(
     val spaceCustomizations: Map<SpaceType, com.qbrowse.android.model.SpaceCustomization> = emptyMap(),
     val customSpaces: List<com.qbrowse.android.model.CustomSpace> = com.qbrowse.android.model.CustomSpace.DEFAULT_SPACES,
     val tabFolders: List<com.qbrowse.android.model.TabFolder> = emptyList(),
+    val sitePermissions: Map<String, Map<String, Boolean>> = emptyMap(),
     val appLanguage: String = "system",
 )
 
@@ -169,6 +170,7 @@ class PreferencesRepository(private val context: Context) {
         val LAST_NOTIFIED_DESKTOP_URLS = stringPreferencesKey("last_notified_desktop_urls_json")
         val GLOBAL_SCRATCHPAD = stringPreferencesKey("global_scratchpad")
         val SITE_NOTES = stringPreferencesKey("site_notes_json")
+        val SITE_PERMISSIONS = stringPreferencesKey("site_permissions_json")
         val SPACE_CUSTOMIZATIONS = stringPreferencesKey("space_customizations_json")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
@@ -267,6 +269,9 @@ class PreferencesRepository(private val context: Context) {
         val globalScratchpad = prefs[Keys.GLOBAL_SCRATCHPAD] ?: ""
         val siteNotes = prefs[Keys.SITE_NOTES]?.let {
             runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+        } ?: emptyMap()
+        val sitePermissions = prefs[Keys.SITE_PERMISSIONS]?.let {
+            runCatching { json.decodeFromString<Map<String, Map<String, Boolean>>>(it) }.getOrNull()
         } ?: emptyMap()
 
         val spaceCustomizations = prefs[Keys.SPACE_CUSTOMIZATIONS]?.let {
@@ -375,6 +380,7 @@ class PreferencesRepository(private val context: Context) {
             spaceCustomizations = spaceCustomizations,
             customSpaces = customSpaces,
             tabFolders = tabFolders,
+            sitePermissions = sitePermissions,
             appLanguage = prefs[Keys.APP_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "system",
         )
     }
@@ -601,6 +607,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSiteNotes(notes: Map<String, String>) {
         context.qbrowseDataStore.edit { it[Keys.SITE_NOTES] = json.encodeToString(notes) }
+    }
+
+    suspend fun setSitePermissions(map: Map<String, Map<String, Boolean>>) {
+        context.qbrowseDataStore.edit { it[Keys.SITE_PERMISSIONS] = json.encodeToString(map) }
     }
 
     suspend fun setSpaceCustomizations(map: Map<SpaceType, com.qbrowse.android.model.SpaceCustomization>) {

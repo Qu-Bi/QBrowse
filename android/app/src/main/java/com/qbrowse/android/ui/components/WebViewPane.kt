@@ -1,8 +1,10 @@
 package com.qbrowse.android.ui.components
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
@@ -11,11 +13,14 @@ import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -44,11 +49,13 @@ import com.qbrowse.android.model.BackdropSnapshot
 import com.qbrowse.android.model.BrowserTab
 import com.qbrowse.android.model.ShieldSettings
 import com.qbrowse.android.model.SiteCookieItem
+import com.qbrowse.android.model.SitePermissionType
 import com.qbrowse.android.model.SiteTlsInfo
 import com.qbrowse.android.model.SmartDarkSettings
 import com.qbrowse.android.model.SmartDarkSiteMode
 import com.qbrowse.android.model.SpaceType
 import com.qbrowse.android.model.WebContextMenuRequest
+import com.qbrowse.android.model.WebPermissionPromptRequest
 import com.qbrowse.android.model.extractHost
 import com.qbrowse.android.nativecore.QBrowseNativeBridge
 import com.qbrowse.android.viewmodel.WebViewCommand
@@ -175,6 +182,10 @@ fun WebViewPane(
         backupEligible: Boolean,
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onPasskeySystemBlocked: (rpId: String, errorName: String) -> Unit = { _, _ -> },
+    sitePermissions: Map<String, Map<String, Boolean>> = emptyMap(),
+    onRequestAndroidPermissions: (permissions: Array<String>, onResult: (Boolean) -> Unit) -> Unit = { _, cb -> cb(false) },
+    onRequestSitePermission: (request: WebPermissionPromptRequest) -> Unit = { it.onResolve(false, false, null, null) },
+    onRememberSitePermissions: (host: String, permKeys: List<String>, allowed: Boolean) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -220,6 +231,10 @@ fun WebViewPane(
     val latestOnPasskeySaved by rememberUpdatedState(onPasskeySaved)
     val latestOnPasskeySystemBlocked by rememberUpdatedState(onPasskeySystemBlocked)
     val latestQVaultPasskeyRps by rememberUpdatedState(qvaultPasskeyRps)
+    val latestSitePermissions by rememberUpdatedState(sitePermissions)
+    val latestOnRequestAndroidPermissions by rememberUpdatedState(onRequestAndroidPermissions)
+    val latestOnRequestSitePermission by rememberUpdatedState(onRequestSitePermission)
+    val latestOnRememberSitePermissions by rememberUpdatedState(onRememberSitePermissions)
     val isTouchingWebView = remember { AtomicBoolean(false) }
 
     val density = LocalDensity.current
@@ -642,18 +657,243 @@ fun WebViewPane(
         }
 
         session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            private val mainHandler = Handler(Looper.getMainLooper())
+
+            private fun isPermissionGranted(perm: String): Boolean =
+                ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+
+            private fun completeWithOsCheck(res: GeckoResult<Int>, type: SitePermissionType) {
+                when (type) {
+                    SitePermissionType.NOTIFICATIONS -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !isPermissionGranted(Manifest.permission.POST_NOTIFICATIONS)
+                        ) {
+                            latestOnRequestAndroidPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) { ok ->
+                                res.complete(
+                                    if (ok) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                    else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
+                                )
+                            }
+                        } else {
+                            res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                        }
+                    }
+                    SitePermissionType.LOCATION -> {
+                        val hasFine = isPermissionGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+                        val hasCoarse = isPermissionGranted(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        if (!hasFine && !hasCoarse) {
+                            latestOnRequestAndroidPermissions(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            ) { ok ->
+                                res.complete(
+                                    if (ok) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                    else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
+                                )
+                            }
+                        } else {
+                            res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                        }
+                    }
+                    else -> res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                }
+            }
+
+            override fun onAndroidPermissionsRequest(
+                session: GeckoSession,
+                permissions: Array<out String>?,
+                callback: GeckoSession.PermissionDelegate.Callback,
+            ) {
+                val filtered: Array<String> = permissions?.filter { it.isNotBlank() }?.toTypedArray() ?: emptyArray()
+                if (filtered.isEmpty() || filtered.all { isPermissionGranted(it) }) {
+                    callback.grant()
+                    return
+                }
+                val done = AtomicBoolean(false)
+                mainHandler.post {
+                    latestOnRequestAndroidPermissions(filtered) { granted ->
+                        if (done.compareAndSet(false, true)) {
+                            if (granted) callback.grant() else callback.reject()
+                        }
+                    }
+                }
+            }
+
             override fun onContentPermissionRequest(
                 session: GeckoSession,
                 perm: GeckoSession.PermissionDelegate.ContentPermission,
             ): GeckoResult<Int> {
-                val allow = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
+                val autoAllow = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS
-                return GeckoResult.fromValue(
-                    if (allow) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
-                    else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
-                )
+                if (autoAllow) {
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                }
+                val mappedType = when (perm.permission) {
+                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> SitePermissionType.NOTIFICATIONS
+                    GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> SitePermissionType.LOCATION
+                    GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS -> SitePermissionType.STORAGE_ACCESS
+                    GeckoSession.PermissionDelegate.PERMISSION_XR -> SitePermissionType.XR
+                    GeckoSession.PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS,
+                    GeckoSession.PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS -> SitePermissionType.LOCAL_NETWORK
+                    else -> return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                }
+                val rawUri = perm.uri.orEmpty()
+                val host = extractHost(rawUri).lowercase().ifBlank { rawUri.lowercase() }
+                if (!perm.privateMode && host.isNotBlank()) {
+                    val saved = latestSitePermissions[host]?.get(mappedType.key)
+                    if (saved == false) {
+                        return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                    }
+                    if (saved == true) {
+                        val res = GeckoResult<Int>()
+                        mainHandler.post { completeWithOsCheck(res, mappedType) }
+                        return res
+                    }
+                }
+                val res = GeckoResult<Int>()
+                val done = AtomicBoolean(false)
+                mainHandler.post {
+                    latestOnRequestSitePermission(
+                        WebPermissionPromptRequest(
+                            host = host.ifBlank { "This website" },
+                            uri = rawUri,
+                            permissions = listOf(mappedType),
+                            isPrivate = perm.privateMode,
+                            onResolve = { allowed, remember, _, _ ->
+                                if (done.compareAndSet(false, true)) {
+                                    if (remember && !perm.privateMode && host.isNotBlank()) {
+                                        latestOnRememberSitePermissions(host, listOf(mappedType.key), allowed)
+                                    }
+                                    if (allowed) {
+                                        completeWithOsCheck(res, mappedType)
+                                    } else {
+                                        res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                                    }
+                                }
+                            },
+                        ),
+                    )
+                }
+                return res
+            }
+
+            override fun onMediaPermissionRequest(
+                session: GeckoSession,
+                uri: String,
+                video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                callback: GeckoSession.PermissionDelegate.MediaCallback,
+            ) {
+                val videoList = video?.toList().orEmpty()
+                val audioList = audio?.toList().orEmpty()
+                val hasScreen = videoList.any { it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_SCREEN }
+                val hasCamera = videoList.isNotEmpty() && !hasScreen
+                val hasMic = audioList.isNotEmpty()
+                val permTypes = buildList {
+                    if (hasScreen) add(SitePermissionType.SCREEN_CAPTURE)
+                    else if (hasCamera) add(SitePermissionType.CAMERA)
+                    if (hasMic) add(SitePermissionType.MICROPHONE)
+                }
+                if (permTypes.isEmpty()) {
+                    callback.reject()
+                    return
+                }
+                val isPrivate = session.settings.usePrivateMode
+                val host = extractHost(uri).lowercase().ifBlank { uri.lowercase() }
+                val defaultVideo = videoList.firstOrNull {
+                    it.name?.contains("front", ignoreCase = true) == true
+                } ?: videoList.firstOrNull()
+                val defaultAudio = audioList.firstOrNull()
+
+                fun formatVideoLabel(src: GeckoSession.PermissionDelegate.MediaSource, idx: Int): String {
+                    if (src.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_SCREEN) return "Screen"
+                    val n = src.name.orEmpty()
+                    return when {
+                        n.contains("front", ignoreCase = true) -> "Front Camera"
+                        n.contains("back", ignoreCase = true) -> "Back Camera"
+                        n.contains("facing", ignoreCase = true) -> n
+                        n.isNotBlank() -> n
+                        else -> "Camera ${idx + 1}"
+                    }
+                }
+
+                val videoOptions = videoList.mapIndexed { idx, src ->
+                    src.id to formatVideoLabel(src, idx)
+                }
+                val audioOptions = audioList.mapIndexed { idx, src ->
+                    src.id to (src.name?.takeIf { it.isNotBlank() } ?: "Microphone ${idx + 1}")
+                }
+
+                fun grantMediaWithOsCheck(
+                    chosenVideo: GeckoSession.PermissionDelegate.MediaSource?,
+                    chosenAudio: GeckoSession.PermissionDelegate.MediaSource?,
+                ) {
+                    val needed = mutableListOf<String>()
+                    if (chosenVideo != null &&
+                        chosenVideo.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA &&
+                        !isPermissionGranted(Manifest.permission.CAMERA)
+                    ) {
+                        needed.add(Manifest.permission.CAMERA)
+                    }
+                    if (chosenAudio != null && !isPermissionGranted(Manifest.permission.RECORD_AUDIO)) {
+                        needed.add(Manifest.permission.RECORD_AUDIO)
+                    }
+                    if (needed.isEmpty()) {
+                        callback.grant(chosenVideo, chosenAudio)
+                    } else {
+                        val osDone = AtomicBoolean(false)
+                        latestOnRequestAndroidPermissions(needed.toTypedArray()) { ok ->
+                            if (osDone.compareAndSet(false, true)) {
+                                if (ok) callback.grant(chosenVideo, chosenAudio) else callback.reject()
+                            }
+                        }
+                    }
+                }
+
+                if (!isPrivate && !hasScreen && host.isNotBlank()) {
+                    val savedMap = latestSitePermissions[host].orEmpty()
+                    val decisions = permTypes.map { savedMap[it.key] }
+                    if (decisions.any { it == false }) {
+                        callback.reject()
+                        return
+                    }
+                    if (decisions.all { it == true }) {
+                        mainHandler.post { grantMediaWithOsCheck(defaultVideo, defaultAudio) }
+                        return
+                    }
+                }
+
+                val done = AtomicBoolean(false)
+                mainHandler.post {
+                    latestOnRequestSitePermission(
+                        WebPermissionPromptRequest(
+                            host = host.ifBlank { "This website" },
+                            uri = uri,
+                            permissions = permTypes,
+                            isPrivate = isPrivate,
+                            videoSources = if (hasScreen) emptyList() else videoOptions,
+                            audioSources = audioOptions,
+                            onResolve = { allowed, remember, selectedVideoId, selectedAudioId ->
+                                if (done.compareAndSet(false, true)) {
+                                    if (remember && !isPrivate && !hasScreen && host.isNotBlank()) {
+                                        latestOnRememberSitePermissions(host, permTypes.map { it.key }, allowed)
+                                    }
+                                    if (!allowed) {
+                                        callback.reject()
+                                    } else {
+                                        val chosenVideo = videoList.firstOrNull { it.id == selectedVideoId } ?: defaultVideo
+                                        val chosenAudio = audioList.firstOrNull { it.id == selectedAudioId } ?: defaultAudio
+                                        grantMediaWithOsCheck(chosenVideo, chosenAudio)
+                                    }
+                                }
+                            },
+                        ),
+                    )
+                }
             }
         }
 

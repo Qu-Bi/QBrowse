@@ -355,6 +355,32 @@ enum class DockAction(val label: String) {
     MENU("Menu"),
 }
 
+enum class SitePermissionType(val key: String, val label: String) {
+    CAMERA("camera", "Camera"),
+    MICROPHONE("microphone", "Microphone"),
+    SCREEN_CAPTURE("screen", "Screen Sharing"),
+    NOTIFICATIONS("notifications", "Notifications"),
+    LOCATION("location", "Location"),
+    STORAGE_ACCESS("storage_access", "Cross-Site Cookies"),
+    LOCAL_NETWORK("local_network", "Local Devices & Network"),
+    XR("xr", "VR / AR"),
+    ;
+
+    companion object {
+        fun fromKey(key: String): SitePermissionType? = entries.firstOrNull { it.key == key }
+    }
+}
+
+data class WebPermissionPromptRequest(
+    val host: String,
+    val uri: String,
+    val permissions: List<SitePermissionType>,
+    val isPrivate: Boolean,
+    val videoSources: List<Pair<String, String>> = emptyList(),
+    val audioSources: List<Pair<String, String>> = emptyList(),
+    val onResolve: (allowed: Boolean, remember: Boolean, selectedVideoId: String?, selectedAudioId: String?) -> Unit,
+)
+
 enum class LocalAiTier(val label: String, val subtitle: String, val footprint: String) {
     GEMINI_NANO("Gemini Nano (AICore)", "System-managed NPU, zero app storage", "0 MB"),
     GEMMA_3_1B("Compact LLM (Local)", "On-device Q8 model (GPU/CPU), auto-unloads after 45s", "~500 MB"),
@@ -873,6 +899,7 @@ data class BrowserUiState(
     val loginFormHost: String = "",
     val pendingSaveCredential: PendingSaveCredential? = null,
     val tabFolders: List<TabFolder> = emptyList(),
+    val sitePermissions: Map<String, Map<String, Boolean>> = emptyMap(),
     val activeSiteData: SiteDataSnapshot? = null,
     val burningSiteHost: String? = null,
     val statusBanner: String? = null,
