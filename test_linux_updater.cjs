@@ -308,7 +308,7 @@ async function run() {
 
         // Required targets
         const targets = build.linux.target.map(t => (typeof t === 'string' ? t : t.target));
-        for (const reqTarget of ['AppImage', 'deb', 'rpm', 'pacman', 'tar.gz']) {
+        for (const reqTarget of ['AppImage', 'deb', 'rpm', 'pacman']) {
             assert.ok(targets.includes(reqTarget), `build.linux.target must include ${reqTarget}`);
         }
 

@@ -55,8 +55,8 @@ strip = true
 
 [workspace.dependencies]
 # N-API & Async Runtime
-napi = { version = "2", default-features = false, features = ["napi8", "async", "tokio_rt", "serde-json"] }
-napi-derive = "2"
+napi = { version = "3", default-features = false, features = ["napi8", "async", "tokio_rt", "serde-json"] }
+napi-derive = "3"
 napi-build = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "net", "process", "sync", "time"] }
 
@@ -77,7 +77,7 @@ chrono = { version = "0.4", features = ["serde"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # Shield, HTML, XML
-adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "css-validation"] }
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "css-validation"] }
 psl = "2"
 scraper = "0.20"
 ammonia = "4"
@@ -85,11 +85,11 @@ quick-xml = "0.36"
 
 # Crypto, Vault, Sync, WebAuthn
 aes-gcm = "0.10"
-scrypt = "0.11"
+scrypt = "0.12"
 pbkdf2 = "0.13"
-hmac = "0.12"
-sha1 = "0.10"
-sha2 = "0.10"
+hmac = "0.13"
+sha1 = "0.11"
+sha2 = "0.11"
 blake3 = "1.5"
 p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
 ed25519-dalek = { version = "2", features = ["pkcs8", "rand_core"] }

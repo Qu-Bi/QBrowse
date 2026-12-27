@@ -118,37 +118,20 @@ Shortcuts are customizable in Settings. Selected defaults from [`src/utils/short
 
 ## Downloads
 
-Prebuilt installers and packages are published on [GitHub Releases](https://github.com/Qu-Bi/QBrowse/releases).
+Prebuilt installers and packages are published on [GitHub Releases](https://github.com/Qu-Bi/QBrowse/releases/latest).
 
-### Windows
-- **WinGet**:
-  ```powershell
-  winget install QuBI.QBrowse
-  ```
-- **Web Installer (`QBrowse-Web-Setup-*.exe`)**: Small native Rust installer (`qbrowse-installer`) that downloads and verifies the release payload via SHA-512.
-- **Offline Installer (`QBrowse-Setup-*-x64.exe`)**: Standalone NSIS installer with `.blockmap` differential updates.
+| Platform | Recommended | Alternatives / Package Manager |
+| :--- | :--- | :--- |
+| **Windows** (`x64`) | **Web Installer** (`QBrowse-Web-Setup-*.exe`) — native Rust installer with SHA-512 verification | **Offline Installer** (`QBrowse-Setup-*-x64.exe`) · `winget install QuBI.QBrowse` |
+| **macOS** (Apple Silicon) | **DMG** (`QBrowse-*-arm64.dmg`) — Touch ID support for QVault | `brew install --cask --no-quarantine qu-bi/tap/qbrowse` |
+| **Linux** (`x64`) | **`.deb`** (Debian/Ubuntu/Kali) · **`.AppImage`** (universal, atomic auto-updates) | **`.rpm`** (Fedora/RHEL/openSUSE) · **`.pacman`** (Arch/Manjaro/EndeavourOS; AUR `qbrowse-bin` coming soon) |
 
-### Linux
-- **`.AppImage`**: Portable universal image with atomic in-app updates.
-- **`.deb`**: Debian, Ubuntu, Linux Mint, Pop!_OS.
-- **`.rpm`**: Fedora, RHEL, openSUSE.
-- **`.pacman`**: Arch Linux, Manjaro, EndeavourOS.
-- **AUR (Arch Linux)**:
-  ```bash
-  yay -S qbrowse-bin
-  ```
-- **`.tar.gz`**: Portable archive.
-
-### macOS (Apple Silicon)
-- **Homebrew Cask**:
-  ```bash
-  brew install --cask --no-quarantine qu-bi/tap/qbrowse
-  ```
-- **`.dmg` / `.zip` (`QBrowse-*-arm64.dmg`)**: Apple Silicon (`arm64`) desktop build with Touch ID support for QVault.
-- Builds are currently **ad-hoc signed** (no Apple Developer ID notarization). After dragging `QBrowse.app` into `/Applications`, run this once in Terminal if macOS Gatekeeper reports it as damaged or unverified:
-  ```bash
-  xattr -cr /Applications/QBrowse.app
-  ```
+> **macOS Gatekeeper note:** Builds are currently **ad-hoc signed** (no Apple Developer ID notarization). After dragging `QBrowse.app` into `/Applications`, run this once in Terminal if macOS Gatekeeper reports it as damaged or unverified:
+> ```bash
+> xattr -cr /Applications/QBrowse.app
+> ```
+>
+> **In the GitHub Assets list:** You can ignore `.yml`, `.blockmap`, and macOS `.zip` files — those are used automatically by the in-app updater.
 
 ---
 
@@ -180,7 +163,7 @@ Build individual targets:
 npm run build:rust       # Compile Rust N-API library into electron/native/
 npm run build:win        # Package Windows NSIS offline installer
 npm run build:installer  # Compile custom Rust Web Installer (Windows)
-npm run build:linux      # Package Linux .AppImage, .deb, .rpm, .pacman, and .tar.gz
+npm run build:linux      # Package Linux .AppImage, .deb, .rpm, and .pacman
 npm run build:mac        # Package macOS Apple Silicon (arm64) .dmg and .zip
 ```
 

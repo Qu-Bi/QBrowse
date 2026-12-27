@@ -197,8 +197,8 @@ jobs:
         run: |
           ls -la dist_electron
           test -f dist_electron/latest-linux.yml
-          ls dist_electron/*.AppImage dist_electron/*.deb dist_electron/*.rpm dist_electron/*.pacman dist_electron/*.tar.gz
-          for f in dist_electron/*.AppImage dist_electron/*.deb dist_electron/*.rpm dist_electron/*.pacman dist_electron/*.tar.gz; do
+          ls dist_electron/*.AppImage dist_electron/*.deb dist_electron/*.rpm dist_electron/*.pacman
+          for f in dist_electron/*.AppImage dist_electron/*.deb dist_electron/*.rpm dist_electron/*.pacman; do
             case "$(basename "$f")" in
               *" "*) echo "ERROR: Space found in Linux artifact name: $f" >&2; exit 1 ;;
             esac
@@ -213,7 +213,6 @@ jobs:
             dist_electron/*.rpm
             dist_electron/*.AppImage
             dist_electron/*.pacman
-            dist_electron/*.tar.gz
             dist_electron/*.blockmap
             dist_electron/latest-linux*.yml
 
@@ -307,27 +306,37 @@ jobs:
           path: release-dist
           merge-multiple: true
 
-      - name: Prepare Transition Metadata & Verify Artifacts
+      - name: Verify Artifacts & Build Quick Download Notes
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: |
           cd release-dist
           test -f latest.yml
           test -f latest-linux.yml
-          # Transition bridge so v1.5.0 Rust Edition testers auto-update seamlessly onto v1.5.1+
-          cp latest.yml rust.yml
-          cp latest-linux.yml rust-linux.yml
           ls -la
+          cd ..
+          VERSION="${TAG#v}"
+          BASE_URL="https://github.com/Qu-Bi/QBrowse/releases/download/${TAG}"
+          cat > release-body.md <<EOF
+          ### Quick Download
+
+          | Platform | Recommended | Alternatives / Package Manager |
+          | :--- | :--- | :--- |
+          | **Windows** (`x64`) | [Web Installer (\`QBrowse-Web-Setup-${VERSION}.exe\`)](${BASE_URL}/QBrowse-Web-Setup-${VERSION}.exe) | [Offline Installer (\`.exe\`)](${BASE_URL}/QBrowse-Setup-${VERSION}-x64.exe) · \`winget install QuBI.QBrowse\` |
+          | **macOS** (Apple Silicon) | [Apple Silicon DMG (\`QBrowse-${VERSION}-arm64.dmg\`)](${BASE_URL}/QBrowse-${VERSION}-arm64.dmg) | \`brew install --cask --no-quarantine qu-bi/tap/qbrowse\` |
+          | **Linux** (`x64`) | [Debian / Ubuntu / Kali (\`.deb\`)](${BASE_URL}/qbrowse_${VERSION}_amd64.deb) · [AppImage](${BASE_URL}/QBrowse-${VERSION}-x86_64.AppImage) | [Fedora / RHEL (\`.rpm\`)](${BASE_URL}/qbrowse-${VERSION}.x86_64.rpm) · [Arch / Manjaro (\`.pacman\`)](${BASE_URL}/qbrowse-${VERSION}-x64.pacman) |
+
+          > **macOS Gatekeeper note:** Builds are ad-hoc signed. If macOS blocks launch after dragging \`QBrowse.app\` into \`/Applications\`, run \`xattr -cr /Applications/QBrowse.app\` once in Terminal.
+          >
+          > **Raw Assets drawer:** You can ignore \`.yml\`, \`.blockmap\`, and macOS \`.zip\` files below — those are used automatically by the in-app updater.
+          EOF
 
       - name: Publish all installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: release-dist/*
           generate_release_notes: true
-          body: |
-            ### Downloads
-            - **Windows Web Installer (`QBrowse-Web-Setup-*.exe`)**: Native Rust web installer with SHA-512 verification.
-            - **Windows Offline Installer (`QBrowse-Setup-*-x64.exe`)**: Standalone NSIS installer with `.blockmap` differential updates (also published to WinGet).
-            - **Linux Packages**: `.AppImage`, `.deb`, `.rpm`, `.pacman`, and `.tar.gz`.
-            - **macOS (Apple Silicon `arm64`)**: `QBrowse-*-arm64.dmg` (and `.zip`). Builds are ad-hoc signed; after dragging QBrowse to `/Applications`, run `xattr -cr /Applications/QBrowse.app` once in Terminal if Gatekeeper blocks launch.
+          body_path: release-body.md
           draft: false
           prerelease: false
         env:

@@ -15,8 +15,8 @@ pub const PIN_LOCKOUT_THRESHOLD: u32 = 5;
 pub const PIN_LOCKOUT_DURATION_MS: u64 = 30_000;
 
 fn scrypt_params() -> Params {
-    // Node.js crypto.scryptSync default: N=16384 (log_n=14), r=8, p=1, dklen=32
-    Params::new(14, 8, 1, 32).expect("valid scrypt params")
+    // Node.js crypto.scryptSync default: N=16384 (log_n=14), r=8, p=1 (dklen inferred from 32-byte key buffer)
+    Params::new(14, 8, 1).expect("valid scrypt params")
 }
 
 /// Derive a 32-byte key from a password and optional hex-encoded salt.

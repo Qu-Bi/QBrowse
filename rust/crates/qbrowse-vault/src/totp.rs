@@ -1,6 +1,6 @@
 use anyhow::{anyhow, Result};
 use data_encoding::BASE32_NOPAD;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
@@ -175,19 +175,19 @@ pub fn parse_otpauth_uri(uri: &str) -> Option<OtpAuthParams> {
 fn hmac_digest(algo: TotpAlgorithm, key: &[u8], msg: &[u8]) -> Result<Vec<u8>> {
     match algo {
         TotpAlgorithm::Sha1 => {
-            let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(key)
+            let mut mac = <Hmac<Sha1> as KeyInit>::new_from_slice(key)
                 .map_err(|e| anyhow!("HMAC-SHA1 init failed: {e}"))?;
             mac.update(msg);
             Ok(mac.finalize().into_bytes().to_vec())
         }
         TotpAlgorithm::Sha256 => {
-            let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key)
+            let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key)
                 .map_err(|e| anyhow!("HMAC-SHA256 init failed: {e}"))?;
             mac.update(msg);
             Ok(mac.finalize().into_bytes().to_vec())
         }
         TotpAlgorithm::Sha512 => {
-            let mut mac = <Hmac<Sha512> as Mac>::new_from_slice(key)
+            let mut mac = <Hmac<Sha512> as KeyInit>::new_from_slice(key)
                 .map_err(|e| anyhow!("HMAC-SHA512 init failed: {e}"))?;
             mac.update(msg);
             Ok(mac.finalize().into_bytes().to_vec())

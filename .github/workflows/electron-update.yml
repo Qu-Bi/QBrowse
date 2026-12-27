@@ -408,7 +408,6 @@ jobs:
             dist_electron/*.rpm
             dist_electron/*.AppImage
             dist_electron/*.pacman
-            dist_electron/*.tar.gz
             dist_electron/*.blockmap
             dist_electron/latest-linux*.yml
 
@@ -520,8 +519,6 @@ jobs:
           cd release-dist
           test -f latest.yml
           test -f latest-linux.yml
-          cp latest.yml rust.yml
-          cp latest-linux.yml rust-linux.yml
           ls -la
           gh release upload "$TAG" ./* --clobber
           cd ..
