@@ -135,7 +135,7 @@ jobs:
           keytool -printcert -jarfile dist-android/QBrowse-Android-arm64-v8a.apk | grep -iE 'Owner|SHA256' || true
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qbrowse-android-arm64-apk
           path: dist-android/QBrowse-Android-arm64-v8a.apk
