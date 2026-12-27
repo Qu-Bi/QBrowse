@@ -86,6 +86,7 @@ class QSyncNotificationWorker(
                 count = unseenPushed.size,
                 sourceName = firstPush.fromDeviceName,
                 notificationId = firstPush.id.hashCode(),
+                spaceId = firstPush.spaceId,
             )
         }
 
@@ -104,6 +105,7 @@ class QSyncNotificationWorker(
         private const val MAX_BURST_STEPS = 4
         const val CHANNEL_ID = "qbrowse_qsync_push_v3"
         const val EXTRA_OPEN_IN_NEW_TAB = "qbrowse_open_in_new_tab"
+        const val EXTRA_SPACE_ID = "qbrowse_open_space_id"
 
         private val pushedTabDedupeMutex = Mutex()
 
@@ -250,14 +252,18 @@ class QSyncNotificationWorker(
             count: Int,
             sourceName: String = "Desktop",
             notificationId: Int = url.hashCode(),
+            spaceId: String? = null,
         ): Boolean {
             if (!hasNotificationPermission(context)) {
                 return false
             }
             ensureChannel(context)
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url), context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(EXTRA_OPEN_IN_NEW_TAB, true)
+                if (!spaceId.isNullOrBlank()) {
+                    putExtra(EXTRA_SPACE_ID, spaceId)
+                }
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,

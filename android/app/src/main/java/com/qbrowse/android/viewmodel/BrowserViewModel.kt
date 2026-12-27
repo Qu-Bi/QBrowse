@@ -180,10 +180,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var vaultPinHash: String = ""
     private var vaultUnlockedAtMs: Long = 0L
     private var pendingAiPrompt: String = ""
+    private var pendingNotificationTab: Pair<String, String?>? = null
 
     init {
         viewModelScope.launch {
             prefsRepo.preferencesFlow.collect { stored ->
+                val wasFirstRestore = !restoredTabsOnce
                 val tabsToUse = if (!restoredTabsOnce && stored.restoreTabsOnStartup && stored.savedTabs.isNotEmpty()) {
                     restoredTabsOnce = true
                     val maxId = stored.savedTabs.maxOfOrNull { it.id } ?: 100L
@@ -294,6 +296,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         spaceCustomizations = stored.spaceCustomizations,
                         appLanguage = stored.appLanguage,
                     )
+                }
+                if (wasFirstRestore) {
+                    pendingNotificationTab?.let { (pendingUrl, pendingSpace) ->
+                        pendingNotificationTab = null
+                        openPushedTabFromNotification(pendingUrl, pendingSpace)
+                    }
                 }
             }
         }
@@ -760,8 +768,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 tabs = state.tabs + tab,
                 activeTabIdBySpace = state.activeTabIdBySpace + (resolvedSpace to newId),
                 activeTabIdBySpaceId = state.activeTabIdBySpaceId + (effectiveSpaceId to newId),
+                activeSheet = ActiveSheet.NONE,
                 isTabSwitcherOpen = false,
                 isOmniboxOpen = false,
+                isReaderOpen = false,
+                isFindInPageOpen = false,
+                isQrScannerOpen = false,
+                webContextMenu = null,
             )
         }
         persistTabsAsync()
@@ -1663,14 +1676,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val ctx = getApplication<Application>().applicationContext
         val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return
         val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "download.bin" }
+        val resolvedMime = com.qbrowse.android.data.DownloadNotificationHelper.resolveDownloadMimeType(safeName, mimeType)
         val req = DownloadManager.Request(Uri.parse(url))
             .setTitle(safeName)
             .setDescription("Downloading with QBrowse")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
             .apply {
                 if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
-                if (mimeType.isNotBlank()) setMimeType(mimeType)
+                if (resolvedMime.isNotBlank()) setMimeType(resolvedMime)
             }
         val downloadId = runCatching { dm.enqueue(req) }.getOrElse {
             _uiState.update { s -> s.copy(statusBanner = "Download failed: ${it.message}") }
@@ -1734,6 +1748,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             else -> "downloading"
                         }
                         val existing = _uiState.value.downloads.firstOrNull { it.id == id } ?: continue
+                        if (statusLabel == "completed" && existing.status != "completed") {
+                            com.qbrowse.android.data.DownloadNotificationHelper.postDownloadCompleteNotification(
+                                getApplication<Application>().applicationContext,
+                                id,
+                                existing.fileName,
+                            )
+                        }
                         updatedMap[id] = existing.copy(
                             totalBytes = total,
                             downloadedBytes = soFar,
@@ -2128,6 +2149,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 count = unseen.size,
                 sourceName = first.fromDeviceName,
                 notificationId = first.id.hashCode(),
+                spaceId = first.spaceId,
             )
         }
         if (!isAppInForeground) {
@@ -2152,18 +2174,48 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun openPushedTabFromNotification(url: String, spaceId: String? = null) {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return
+        if (!restoredTabsOnce) {
+            pendingNotificationTab = cleanUrl to spaceId
+            return
+        }
         val state = _uiState.value
         val existing = state.tabs.firstOrNull {
             it.space != SpaceType.GHOST && it.url.trim().equals(cleanUrl, ignoreCase = true)
         }
         if (existing != null) {
-            if (existing.effectiveSpaceId != state.activeSpaceId) {
-                switchSpaceById(existing.effectiveSpaceId)
+            val targetSpaceId = existing.effectiveSpaceId
+            val targetSpace = existing.space
+            _uiState.update { cur ->
+                val now = System.currentTimeMillis()
+                _pillState.value = PillState.MINIMAL
+                cur.copy(
+                    tabs = cur.tabs.map { t ->
+                        if (t.id == existing.id) t.copy(isHibernated = false, lastActiveAt = now) else t
+                    },
+                    activeSpace = targetSpace,
+                    activeSpaceId = targetSpaceId,
+                    lastNormalSpace = if (targetSpace != SpaceType.GHOST) targetSpace else cur.lastNormalSpace,
+                    lastNormalSpaceId = if (targetSpace != SpaceType.GHOST) targetSpaceId else cur.lastNormalSpaceId,
+                    activeTabIdBySpace = cur.activeTabIdBySpace + (targetSpace to existing.id),
+                    activeTabIdBySpaceId = cur.activeTabIdBySpaceId + (targetSpaceId to existing.id),
+                    activeSheet = ActiveSheet.NONE,
+                    isTabSwitcherOpen = false,
+                    isOmniboxOpen = false,
+                    isReaderOpen = false,
+                    isFindInPageOpen = false,
+                    isQrScannerOpen = false,
+                    webContextMenu = null,
+                )
             }
-            selectTab(existing.id)
             return
         }
-        val resolvedSpaceId = spaceId?.trim()?.takeIf { it.isNotBlank() } ?: state.activeSpaceId
+        val validNormalSpaceIds = state.customSpaces.map { it.id }
+        val requestedSpaceId = spaceId?.trim()?.takeIf {
+            it.isNotBlank() && it != CustomSpace.GHOST_ID && it in validNormalSpaceIds
+        }
+        val resolvedSpaceId = requestedSpaceId
+            ?: if (state.activeSpace != SpaceType.GHOST) state.activeSpaceId
+            else state.lastNormalSpaceId.ifBlank { CustomSpace.PERSONAL_ID }
         val resolvedSpace = spaceTypeFromId(resolvedSpaceId)
         newTab(space = resolvedSpace, url = cleanUrl, spaceId = resolvedSpaceId)
     }

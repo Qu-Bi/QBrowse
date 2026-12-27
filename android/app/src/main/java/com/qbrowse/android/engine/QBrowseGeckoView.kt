@@ -11,6 +11,10 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.SparseArray
 import android.util.TypedValue
 import android.view.HapticFeedbackConstants
@@ -72,6 +76,18 @@ class QBrowseGeckoView(
     private var glFirstFrameShown = false
     private var powerSaveMode = false
     private var touchGestureSeq = 0L
+    private var lastSelectionHapticMs = 0L
+
+    private val vibrator: Vibrator? by lazy {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        }.getOrNull()
+    }
 
     var hapticsEnabled: Boolean = true
     var shouldQueryApzDetail: (() -> Boolean)? = null
@@ -105,15 +121,9 @@ class QBrowseGeckoView(
                 val text = selection.text
                 if (hapticsEnabled && !text.isNullOrEmpty()) {
                     if (!hadActiveSelection) {
-                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        performSelectionHaptic(isInitial = true)
                     } else if (text != lastSelectedText) {
-                        performHapticFeedback(
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                                HapticFeedbackConstants.TEXT_HANDLE_MOVE
-                            } else {
-                                HapticFeedbackConstants.CLOCK_TICK
-                            },
-                        )
+                        performSelectionHaptic(isInitial = false)
                     }
                     hadActiveSelection = true
                     lastSelectedText = text
@@ -587,6 +597,43 @@ class QBrowseGeckoView(
                 }
             }
         }
+    }
+
+    private fun performSelectionHaptic(isInitial: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        if (!isInitial && now - lastSelectionHapticMs < 28L) return
+        lastSelectionHapticMs = now
+
+        val vib = vibrator
+        if (vib != null && vib.hasVibrator() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val primitive = if (isInitial) {
+                VibrationEffect.Composition.PRIMITIVE_CLICK
+            } else {
+                VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+            }
+            val scale = if (isInitial) 0.72f else 0.42f
+            val supported = runCatching { vib.areAllPrimitivesSupported(primitive) }.getOrDefault(false)
+            if (supported) {
+                val ok = runCatching {
+                    val effect = VibrationEffect.startComposition()
+                        .addPrimitive(primitive, scale)
+                        .compose()
+                    vib.vibrate(effect)
+                    true
+                }.getOrDefault(false)
+                if (ok) return
+            }
+        }
+        val fallback = if (isInitial) {
+            HapticFeedbackConstants.CONTEXT_CLICK
+        } else if (Build.VERSION.SDK_INT >= 34) {
+            HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            HapticFeedbackConstants.TEXT_HANDLE_MOVE
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        performHapticFeedback(fallback)
     }
 
     private fun notifyLiveGlState() {

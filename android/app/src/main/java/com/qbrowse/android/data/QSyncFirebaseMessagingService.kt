@@ -92,6 +92,7 @@ class QSyncFirebaseMessagingService : FirebaseMessagingService() {
                             count = unseen.size,
                             sourceName = first.fromDeviceName,
                             notificationId = first.id.hashCode(),
+                            spaceId = first.spaceId,
                         )
                     }
                 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -302,32 +303,42 @@ fun OmniboxOverlay(
             }
         }
         val renderBangsRow: @Composable () -> Unit = {
-            // Sleek single-line horizontal Quick Search Bangs
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Sleek single-line horizontal Quick Search Bangs inside one blurred glass pill
+            WebBackdropGlassContainer(
+                shape = RoundedCornerShape(999.dp),
+                webBackdrop = null,
+                borderColor = qColors.uniformBorder,
+                priority = 1,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                items(listOf("!g Google", "!yt YouTube", "!gh GitHub", "!w Wiki", "!ddg DDG", "!t Torrents")) { chip ->
-                    val prefix = chip.substringBefore(" ") + " "
-                    Box(
-                        modifier = Modifier
-                            .glassCard(
-                                shape = RoundedCornerShape(999.dp),
-                                backgroundColor = qColors.surfaceElevated.copy(alpha = 0.72f),
-                                borderColor = qColors.uniformBorder,
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(listOf("!g Google", "!yt YouTube", "!gh GitHub", "!w Wiki", "!ddg DDG", "!t Torrents")) { chip ->
+                        val prefix = chip.substringBefore(" ") + " "
+                        Box(
+                            modifier = Modifier
+                                .glassCard(
+                                    shape = RoundedCornerShape(999.dp),
+                                    backgroundColor = Color.White.copy(alpha = 0.08f),
+                                    borderColor = qColors.uniformBorder.copy(alpha = 0.55f),
+                                )
+                                .bounceClick {
+                                    haptics.tap()
+                                    val next = if (!query.startsWith(prefix)) prefix + query.trimStart() else query
+                                    tfv = TextFieldValue(next, TextRange(next.length))
+                                    onQueryChanged(next)
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = chip,
+                                color = qColors.spaceAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                             )
-                            .bounceClick {
-                                val next = if (!query.startsWith(prefix)) prefix + query.trimStart() else query
-                                tfv = TextFieldValue(next, TextRange(next.length))
-                                onQueryChanged(next)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = chip,
-                            color = qColors.spaceAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                        }
                     }
                 }
             }

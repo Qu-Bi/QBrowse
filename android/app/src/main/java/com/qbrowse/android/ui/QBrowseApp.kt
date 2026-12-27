@@ -440,16 +440,11 @@ fun QBrowseApp(
         shareUrl(url, state.activeTab?.title ?: "QBrowse")
     }
 
-    fun openDownloadedFile(downloadId: Long) {
-        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return
-        val uri = runCatching { dm.getUriForDownloadedFile(downloadId) }.getOrNull() ?: return
-        val mime = runCatching { dm.getMimeTypeForDownloadedFile(downloadId) }.getOrNull() ?: "*/*"
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mime)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    fun openDownloadedFile(downloadId: Long, fileName: String? = null) {
+        val opened = com.qbrowse.android.data.DownloadNotificationHelper.openDownloadedFile(context, downloadId, fileName)
+        if (!opened) {
+            viewModel.showToast("No app found to open this file")
         }
-        runCatching { context.startActivity(intent) }
-            .onFailure { viewModel.showToast("No app found to open this file") }
     }
 
     QBrowseTheme(
@@ -1734,7 +1729,7 @@ fun QBrowseApp(
                             onPauseTorrent = { viewModel.pauseTorrent(it) },
                             onResumeTorrent = { viewModel.resumeTorrent(it) },
                             onDeleteTorrent = { viewModel.deleteTorrent(it) },
-                            onOpenDownloadedFile = { item -> openDownloadedFile(item.id) },
+                            onOpenDownloadedFile = { item -> openDownloadedFile(item.id, item.fileName) },
                             onDismiss = { viewModel.closeSheet() },
                         )
                         ActiveSheet.SETTINGS -> SettingsSheet(

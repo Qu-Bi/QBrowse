@@ -139,9 +139,27 @@
 
   function evaluateNativeDarkSignals() {
     try {
+      const rootEl = document.documentElement;
+      const bgCandidates = [document.body, rootEl];
+      let foundBg = false;
+      for (const el of bgCandidates) {
+        if (!el) continue;
+        const rgba = parseRgb(getComputedStyle(el).backgroundColor);
+        if (rgba && rgba[3] >= 0.35) {
+          foundBg = true;
+          const lum = relLuminance(rgba[0], rgba[1], rgba[2]);
+          if (lum < 0.28) {
+            return true;
+          }
+          if (lum > 0.58) {
+            return false;
+          }
+          break;
+        }
+      }
+
       const meta = document.querySelector('meta[name="color-scheme"]');
       const metaVal = (meta && meta.getAttribute("content") || "").toLowerCase().trim();
-      const rootEl = document.documentElement;
       const rootCs = rootEl ? getComputedStyle(rootEl) : null;
       const cssScheme = (rootCs && rootCs.colorScheme || "").toLowerCase().trim();
       if (metaVal === "dark" || metaVal === "only dark" || cssScheme === "dark" || cssScheme === "only dark") {
@@ -158,20 +176,6 @@
         const cls = (typeof el.className === "string" ? el.className : "").toLowerCase();
         if (/(?:^|\s)(?:dark|theme-dark|dark-theme|dark-mode)(?:\s|$)/.test(cls)) {
           return true;
-        }
-      }
-
-      const bgCandidates = [document.body, rootEl];
-      let foundBg = false;
-      for (const el of bgCandidates) {
-        if (!el) continue;
-        const rgba = parseRgb(getComputedStyle(el).backgroundColor);
-        if (rgba && rgba[3] >= 0.35) {
-          foundBg = true;
-          if (relLuminance(rgba[0], rgba[1], rgba[2]) < 0.28) {
-            return true;
-          }
-          break;
         }
       }
 
@@ -377,6 +381,40 @@
     }, 750);
   }
 
+  let scrollUnlockTimers = [];
+  function clearScrollUnlockTimers() {
+    while (scrollUnlockTimers.length) {
+      clearTimeout(scrollUnlockTimers.pop());
+    }
+  }
+
+  function unlockConsentScrollLock() {
+    try {
+      const cmpMarker = document.querySelector(
+        ".fc-consent-root, .fc-ab-root, .fc-dialog-overlay, .qc-cmp2-container, #onetrust-banner-sdk, #didomi-host, .sp_veil, [id^=\"sp_message_container_\"], .ai-adb-overlay, #ai-adb-overlay, html.qc-cmp2-ui-showing, body.fc-ab-root"
+      );
+      if (!cmpMarker || document.querySelector("dialog[open]") || document.fullscreenElement) {
+        ensureStyleTag("qbrowse-scroll-unlock", "");
+        return;
+      }
+      const rootEl = document.documentElement;
+      const bodyEl = document.body;
+      const isLocked = [rootEl, bodyEl].some((el) => {
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        return cs.overflow === "hidden" || cs.overflowY === "hidden" || cs.position === "fixed" || cs.touchAction === "none";
+      });
+      if (isLocked) {
+        ensureStyleTag(
+          "qbrowse-scroll-unlock",
+          "html, body { overflow: auto !important; overflow-y: auto !important; position: static !important; touch-action: auto !important; pointer-events: auto !important; height: auto !important; }"
+        );
+      } else {
+        ensureStyleTag("qbrowse-scroll-unlock", "");
+      }
+    } catch (_) {}
+  }
+
   function applyStyles(msg) {
     applySmartDarkInternal(msg);
 
@@ -385,7 +423,33 @@
       cosmeticSelectors.push(".adsbygoogle, ins.adsbygoogle, [id^=\"google_ads_iframe\"], .ad-banner, .ad-slot, .sponsored-ad");
     }
     if (msg.blockAnnoyances) {
-      cosmeticSelectors.push("#onetrust-banner-sdk, .fc-consent-root, .qc-cmp2-container, [id*=\"cookie-banner\"], [class*=\"cookie-consent\"]");
+      cosmeticSelectors.push(
+        "#onetrust-banner-sdk",
+        ".onetrust-pc-dark-filter",
+        ".fc-consent-root",
+        ".fc-dialog-overlay",
+        ".fc-ab-root",
+        ".qc-cmp2-container",
+        ".qc-cmp-cleanslate",
+        ".didomi-popup-backdrop",
+        "#didomi-host",
+        ".sp_veil",
+        "[id^=\"sp_message_container_\"]",
+        ".ai-adb-overlay",
+        "#ai-adb-overlay",
+        "[id*=\"cookie-banner\"]",
+        "[class*=\"cookie-consent\"]"
+      );
+      clearScrollUnlockTimers();
+      unlockConsentScrollLock();
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", unlockConsentScrollLock, { once: true });
+      }
+      scrollUnlockTimers.push(setTimeout(unlockConsentScrollLock, 650));
+      scrollUnlockTimers.push(setTimeout(unlockConsentScrollLock, 1800));
+    } else {
+      clearScrollUnlockTimers();
+      ensureStyleTag("qbrowse-scroll-unlock", "");
     }
     if (msg.blockYoutubeAds && /(^|\.)youtube\.com$/i.test(location.hostname)) {
       cosmeticSelectors.push(

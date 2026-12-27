@@ -270,6 +270,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 
@@ -293,6 +294,12 @@ class MainActivity : FragmentActivity() {
                     viewModel.focusTabMatchingUrl(clicked.first, clicked.second)
                 }
             }
+            com.qbrowse.android.data.DownloadNotificationHelper.ACTION_OPEN_DOWNLOAD -> {
+                val downloadId = intent.getLongExtra(com.qbrowse.android.data.DownloadNotificationHelper.EXTRA_DOWNLOAD_ID, -1L)
+                if (!com.qbrowse.android.data.DownloadNotificationHelper.openDownloadedFile(this, downloadId)) {
+                    viewModel.openSheet(com.qbrowse.android.model.ActiveSheet.DOWNLOADS)
+                }
+            }
             Intent.ACTION_VIEW -> {
                 val data = intent.dataString ?: return
                 if (data.startsWith("magnet:?", ignoreCase = true) ||
@@ -300,7 +307,8 @@ class MainActivity : FragmentActivity() {
                     data.startsWith("https://", ignoreCase = true)
                 ) {
                     if (intent.getBooleanExtra(com.qbrowse.android.data.QSyncNotificationWorker.EXTRA_OPEN_IN_NEW_TAB, false)) {
-                        viewModel.openPushedTabFromNotification(data)
+                        val spaceId = intent.getStringExtra(com.qbrowse.android.data.QSyncNotificationWorker.EXTRA_SPACE_ID)
+                        viewModel.openPushedTabFromNotification(data, spaceId)
                     } else {
                         viewModel.navigateActiveTab(data)
                     }

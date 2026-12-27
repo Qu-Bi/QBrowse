@@ -587,13 +587,23 @@ fun WebViewPane(
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 val url = response.uri
                 val disp = response.headers["Content-Disposition"].orEmpty()
-                val name = disp.substringAfter("filename=", "")
-                    .substringBefore(";")
-                    .trim('"', ' ')
-                    .takeIf { it.isNotBlank() }
+                val extMatch = Regex("filename\\*\\s*=\\s*[^']*''([^;\\r\\n]+)", RegexOption.IGNORE_CASE)
+                    .find(disp)?.groupValues?.getOrNull(1)
+                val decodedExt = extMatch?.let {
+                    runCatching { java.net.URLDecoder.decode(it.trim(), "UTF-8") }.getOrNull()
+                }
+                val name = decodedExt?.takeIf { it.isNotBlank() }
+                    ?: disp.substringAfter("filename=", "")
+                        .substringBefore(";")
+                        .trim('"', ' ')
+                        .takeIf { it.isNotBlank() }
                     ?: Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() }
                     ?: "download.bin"
-                val mime = response.headers["Content-Type"] ?: "*/*"
+                val mime = response.headers["Content-Type"]
+                    ?.substringBefore(';')
+                    ?.trim()
+                    .takeIf { !it.isNullOrBlank() }
+                    ?: "*/*"
                 latestOnDownload(name, url, "", mime)
             }
 
@@ -1626,6 +1636,7 @@ private fun attachGeckoTouchListener(
     var ptrTracking = false
     var ptrActive = false
     var ptrProgress = 0f
+    var ptrDraggedDown = false
     var apzAllowsPullDown = false
     var apzBlockedThisGesture = false
     var tfActive = false
@@ -1637,7 +1648,7 @@ private fun attachGeckoTouchListener(
     val tfIds = IntArray(4) { -1 }
     var tfCount = 0
 
-    gv.shouldQueryApzDetail = { ptrTracking && !apzBlockedThisGesture }
+    gv.shouldQueryApzDetail = { ptrTracking && !apzBlockedThisGesture && ptrDraggedDown }
 
     gv.onApzInputResult = { handled, scrollable, overscroll ->
         val canOverscrollVertically = (overscroll and PanZoomController.OVERSCROLL_FLAG_VERTICAL) != 0
@@ -1670,6 +1681,7 @@ private fun attachGeckoTouchListener(
                 ptrTracking = lastScrollYProvider() <= 0 && ev.pointerCount == 1
                 ptrActive = false
                 ptrProgress = 0f
+                ptrDraggedDown = false
                 apzAllowsPullDown = false
                 apzBlockedThisGesture = false
                 tfActive = false
@@ -1683,6 +1695,7 @@ private fun attachGeckoTouchListener(
                 tfCount = 1
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                ptrDraggedDown = false
                 apzAllowsPullDown = false
                 apzBlockedThisGesture = false
                 if (ptrActive) {
@@ -1712,6 +1725,7 @@ private fun attachGeckoTouchListener(
                     val scrollY = lastScrollYProvider()
                     val dx = ev.rawX - ptrDownX
                     val dy = ev.rawY - ptrDownY
+                    if (dy > 8f * density) ptrDraggedDown = true
                     if (scrollY > 0 || apzBlockedThisGesture) {
                         if (ptrActive) {
                             onPullToRefreshProgress(0f, false)
@@ -1779,6 +1793,7 @@ private fun attachGeckoTouchListener(
                 ptrTracking = false
                 ptrActive = false
                 ptrProgress = 0f
+                ptrDraggedDown = false
                 apzAllowsPullDown = false
                 apzBlockedThisGesture = false
                 tfActive = false
@@ -1794,6 +1809,7 @@ private fun attachGeckoTouchListener(
                 ptrTracking = false
                 ptrActive = false
                 ptrProgress = 0f
+                ptrDraggedDown = false
                 apzAllowsPullDown = false
                 apzBlockedThisGesture = false
                 tfActive = false
