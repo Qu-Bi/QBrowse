@@ -647,6 +647,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     pwaClearData: (pwaId) => ipcRenderer.invoke('pwa-clear-data', pwaId),
     pwaUninstall: (pwaId) => ipcRenderer.invoke('pwa-uninstall', pwaId),
     pwaLaunch: (pwaId) => ipcRenderer.invoke('pwa-launch', pwaId),
+
+    // Local Storage Hygiene & Auto-Cleanup
+    getStorageHygieneStats: () => ipcRenderer.invoke('storage-hygiene-stats'),
+    runStorageHygieneCleanup: () => ipcRenderer.invoke('storage-hygiene-clean'),
     onPwaListChanged: (callback) => {
         const handler = (event, data) => callback(data);
         ipcRenderer.on('pwa-list-changed', handler);

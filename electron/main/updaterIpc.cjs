@@ -1,5 +1,7 @@
 'use strict';
 
+const { pruneOldUpdatesInDir } = require('./storageHygiene.cjs');
+
 module.exports = function registerUpdaterIpc(ctx) {
     const {
         APP_EDITION,
@@ -699,6 +701,12 @@ module.exports = function registerUpdaterIpc(ctx) {
                 } catch (_) {}
                 await fs.rename(partFilePath, finalFilePath);
 
+                // Prune any older installers left in <userData>/updates (never touch user's Downloads folder)
+                const defaultUpdatesDir = path.join(app.getPath('userData'), 'updates');
+                if (path.resolve(targetDir) === path.resolve(defaultUpdatesDir)) {
+                    pruneOldUpdatesInDir(targetDir, path.basename(finalFilePath), app.getVersion()).catch(() => {});
+                }
+
                 if (process.platform === 'linux' && finalFilePath.toLowerCase().endsWith('.appimage')) {
                     try { await fs.chmod(finalFilePath, 0o755); } catch (_) {}
                 }
@@ -1136,5 +1144,9 @@ module.exports = function registerUpdaterIpc(ctx) {
 
     // Navigation History Lookup for middle-click Back/Forward
 
-    return { getPlatformInstallInfo, performGitHubUpdateCheck };
+    return {
+        getPlatformInstallInfo,
+        performGitHubUpdateCheck,
+        isUpdateDownloading: () => updaterState.status === 'downloading'
+    };
 };

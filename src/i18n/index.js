@@ -124,7 +124,7 @@ function formatTranslatedValue(path, params, fallback, activeLang) {
     }
 
     if (value === undefined || value === '') {
-        return resolvedFallback || path;
+        value = resolvedFallback || path;
     }
 
     if (typeof value !== 'string') {

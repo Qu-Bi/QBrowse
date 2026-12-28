@@ -4669,6 +4669,40 @@ app.whenReady().then(() => {
     }
 });
 
+// Local Storage Hygiene & Auto-Cleanup
+const { runStorageHygiene, getStorageHygieneStats } = require('./main/storageHygiene.cjs');
+const getStorageHygieneOptions = () => {
+    const aiEngineRef = require('./aiEngine.cjs');
+    return {
+        userDataDir: app.getPath('userData'),
+        modelsDir: typeof aiEngineRef.getModelsDir === 'function' ? aiEngineRef.getModelsDir() : null,
+        localAppDataDir: process.env.LOCALAPPDATA || null,
+        currentVersion: app.getVersion(),
+        isDownloadingUpdate: Boolean(_updaterApi?.isUpdateDownloading?.()),
+        isDownloadingModel: Boolean(aiEngineRef.isModelDownloadActive?.()),
+    };
+};
+ipcMain.handle('storage-hygiene-stats', async (event) => {
+    assertTrustedAppShell(event);
+    return await getStorageHygieneStats(getStorageHygieneOptions());
+});
+ipcMain.handle('storage-hygiene-clean', async (event) => {
+    assertTrustedAppShell(event);
+    return await runStorageHygiene(getStorageHygieneOptions());
+});
+app.whenReady().then(() => {
+    if (isSmokeTestMode) return;
+    setTimeout(() => {
+        runStorageHygiene(getStorageHygieneOptions())
+            .then((res) => {
+                if (res && res.freedBytes > 0) {
+                    console.log(`[StorageHygiene] Auto-cleaned ${(res.freedBytes / (1024 * 1024)).toFixed(1)} MB (${res.removedCount} item(s))`);
+                }
+            })
+            .catch(() => {});
+    }, 10000);
+});
+
 // AI IPC
 
 if (isSmokeTestMode) {

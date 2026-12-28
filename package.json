@@ -30,7 +30,7 @@
     "build:all": "npm run build && electron-builder build -w -l --x64 --publish never",
     "build:installer": "node scripts/build-installer.cjs",
     "lint": "eslint src electron scripts",
-    "test:unit": "node tests/sync_lww.test.mjs && node tests/zoom_pinch.test.mjs && node tests/tab_switcher.test.mjs && node tests/performance_helpers.test.mjs && node tests/electron_update.test.mjs && node tests/privacy_signals.test.mjs",
+    "test:unit": "node tests/sync_lww.test.mjs && node tests/zoom_pinch.test.mjs && node tests/tab_switcher.test.mjs && node tests/performance_helpers.test.mjs && node tests/electron_update.test.mjs && node tests/privacy_signals.test.mjs && node tests/storage_hygiene.test.mjs && node tests/i18n_coverage.test.mjs",
     "test:smoke": "node scripts/run-smoke-test.cjs"
   },
   "dependencies": {

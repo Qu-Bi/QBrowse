@@ -1234,6 +1234,7 @@ module.exports = {
     getDownloadedModels,
     downloadModel,
     cancelModelDownload,
+    isModelDownloadActive: () => Boolean(currentDownloadReq),
     getModelsDir,
     getAiApiToken: () => aiApiToken,
     MODEL_PRESETS,

@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-    CheckCircle2, Compass, Copy, Cpu, Download, ExternalLink, FileText, Folder, HelpCircle, Info, Layers, Lock, RefreshCw, RotateCcw, Scale, ShieldCheck, Sparkles, Terminal, UploadCloud, User, Volume2
+    CheckCircle2, Compass, Copy, Cpu, Download, ExternalLink, FileText, Folder, HardDrive, HelpCircle, Info, Layers, Lock, RefreshCw, RotateCcw, Scale, ShieldCheck, Sparkles, Terminal, Trash2, UploadCloud, User, Volume2
 } from 'lucide-react';
 import {
     SectionHeader, SettingCard, SettingToggle
@@ -43,6 +43,56 @@ export default function AboutTab(props) {
         updateData,
         user
     } = props;
+
+    const [storageStats, setStorageStats] = useState(null);
+    const [isLoadingStorage, setIsLoadingStorage] = useState(false);
+    const [isCleaningStorage, setIsCleaningStorage] = useState(false);
+
+    const formatBytesHuman = (bytes) => {
+        const val = Number(bytes) || 0;
+        if (val >= 1024 * 1024 * 1024) return `${(val / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+        if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(1)} MB`;
+        if (val >= 1024) return `${(val / 1024).toFixed(0)} KB`;
+        return '0 B';
+    };
+
+    const refreshStorageStats = useCallback(async () => {
+        if (!window.electronAPI?.getStorageHygieneStats) return;
+        setIsLoadingStorage(true);
+        try {
+            const stats = await window.electronAPI.getStorageHygieneStats();
+            setStorageStats(stats || null);
+        } catch (_) {
+            // Keep prior stats on transient error
+        } finally {
+            setIsLoadingStorage(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        refreshStorageStats();
+    }, [refreshStorageStats]);
+
+    const handleCleanStorage = async () => {
+        if (!window.electronAPI?.runStorageHygieneCleanup || isCleaningStorage) return;
+        setIsCleaningStorage(true);
+        try {
+            const res = await window.electronAPI.runStorageHygieneCleanup();
+            const freed = res?.freedBytes || 0;
+            if (freed > 0) {
+                showToast(
+                    t('cfg.about.storageFreedToast', { size: formatBytesHuman(freed) }, `Freed ${formatBytesHuman(freed)} of temporary files`)
+                );
+            } else {
+                showToast(t('cfg.about.storageAlreadyCleanToast', null, 'Already clean — no temporary files to remove'));
+            }
+            await refreshStorageStats();
+        } catch (_) {
+            showToast(t('cfg.about.storageCleanErrorToast', null, 'Could not clean temporary files'));
+        } finally {
+            setIsCleaningStorage(false);
+        }
+    };
 
     return (
         <div className="animate-tab-fade space-y-6">
@@ -611,6 +661,81 @@ export default function AboutTab(props) {
                         <div>
                             <p className={`font-semibold text-xs ${isBright ? 'text-zinc-900' : 'text-white'}`}>{t('cfg.about.zenEngineTitle', null, 'Zen Workspace Engine')}</p>
                             <p className={`text-[11px] mt-0.5 ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>{t('cfg.about.zenEngineDesc', null, 'Personal, Work & Incognito spaces')}</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Local Storage & Auto-Cleanup */}
+            <div className="space-y-3">
+                <SectionHeader
+                    icon={HardDrive}
+                    title={t('cfg.about.storageSectionTitle', null, 'Local Storage & Auto-Cleanup')}
+                    description={t('cfg.about.storageSectionDesc', null, 'Monitor disk usage and safely clear leftover update installers, temp downloads, and old crash dumps.')}
+                />
+                <div className={`p-5 rounded-2xl border flex flex-col gap-4 ${isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'}`}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                        <div className={`p-3 rounded-xl border flex flex-col gap-1 ${isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-black/30 border-white/[0.06]'}`}>
+                            <span className={isBright ? 'text-zinc-500' : 'text-zinc-400'}>{t('cfg.about.storageAiModelsLabel', null, 'AI Models')}</span>
+                            <span className={`font-mono text-sm font-semibold ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                                {storageStats ? formatBytesHuman(storageStats.modelsBytes) : '—'}
+                            </span>
+                        </div>
+                        <div className={`p-3 rounded-xl border flex flex-col gap-1 ${isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-black/30 border-white/[0.06]'}`}>
+                            <span className={isBright ? 'text-zinc-500' : 'text-zinc-400'}>{t('cfg.about.storageBrowserCacheLabel', null, 'Browser Cache')}</span>
+                            <span className={`font-mono text-sm font-semibold ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                                {storageStats ? formatBytesHuman(storageStats.browserCacheBytes) : '—'}
+                            </span>
+                        </div>
+                        <div className={`p-3 rounded-xl border flex flex-col gap-1 ${
+                            (storageStats?.reclaimableBytes || 0) > 0
+                                ? 'bg-accent/10 border-accent/30'
+                                : (isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-black/30 border-white/[0.06]')
+                        }`}>
+                            <span className={(storageStats?.reclaimableBytes || 0) > 0 ? 'text-accent font-medium' : (isBright ? 'text-zinc-500' : 'text-zinc-400')}>
+                                {t('cfg.about.storageReclaimableLabel', null, 'Reclaimable Temp & Updates')}
+                            </span>
+                            <span className={`font-mono text-sm font-semibold ${
+                                (storageStats?.reclaimableBytes || 0) > 0
+                                    ? 'text-accent'
+                                    : (isBright ? 'text-zinc-900' : 'text-white')
+                            }`}>
+                                {storageStats ? formatBytesHuman(storageStats.reclaimableBytes) : '—'}
+                            </span>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className={`text-[11px] leading-relaxed ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>
+                            {t('cfg.about.storageAutoCleanNote', null, 'QBrowse automatically removes old update installers, leftover models_temp duplicates, stale partial downloads, and old crash dumps on startup without touching saved AI models or profile data.')}
+                        </p>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <button
+                                onClick={refreshStorageStats}
+                                disabled={isLoadingStorage || isCleaningStorage}
+                                className={`p-2 rounded-xl border transition cursor-pointer active:scale-95 disabled:opacity-50 ${
+                                    isBright ? 'bg-black/[0.03] hover:bg-black/[0.07] text-zinc-700 border-black/[0.07]' : 'bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 border-white/[0.06]'
+                                }`}
+                                title={t('cfg.about.storageRefreshTooltip', null, 'Refresh storage usage')}
+                            >
+                                <RefreshCw size={13} className={isLoadingStorage ? 'animate-spin' : ''} />
+                            </button>
+                            <button
+                                onClick={handleCleanStorage}
+                                disabled={isCleaningStorage || !storageStats || storageStats.reclaimableBytes === 0}
+                                className={`px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 transition cursor-pointer active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
+                                    (storageStats?.reclaimableBytes || 0) > 0
+                                        ? 'bg-accent/15 hover:bg-accent/25 text-accent border-accent/30'
+                                        : (isBright ? 'bg-black/[0.03] text-zinc-600 border-black/[0.07]' : 'bg-white/[0.04] text-zinc-400 border-white/[0.06]')
+                                }`}
+                            >
+                                <Trash2 size={13} />
+                                <span>
+                                    {isCleaningStorage
+                                        ? t('cfg.about.storageCleaningBtn', null, 'Cleaning...')
+                                        : t('cfg.about.storageCleanBtn', null, 'Clean Temporary Files')}
+                                </span>
+                            </button>
                         </div>
                     </div>
                 </div>

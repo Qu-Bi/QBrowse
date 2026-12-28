@@ -1,0 +1,49 @@
+// Additional chrome domain translations (Site Recolor, Folders, Split View, Top Tabs, Downloads, GitHub)
+const LANGS = ['en', 'pl', 'fr', 'de', 'es', 'pt', 'zh', 'ja', 'ru', 'it', 'uk', 'ko'];
+
+function expand(rows) {
+    const out = {};
+    for (const lang of LANGS) out[lang] = {};
+    for (const [key, values] of Object.entries(rows)) {
+        if (values.length !== LANGS.length) {
+            throw new Error(`i18n row "${key}" has ${values.length} translations, expected ${LANGS.length}`);
+        }
+        LANGS.forEach((lang, idx) => { out[lang][key] = values[idx]; });
+    }
+    return out;
+}
+
+export default expand({
+    closeSplitGroupTooltip: ['Close Split Group', 'Zamknij grupę podziału', 'Fermer le groupe scindé', 'Split-Gruppe schließen', 'Cerrar grupo dividido', 'Fechar grupo dividido', '关闭分屏组', '分割グループを閉じる', 'Закрыть группу разделения', 'Chiudi gruppo diviso', 'Закрити групу розділення', '분할 그룹 닫기'],
+    closeTabTooltip: ['Close Tab', 'Zamknij kartę', 'Fermer l’onglet', 'Tab schließen', 'Cerrar pestaña', 'Fechar aba', '关闭标签页', 'タブを閉じる', 'Закрыть вкладку', 'Chiudi scheda', 'Закрити вкладку', '탭 닫기'],
+    createFolderTooltip: ['New Tab Folder', 'Nowy folder kart', 'Nouveau dossier d’onglets', 'Neuer Tab-Ordner', 'Nueva carpeta de pestañas', 'Nova pasta de abas', '新建标签页文件夹', '新しいタブフォルダ', 'Новая папка вкладок', 'Nuova cartella schede', 'Нова папка вкладок', '새 탭 폴더'],
+    deleteFolder: ['Delete folder', 'Usuń folder', 'Supprimer le dossier', 'Ordner löschen', 'Eliminar carpeta', 'Excluir pasta', '删除文件夹', 'フォルダを削除', 'Удалить папку', 'Elimina cartella', 'Видалити папку', '폴더 삭제'],
+    downloadingMultiTitle: ['Downloading {count} files', 'Pobieranie {count} plików', 'Téléchargement de {count} fichiers', 'Lade {count} Dateien herunter', 'Descargando {count} archivos', 'Baixando {count} arquivos', '正在下载 {count} 个文件', '{count} 件のファイルをダウンロード中', 'Загрузка {count} файлов', 'Download di {count} file', 'Завантаження {count} файлів', '{count}개 파일 다운로드 중'],
+    downloadPausedTitle: ['Download Paused', 'Pobieranie wstrzymane', 'Téléchargement en pause', 'Download pausiert', 'Descarga en pausa', 'Download pausado', '下载已暂停', 'ダウンロード一時停止', 'Загрузка приостановлена', 'Download in pausa', 'Завантаження призупинено', '다운로드 일시정지됨'],
+    downloadsMultiTitle: ['{count} downloads', '{count} pobrań', '{count} téléchargements', '{count} Downloads', '{count} descargas', '{count} downloads', '{count} 个下载', '{count} 件のダウンロード', '{count} загрузок', '{count} download', '{count} завантажень', '다운로드 {count}개'],
+    emptyFolderDrop: ['Drag tabs here', 'Przeciągnij tu karty', 'Glissez des onglets ici', 'Tabs hierher ziehen', 'Arrastra pestañas aquí', 'Arraste abas para cá', '将标签页拖到此处', 'ここにタブをドラッグ', 'Перетащите вкладки сюда', 'Trascina le schede qui', 'Перетягніть сюди вкладки', '여기에 탭을 드래그하세요'],
+    exitSplitViewTooltip: ['Exit Split View', 'Wyjdź z widoku podziału', 'Quitter la vue scindée', 'Split-Ansicht beenden', 'Salir de vista dividida', 'Sair da visualização dividida', '退出分屏视图', '分割表示を終了', 'Выйти из разделённого экрана', 'Esci da vista divisa', 'Вийти з розділеного вигляду', '분할 화면 종료'],
+    githubNoActiveItems: ['No active PRs or issues', 'Brak aktywnych PR-ów ani zgłoszeń', 'Aucune PR ni issue active', 'Keine aktiven PRs oder Issues', 'Sin PRs ni incidencias activas', 'Sem PRs ou issues ativos', '暂无活跃的 PR 或议题', 'アクティブな PR や Issue はありません', 'Нет активных PR и задач', 'Nessuna PR o issue attiva', 'Немає активних PR чи завдань', '활성 PR 또는 이슈 없음'],
+    githubOpenIssues: ['Open Issues', 'Otwarte zgłoszenia', 'Issues ouvertes', 'Offene Issues', 'Incidencias abiertas', 'Issues abertas', '未关闭议题', 'オープンな Issue', 'Открытые задачи', 'Issue aperte', 'Відкриті завдання', '열린 이슈'],
+    manageSpaces: ['Manage Spaces...', 'Zarządzaj przestrzeniami...', 'Gérer les espaces...', 'Spaces verwalten...', 'Gestionar espacios...', 'Gerenciar espaços...', '管理空间...', 'スペースを管理...', 'Управление пространствами...', 'Gestisci spazi...', 'Керувати просторами...', '스페이스 관리...'],
+    mediaControlLabel: ['Media Controls', 'Sterowanie mediami', 'Contrôles média', 'Mediensteuerung', 'Controles multimedia', 'Controles de mídia', '媒体控制', 'メディアコントロール', 'Управление медиа', 'Controlli multimediali', 'Керування медіа', '미디어 컨트롤'],
+    muteTab: ['Mute', 'Wycisz', 'Couper le son', 'Stummschalten', 'Silenciar', 'Silenciar', '静音', 'ミュート', 'Выключить звук', 'Disattiva audio', 'Вимкнути звук', '음소거'],
+    newFolder: ['New Folder', 'Nowy folder', 'Nouveau dossier', 'Neuer Ordner', 'Nueva carpeta', 'Nova pasta', '新建文件夹', '新規フォルダ', 'Новая папка', 'Nuova cartella', 'Нова папка', '새 폴더'],
+    newTabTooltip: ['New Tab (Ctrl+T)', 'Nowa karta (Ctrl+T)', 'Nouvel onglet (Ctrl+T)', 'Neuer Tab (Ctrl+T)', 'Nueva pestaña (Ctrl+T)', 'Nova aba (Ctrl+T)', '新标签页 (Ctrl+T)', '新しいタブ (Ctrl+T)', 'Новая вкладка (Ctrl+T)', 'Nuova scheda (Ctrl+T)', 'Нова вкладка (Ctrl+T)', '새 탭 (Ctrl+T)'],
+    openDownloadsManager: ['Open Downloads Manager', 'Otwórz menedżer pobierania', 'Ouvrir le gestionnaire de téléchargements', 'Download-Manager öffnen', 'Abrir gestor de descargas', 'Abrir gerenciador de downloads', '打开下载管理器', 'ダウンロードマネージャーを開く', 'Открыть менеджер загрузок', 'Apri gestore download', 'Відкрити менеджер завантажень', '다운로드 관리자 열기'],
+    openTabsLabel: ['Open tabs', 'Otwarte karty', 'Onglets ouverts', 'Offene Tabs', 'Pestañas abiertas', 'Abas abertas', '打开的标签页', '開いているタブ', 'Открытые вкладки', 'Schede aperte', 'Відкриті вкладки', '열린 탭'],
+    pickTab: ['Pick tab', 'Wybierz kartę', 'Choisir un onglet', 'Tab auswählen', 'Elegir pestaña', 'Escolher aba', '选择标签页', 'タブを選択', 'Выбрать вкладку', 'Scegli scheda', 'Вибрати вкладку', '탭 선택'],
+    recolorAutoDomain: ['Auto-tint page palette', 'Automatycznie dobierz barwę strony', 'Teinter automatiquement la palette', 'Seitenpalette automatisch einfärben', 'Teñir paleta automáticamente', 'Ajustar paleta automaticamente', '自动调整页面配色', 'ページ配色を自動調整', 'Автоподбор палитры страницы', 'Tonalità automatica pagina', 'Автопідбір палітри сторінки', '페이지 색상 자동 보정'],
+    recolorPickHint: ['↑ / ↓ selects bigger or smaller area · Esc cancels', '↑ / ↓ wybiera większy lub mniejszy obszar · Esc anuluje', '↑ / ↓ ajuste la zone · Échap annule', '↑ / ↓ wählt größeren/kleineren Bereich · Esc bricht ab', '↑ / ↓ selecciona área mayor o menor · Esc cancela', '↑ / ↓ seleciona área maior ou menor · Esc cancela', '↑ / ↓ 选择更大或更小的区域 · Esc 取消', '↑ / ↓ で選択範囲を拡大・縮小 · Esc でキャンセル', '↑ / ↓ — больше/меньше область · Esc — отмена', '↑ / ↓ seleziona area più grande o piccola · Esc annulla', '↑ / ↓ вибирає більшу або меншу область · Esc скасовує', '↑ / ↓ 영역 크기 조절 · Esc 취소'],
+    recolorPickingActive: ['Click any item on the page', 'Kliknij dowolny element na stronie', 'Cliquez sur un élément de la page', 'Klicke auf ein beliebiges Element', 'Haz clic en cualquier elemento', 'Clique em qualquer item da página', '点击页面上的任意元素', 'ページ上の要素をクリック', 'Нажмите на любой элемент страницы', 'Fai clic su un elemento della pagina', 'Клацніть на будь-який елемент сторінки', '페이지의 항목을 클릭하세요'],
+    recolorResetBtn: ['Reset Site', 'Resetuj stronę', 'Réinitialiser le site', 'Seite zurücksetzen', 'Restablecer sitio', 'Redefinir site', '重置网站', 'サイトをリセット', 'Сбросить сайт', 'Reimposta sito', 'Скинути сайт', '사이트 초기화'],
+    recolorResetToast: ['Reset custom colors for {domain}', 'Zresetowano kolory dla {domain}', 'Couleurs personnalisées réinitialisées pour {domain}', 'Eigene Farben für {domain} zurückgesetzt', 'Colores personalizados restablecidos para {domain}', 'Cores personalizadas redefinidas para {domain}', '已重置 {domain} 的自定义颜色', '{domain} のカスタム色をリセットしました', 'Сброшены пользовательские цвета для {domain}', 'Colori personalizzati reimpostati per {domain}', 'Скинуто власні кольори для {domain}', '{domain}의 사용자 지정 색상이 초기화되었습니다'],
+    recolorTitle: ['Site Colors', 'Kolory strony', 'Couleurs du site', 'Seitenfarben', 'Colores del sitio', 'Cores do site', '网站颜色', 'サイトカラー', 'Цвета сайта', 'Colori del sito', 'Кольори сайту', '사이트 색상'],
+    recolorUndoToast: ['Reverted last element color', 'Cofnięto ostatni kolor elementu', 'Dernière couleur d’élément annulée', 'Letzte Elementfarbe zurückgesetzt', 'Se revirtió el último color del elemento', 'Última cor de elemento revertida', '已撤销上一个元素颜色', '直前の要素の色を元に戻しました', 'Отменён последний цвет элемента', 'Ripristinato l’ultimo colore elemento', 'Скасовано останній колір елемента', '마지막 요소 색상을 되돌렸습니다'],
+    renameFolder: ['Rename folder', 'Zmień nazwę folderu', 'Renommer le dossier', 'Ordner umbenennen', 'Renombrar carpeta', 'Renomear pasta', '重命名文件夹', 'フォルダ名を変更', 'Переименовать папку', 'Rinomina cartella', 'Перейменувати папку', '폴더 이름 바꾸기'],
+    restoreSplitGroupTooltip: ['Click to restore split group', 'Kliknij, aby przywrócić grupę podziału', 'Cliquez pour restaurer le groupe scindé', 'Klicken, um Split-Gruppe wiederherzustellen', 'Haz clic para restaurar el grupo dividido', 'Clique para restaurar o grupo dividido', '点击恢复分屏组', 'クリックして分割グループを復元', 'Нажмите, чтобы восстановить разделённую группу', 'Fai clic per ripristinare il gruppo diviso', 'Натисніть, щоб відновити групу розділення', '클릭하여 분할 그룹 복원'],
+    resume: ['Resume', 'Wznów', 'Reprendre', 'Fortsetzen', 'Reanudar', 'Retomar', '继续', '再開', 'Продолжить', 'Riprendi', 'Продовжити', '계속'],
+    switchWorkspaceTooltip: ['Switch Workspace', 'Przełącz przestrzeń', 'Changer d’espace', 'Space wechseln', 'Cambiar espacio', 'Trocar espaço', '切换空间', 'スペースを切り替え', 'Сменить пространство', 'Cambia spazio', 'Змінити простір', '스페이스 전환'],
+    unmuteTab: ['Unmute', 'Włącz dźwięk', 'Réactiver le son', 'Ton aktivieren', 'Activar sonido', 'Ativar som', '取消静音', 'ミュート解除', 'Включить звук', 'Riattiva audio', 'Увімкнути звук', '음소거 해제'],
+    workspacesLabel: ['Workspaces', 'Przestrzenie', 'Espaces', 'Spaces', 'Espacios', 'Espaços', '空间', 'スペース', 'Пространства', 'Spazi', 'Простори', '스페이스'],
+});
