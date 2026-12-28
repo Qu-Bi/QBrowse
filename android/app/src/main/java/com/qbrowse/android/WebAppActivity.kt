@@ -448,7 +448,9 @@ class WebAppActivity : FragmentActivity() {
             .build()
         val s = GeckoSession(settings)
         configureSessionDelegates(s)
+        s.open(runtime)
         GeckoEngine.withExtension(applicationContext) { ext ->
+            if (!s.isOpen) return@withExtension
             s.webExtensionController.setMessageDelegate(
                 ext,
                 object : WebExtension.MessageDelegate {
@@ -470,7 +472,6 @@ class WebAppActivity : FragmentActivity() {
                 "qbrowse_tab",
             )
         }
-        s.open(runtime)
         s.loadUri(startUrl)
         session = s
         gv.setSession(s)
@@ -726,7 +727,7 @@ class WebAppActivity : FragmentActivity() {
             val req = DownloadManager.Request(Uri.parse(url))
                 .setTitle(fileName)
                 .setMimeType(resolvedMime)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
             dm.enqueue(req)
         }

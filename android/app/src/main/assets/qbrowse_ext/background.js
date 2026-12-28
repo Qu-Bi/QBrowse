@@ -1,4 +1,5 @@
 let torProxyPort = 0;
+let torRequired = false;
 let runtimePort = null;
 let pendingBlockedCount = 0;
 let flushTimer = null;
@@ -119,6 +120,7 @@ try {
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "setProxy") {
       torProxyPort = Number(msg.port) || 0;
+      torRequired = Boolean(msg.required);
     } else if (msg.type === "setShieldConfig") {
       shieldConfig = {
         enabled: msg.enabled !== false,
@@ -139,13 +141,23 @@ try {
 if (browser.proxy && browser.proxy.onRequest) {
   browser.proxy.onRequest.addListener(
     (details) => {
-      if (torProxyPort > 0 && details && details.incognito) {
-        return {
-          type: "socks",
-          host: "127.0.0.1",
-          port: torProxyPort,
-          proxyDNS: true,
-        };
+      if (details && details.incognito) {
+        if (torProxyPort > 0) {
+          return {
+            type: "socks",
+            host: "127.0.0.1",
+            port: torProxyPort,
+            proxyDNS: true,
+          };
+        }
+        if (torRequired) {
+          // Fail closed while Tor is bootstrapping so real IP can never leak
+          return {
+            type: "http",
+            host: "127.0.0.1",
+            port: 9,
+          };
+        }
       }
       return { type: "direct" };
     },

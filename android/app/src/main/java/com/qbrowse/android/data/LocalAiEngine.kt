@@ -15,9 +15,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -40,6 +43,8 @@ class LocalAiEngine(
     private var unloadJob: Job? = null
     private var nanoClient: GenerativeModel? = null
     private var nanoWarmedUp = false
+    @Volatile
+    private var activeDownloadCall: Call? = null
     private val downloadClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -68,28 +73,37 @@ class LocalAiEngine(
     suspend fun downloadLocalModel(
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): Result<File> = withContext(Dispatchers.IO) {
+        val dir = modelsDir()
+        val partFile = File(dir, "$DEFAULT_LOCAL_LLM_FILE.part")
+        val finalFile = File(dir, DEFAULT_LOCAL_LLM_FILE)
         runCatching {
-            val dir = modelsDir()
-            val partFile = File(dir, "$DEFAULT_LOCAL_LLM_FILE.part")
-            val finalFile = File(dir, DEFAULT_LOCAL_LLM_FILE)
             val req = Request.Builder().url(DEFAULT_LOCAL_LLM_URL).get().build()
-            downloadClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("Download failed (HTTP ${resp.code})")
-                val body = resp.body ?: error("Empty model response")
-                val total = body.contentLength()
-                var downloaded = 0L
-                body.byteStream().use { input ->
-                    FileOutputStream(partFile).use { output ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            output.write(buf, 0, read)
-                            downloaded += read
-                            onProgress(downloaded, total)
+            val call = downloadClient.newCall(req)
+            activeDownloadCall = call
+            try {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) error("Download failed (HTTP ${resp.code})")
+                    val body = resp.body ?: error("Empty model response")
+                    val total = body.contentLength()
+                    var downloaded = 0L
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                if (!currentCoroutineContext().isActive) {
+                                    throw CancellationException("Model download cancelled")
+                                }
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                downloaded += read
+                                onProgress(downloaded, total)
+                            }
                         }
                     }
                 }
+            } finally {
+                if (activeDownloadCall === call) activeDownloadCall = null
             }
             unloadGemma()
             if (finalFile.exists()) finalFile.delete()
@@ -97,7 +111,15 @@ class LocalAiEngine(
                 error("Failed to finalize downloaded model")
             }
             finalFile
+        }.onFailure {
+            runCatching { partFile.delete() }
         }
+    }
+
+    fun cancelModelDownload() {
+        runCatching { activeDownloadCall?.cancel() }
+        activeDownloadCall = null
+        runCatching { File(modelsDir(), "$DEFAULT_LOCAL_LLM_FILE.part").delete() }
     }
 
     fun deleteLocalModel() {

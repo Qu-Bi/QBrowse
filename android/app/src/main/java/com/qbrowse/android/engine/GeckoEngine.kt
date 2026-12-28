@@ -45,6 +45,7 @@ object GeckoEngine {
 
     private var runtimePort: WebExtension.Port? = null
     private var torProxyPort: Int = 0
+    private var torRequired: Boolean = false
     private var latestShieldConfigJson: JSONObject? = null
     @Volatile
     private var onAdsBlockedListener: ((Long) -> Unit)? = null
@@ -53,6 +54,8 @@ object GeckoEngine {
     @Volatile
     private var pendingActivityDelegate: GeckoRuntime.ActivityDelegate? = null
     private val extensionActions = ConcurrentHashMap<String, WebExtension.Action>()
+    private val sessionActions = ConcurrentHashMap<String, WebExtension.Action>()
+    private val userExtensions = java.util.concurrent.CopyOnWriteArrayList<WebExtension>()
     private val registeredUserExtIds = ConcurrentHashMap.newKeySet<String>()
     @Volatile
     var onExtensionPopupRequested: ((String, GeckoSession) -> Unit)? = null
@@ -123,6 +126,14 @@ object GeckoEngine {
         )
         runtime = rt
         ensureExtensionInstalled(rt)
+        rt.webExtensionController.list().accept(
+            { list ->
+                (list ?: emptyList())
+                    .filter { !it.isBuiltIn && it.id != EXT_ID }
+                    .forEach { ext -> registerUserExtensionDelegates(appCtx, ext) }
+            },
+            {},
+        )
         return rt
     }
 
@@ -154,7 +165,8 @@ object GeckoEngine {
                                     port.postMessage(
                                         JSONObject()
                                             .put("type", "setProxy")
-                                            .put("port", torProxyPort),
+                                            .put("port", torProxyPort)
+                                            .put("required", torRequired),
                                     )
                                     latestShieldConfigJson?.let { cfg ->
                                         runCatching { port.postMessage(cfg) }
@@ -188,13 +200,24 @@ object GeckoEngine {
         ensureExtensionInstalled(rt)
     }
 
-    fun setTorProxyPort(port: Int) {
+    fun setTorProxyPort(port: Int, required: Boolean = port > 0) {
         torProxyPort = port.coerceAtLeast(0)
+        torRequired = required
         runCatching {
             runtimePort?.postMessage(
                 JSONObject()
                     .put("type", "setProxy")
-                    .put("port", torProxyPort),
+                    .put("port", torProxyPort)
+                    .put("required", torRequired),
+            )
+        }
+    }
+
+    fun setBlockThirdPartyCookies(block: Boolean) {
+        runCatching {
+            runtime?.settings?.contentBlocking?.setCookieBehavior(
+                if (block) ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
+                else ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS,
             )
         }
     }
@@ -294,6 +317,9 @@ object GeckoEngine {
     }
 
     private fun registerUserExtensionDelegates(context: Context, ext: WebExtension) {
+        if (userExtensions.none { it.id == ext.id }) {
+            userExtensions.add(ext)
+        }
         if (!registeredUserExtIds.add(ext.id)) return
         val appCtx = context.applicationContext
         val mainHandler = Handler(Looper.getMainLooper())
@@ -355,9 +381,40 @@ object GeckoEngine {
         )
     }
 
+    fun attachUserExtensionsToSession(context: Context, session: GeckoSession) {
+        if (!session.isOpen || userExtensions.isEmpty()) return
+        val mainHandler = Handler(Looper.getMainLooper())
+        userExtensions.forEach { ext ->
+            runCatching {
+                session.webExtensionController.setActionDelegate(
+                    ext,
+                    object : WebExtension.ActionDelegate {
+                        override fun onBrowserAction(
+                            extension: WebExtension,
+                            s: GeckoSession?,
+                            action: WebExtension.Action,
+                        ) {
+                            sessionActions[extension.id] = action
+                            mainHandler.post { onExtensionActionsChanged?.invoke() }
+                        }
+
+                        override fun onPageAction(
+                            extension: WebExtension,
+                            s: GeckoSession?,
+                            action: WebExtension.Action,
+                        ) {
+                            sessionActions[extension.id] = action
+                            mainHandler.post { onExtensionActionsChanged?.invoke() }
+                        }
+                    },
+                )
+            }
+        }
+    }
+
     fun openExtension(context: Context, addon: InstalledAddonInfo, onOpenUrl: (String) -> Unit): Boolean {
         registerUserExtensionDelegates(context, addon.extension)
-        extensionActions[addon.id]?.let { act ->
+        (sessionActions[addon.id] ?: extensionActions[addon.id])?.let { act ->
             runCatching {
                 act.click()
                 return true

@@ -21,9 +21,22 @@ import java.util.Collections
 object DownloadNotificationHelper {
     const val CHANNEL_ID = "qbrowse_downloads_v1"
     const val ACTION_OPEN_DOWNLOAD = "com.qbrowse.android.ACTION_OPEN_DOWNLOAD"
+    const val ACTION_OPEN_DOWNLOADS_SHEET = "com.qbrowse.android.ACTION_OPEN_DOWNLOADS_SHEET"
     const val EXTRA_DOWNLOAD_ID = "qbrowse_download_id"
 
     private val notifiedCompletedIds: MutableSet<Long> = Collections.synchronizedSet(HashSet())
+
+    fun isDownloadCompleted(context: Context, downloadId: Long): Boolean {
+        if (downloadId < 0L) return false
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return false
+        return runCatching {
+            dm.query(DownloadManager.Query().setFilterById(downloadId))?.use { c ->
+                if (!c.moveToFirst()) return@use false
+                val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                statusIdx >= 0 && c.getInt(statusIdx) == DownloadManager.STATUS_SUCCESSFUL
+            } ?: false
+        }.getOrDefault(false)
+    }
 
     fun resolveDownloadMimeType(fileName: String, rawMime: String?): String {
         val cleanRaw = rawMime?.substringBefore(';')?.trim()?.lowercase().orEmpty()
@@ -200,11 +213,14 @@ class DownloadNotificationReceiver : BroadcastReceiver() {
             DownloadManager.ACTION_NOTIFICATION_CLICKED -> {
                 val ids = intent.getLongArrayExtra(DownloadManager.EXTRA_NOTIFICATION_CLICK_DOWNLOAD_IDS)
                 val firstId = ids?.firstOrNull() ?: -1L
-                if (firstId >= 0L && DownloadNotificationHelper.openDownloadedFile(context, firstId)) {
+                if (firstId >= 0L &&
+                    DownloadNotificationHelper.isDownloadCompleted(context, firstId) &&
+                    DownloadNotificationHelper.openDownloadedFile(context, firstId)
+                ) {
                     return
                 }
                 val openApp = Intent(context, MainActivity::class.java).apply {
-                    action = DownloadNotificationHelper.ACTION_OPEN_DOWNLOAD
+                    action = DownloadNotificationHelper.ACTION_OPEN_DOWNLOADS_SHEET
                     putExtra(DownloadNotificationHelper.EXTRA_DOWNLOAD_ID, firstId)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 }

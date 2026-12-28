@@ -372,6 +372,61 @@ enum class SitePermissionType(val key: String, val label: String) {
     }
 }
 
+data class WebChoiceItem(
+    val id: String,
+    val label: String,
+    val selected: Boolean = false,
+    val disabled: Boolean = false,
+    val isSeparator: Boolean = false,
+)
+
+sealed class WebPromptRequest {
+    data class Alert(
+        val title: String,
+        val message: String,
+        val onDismiss: () -> Unit,
+    ) : WebPromptRequest()
+
+    data class Confirm(
+        val title: String,
+        val message: String,
+        val positiveLabel: String = "OK",
+        val negativeLabel: String = "Cancel",
+        val onResult: (Boolean) -> Unit,
+    ) : WebPromptRequest()
+
+    data class TextInput(
+        val title: String,
+        val message: String,
+        val defaultValue: String,
+        val onResult: (String?) -> Unit,
+    ) : WebPromptRequest()
+
+    data class Choice(
+        val title: String,
+        val message: String,
+        val isMultiple: Boolean,
+        val items: List<WebChoiceItem>,
+        val onConfirm: (List<String>) -> Unit,
+        val onDismiss: () -> Unit,
+    ) : WebPromptRequest()
+
+    data class DateTime(
+        val title: String,
+        val defaultValue: String,
+        val typeHint: String,
+        val onResult: (String?) -> Unit,
+    ) : WebPromptRequest()
+
+    data class Auth(
+        val title: String,
+        val message: String,
+        val defaultUsername: String,
+        val onlyPassword: Boolean,
+        val onResult: (String?, String?) -> Unit,
+    ) : WebPromptRequest()
+}
+
 data class WebPermissionPromptRequest(
     val host: String,
     val uri: String,
@@ -576,6 +631,7 @@ sealed class PasskeyPromptDecision {
 }
 
 @Immutable
+@Serializable
 data class DownloadFileItem(
     val id: Long,
     val fileName: String,

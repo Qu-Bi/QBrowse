@@ -21,10 +21,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Icon
@@ -77,6 +79,9 @@ fun DownloadsSheet(
     onResumeTorrent: (Int) -> Unit,
     onDeleteTorrent: (Int) -> Unit,
     onOpenDownloadedFile: (DownloadFileItem) -> Unit = {},
+    onCancelDownload: (Long) -> Unit = {},
+    onRetryDownload: (DownloadFileItem) -> Unit = {},
+    onDeleteDownload: (Long) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
@@ -114,6 +119,14 @@ fun DownloadsSheet(
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(downloads, key = { it.id }) { item ->
+                            val isInProgress = item.status == "downloading" || item.status == "pending" || item.status == "paused"
+                            val isCompleted = item.status == "completed"
+                            val isFailed = item.status == "failed"
+                            val pct: Float? = if (item.totalBytes > 0L) {
+                                (item.downloadedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                null
+                            }
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -122,14 +135,127 @@ fun DownloadsSheet(
                                         backgroundColor = qColors.surfaceCard,
                                         borderColor = qColors.uniformBorder,
                                     )
-                                    .clickable { onOpenDownloadedFile(item) }
+                                    .then(
+                                        if (isCompleted) Modifier.bounceClick { onOpenDownloadedFile(item) }
+                                        else Modifier,
+                                    )
                                     .padding(12.dp),
                             ) {
-                                Text(item.fileName, color = qColors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(4.dp))
-                                Text("${formatBytes(item.downloadedBytes)} • ${item.status}", color = qColors.textSecondary, fontSize = 11.sp)
-                                if (item.speedHistory.isNotEmpty()) {
-                                    Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = item.fileName,
+                                        color = qColors.textPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    val badgeText = when {
+                                        isCompleted -> "Done"
+                                        isFailed -> "Failed"
+                                        pct != null -> "${(pct * 100).toInt()}%"
+                                        item.status == "paused" -> "Paused"
+                                        else -> "…"
+                                    }
+                                    val badgeColor = when {
+                                        isCompleted -> qColors.shieldGreen
+                                        isFailed -> qColors.dangerRed
+                                        else -> qColors.spaceAccent
+                                    }
+                                    Text(
+                                        text = badgeText,
+                                        color = badgeColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                if (isInProgress) {
+                                    Spacer(Modifier.height(6.dp))
+                                    if (pct != null) {
+                                        LinearProgressIndicator(
+                                            progress = { pct },
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                                            color = qColors.spaceAccent,
+                                            trackColor = Color.White.copy(alpha = 0.08f),
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                                            color = qColors.spaceAccent,
+                                            trackColor = Color.White.copy(alpha = 0.08f),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    val sizeLabel = if (item.totalBytes > 0L) {
+                                        "${formatBytes(item.downloadedBytes)} / ${formatBytes(item.totalBytes)}"
+                                    } else {
+                                        formatBytes(item.downloadedBytes)
+                                    }
+                                    val speedLabel = if (isInProgress && item.speedBps > 0L) " • ↓ ${formatSpeed(item.speedBps)}" else ""
+                                    Text(
+                                        text = "$sizeLabel$speedLabel • ${item.status}",
+                                        color = qColors.textSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        if (isInProgress) {
+                                            IconButton(
+                                                onClick = { onCancelDownload(item.id) },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Cancel download",
+                                                    tint = qColors.dangerRed,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                        if (isFailed) {
+                                            IconButton(
+                                                onClick = { onRetryDownload(item) },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = "Retry download",
+                                                    tint = qColors.spaceAccent,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                        if (isCompleted || isFailed) {
+                                            IconButton(
+                                                onClick = { onDeleteDownload(item.id) },
+                                                modifier = Modifier.size(28.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Delete,
+                                                    contentDescription = "Remove download",
+                                                    tint = qColors.textSecondary,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (item.speedHistory.isNotEmpty() && isInProgress) {
+                                    Spacer(Modifier.height(6.dp))
                                     DownloadSpeedGraph(samples = item.speedHistory, accentColor = qColors.spaceAccent)
                                 }
                             }

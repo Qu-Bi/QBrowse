@@ -214,6 +214,8 @@ fun SettingsSheet(
     appUpdateState: com.qbrowse.android.data.AppUpdateState = com.qbrowse.android.data.AppUpdateState(),
     onSetUpdateChannel: (com.qbrowse.android.data.UpdateChannel) -> Unit = {},
     onCheckForUpdate: () -> Unit = {},
+    isDefaultBrowser: Boolean = false,
+    onRequestDefaultBrowser: () -> Unit = {},
     onOpenQSyncAuth: () -> Unit,
     onSetSearchEngine: (SearchEngine) -> Unit,
     onSetTorrentSearchEngine: (TorrentSearchEngine) -> Unit = {},
@@ -622,6 +624,31 @@ fun SettingsSheet(
                                     onSelect = onSetTabLayout,
                                     modifier = Modifier.fillMaxWidth(),
                                     heightDp = 36,
+                                )
+                            }
+                            GroupedGlassDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bounceClick { onRequestDefaultBrowser() }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SettingsIconBadge(Icons.Rounded.Language, if (isDefaultBrowser) qColors.shieldGreen else qColors.spaceAccent)
+                                Spacer(Modifier.width(11.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Default Browser", color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = if (isDefaultBrowser) "QBrowse handles web links" else "Open web links in QBrowse",
+                                        color = qColors.textSecondary,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                                Text(
+                                    text = if (isDefaultBrowser) "Default" else "Set Default",
+                                    color = if (isDefaultBrowser) qColors.shieldGreen else qColors.spaceAccent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
                                 )
                             }
                             GroupedGlassDivider()

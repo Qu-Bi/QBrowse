@@ -1235,6 +1235,69 @@ object QSyncClient {
         patchEncryptedContainer(uid, idToken, passphrase, "bookmarks", arr.toString())
     }
 
+    suspend fun pushVault(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        items: List<VaultCredentialItem>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext false
+        val arr = JSONArray().apply {
+            items.forEach { item ->
+                val obj = JSONObject()
+                    .put("id", item.id)
+                    .put("title", item.title)
+                    .put("username", item.username)
+                    .put("password", item.password)
+                    .put("url", item.domain)
+                    .put("itemType", item.itemType)
+                    .put("type", item.itemType)
+                if (!item.totpSecret.isNullOrBlank()) obj.put("totpSecret", item.totpSecret)
+                if (item.notes.isNotBlank()) obj.put("notes", item.notes)
+                if (item.itemType == "passkey" && !item.passkeyCredentialId.isNullOrBlank()) {
+                    val pk = JSONObject()
+                        .put("rpId", item.passkeyRpId.orEmpty())
+                        .put("credentialId", item.passkeyCredentialId)
+                        .put("userHandle", item.passkeyUserHandle.orEmpty())
+                        .put("backupEligible", item.passkeyBackupEligible)
+                    item.passkeyPrivateKeyJson?.takeIf { it.isNotBlank() }?.let { raw ->
+                        runCatching { pk.put("privateKey", JSONObject(raw)) }
+                    }
+                    item.passkeyPublicKeyJson?.takeIf { it.isNotBlank() }?.let { raw ->
+                        runCatching { pk.put("publicKey", JSONObject(raw)) }
+                    }
+                    obj.put("passkeyData", pk)
+                }
+                if (item.itemType == "card" && !item.cardNumber.isNullOrBlank()) {
+                    val parts = item.cardExpiry?.split("/") ?: emptyList()
+                    val card = JSONObject()
+                        .put("cardholderName", item.cardholderName.orEmpty())
+                        .put("number", item.cardNumber)
+                        .put("cvv", item.cardCvv.orEmpty())
+                        .put("brand", item.cardBrand.orEmpty())
+                    if (parts.size == 2) {
+                        card.put("expMonth", parts[0].trim())
+                        card.put("expYear", parts[1].trim())
+                    }
+                    obj.put("cardData", card)
+                }
+                put(obj)
+            }
+        }
+        patchEncryptedContainer(uid, idToken, passphrase, "vault", arr.toString())
+    }
+
+    suspend fun pushVaultDeletedIds(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        deletedIds: Set<String>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext false
+        val arr = JSONArray().apply { deletedIds.take(500).forEach { put(it) } }
+        patchEncryptedContainer(uid, idToken, passphrase, "vaultDeletedIds", arr.toString())
+    }
+
     suspend fun pushCustomSpacesToSettings(
         uid: String,
         idToken: String,

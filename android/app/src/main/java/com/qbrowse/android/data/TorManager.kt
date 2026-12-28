@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.freehaven.tor.control.TorControlConnection
 import org.torproject.jni.TorService
-import java.util.concurrent.Executors
 
 class TorManager(
     private val context: Context,
@@ -33,7 +32,6 @@ class TorManager(
     private val _state = MutableStateFlow(TorConnectionState())
     val state: StateFlow<TorConnectionState> = _state.asStateFlow()
 
-    private val proxyExecutor = Executors.newSingleThreadExecutor()
     private var torService: TorService? = null
     private var isBound = false
     private var receiverRegistered = false
@@ -67,10 +65,19 @@ class TorManager(
             torService = null
             isBound = false
             pollJob?.cancel()
+            proxyAppliedPort = 0
+            _state.update {
+                it.copy(
+                    status = "ERROR",
+                    bootstrapPercent = 0,
+                    error = "Tor service disconnected",
+                )
+            }
         }
     }
 
     fun startTor(exitCountry: TorExitCountry = _state.value.exitCountry) {
+        GeckoEngine.setTorProxyPort(0, required = true)
         _state.update {
             it.copy(
                 status = "STARTING",
@@ -144,7 +151,18 @@ class TorManager(
     private fun startPollingStatus() {
         pollJob?.cancel()
         pollJob = scope.launch(Dispatchers.IO) {
+            val startedAtMs = System.currentTimeMillis()
+            var exitCountryApplied = false
             while (true) {
+                if (System.currentTimeMillis() - startedAtMs > 60_000L) {
+                    _state.update {
+                        it.copy(
+                            status = "ERROR",
+                            error = "Tor bootstrap timed out. Tap Retry to try again.",
+                        )
+                    }
+                    break
+                }
                 val conn = torService?.torControlConnection
                 if (conn != null) {
                     val phase = runCatching { conn.getInfo("status/bootstrap-phase") }.getOrNull().orEmpty()
@@ -152,8 +170,8 @@ class TorManager(
                     val socksRaw = runCatching { conn.getConf("SocksPort").firstOrNull()?.value }.getOrNull().orEmpty()
                     val port = socksRaw.substringBefore(" ").toIntOrNull()?.takeIf { it in 1..65535 } ?: 9050
 
-                    if (_state.value.exitCountry != TorExitCountry.AUTO) {
-                        applyExitCountryToControl(_state.value.exitCountry)
+                    if (!exitCountryApplied && _state.value.exitCountry != TorExitCountry.AUTO) {
+                        exitCountryApplied = applyExitCountryToControl(_state.value.exitCountry)
                     }
 
                     val resolvedPct = pct ?: _state.value.bootstrapPercent
@@ -207,12 +225,11 @@ class TorManager(
 
     private fun applyWebViewProxy(socksPort: Int) {
         proxyAppliedPort = socksPort
-        GeckoEngine.setTorProxyPort(socksPort)
+        GeckoEngine.setTorProxyPort(socksPort, required = true)
     }
 
     private fun clearWebViewProxy() {
-        if (proxyAppliedPort == 0) return
         proxyAppliedPort = 0
-        GeckoEngine.setTorProxyPort(0)
+        GeckoEngine.setTorProxyPort(0, required = false)
     }
 }

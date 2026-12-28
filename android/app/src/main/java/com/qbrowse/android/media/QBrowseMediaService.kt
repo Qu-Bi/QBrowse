@@ -40,9 +40,15 @@ object MediaPlaybackController {
     @Volatile
     private var appContext: Context? = null
     @Volatile
+    private var runningServiceRef: WeakReference<QBrowseMediaService>? = null
+    @Volatile
     private var activeGeckoSessionRef: WeakReference<GeckoSession>? = null
     @Volatile
     private var activeMediaSessionRef: WeakReference<GeckoMediaSession>? = null
+
+    fun attachService(service: QBrowseMediaService?) {
+        runningServiceRef = service?.let { WeakReference(it) }
+    }
 
     fun isSessionPlaying(session: GeckoSession?): Boolean {
         if (session == null) return false
@@ -126,6 +132,14 @@ object MediaPlaybackController {
         _state.update { it.copy(isFullscreenVideo = enabled) }
     }
 
+    fun play() {
+        runCatching { activeMediaSessionRef?.get()?.play() }
+    }
+
+    fun pause() {
+        runCatching { activeMediaSessionRef?.get()?.pause() }
+    }
+
     fun togglePlayPause() {
         val ms = activeMediaSessionRef?.get() ?: return
         if (_state.value.isPlaying) {
@@ -165,10 +179,13 @@ object MediaPlaybackController {
     }
 
     private fun syncServiceNotification() {
-        val ctx = appContext ?: return
-        runCatching {
-            val intent = Intent(ctx, QBrowseMediaService::class.java).setAction(QBrowseMediaService.ACTION_SYNC)
-            ctx.startService(intent)
+        val svc = runningServiceRef?.get()
+        if (svc != null) {
+            runCatching { svc.refreshNotification(_state.value) }
+            return
+        }
+        if (_state.value.isPlaying) {
+            startOrUpdateService()
         }
     }
 
@@ -192,15 +209,17 @@ class QBrowseMediaService : Service() {
     }
 
     private var mediaSession: MediaSession? = null
+    private var isForeground = false
 
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        MediaPlaybackController.attachService(this)
         mediaSession = MediaSession(this, "QBrowseMediaSession").apply {
             setCallback(
                 object : MediaSession.Callback() {
-                    override fun onPlay() = MediaPlaybackController.togglePlayPause()
-                    override fun onPause() = MediaPlaybackController.togglePlayPause()
+                    override fun onPlay() = MediaPlaybackController.play()
+                    override fun onPause() = MediaPlaybackController.pause()
                     override fun onSkipToNext() = MediaPlaybackController.skipNext()
                     override fun onSkipToPrevious() = MediaPlaybackController.skipPrevious()
                     override fun onStop() = MediaPlaybackController.stopPlayback()
@@ -217,12 +236,22 @@ class QBrowseMediaService : Service() {
             ACTION_PREV -> MediaPlaybackController.skipPrevious()
             ACTION_STOP -> {
                 MediaPlaybackController.stopPlayback()
+                if (!isForeground) {
+                    runCatching { promoteToForeground(buildNotification(MediaPlaybackController.state.value)) }
+                }
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                isForeground = false
                 stopSelf()
                 return START_NOT_STICKY
             }
         }
         val st = MediaPlaybackController.state.value
         if (!st.isActive) {
+            if (!isForeground) {
+                runCatching { promoteToForeground(buildNotification(st)) }
+            }
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            isForeground = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -230,7 +259,26 @@ class QBrowseMediaService : Service() {
         return START_NOT_STICKY
     }
 
+    fun refreshNotification(st: ActiveMediaState) {
+        if (!isForeground) return
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.notify(NOTIF_ID, buildNotification(st))
+        }
+    }
+
+    private fun promoteToForeground(notif: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
+        isForeground = true
+    }
+
     override fun onDestroy() {
+        MediaPlaybackController.attachService(null)
+        isForeground = false
         runCatching {
             mediaSession?.isActive = false
             mediaSession?.release()
@@ -290,7 +338,11 @@ class QBrowseMediaService : Service() {
                 )
                 .build(),
         )
+        runCatching { promoteToForeground(buildNotification(st)) }
+    }
 
+    private fun buildNotification(st: ActiveMediaState): Notification {
+        val session = mediaSession
         val contentIntent = PendingIntent.getActivity(
             this,
             100,
@@ -305,7 +357,7 @@ class QBrowseMediaService : Service() {
             Notification.Builder(this)
         }
 
-        val notif = builder
+        builder
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(st.title.ifBlank { "QBrowse Media" })
             .setContentText(st.artist.ifBlank { "Playing in background" })
@@ -340,17 +392,13 @@ class QBrowseMediaService : Service() {
                     actionPendingIntent(ACTION_STOP, 104),
                 ).build(),
             )
-            .setStyle(
+        if (session != null) {
+            builder.setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(session.sessionToken)
                     .setShowActionsInCompactView(0, 1, 2),
             )
-            .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(NOTIF_ID, notif)
         }
+        return builder.build()
     }
 }

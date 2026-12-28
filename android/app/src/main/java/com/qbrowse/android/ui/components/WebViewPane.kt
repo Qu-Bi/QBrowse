@@ -162,6 +162,8 @@ fun WebViewPane(
     onAiHtmlReady: (html: String, baseUrl: String) -> Unit,
     onFindResult: (activeOrdinal: Int, numberOfMatches: Int) -> Unit,
     onShowFileChooser: (allowMultiple: Boolean, mimeTypes: Array<String>, onResult: (Array<Uri>) -> Unit) -> Unit,
+    onWebPrompt: (com.qbrowse.android.model.WebPromptRequest) -> Unit = {},
+    onOpenNewTabFromWeb: (String) -> Unit = {},
     onFullScreenChanged: (Boolean) -> Unit = {},
     onRenderProcessCrash: () -> Unit = {},
     onPageLoadError: (tabId: Long, error: com.qbrowse.android.model.WebPageError?) -> Unit = { _, _ -> },
@@ -220,6 +222,8 @@ fun WebViewPane(
     val latestOnReaderHtml by rememberUpdatedState(onReaderHtmlReady)
     val latestOnAiHtml by rememberUpdatedState(onAiHtmlReady)
     val latestOnShowFileChooser by rememberUpdatedState(onShowFileChooser)
+    val latestOnWebPrompt by rememberUpdatedState(onWebPrompt)
+    val latestOnOpenNewTabFromWeb by rememberUpdatedState(onOpenNewTabFromWeb)
     val latestOnFullScreen by rememberUpdatedState(onFullScreenChanged)
     val latestOnRenderCrash by rememberUpdatedState(onRenderProcessCrash)
     val latestOnPageLoadError by rememberUpdatedState(onPageLoadError)
@@ -245,6 +249,7 @@ fun WebViewPane(
     val latestOnPwaManifestDetected by rememberUpdatedState(onPwaManifestDetected)
     val latestActiveTab by rememberUpdatedState(activeTab)
     val isTouchingWebView = remember { AtomicBoolean(false) }
+    val lastUserGestureMs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
 
     val density = LocalDensity.current
     val backdropBlurPx by animateFloatAsState(
@@ -454,13 +459,16 @@ fun WebViewPane(
                 session: GeckoSession,
                 uri: String,
             ): GeckoResult<GeckoSession> {
+                if (uri.isBlank()) return GeckoResult.fromValue(null)
                 val sh = latestShieldSettings
-                if (sh.enabled && sh.blockPopups && uri.isNotBlank()) {
-                    // Open user-triggered links cleanly in the active session unless blocked
-                    session.loadUri(uri)
-                } else if (uri.isNotBlank()) {
-                    session.loadUri(uri)
+                val host = extractHost(holder.currentUrl).lowercase()
+                val shieldPaused = host.isNotBlank() && latestPausedDomains.any { it.equals(host, ignoreCase = true) }
+                val hasRecentGesture = (System.currentTimeMillis() - lastUserGestureMs.get()) < 2_500L
+                if (sh.enabled && !shieldPaused && sh.blockPopups && !hasRecentGesture) {
+                    latestOnAdBlocked(1L)
+                    return GeckoResult.fromValue(null)
                 }
+                latestOnOpenNewTabFromWeb(uri)
                 return GeckoResult.fromValue(null)
             }
 
@@ -692,6 +700,219 @@ fun WebViewPane(
                         }
                     }
                 }
+                return res
+            }
+
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val host = extractHost(holder.currentUrl).ifBlank { "Website" }
+                latestOnWebPrompt(
+                    com.qbrowse.android.model.WebPromptRequest.Alert(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: host,
+                        message = prompt.message.orEmpty(),
+                        onDismiss = {
+                            if (done.compareAndSet(false, true)) {
+                                runCatching { res.complete(prompt.dismiss()) }
+                            }
+                        },
+                    ),
+                )
+                return res
+            }
+
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val host = extractHost(holder.currentUrl).ifBlank { "Website" }
+                latestOnWebPrompt(
+                    com.qbrowse.android.model.WebPromptRequest.Confirm(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: host,
+                        message = prompt.message.orEmpty(),
+                        onResult = { ok ->
+                            if (done.compareAndSet(false, true)) {
+                                val btn = if (ok) {
+                                    GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE
+                                } else {
+                                    GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE
+                                }
+                                runCatching { res.complete(prompt.confirm(btn)) }
+                            }
+                        },
+                    ),
+                )
+                return res
+            }
+
+            override fun onBeforeUnloadPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                latestOnWebPrompt(
+                    com.qbrowse.android.model.WebPromptRequest.Confirm(
+                        title = "Leave this page?",
+                        message = "Changes you made may not be saved.",
+                        positiveLabel = "Leave",
+                        negativeLabel = "Stay",
+                        onResult = { leave ->
+                            if (done.compareAndSet(false, true)) {
+                                val ans = if (leave) AllowOrDeny.ALLOW else AllowOrDeny.DENY
+                                runCatching { res.complete(prompt.confirm(ans)) }
+                            }
+                        },
+                    ),
+                )
+                return res
+            }
+
+            override fun onTextPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.TextPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val host = extractHost(holder.currentUrl).ifBlank { "Website" }
+                latestOnWebPrompt(
+                    com.qbrowse.android.model.WebPromptRequest.TextInput(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: host,
+                        message = prompt.message.orEmpty(),
+                        defaultValue = prompt.defaultValue.orEmpty(),
+                        onResult = { text ->
+                            if (done.compareAndSet(false, true)) {
+                                runCatching {
+                                    res.complete(if (text != null) prompt.confirm(text) else prompt.dismiss())
+                                }
+                            }
+                        },
+                    ),
+                )
+                return res
+            }
+
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val isMultiple = prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE
+                val flattened = mutableListOf<com.qbrowse.android.model.WebChoiceItem>()
+                fun collectChoices(arr: Array<GeckoSession.PromptDelegate.ChoicePrompt.Choice>?, prefix: String = "") {
+                    arr?.forEach { c ->
+                        if (c.separator) {
+                            flattened.add(com.qbrowse.android.model.WebChoiceItem(id = c.id.orEmpty(), label = "", isSeparator = true, disabled = true))
+                        } else if (!c.items.isNullOrEmpty()) {
+                            flattened.add(com.qbrowse.android.model.WebChoiceItem(id = "", label = c.label.orEmpty(), disabled = true))
+                            collectChoices(c.items, "  ")
+                        } else {
+                            flattened.add(
+                                com.qbrowse.android.model.WebChoiceItem(
+                                    id = c.id.orEmpty(),
+                                    label = "$prefix${c.label.orEmpty()}",
+                                    selected = c.selected,
+                                    disabled = c.disabled,
+                                ),
+                            )
+                        }
+                    }
+                }
+                collectChoices(prompt.choices)
+                latestOnWebPrompt(
+                    com.qbrowse.android.model.WebPromptRequest.Choice(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: "Choose an option",
+                        message = prompt.message.orEmpty(),
+                        isMultiple = isMultiple,
+                        items = flattened,
+                        onConfirm = { ids ->
+                            if (done.compareAndSet(false, true)) {
+                                runCatching {
+                                    if (isMultiple) {
+                                        res.complete(prompt.confirm(ids.toTypedArray()))
+                                    } else {
+                                        val first = ids.firstOrNull()
+                                        res.complete(if (first != null) prompt.confirm(first) else prompt.dismiss())
+                                    }
+                                }
+                            }
+                        },
+                        onDismiss = {
+                            if (done.compareAndSet(false, true)) {
+                                runCatching { res.complete(prompt.dismiss()) }
+                            }
+                        },
+                    ),
+                )
+                return res
+            }
+
+            override fun onDateTimePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.DateTimePrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val hint = when (prompt.type) {
+                    GeckoSession.PromptDelegate.DateTimePrompt.Type.TIME -> "HH:mm"
+                    GeckoSession.PromptDelegate.DateTimePrompt.Type.DATETIME_LOCAL -> "YYYY-MM-DDTHH:mm"
+                    GeckoSession.PromptDelegate.DateTimePrompt.Type.MONTH -> "YYYY-MM"
+                    GeckoSession.PromptDelegate.DateTimePrompt.Type.WEEK -> "YYYY-Www"
+                    else -> "YYYY-MM-DD"
+                }
+                latestOnWebPrompt(
+                    com.qbrowse.android.model.WebPromptRequest.DateTime(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: "Select Date / Time",
+                        defaultValue = prompt.defaultValue.orEmpty(),
+                        typeHint = hint,
+                        onResult = { value ->
+                            if (done.compareAndSet(false, true)) {
+                                runCatching {
+                                    res.complete(if (!value.isNullOrBlank()) prompt.confirm(value) else prompt.dismiss())
+                                }
+                            }
+                        },
+                    ),
+                )
+                return res
+            }
+
+            override fun onAuthPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AuthPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val opts = prompt.authOptions
+                val onlyPass = (opts.flags and GeckoSession.PromptDelegate.AuthPrompt.AuthOptions.Flags.ONLY_PASSWORD) != 0
+                val host = opts.uri?.let { extractHost(it) }?.ifBlank { null } ?: extractHost(holder.currentUrl).ifBlank { "Website" }
+                latestOnWebPrompt(
+                    com.qbrowse.android.model.WebPromptRequest.Auth(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: "Sign in to $host",
+                        message = prompt.message.orEmpty(),
+                        defaultUsername = opts.username.orEmpty(),
+                        onlyPassword = onlyPass,
+                        onResult = { user, pass ->
+                            if (done.compareAndSet(false, true)) {
+                                runCatching {
+                                    if (pass == null) {
+                                        res.complete(prompt.dismiss())
+                                    } else if (onlyPass) {
+                                        res.complete(prompt.confirm(pass))
+                                    } else {
+                                        res.complete(prompt.confirm(user.orEmpty(), pass))
+                                    }
+                                }
+                            }
+                        },
+                    ),
+                )
                 return res
             }
         }
@@ -990,6 +1211,12 @@ fun WebViewPane(
             }
         }
 
+        // CRITICAL: Open session BEFORE attaching WebExtension delegates so
+        // `if (!session.isOpen) return@withExtension` does not skip Smart Dark,
+        // Element Eraser, QVault, Reader Mode, and Find-in-Page!
+        session.open(runtime)
+        GeckoEngine.attachUserExtensionsToSession(context, session)
+
         GeckoEngine.withExtension(context) { ext ->
             if (!session.isOpen) return@withExtension
             session.webExtensionController.setMessageDelegate(
@@ -1170,7 +1397,6 @@ fun WebViewPane(
             )
         }
 
-        session.open(runtime)
         if (tab.url.isNotBlank()) {
             session.loadUri(tab.url)
         }
@@ -1303,6 +1529,7 @@ fun WebViewPane(
         GeckoEngine.setOnAdsBlockedListener { count ->
             latestOnAdBlocked(count)
         }
+        GeckoEngine.setBlockThirdPartyCookies(shieldSettings.enabled && shieldSettings.blockThirdPartyCookies)
         GeckoEngine.setShieldConfig(
             JSONObject()
                 .put("type", "setShieldConfig")
@@ -1539,6 +1766,7 @@ fun WebViewPane(
             attachGeckoTouchListener(
                 gv = hostGv,
                 isTouchingWebView = isTouchingWebView,
+                lastUserGestureMs = lastUserGestureMs,
                 backdropCapturer = backdropCapturer,
                 lastScrollYProvider = { latestActiveHolder?.lastScrollY ?: 0 },
                 onPullToRefreshProgress = { prog, trig -> latestOnPullToRefreshProgress(prog, trig) },
@@ -1634,6 +1862,7 @@ fun WebViewPane(
                     attachGeckoTouchListener(
                         gv = this,
                         isTouchingWebView = isTouchingWebView,
+                        lastUserGestureMs = lastUserGestureMs,
                         backdropCapturer = backdropCapturer,
                         lastScrollYProvider = { latestActiveHolder?.lastScrollY ?: 0 },
                         onPullToRefreshProgress = { prog, trig -> latestOnPullToRefreshProgress(prog, trig) },
@@ -1710,6 +1939,7 @@ fun WebViewPane(
 private fun attachGeckoTouchListener(
     gv: QBrowseGeckoView,
     isTouchingWebView: AtomicBoolean,
+    lastUserGestureMs: java.util.concurrent.atomic.AtomicLong,
     backdropCapturer: GeckoBackdropCapturer,
     lastScrollYProvider: () -> Int,
     onPullToRefreshProgress: (progress: Float, triggered: Boolean) -> Unit,
@@ -1764,6 +1994,7 @@ private fun attachGeckoTouchListener(
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 isTouchingWebView.set(true)
+                lastUserGestureMs.set(System.currentTimeMillis())
                 backdropCapturer.cancelPending()
                 ptrDownX = ev.rawX
                 ptrDownY = ev.rawY

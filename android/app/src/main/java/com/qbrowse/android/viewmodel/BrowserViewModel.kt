@@ -188,6 +188,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var vaultUnlockedAtMs: Long = 0L
     private var pendingAiPrompt: String = ""
     private var pendingNotificationTab: Pair<String, String?>? = null
+    private var pendingExternalLink: String? = null
+    private var pendingExternalSearch: String? = null
+    private var pendingWidgetAction: String? = null
+    private val localVaultDeletedIds = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
@@ -210,6 +214,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 qSyncSession = stored.qSyncSession
+                localVaultDeletedIds.addAll(stored.vaultDeletedIds)
                 vaultPinSalt = stored.vaultPinSalt
                 vaultPinHash = stored.vaultPinHash
                 viewModelScope.launch(Dispatchers.IO) {
@@ -305,7 +310,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         pinnedSites = stored.pinnedSites,
                         bookmarks = stored.bookmarks,
                         history = stored.history,
+                        downloads = if (wasFirstRestore && stored.savedDownloads.isNotEmpty()) stored.savedDownloads else state.downloads,
                         vaultItems = (stored.localVaultItems + state.vaultItems)
+                            .filterNot { it.id in localVaultDeletedIds }
                             .distinctBy { "${it.itemType}|${it.passkeyCredentialId ?: ""}|${it.domain.lowercase()}|${it.username.lowercase()}" },
                         qSyncAccount = state.qSyncAccount.copy(
                             isSignedIn = stored.qSyncSession.uid.isNotBlank(),
@@ -330,9 +337,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
                 if (wasFirstRestore) {
+                    if (stored.savedDownloads.any { it.status == "downloading" || it.status == "pending" || it.status == "paused" }) {
+                        startDownloadPollingIfNeeded()
+                    }
                     pendingNotificationTab?.let { (pendingUrl, pendingSpace) ->
                         pendingNotificationTab = null
                         openPushedTabFromNotification(pendingUrl, pendingSpace)
+                    }
+                    pendingExternalLink?.let { url ->
+                        pendingExternalLink = null
+                        openExternalLink(url)
+                    }
+                    pendingExternalSearch?.let { text ->
+                        pendingExternalSearch = null
+                        openExternalUrlOrSearch(text)
+                    }
+                    pendingWidgetAction?.let { action ->
+                        pendingWidgetAction = null
+                        handleWidgetOrShortcutAction(action)
                     }
                 }
             }
@@ -731,10 +753,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val tok = QSyncClient.refreshIdToken(session.refreshToken)
                 if (tok.ok) {
                     QSyncClient.pushCustomSpacesToSettings(session.uid, tok.idToken, session.passphrase, spaces)
-                    val devId = Settings.Secure.getString(
-                        getApplication<Application>().contentResolver,
-                        Settings.Secure.ANDROID_ID,
-                    ) ?: "mobile"
+                    val devId = getAndroidSyncDeviceId()
                     QSyncClient.pushAndroidTabs(session.uid, tok.idToken, session.passphrase, devId, _uiState.value.tabs, spaces)
                 }
             }
@@ -1555,12 +1574,42 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         openOmnibox()
     }
 
+    fun openExternalLink(url: String) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        if (!restoredTabsOnce) {
+            pendingExternalLink = clean
+            return
+        }
+        val targetSpaceId = _uiState.value.lastNormalSpaceId.ifBlank { CustomSpace.PERSONAL_ID }
+        newTab(space = spaceTypeFromId(targetSpaceId), url = clean, spaceId = targetSpaceId)
+    }
+
+    fun handleWidgetOrShortcutAction(action: String) {
+        if (!restoredTabsOnce) {
+            pendingWidgetAction = action
+            return
+        }
+        when (action) {
+            com.qbrowse.android.widget.QBrowseSearchWidgetProvider.ACTION_OPEN_OMNIBOX -> openOmnibox()
+            com.qbrowse.android.widget.QBrowseSearchWidgetProvider.ACTION_NEW_TAB -> newTab()
+            com.qbrowse.android.widget.QBrowseSearchWidgetProvider.ACTION_NEW_GHOST_TAB -> openNewGhostTab()
+            com.qbrowse.android.widget.QBrowseSearchWidgetProvider.ACTION_NEW_TOR_TAB -> openNewTorTab()
+            com.qbrowse.android.widget.QBrowseSearchWidgetProvider.ACTION_SCAN_QR -> openQrScanner()
+        }
+    }
+
     fun openExternalUrlOrSearch(rawText: String) {
         val trimmed = rawText.trim()
         if (trimmed.isBlank()) return
+        if (!restoredTabsOnce) {
+            pendingExternalSearch = trimmed
+            return
+        }
         val extracted = Regex("(https?://[^\\s]+|magnet:\\?[^\\s]+)", RegexOption.IGNORE_CASE)
             .find(trimmed)?.value ?: trimmed
-        newTab(space = _uiState.value.activeSpace, url = "")
+        val targetSpaceId = _uiState.value.lastNormalSpaceId.ifBlank { CustomSpace.PERSONAL_ID }
+        newTab(space = spaceTypeFromId(targetSpaceId), url = "", spaceId = targetSpaceId)
         navigateActiveTab(extracted)
     }
 
@@ -1705,6 +1754,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun cancelLocalAiDownload() {
+        localAiEngine.cancelModelDownload()
         aiDownloadJob?.cancel()
         aiDownloadJob = null
         _uiState.update {
@@ -1766,7 +1816,47 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 statusBanner = "Downloading $safeName",
             )
         }
+        persistDownloadsAsync()
         startDownloadPollingIfNeeded()
+    }
+
+    fun cancelStandardDownload(id: Long) {
+        runCatching {
+            val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+            dm?.remove(id)
+        }
+        downloadSpeedHistory.remove(id)
+        downloadLastBytes.remove(id)
+        _uiState.update { state ->
+            state.copy(
+                downloads = state.downloads.map { if (it.id == id) it.copy(status = "failed", speedBps = 0L) else it },
+                statusBanner = "Download cancelled",
+            )
+        }
+        persistDownloadsAsync()
+    }
+
+    fun retryStandardDownload(item: DownloadFileItem) {
+        deleteStandardDownload(item.id)
+        enqueueStandardDownload(item.fileName, item.url, "", "")
+    }
+
+    fun deleteStandardDownload(id: Long) {
+        runCatching {
+            val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+            dm?.remove(id)
+        }
+        downloadSpeedHistory.remove(id)
+        downloadLastBytes.remove(id)
+        _uiState.update { state ->
+            state.copy(downloads = state.downloads.filterNot { it.id == id })
+        }
+        persistDownloadsAsync()
+    }
+
+    private fun persistDownloadsAsync() {
+        val snapshot = _uiState.value.downloads
+        viewModelScope.launch { prefsRepo.setSavedDownloads(snapshot) }
     }
 
     private fun startDownloadPollingIfNeeded() {
@@ -1827,8 +1917,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 if (updatedMap.isNotEmpty()) {
+                    val hadTerminalTransition = updatedMap.values.any { u ->
+                        val prev = _uiState.value.downloads.firstOrNull { it.id == u.id }
+                        prev != null && prev.status != u.status && (u.status == "completed" || u.status == "failed")
+                    }
                     _uiState.update { state ->
                         state.copy(downloads = state.downloads.map { updatedMap[it.id] ?: it })
+                    }
+                    if (hadTerminalTransition) {
+                        persistDownloadsAsync()
                     }
                 }
                 delay(1000L)
@@ -2160,7 +2257,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(qSyncAccount = it.qSyncAccount.copy(isSyncing = true)) }
             val tok = QSyncClient.refreshIdToken(session.refreshToken)
             val pass = session.passphrase
-            val ok = if (tok != null && pass.isNotBlank()) {
+            val ok = if (tok.ok && tok.idToken.isNotBlank() && pass.isNotBlank()) {
                 QSyncClient.pushPinnedSites(session.uid, tok.idToken, pass, _uiState.value.pinnedSites)
             } else {
                 false
@@ -2390,8 +2487,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _uiState.value.history
         }
         val mergedVault = if (syncPrefs.syncVault) {
+            val allDeleted = (pull.vaultDeletedIds + localVaultDeletedIds).toSet()
+            localVaultDeletedIds.addAll(allDeleted)
+            prefsRepo.setVaultDeletedIds(localVaultDeletedIds)
             (pull.vaultItems + _uiState.value.vaultItems)
-                .filterNot { it.id in pull.vaultDeletedIds }
+                .filterNot { it.id in allDeleted }
                 .distinctBy { "${it.itemType}|${it.passkeyCredentialId ?: ""}|${it.domain.lowercase()}|${it.username.lowercase()}" }
                 .also { prefsRepo.setLocalVaultItems(it) }
         } else {
@@ -2809,12 +2909,36 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val updated = listOf(item) + _uiState.value.vaultItems
         _uiState.update { it.copy(vaultItems = updated) }
         viewModelScope.launch { prefsRepo.setLocalVaultItems(updated) }
+        pushVaultToQSyncAsync()
     }
 
     fun deleteVaultCredential(id: String) {
+        localVaultDeletedIds.add(id)
         val updated = _uiState.value.vaultItems.filterNot { it.id == id }
         _uiState.update { it.copy(vaultItems = updated) }
-        viewModelScope.launch { prefsRepo.setLocalVaultItems(updated) }
+        val deletedSnapshot = localVaultDeletedIds.toSet()
+        viewModelScope.launch {
+            prefsRepo.setLocalVaultItems(updated)
+            prefsRepo.setVaultDeletedIds(deletedSnapshot)
+        }
+        pushVaultToQSyncAsync()
+    }
+
+    private fun pushVaultToQSyncAsync() {
+        val session = qSyncSession
+        if (session.uid.isBlank() || session.refreshToken.isBlank() || session.passphrase.isBlank()) return
+        if (!_uiState.value.qSyncPrefs.syncVault) return
+        val itemsSnapshot = _uiState.value.vaultItems
+        val deletedSnapshot = localVaultDeletedIds.toSet()
+        viewModelScope.launch {
+            val tok = QSyncClient.refreshIdToken(session.refreshToken)
+            if (tok.ok && tok.idToken.isNotBlank()) {
+                QSyncClient.pushVault(session.uid, tok.idToken, session.passphrase, itemsSnapshot)
+                if (deletedSnapshot.isNotEmpty()) {
+                    QSyncClient.pushVaultDeletedIds(session.uid, tok.idToken, session.passphrase, deletedSnapshot)
+                }
+            }
+        }
     }
 
     fun autofillInActiveTab(username: String, password: String) {
@@ -3179,6 +3303,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         viewModelScope.launch { prefsRepo.setLocalVaultItems(updated) }
+        pushVaultToQSyncAsync()
     }
 
     // --- Settings ---

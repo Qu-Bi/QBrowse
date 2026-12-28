@@ -97,6 +97,8 @@ data class StoredPreferences(
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val history: List<HistoryEntry> = emptyList(),
     val savedTabs: List<BrowserTab> = emptyList(),
+    val savedDownloads: List<com.qbrowse.android.model.DownloadFileItem> = emptyList(),
+    val vaultDeletedIds: Set<String> = emptySet(),
     val localVaultItems: List<VaultCredentialItem> = emptyList(),
     val qSyncSession: QSyncSession = QSyncSession(),
     val qSyncPrefs: QSyncPreferences = QSyncPreferences(),
@@ -174,6 +176,8 @@ class PreferencesRepository(private val context: Context) {
         val BOOKMARKS = stringPreferencesKey("bookmarks_json")
         val HISTORY = stringPreferencesKey("history_json")
         val SAVED_TABS = stringPreferencesKey("saved_tabs_json")
+        val SAVED_DOWNLOADS = stringPreferencesKey("saved_downloads_json")
+        val VAULT_DELETED_IDS = stringPreferencesKey("vault_deleted_ids_json")
         val LOCAL_VAULT = stringPreferencesKey("local_vault_json")
         val QSYNC_UID = stringPreferencesKey("qsync_uid")
         val QSYNC_EMAIL = stringPreferencesKey("qsync_email")
@@ -246,6 +250,14 @@ class PreferencesRepository(private val context: Context) {
         val savedTabs = prefs[Keys.SAVED_TABS]?.let {
             runCatching { json.decodeFromString<List<BrowserTab>>(it) }.getOrNull()
         } ?: emptyList()
+
+        val savedDownloads = prefs[Keys.SAVED_DOWNLOADS]?.let {
+            runCatching { json.decodeFromString<List<com.qbrowse.android.model.DownloadFileItem>>(it) }.getOrNull()
+        } ?: emptyList()
+
+        val vaultDeletedIds = prefs[Keys.VAULT_DELETED_IDS]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()?.toSet()
+        } ?: emptySet()
 
         val localVault = prefs[Keys.LOCAL_VAULT]?.let { raw ->
             val decoded = SecretCrypto.decrypt(raw)
@@ -394,6 +406,8 @@ class PreferencesRepository(private val context: Context) {
             bookmarks = bookmarks,
             history = history,
             savedTabs = savedTabs,
+            savedDownloads = savedDownloads,
+            vaultDeletedIds = vaultDeletedIds,
             localVaultItems = localVault,
             qSyncSession = QSyncSession(
                 uid = prefs[Keys.QSYNC_UID] ?: "",
@@ -592,6 +606,15 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSavedTabs(tabs: List<BrowserTab>) {
         context.qbrowseDataStore.edit { it[Keys.SAVED_TABS] = json.encodeToString(tabs) }
+    }
+
+    suspend fun setSavedDownloads(items: List<com.qbrowse.android.model.DownloadFileItem>) {
+        val compact = items.take(50).map { it.copy(speedHistory = emptyList()) }
+        context.qbrowseDataStore.edit { it[Keys.SAVED_DOWNLOADS] = json.encodeToString(compact) }
+    }
+
+    suspend fun setVaultDeletedIds(ids: Set<String>) {
+        context.qbrowseDataStore.edit { it[Keys.VAULT_DELETED_IDS] = json.encodeToString(ids.toList().takeLast(500)) }
     }
 
     suspend fun setLocalVaultItems(items: List<VaultCredentialItem>) {

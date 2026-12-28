@@ -280,13 +280,7 @@ class MainActivity : FragmentActivity() {
         if (intent == null) return
         val qAction = intent.getStringExtra(QBrowseSearchWidgetProvider.EXTRA_QBROWSE_ACTION)
         if (!qAction.isNullOrBlank()) {
-            when (qAction) {
-                QBrowseSearchWidgetProvider.ACTION_OPEN_OMNIBOX -> viewModel.openOmnibox()
-                QBrowseSearchWidgetProvider.ACTION_NEW_TAB -> viewModel.newTab()
-                QBrowseSearchWidgetProvider.ACTION_NEW_GHOST_TAB -> viewModel.openNewGhostTab()
-                QBrowseSearchWidgetProvider.ACTION_NEW_TOR_TAB -> viewModel.openNewTorTab()
-                QBrowseSearchWidgetProvider.ACTION_SCAN_QR -> viewModel.openQrScanner()
-            }
+            viewModel.handleWidgetOrShortcutAction(qAction)
             return
         }
         when (intent.action) {
@@ -296,11 +290,18 @@ class MainActivity : FragmentActivity() {
                     viewModel.focusTabMatchingUrl(clicked.first, clicked.second)
                 }
             }
+            com.qbrowse.android.data.DownloadNotificationHelper.ACTION_OPEN_DOWNLOADS_SHEET -> {
+                viewModel.openSheet(com.qbrowse.android.model.ActiveSheet.DOWNLOADS)
+            }
             com.qbrowse.android.data.DownloadNotificationHelper.ACTION_OPEN_DOWNLOAD -> {
                 val downloadId = intent.getLongExtra(com.qbrowse.android.data.DownloadNotificationHelper.EXTRA_DOWNLOAD_ID, -1L)
-                if (!com.qbrowse.android.data.DownloadNotificationHelper.openDownloadedFile(this, downloadId)) {
-                    viewModel.openSheet(com.qbrowse.android.model.ActiveSheet.DOWNLOADS)
+                if (downloadId >= 0L &&
+                    com.qbrowse.android.data.DownloadNotificationHelper.isDownloadCompleted(this, downloadId) &&
+                    com.qbrowse.android.data.DownloadNotificationHelper.openDownloadedFile(this, downloadId)
+                ) {
+                    return
                 }
+                viewModel.openSheet(com.qbrowse.android.model.ActiveSheet.DOWNLOADS)
             }
             Intent.ACTION_VIEW -> {
                 val data = intent.dataString ?: return
@@ -312,7 +313,7 @@ class MainActivity : FragmentActivity() {
                         val spaceId = intent.getStringExtra(com.qbrowse.android.data.QSyncNotificationWorker.EXTRA_SPACE_ID)
                         viewModel.openPushedTabFromNotification(data, spaceId)
                     } else {
-                        viewModel.navigateActiveTab(data)
+                        viewModel.openExternalLink(data)
                     }
                 }
             }
