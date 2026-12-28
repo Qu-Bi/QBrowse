@@ -443,7 +443,7 @@ jobs:
           EOF
 
       - name: Publish all installers to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release-dist/*
           generate_release_notes: true
