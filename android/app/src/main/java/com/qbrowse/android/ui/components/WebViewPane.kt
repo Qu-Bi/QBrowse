@@ -257,7 +257,7 @@ fun WebViewPane(
 
     fun pushStylesToHolder(holder: GeckoTabHolder, force: Boolean = false) {
         val port = holder.port ?: return
-        val url = holder.currentUrl.ifBlank { activeTab?.url.orEmpty() }
+        val url = holder.currentUrl.ifBlank { latestActiveTab?.url.orEmpty() }
         val host = extractHost(url).lowercase()
         val sd = latestSmartDark
         val siteMode = sd.modeForHost(host)
@@ -1003,6 +1003,10 @@ fun WebViewPane(
                                     val obj = message as? JSONObject ?: return
                                     when (obj.optString("type")) {
                                         "ready" -> {
+                                            val msgUrl = obj.optString("url").trim()
+                                            if (msgUrl.startsWith("http") && holder.currentUrl.isBlank()) {
+                                                holder.currentUrl = msgUrl
+                                            }
                                             pushStylesToHolder(holder, force = true)
                                             if (latestEraserActive) {
                                                 runCatching {

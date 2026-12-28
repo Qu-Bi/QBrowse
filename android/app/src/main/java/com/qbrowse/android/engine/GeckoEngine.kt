@@ -1,15 +1,19 @@
 package com.qbrowse.android.engine
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
+import java.util.concurrent.ConcurrentHashMap
 
 data class InstalledAddonInfo(
     val id: String,
@@ -18,6 +22,9 @@ data class InstalledAddonInfo(
     val description: String,
     val enabled: Boolean,
     val allowedInPrivate: Boolean,
+    val optionsPageUrl: String = "",
+    val hasAction: Boolean = false,
+    val badgeText: String = "",
     val extension: WebExtension,
 )
 
@@ -45,6 +52,14 @@ object GeckoEngine {
     private var installingExt = false
     @Volatile
     private var pendingActivityDelegate: GeckoRuntime.ActivityDelegate? = null
+    private val extensionActions = ConcurrentHashMap<String, WebExtension.Action>()
+    private val registeredUserExtIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    var onExtensionPopupRequested: ((String, GeckoSession) -> Unit)? = null
+    @Volatile
+    var onExtensionOpenTabRequested: ((String) -> Unit)? = null
+    @Volatile
+    var onExtensionActionsChanged: (() -> Unit)? = null
 
     @Synchronized
     fun getRuntime(context: Context): GeckoRuntime {
@@ -214,6 +229,18 @@ object GeckoEngine {
         }
     }
 
+    fun detachActivityDelegate(delegate: GeckoRuntime.ActivityDelegate?) {
+        if (delegate == null) return
+        if (pendingActivityDelegate === delegate) {
+            pendingActivityDelegate = null
+        }
+        runtime?.let { rt ->
+            if (rt.activityDelegate === delegate) {
+                rt.activityDelegate = null
+            }
+        }
+    }
+
     fun clearAllCaches() {
         runCatching {
             runtime?.storageController?.clearData(StorageController.ClearFlags.ALL_CACHES)
@@ -266,6 +293,85 @@ object GeckoEngine {
         }
     }
 
+    private fun registerUserExtensionDelegates(context: Context, ext: WebExtension) {
+        if (!registeredUserExtIds.add(ext.id)) return
+        val appCtx = context.applicationContext
+        val mainHandler = Handler(Looper.getMainLooper())
+        val displayName = ext.metaData.name?.takeIf { it.isNotBlank() } ?: ext.id
+        ext.setActionDelegate(
+            object : WebExtension.ActionDelegate {
+                override fun onBrowserAction(
+                    extension: WebExtension,
+                    session: GeckoSession?,
+                    action: WebExtension.Action,
+                ) {
+                    extensionActions[extension.id] = action
+                    mainHandler.post { onExtensionActionsChanged?.invoke() }
+                }
+
+                override fun onPageAction(
+                    extension: WebExtension,
+                    session: GeckoSession?,
+                    action: WebExtension.Action,
+                ) {
+                    extensionActions[extension.id] = action
+                    mainHandler.post { onExtensionActionsChanged?.invoke() }
+                }
+
+                override fun onTogglePopup(
+                    extension: WebExtension,
+                    action: WebExtension.Action,
+                ): GeckoResult<GeckoSession> {
+                    val popupSession = GeckoSession()
+                    popupSession.open(getRuntime(appCtx))
+                    mainHandler.post { onExtensionPopupRequested?.invoke(displayName, popupSession) }
+                    return GeckoResult.fromValue(popupSession)
+                }
+
+                override fun onOpenPopup(
+                    extension: WebExtension,
+                    action: WebExtension.Action,
+                ): GeckoResult<GeckoSession> {
+                    val popupSession = GeckoSession()
+                    popupSession.open(getRuntime(appCtx))
+                    mainHandler.post { onExtensionPopupRequested?.invoke(displayName, popupSession) }
+                    return GeckoResult.fromValue(popupSession)
+                }
+            },
+        )
+        ext.setTabDelegate(
+            object : WebExtension.TabDelegate {
+                override fun onNewTab(
+                    source: WebExtension,
+                    createDetails: WebExtension.CreateTabDetails,
+                ): GeckoResult<GeckoSession> {
+                    val uri = createDetails.url
+                    if (!uri.isNullOrBlank()) {
+                        mainHandler.post { onExtensionOpenTabRequested?.invoke(uri) }
+                    }
+                    return GeckoResult.fromValue(null)
+                }
+            },
+        )
+    }
+
+    fun openExtension(context: Context, addon: InstalledAddonInfo, onOpenUrl: (String) -> Unit): Boolean {
+        registerUserExtensionDelegates(context, addon.extension)
+        extensionActions[addon.id]?.let { act ->
+            runCatching {
+                act.click()
+                return true
+            }
+        }
+        val optionsUrl = addon.optionsPageUrl.takeIf { it.isNotBlank() }
+            ?: addon.extension.metaData.optionsPageUrl.orEmpty()
+        if (optionsUrl.isNotBlank()) {
+            onOpenUrl(optionsUrl)
+            return true
+        }
+        return false
+    }
+
     fun listUserExtensions(context: Context, onResult: (List<InstalledAddonInfo>) -> Unit) {
         val rt = getRuntime(context)
         rt.webExtensionController.list().accept(
@@ -273,14 +379,19 @@ object GeckoEngine {
                 val mapped = (list ?: emptyList())
                     .filter { !it.isBuiltIn && it.id != EXT_ID }
                     .map { ext ->
+                        registerUserExtensionDelegates(context, ext)
                         val meta = ext.metaData
+                        val act = extensionActions[ext.id]
                         InstalledAddonInfo(
                             id = ext.id,
-                            name = meta?.name?.takeIf { it.isNotBlank() } ?: ext.id,
-                            version = meta?.version.orEmpty(),
-                            description = meta?.description.orEmpty(),
-                            enabled = meta?.enabled ?: true,
-                            allowedInPrivate = meta?.allowedInPrivateBrowsing ?: false,
+                            name = meta.name?.takeIf { it.isNotBlank() } ?: ext.id,
+                            version = meta.version.orEmpty(),
+                            description = meta.description.orEmpty(),
+                            enabled = meta.enabled,
+                            allowedInPrivate = meta.allowedInPrivateBrowsing,
+                            optionsPageUrl = meta.optionsPageUrl.orEmpty(),
+                            hasAction = act != null,
+                            badgeText = act?.badgeText.orEmpty(),
                             extension = ext,
                         )
                     }
@@ -295,7 +406,8 @@ object GeckoEngine {
         rt.webExtensionController.install(uri.trim()).accept(
             { ext ->
                 if (ext != null) {
-                    onComplete(Result.success(ext.metaData?.name?.takeIf { it.isNotBlank() } ?: ext.id))
+                    registerUserExtensionDelegates(context, ext)
+                    onComplete(Result.success(ext.metaData.name?.takeIf { it.isNotBlank() } ?: ext.id))
                 } else {
                     onComplete(Result.failure(IllegalStateException("Extension installation returned null")))
                 }

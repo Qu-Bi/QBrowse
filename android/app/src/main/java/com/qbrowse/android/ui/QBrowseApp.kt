@@ -63,6 +63,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -72,6 +73,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -91,6 +93,7 @@ import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
@@ -291,6 +294,36 @@ fun QBrowseApp(
     var isWebFullScreen by remember { mutableStateOf(false) }
     var initialSettingsTab by remember { mutableStateOf(SettingsTab.GENERAL) }
     var openTabSwitcherDesktopTabs by remember { mutableStateOf(false) }
+    var installedAddons by remember { mutableStateOf<List<com.qbrowse.android.engine.InstalledAddonInfo>>(emptyList()) }
+    var activeExtensionPopup by remember { mutableStateOf<Pair<String, org.mozilla.geckoview.GeckoSession>?>(null) }
+
+    DisposableEffect(context) {
+        com.qbrowse.android.engine.GeckoEngine.onExtensionPopupRequested = { title, session ->
+            activeExtensionPopup?.second?.let { old -> runCatching { if (old.isOpen) old.close() } }
+            activeExtensionPopup = title to session
+        }
+        com.qbrowse.android.engine.GeckoEngine.onExtensionOpenTabRequested = { url ->
+            activeExtensionPopup?.second?.let { old -> runCatching { if (old.isOpen) old.close() } }
+            activeExtensionPopup = null
+            viewModel.closeSheet()
+            viewModel.newTab(url = url)
+        }
+        com.qbrowse.android.engine.GeckoEngine.onExtensionActionsChanged = {
+            com.qbrowse.android.engine.GeckoEngine.listUserExtensions(context) { installedAddons = it }
+        }
+        com.qbrowse.android.engine.GeckoEngine.listUserExtensions(context) { installedAddons = it }
+        onDispose {
+            com.qbrowse.android.engine.GeckoEngine.onExtensionPopupRequested = null
+            com.qbrowse.android.engine.GeckoEngine.onExtensionOpenTabRequested = null
+            com.qbrowse.android.engine.GeckoEngine.onExtensionActionsChanged = null
+        }
+    }
+
+    LaunchedEffect(state.activeSheet) {
+        if (state.activeSheet == ActiveSheet.QUICK_MENU || state.activeSheet == ActiveSheet.EXTENSIONS) {
+            com.qbrowse.android.engine.GeckoEngine.listUserExtensions(context) { installedAddons = it }
+        }
+    }
     val rootView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var lastResumeSyncMs by remember { mutableLongStateOf(0L) }
@@ -1680,6 +1713,16 @@ fun QBrowseApp(
                             pageZoomPercent = state.pageZoomPercent,
                             isBookmarked = isCurrentBookmarked,
                             pwaManifest = activeTab?.id?.let { state.pwaManifestByTabId[it] },
+                            installedExtensions = installedAddons,
+                            onOpenExtension = { addon ->
+                                val opened = com.qbrowse.android.engine.GeckoEngine.openExtension(context, addon) { url ->
+                                    viewModel.closeSheet()
+                                    viewModel.newTab(url = url)
+                                }
+                                if (!opened) {
+                                    viewModel.showToast("This add-on runs automatically in the background")
+                                }
+                            },
                             onInstallPwa = {
                                 val tab = activeTab ?: return@QuickMenuSheet
                                 pendingInstallPwaManifest = state.pwaManifestByTabId[tab.id]
@@ -1748,6 +1791,10 @@ fun QBrowseApp(
                             qSyncAccount = state.qSyncAccount,
                             qSyncProfile = state.qSyncProfile,
                             installedPwas = state.installedPwas,
+                            updateChannel = state.updateChannel,
+                            appUpdateState = state.appUpdateState,
+                            onSetUpdateChannel = { viewModel.setUpdateChannel(it) },
+                            onCheckForUpdate = { viewModel.openAppUpdateModal() },
                             onLaunchPwa = { viewModel.launchInstalledPwa(it) },
                             onRemovePwa = { viewModel.removeInstalledPwa(it) },
                             searchEngine = state.searchEngine,
@@ -2019,6 +2066,10 @@ fun QBrowseApp(
                             onDismiss = { viewModel.closeSheet() },
                         )
                         ActiveSheet.EXTENSIONS -> ExtensionsSheet(
+                            onOpenUrl = { url ->
+                                viewModel.closeSheet()
+                                viewModel.newTab(url = url)
+                            },
                             onToast = { viewModel.showToast(it) },
                             onDismiss = { viewModel.closeSheet() },
                         )
@@ -2058,6 +2109,165 @@ fun QBrowseApp(
                             onDismiss = { viewModel.closeSheet() },
                         )
                         ActiveSheet.NONE -> Unit
+                    }
+                }
+
+                // In-App Auto-Updater Modal (GitHub Releases + SHA-256 verification)
+                val updState = state.appUpdateState
+                val updInfo = updState.availableUpdate
+                if (updState.showModal && updInfo != null) {
+                    val qColors = LocalQBrowseColors.current
+                    val ctaLabel = when {
+                        updState.needsInstallPermission -> "Allow & Install"
+                        updState.downloadedApkPath != null -> "Install Now"
+                        else -> "Download & Install"
+                    }
+                    com.qbrowse.android.ui.sheets.GlassModalDialog(
+                        title = "Update Available — v${updInfo.versionName}",
+                        confirmLabel = ctaLabel,
+                        showConfirmButton = !updState.isDownloading,
+                        dismissLabel = if (updState.isDownloading) "Cancel" else "Later",
+                        onDismiss = {
+                            if (updState.isDownloading) {
+                                viewModel.cancelAppUpdateDownload()
+                            } else {
+                                viewModel.dismissAppUpdateModal()
+                            }
+                        },
+                        onConfirm = {
+                            if (updState.downloadedApkPath != null) {
+                                viewModel.installDownloadedAppUpdate()
+                            } else {
+                                viewModel.startAppUpdateDownload()
+                            }
+                        },
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = buildString {
+                                    append(updInfo.channel.label)
+                                    append(" channel")
+                                    val sz = com.qbrowse.android.data.AppUpdater.formatBytes(updInfo.apkSizeBytes)
+                                    if (sz.isNotBlank()) {
+                                        append(" • ")
+                                        append(sz)
+                                    }
+                                    if (updInfo.expectedSha256 != null) append(" • SHA-256 verified")
+                                },
+                                color = qColors.textSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 160.dp)
+                                    .glassCard(
+                                        shape = RoundedCornerShape(14.dp),
+                                        backgroundColor = qColors.surfaceCard,
+                                    )
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(12.dp),
+                            ) {
+                                Text(
+                                    text = updInfo.releaseNotes,
+                                    color = qColors.textSecondary,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    maxLines = 10,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            if (updState.isDownloading) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(qColors.surfaceCard),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(updState.downloadProgress.coerceIn(0.03f, 1f))
+                                                .height(7.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(qColors.spaceAccent),
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${(updState.downloadProgress * 100).toInt()}% downloaded",
+                                            color = qColors.textPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "${com.qbrowse.android.data.AppUpdater.formatBytes(updState.downloadedBytes)} / ${com.qbrowse.android.data.AppUpdater.formatBytes(updState.totalBytes)}",
+                                            color = qColors.textSecondary,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                }
+                            } else if (!updState.errorMessage.isNullOrBlank()) {
+                                Text(
+                                    text = updState.errorMessage,
+                                    color = qColors.dangerRed,
+                                    fontSize = 11.5.sp,
+                                )
+                            } else if (!updState.statusMessage.isNullOrBlank()) {
+                                Text(
+                                    text = updState.statusMessage,
+                                    color = qColors.shieldGreen,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Extension Popup Sheet (for uBlock Origin, Bitwarden, SponsorBlock, etc.)
+                activeExtensionPopup?.let { (extTitle, extSession) ->
+                    GlassSheetContainer(
+                        title = extTitle,
+                        onDismiss = {
+                            runCatching { if (extSession.isOpen) extSession.close() }
+                            activeExtensionPopup = null
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Extension,
+                                contentDescription = null,
+                                tint = LocalQBrowseColors.current.spaceAccent,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        },
+                    ) {
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { ctx ->
+                                org.mozilla.geckoview.GeckoView(ctx).apply {
+                                    setSession(extSession)
+                                }
+                            },
+                            update = { gv ->
+                                if (gv.session !== extSession) {
+                                    gv.setSession(extSession)
+                                }
+                            },
+                            onRelease = { gv ->
+                                runCatching { gv.releaseSession() }
+                                runCatching { if (extSession.isOpen) extSession.close() }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(460.dp)
+                                .clip(RoundedCornerShape(16.dp)),
+                        )
                     }
                 }
 

@@ -51,7 +51,7 @@
   function configureDarkReaderFetch() {
     try {
       if (typeof DarkReader !== "undefined" && typeof DarkReader.setFetchMethod === "function") {
-        DarkReader.setFetchMethod((url) => window.fetch(url));
+        DarkReader.setFetchMethod((url) => fetch(url));
       }
     } catch (_) {}
   }
@@ -140,13 +140,18 @@
   function evaluateNativeDarkSignals() {
     try {
       const rootEl = document.documentElement;
-      const bgCandidates = [document.body, rootEl];
-      let foundBg = false;
+      const bgCandidates = [
+        document.body,
+        document.documentElement,
+        document.querySelector("main"),
+        document.getElementById("app"),
+        document.getElementById("root"),
+        document.querySelector('[role="main"]'),
+      ];
       for (const el of bgCandidates) {
         if (!el) continue;
         const rgba = parseRgb(getComputedStyle(el).backgroundColor);
         if (rgba && rgba[3] >= 0.35) {
-          foundBg = true;
           const lum = relLuminance(rgba[0], rgba[1], rgba[2]);
           if (lum < 0.28) {
             return true;
@@ -179,13 +184,7 @@
         }
       }
 
-      const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      const declaresDark = /\bdark\b/.test(metaVal) || /\bdark\b/.test(cssScheme);
-      if (!foundBg && declaresDark && prefersDark) {
-        return true;
-      }
-
-      if (!foundBg && document.body) {
+      if (document.body) {
         const fg = parseRgb(getComputedStyle(document.body).color);
         if (fg && relLuminance(fg[0], fg[1], fg[2]) > 0.72) {
           return true;
@@ -252,10 +251,27 @@
         return;
       }
       if (!smartDarkAppliedByUs) {
-        if (nativeDarkCacheValue === null) {
-          nativeDarkCacheValue = evaluateNativeDarkSignals();
+        const isNativeDark = evaluateNativeDarkSignals();
+        if (document.readyState === "complete") {
+          nativeDarkCacheValue = isNativeDark;
+        } else if (isNativeDark) {
+          nativeDarkCacheValue = null;
+          if (!darkDomListenerAttached) {
+            darkDomListenerAttached = true;
+            window.addEventListener(
+              "load",
+              () => {
+                darkDomListenerAttached = false;
+                nativeDarkCacheValue = null;
+                if (lastDarkMsg) applySmartDarkInternal(lastDarkMsg);
+              },
+              { once: true }
+            );
+          }
+          disableSmartDark();
+          return;
         }
-        if (nativeDarkCacheValue) {
+        if (isNativeDark) {
           disableSmartDark();
           return;
         }
@@ -306,6 +322,7 @@
         return;
       }
       const enableDynamic = () => {
+        let ok = false;
         try {
           if (typeof DarkReader !== "undefined" && typeof DarkReader.enable === "function") {
             DarkReader.enable({
@@ -317,8 +334,16 @@
               darkSchemeTextColor: "#E5E7EB",
               scrollbarColor: "auto",
             });
+            ok = typeof DarkReader.isEnabled === "function" ? DarkReader.isEnabled() : true;
           }
         } catch (_) {}
+        if (!ok) {
+          applyNativeFilterFallback();
+          smartDarkAppliedByUs = true;
+          smartDarkEngineApplied = "FILTER_FALLBACK";
+          lastAppliedDarkConfigSig = configSig;
+          return;
+        }
         if (!msg.excludeMedia) {
           ensureStyleTag("qbrowse-smart-dark-media", "img, video { filter: brightness(0.86) !important; }");
         } else {
@@ -328,8 +353,12 @@
         smartDarkEngineApplied = "DYNAMIC";
         lastAppliedDarkConfigSig = configSig;
         requestAnimationFrame(() => {
-          if (smartDarkEngineApplied === "DYNAMIC") {
+          if (smartDarkEngineApplied !== "DYNAMIC") return;
+          if (document.querySelector("style.darkreader")) {
             ensureStyleTag("qbrowse-smart-dark", "");
+          } else {
+            applyNativeFilterFallback();
+            smartDarkEngineApplied = "FILTER_FALLBACK";
           }
         });
       };

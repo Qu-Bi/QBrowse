@@ -937,6 +937,12 @@ data class BrowserUiState(
     val activeSiteData: SiteDataSnapshot? = null,
     val burningSiteHost: String? = null,
     val statusBanner: String? = null,
+    val updateChannel: com.qbrowse.android.data.UpdateChannel = if (com.qbrowse.android.BuildConfig.VERSION_NAME.contains("-test.", ignoreCase = true)) {
+        com.qbrowse.android.data.UpdateChannel.BETA
+    } else {
+        com.qbrowse.android.data.UpdateChannel.STABLE
+    },
+    val appUpdateState: com.qbrowse.android.data.AppUpdateState = com.qbrowse.android.data.AppUpdateState(),
 ) {
     val foldersInActiveSpace: List<TabFolder>
         get() = if (activeSpace == SpaceType.GHOST) emptyList() else tabFolders.filter { it.spaceId == activeSpaceId }

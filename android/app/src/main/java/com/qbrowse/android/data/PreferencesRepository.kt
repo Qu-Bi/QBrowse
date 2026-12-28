@@ -118,6 +118,12 @@ data class StoredPreferences(
     val installedPwas: List<com.qbrowse.android.model.InstalledPwa> = emptyList(),
     val clearedLegacyPermsV1: Boolean = false,
     val appLanguage: String = "system",
+    val updateChannel: UpdateChannel = if (com.qbrowse.android.BuildConfig.VERSION_NAME.contains("-test.", ignoreCase = true)) {
+        UpdateChannel.BETA
+    } else {
+        UpdateChannel.STABLE
+    },
+    val lastUpdateCheckMs: Long = 0L,
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -189,6 +195,8 @@ class PreferencesRepository(private val context: Context) {
         val CLEARED_LEGACY_PERMS_V1 = booleanPreferencesKey("cleared_legacy_perms_v1")
         val SPACE_CUSTOMIZATIONS = stringPreferencesKey("space_customizations_json")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     }
 
     val preferencesFlow: Flow<StoredPreferences> = context.qbrowseDataStore.data.map { prefs ->
@@ -239,8 +247,10 @@ class PreferencesRepository(private val context: Context) {
             runCatching { json.decodeFromString<List<BrowserTab>>(it) }.getOrNull()
         } ?: emptyList()
 
-        val localVault = prefs[Keys.LOCAL_VAULT]?.let {
-            runCatching { json.decodeFromString<List<VaultCredentialItem>>(it) }.getOrNull()
+        val localVault = prefs[Keys.LOCAL_VAULT]?.let { raw ->
+            val decoded = SecretCrypto.decrypt(raw)
+            if (decoded.isBlank()) emptyList()
+            else runCatching { json.decodeFromString<List<VaultCredentialItem>>(decoded) }.getOrNull()
         } ?: emptyList()
 
         val pausedDomains = prefs[Keys.PAUSED_DOMAINS]?.let {
@@ -388,8 +398,8 @@ class PreferencesRepository(private val context: Context) {
             qSyncSession = QSyncSession(
                 uid = prefs[Keys.QSYNC_UID] ?: "",
                 email = prefs[Keys.QSYNC_EMAIL] ?: "",
-                refreshToken = prefs[Keys.QSYNC_REFRESH] ?: "",
-                passphrase = prefs[Keys.QSYNC_PASS] ?: "",
+                refreshToken = prefs[Keys.QSYNC_REFRESH]?.let { SecretCrypto.decrypt(it) } ?: "",
+                passphrase = prefs[Keys.QSYNC_PASS]?.let { SecretCrypto.decrypt(it) } ?: "",
                 lastSyncLabel = prefs[Keys.QSYNC_LAST] ?: "",
             ),
             qSyncPrefs = qSyncPrefs,
@@ -411,6 +421,14 @@ class PreferencesRepository(private val context: Context) {
             installedPwas = installedPwas,
             clearedLegacyPermsV1 = prefs[Keys.CLEARED_LEGACY_PERMS_V1] ?: false,
             appLanguage = prefs[Keys.APP_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "system",
+            updateChannel = prefs[Keys.UPDATE_CHANNEL]?.let {
+                runCatching { UpdateChannel.valueOf(it) }.getOrNull()
+            } ?: if (com.qbrowse.android.BuildConfig.VERSION_NAME.contains("-test.", ignoreCase = true)) {
+                UpdateChannel.BETA
+            } else {
+                UpdateChannel.STABLE
+            },
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
         )
     }
 
@@ -577,15 +595,16 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setLocalVaultItems(items: List<VaultCredentialItem>) {
-        context.qbrowseDataStore.edit { it[Keys.LOCAL_VAULT] = json.encodeToString(items) }
+        val encrypted = SecretCrypto.encrypt(json.encodeToString(items))
+        context.qbrowseDataStore.edit { it[Keys.LOCAL_VAULT] = encrypted }
     }
 
     suspend fun saveQSyncSession(session: QSyncSession) {
         context.qbrowseDataStore.edit { prefs ->
             prefs[Keys.QSYNC_UID] = session.uid
             prefs[Keys.QSYNC_EMAIL] = session.email
-            prefs[Keys.QSYNC_REFRESH] = session.refreshToken
-            prefs[Keys.QSYNC_PASS] = session.passphrase
+            prefs[Keys.QSYNC_REFRESH] = SecretCrypto.encrypt(session.refreshToken)
+            prefs[Keys.QSYNC_PASS] = SecretCrypto.encrypt(session.passphrase)
             prefs[Keys.QSYNC_LAST] = session.lastSyncLabel
         }
     }
@@ -676,6 +695,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAppLanguage(code: String) {
         context.qbrowseDataStore.edit { it[Keys.APP_LANGUAGE] = code }
+    }
+
+    suspend fun setUpdateChannel(channel: UpdateChannel) {
+        context.qbrowseDataStore.edit { it[Keys.UPDATE_CHANNEL] = channel.name }
+    }
+
+    suspend fun setLastUpdateCheckMs(ms: Long) {
+        context.qbrowseDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = ms }
     }
 
     suspend fun clearQSyncSession() {

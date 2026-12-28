@@ -169,6 +169,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var blockedFlushJob: Job? = null
     private var pendingBlockedDelta = 0L
     private var aiDownloadJob: Job? = null
+    private var appUpdateJob: Job? = null
+    private var activeUpdateCall: okhttp3.Call? = null
     private var scrollAccumY = 0
     private var lastScrollEventMs = 0L
     private val torrentSpeedHistory = mutableMapOf<Int, MutableList<Long>>()
@@ -324,6 +326,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         installedPwas = stored.installedPwas,
                         spaceCustomizations = stored.spaceCustomizations,
                         appLanguage = stored.appLanguage,
+                        updateChannel = stored.updateChannel,
                     )
                 }
                 if (wasFirstRestore) {
@@ -366,6 +369,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     GeckoEngine.clearAllPermissions(getApplication<Application>().applicationContext)
                     prefsRepo.markLegacyPermsCleared()
                 }
+            }
+            com.qbrowse.android.data.AppUpdater.cleanupCachedUpdates(getApplication<Application>().applicationContext)
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - stored.lastUpdateCheckMs >= 12L * 60L * 60L * 1000L) {
+                delay(2500L)
+                checkForAppUpdate(manual = false)
             }
         }
     }
@@ -3924,6 +3933,208 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun persistActiveTabIdsAsync() {
         val activeIds = _uiState.value.activeTabIdBySpaceId.filterKeys { it != CustomSpace.GHOST_ID }
         viewModelScope.launch { prefsRepo.setLastActiveTabIdBySpaceId(activeIds) }
+    }
+
+    // --- In-App Auto-Updater (GitHub Releases) ---
+
+    fun setUpdateChannel(channel: com.qbrowse.android.data.UpdateChannel) {
+        _uiState.update {
+            it.copy(
+                updateChannel = channel,
+                appUpdateState = it.appUpdateState.copy(
+                    availableUpdate = null,
+                    downloadedApkPath = null,
+                    statusMessage = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            prefsRepo.setUpdateChannel(channel)
+            checkForAppUpdate(manual = true)
+        }
+    }
+
+    fun checkForAppUpdate(manual: Boolean = true) {
+        if (_uiState.value.appUpdateState.isChecking || _uiState.value.appUpdateState.isDownloading) return
+        val channel = _uiState.value.updateChannel
+        _uiState.update {
+            it.copy(
+                appUpdateState = it.appUpdateState.copy(
+                    isChecking = true,
+                    errorMessage = null,
+                    statusMessage = if (manual) "Checking for updates…" else null,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val result = com.qbrowse.android.data.AppUpdater.checkForUpdate(channel)
+            prefsRepo.setLastUpdateCheckMs(System.currentTimeMillis())
+            result.onSuccess { info ->
+                if (info != null) {
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = it.appUpdateState.copy(
+                                isChecking = false,
+                                availableUpdate = info,
+                                statusMessage = "Update v${info.versionName} available",
+                                errorMessage = null,
+                                showModal = manual,
+                            ),
+                        )
+                    }
+                    if (!manual) {
+                        showToast("Update v${info.versionName} available in Settings")
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = it.appUpdateState.copy(
+                                isChecking = false,
+                                availableUpdate = null,
+                                statusMessage = if (manual) "You're up to date" else null,
+                                errorMessage = null,
+                            ),
+                        )
+                    }
+                    if (manual) showToast("QBrowse is up to date (v${com.qbrowse.android.BuildConfig.VERSION_NAME})")
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        appUpdateState = it.appUpdateState.copy(
+                            isChecking = false,
+                            statusMessage = null,
+                            errorMessage = if (manual) (err.message ?: "Update check failed") else null,
+                        ),
+                    )
+                }
+                if (manual) showToast("Could not check for updates")
+            }
+        }
+    }
+
+    fun openAppUpdateModal() {
+        val st = _uiState.value.appUpdateState
+        if (st.availableUpdate != null) {
+            _uiState.update { it.copy(appUpdateState = it.appUpdateState.copy(showModal = true)) }
+        } else {
+            checkForAppUpdate(manual = true)
+        }
+    }
+
+    fun dismissAppUpdateModal() {
+        _uiState.update { it.copy(appUpdateState = it.appUpdateState.copy(showModal = false)) }
+    }
+
+    fun startAppUpdateDownload() {
+        val info = _uiState.value.appUpdateState.availableUpdate ?: return
+        if (_uiState.value.appUpdateState.isDownloading) return
+        val ctx = getApplication<Application>().applicationContext
+        _uiState.update {
+            it.copy(
+                appUpdateState = it.appUpdateState.copy(
+                    isDownloading = true,
+                    downloadProgress = 0f,
+                    downloadedBytes = 0L,
+                    totalBytes = info.apkSizeBytes,
+                    downloadedApkPath = null,
+                    needsInstallPermission = false,
+                    errorMessage = null,
+                    statusMessage = "Downloading v${info.versionName}…",
+                    showModal = true,
+                ),
+            )
+        }
+        appUpdateJob?.cancel()
+        appUpdateJob = viewModelScope.launch {
+            val res = com.qbrowse.android.data.AppUpdater.downloadUpdateApk(
+                context = ctx,
+                info = info,
+                onCallCreated = { call -> activeUpdateCall = call },
+                onProgress = { dl, total ->
+                    val frac = if (total > 0L) (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                    _uiState.update {
+                        it.copy(
+                            appUpdateState = it.appUpdateState.copy(
+                                downloadedBytes = dl,
+                                totalBytes = total,
+                                downloadProgress = frac,
+                            ),
+                        )
+                    }
+                },
+            )
+            activeUpdateCall = null
+            res.onSuccess { apkFile ->
+                val canInstall = com.qbrowse.android.data.AppUpdater.canRequestPackageInstalls(ctx)
+                _uiState.update {
+                    it.copy(
+                        appUpdateState = it.appUpdateState.copy(
+                            isDownloading = false,
+                            downloadProgress = 1f,
+                            downloadedApkPath = apkFile.absolutePath,
+                            needsInstallPermission = !canInstall,
+                            statusMessage = if (canInstall) "Ready to install" else "Allow install permission to finish",
+                            errorMessage = null,
+                        ),
+                    )
+                }
+                if (canInstall) {
+                    runCatching {
+                        ctx.startActivity(com.qbrowse.android.data.AppUpdater.createInstallApkIntent(ctx, apkFile))
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        appUpdateState = it.appUpdateState.copy(
+                            isDownloading = false,
+                            downloadProgress = 0f,
+                            statusMessage = null,
+                            errorMessage = err.message ?: "Download failed",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelAppUpdateDownload() {
+        runCatching { activeUpdateCall?.cancel() }
+        activeUpdateCall = null
+        appUpdateJob?.cancel()
+        appUpdateJob = null
+        _uiState.update {
+            it.copy(
+                appUpdateState = it.appUpdateState.copy(
+                    isDownloading = false,
+                    downloadProgress = 0f,
+                    statusMessage = "Download cancelled",
+                ),
+            )
+        }
+    }
+
+    fun installDownloadedAppUpdate() {
+        val ctx = getApplication<Application>().applicationContext
+        val path = _uiState.value.appUpdateState.downloadedApkPath ?: return
+        val file = java.io.File(path)
+        if (!file.exists()) {
+            startAppUpdateDownload()
+            return
+        }
+        if (!com.qbrowse.android.data.AppUpdater.canRequestPackageInstalls(ctx)) {
+            _uiState.update { it.copy(appUpdateState = it.appUpdateState.copy(needsInstallPermission = true)) }
+            runCatching { ctx.startActivity(com.qbrowse.android.data.AppUpdater.createInstallPermissionIntent(ctx)) }
+            return
+        }
+        _uiState.update { it.copy(appUpdateState = it.appUpdateState.copy(needsInstallPermission = false)) }
+        runCatching {
+            ctx.startActivity(com.qbrowse.android.data.AppUpdater.createInstallApkIntent(ctx, file))
+        }.onFailure {
+            showToast("Could not launch installer")
+        }
     }
 
     private fun isOnWifiOrUnmetered(): Boolean {

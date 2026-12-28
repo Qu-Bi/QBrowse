@@ -292,9 +292,119 @@ jobs:
             dist_electron/*.blockmap
             dist_electron/latest-mac.yml
 
+  build-android:
+    name: Build Android (arm64-v8a)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 17 & Gradle Cache
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Cache cargo-ndk binary
+        uses: actions/cache@v6
+        id: cargo-ndk-cache
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-v1
+
+      - name: Install cargo-ndk
+        if: steps.cargo-ndk-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Rust Mobile FFI (arm64-v8a)
+        shell: bash
+        working-directory: rust
+        run: |
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_HOME" ] && [ -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" ]; then
+            NDK_HOME="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/"* | sort -V | tail -n 1)"
+          fi
+          mkdir -p ../android/app/src/main/jniLibs
+          ANDROID_NDK_HOME="$NDK_HOME" ANDROID_NDK_ROOT="$NDK_HOME" cargo ndk \
+            -t arm64-v8a \
+            -P 26 \
+            -o ../android/app/src/main/jniLibs \
+            build --profile release-mobile -p qbrowse-mobile-ffi
+
+      - name: Restore Firebase google-services.json (if configured)
+        shell: bash
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > android/app/google-services.json
+            python3 -m json.tool android/app/google-services.json > /dev/null
+          fi
+
+      - name: Build & Test Android Release APK (arm64-v8a)
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$ANDROID_RELEASE_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$HOME/.android/release.keystore"
+            SIGN_ARGS="-PreleaseKeystorePath=$HOME/.android/release.keystore -PreleaseKeystorePassword=$ANDROID_KEYSTORE_PASSWORD -PreleaseKeyAlias=$ANDROID_KEY_ALIAS -PreleaseKeyPassword=$ANDROID_KEY_PASSWORD"
+          else
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=QBrowse Release,O=QBrowse,C=US"
+            SIGN_ARGS="-PtestingKeystorePath=$HOME/.android/debug.keystore"
+          fi
+          VERSION="${TAG#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            VERSION="1.6.0"
+          fi
+          chmod +x android/gradlew
+          ./android/gradlew -p android testDebugUnitTest assembleRelease \
+            -PtargetAbi=arm64-v8a \
+            $SIGN_ARGS \
+            -PappVersionCode=$((1000 + ${{ github.run_number }})) \
+            -PappVersionName="$VERSION" \
+            --no-daemon
+          mkdir -p dist-android
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk dist-android/QBrowse-Android-arm64-v8a.apk
+          (cd dist-android && sha256sum QBrowse-Android-arm64-v8a.apk > SHA256SUMS.txt)
+
+      - name: Upload Android Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbrowse-android
+          path: |
+            dist-android/QBrowse-Android-arm64-v8a.apk
+            dist-android/SHA256SUMS.txt
+
+      - name: Upload Android R8 Mapping
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbrowse-android-r8-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
+
   publish-release:
     name: Publish Unified Release
-    needs: [build-windows, build-linux, build-macos]
+    needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
     steps:
@@ -325,6 +435,7 @@ jobs:
           | **Windows** (`x64`) | [Web Installer (\`QBrowse-Web-Setup-${VERSION}.exe\`)](${BASE_URL}/QBrowse-Web-Setup-${VERSION}.exe) | [Offline Installer (\`.exe\`)](${BASE_URL}/QBrowse-Setup-${VERSION}-x64.exe) · \`winget install QuBI.QBrowse\` |
           | **macOS** (Apple Silicon) | [Apple Silicon DMG (\`QBrowse-${VERSION}-arm64.dmg\`)](${BASE_URL}/QBrowse-${VERSION}-arm64.dmg) | \`brew install --cask --no-quarantine qu-bi/tap/qbrowse\` |
           | **Linux** (`x64`) | [Debian / Ubuntu / Kali (\`.deb\`)](${BASE_URL}/qbrowse_${VERSION}_amd64.deb) · [AppImage](${BASE_URL}/QBrowse-${VERSION}-x86_64.AppImage) | [Fedora / RHEL (\`.rpm\`)](${BASE_URL}/qbrowse-${VERSION}.x86_64.rpm) · [Arch / Manjaro (\`.pacman\`)](${BASE_URL}/qbrowse-${VERSION}-x64.pacman) |
+          | **Android** (`arm64-v8a`) | [QBrowse Android APK (\`QBrowse-Android-arm64-v8a.apk\`)](${BASE_URL}/QBrowse-Android-arm64-v8a.apk) | Verified via \`SHA256SUMS.txt\` (in-app auto-updater) |
 
           > **macOS Gatekeeper note:** Builds are ad-hoc signed. If macOS blocks launch after dragging \`QBrowse.app\` into \`/Applications\`, run \`xattr -cr /Applications/QBrowse.app\` once in Terminal.
           >

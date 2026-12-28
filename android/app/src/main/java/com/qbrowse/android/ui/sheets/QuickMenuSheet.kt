@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -104,6 +106,8 @@ fun QuickMenuSheet(
     pageZoomPercent: Int = 100,
     isBookmarked: Boolean = false,
     pwaManifest: WebAppManifestInfo? = null,
+    installedExtensions: List<com.qbrowse.android.engine.InstalledAddonInfo> = emptyList(),
+    onOpenExtension: (com.qbrowse.android.engine.InstalledAddonInfo) -> Unit = {},
     onInstallPwa: () -> Unit = {},
     onNewTab: () -> Unit,
     onToggleShield: () -> Unit,
@@ -560,6 +564,59 @@ fun QuickMenuSheet(
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3b. Quick Access row for enabled Extensions
+            val enabledExtensions = installedExtensions.filter { it.enabled }
+            if (enabledExtensions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    enabledExtensions.forEach { addon ->
+                        Row(
+                            modifier = Modifier
+                                .glassCard(
+                                    shape = RoundedCornerShape(999.dp),
+                                    backgroundColor = qColors.surfaceCard,
+                                    borderColor = qColors.uniformBorder,
+                                )
+                                .bounceClick {
+                                    onOpenExtension(addon)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Extension,
+                                contentDescription = addon.name,
+                                tint = qColors.spaceAccent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = addon.name,
+                                color = qColors.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (addon.badgeText.isNotBlank()) {
+                                Text(
+                                    text = addon.badgeText,
+                                    color = qColors.spaceAccent,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
                                 )
                             }
                         }

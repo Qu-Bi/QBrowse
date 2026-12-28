@@ -210,6 +210,10 @@ fun SettingsSheet(
     stopSeedingOnComplete: Boolean,
     hapticsEnabled: Boolean,
     localAiTier: LocalAiTier,
+    updateChannel: com.qbrowse.android.data.UpdateChannel = com.qbrowse.android.data.UpdateChannel.STABLE,
+    appUpdateState: com.qbrowse.android.data.AppUpdateState = com.qbrowse.android.data.AppUpdateState(),
+    onSetUpdateChannel: (com.qbrowse.android.data.UpdateChannel) -> Unit = {},
+    onCheckForUpdate: () -> Unit = {},
     onOpenQSyncAuth: () -> Unit,
     onSetSearchEngine: (SearchEngine) -> Unit,
     onSetTorrentSearchEngine: (TorrentSearchEngine) -> Unit = {},
@@ -706,25 +710,101 @@ fun SettingsSheet(
                             )
                         }
 
-                        // About QBrowse Footer Card
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .glassCard(shape = RoundedCornerShape(18.dp), backgroundColor = qColors.surfaceCard)
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.qbrowse_logo),
-                                contentDescription = "QBrowse",
-                                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
-                            )
-                            Spacer(Modifier.width(11.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("QBrowse Mobile", color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Text("Core: ${QBrowseNativeBridge.coreVersion()}", color = qColors.textSecondary, fontSize = 11.sp)
+                        // About QBrowse & In-App Updates Card
+                        SettingsSectionHeader("ABOUT & UPDATES")
+                        GroupedGlassCard {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.qbrowse_logo),
+                                    contentDescription = "QBrowse",
+                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)),
+                                )
+                                Spacer(Modifier.width(11.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "QBrowse v${com.qbrowse.android.BuildConfig.VERSION_NAME}",
+                                        color = qColors.textPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "Build #${com.qbrowse.android.BuildConfig.VERSION_CODE} • Core ${QBrowseNativeBridge.coreVersion()} • Gecko ${com.qbrowse.android.BuildConfig.GECKO_VERSION}",
+                                        color = qColors.textSecondary,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = if (appUpdateState.availableUpdate != null) {
+                                                qColors.shieldGreen.copy(alpha = 0.20f)
+                                            } else {
+                                                qColors.spaceAccent.copy(alpha = 0.18f)
+                                            },
+                                            borderColor = if (appUpdateState.availableUpdate != null) {
+                                                qColors.shieldGreen.copy(alpha = 0.55f)
+                                            } else {
+                                                qColors.spaceAccent.copy(alpha = 0.45f)
+                                            },
+                                        )
+                                        .bounceClick { onCheckForUpdate() }
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = when {
+                                            appUpdateState.isChecking -> "Checking…"
+                                            appUpdateState.isDownloading -> "${(appUpdateState.downloadProgress * 100).roundToInt()}%"
+                                            appUpdateState.availableUpdate != null -> "Update"
+                                            else -> "Check"
+                                        },
+                                        color = if (appUpdateState.availableUpdate != null) qColors.shieldGreen else qColors.spaceAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
-                            Text("GeckoView 153", color = qColors.textSecondary.copy(alpha = 0.72f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                            GroupedGlassDivider()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("Update Channel", color = qColors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    val statusLabel = appUpdateState.availableUpdate?.let { "v${it.versionName} ready" }
+                                        ?: appUpdateState.statusMessage
+                                        ?: appUpdateState.errorMessage
+                                    if (!statusLabel.isNullOrBlank()) {
+                                        Text(
+                                            text = statusLabel,
+                                            color = if (appUpdateState.errorMessage != null) qColors.dangerRed else qColors.textSecondary,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                SlidingPillSwitcher(
+                                    items = com.qbrowse.android.data.UpdateChannel.entries.map { it to it.label },
+                                    selected = updateChannel,
+                                    onSelect = onSetUpdateChannel,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    heightDp = 34,
+                                )
+                            }
                         }
                     }
 

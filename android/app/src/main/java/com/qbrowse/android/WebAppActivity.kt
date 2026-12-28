@@ -3,6 +3,7 @@ package com.qbrowse.android
 import android.Manifest
 import android.app.ActivityManager
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -17,6 +18,7 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -63,20 +65,32 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import com.qbrowse.android.data.DownloadNotificationHelper
+import com.qbrowse.android.data.PreferencesRepository
 import com.qbrowse.android.data.PwaManager
+import com.qbrowse.android.data.StoredPreferences
 import com.qbrowse.android.engine.GeckoEngine
 import com.qbrowse.android.engine.QBrowseGeckoView
+import com.qbrowse.android.model.SmartDarkSiteMode
+import com.qbrowse.android.model.SpaceType
 import com.qbrowse.android.model.extractHost
+import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.QBrowseTheme
 import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.glassCard
 import com.qbrowse.android.theme.liquidGlassSurface
 import com.qbrowse.android.ui.components.LiveGlassRegistry
+import com.qbrowse.android.ui.sheets.GlassModalDialog
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -107,9 +121,28 @@ class WebAppActivity : FragmentActivity() {
     private var isLoadingState by mutableStateOf(false)
     private var progressState by mutableFloatStateOf(0f)
     private var outOfScopeState by mutableStateOf(false)
+    private var prefsState by mutableStateOf(StoredPreferences())
+    private var pendingGeoPrompt by mutableStateOf<Pair<String, (Boolean) -> Unit>?>(null)
 
     private var pendingFileCallback: ((Array<Uri>) -> Unit)? = null
     private var pendingPermCallback: ((Boolean) -> Unit)? = null
+    private var pendingGeckoResult: GeckoResult<Intent>? = null
+    private var geckoActivityDelegate: GeckoRuntime.ActivityDelegate? = null
+    private var extPort: WebExtension.Port? = null
+
+    private val geckoIntentSenderLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { res ->
+        val pending = pendingGeckoResult
+        pendingGeckoResult = null
+        runCatching {
+            if (res.resultCode == RESULT_OK) {
+                pending?.complete(res.data ?: Intent())
+            } else {
+                pending?.completeExceptionally(Exception("Cancelled"))
+            }
+        }
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -149,10 +182,18 @@ class WebAppActivity : FragmentActivity() {
         val bgColorHex = intent.getStringExtra(EXTRA_PWA_BG_COLOR).orEmpty()
         val iconPath = intent.getStringExtra(EXTRA_PWA_ICON_PATH).orEmpty()
 
-        if (startUrl.isBlank()) {
+        if (startUrl.isBlank() ||
+            (!startUrl.startsWith("https://", ignoreCase = true) && !startUrl.startsWith("http://", ignoreCase = true))
+        ) {
             finish()
             return
         }
+        val safeIconPath = runCatching {
+            if (iconPath.isBlank()) return@runCatching ""
+            val allowedDir = File(filesDir, "pwa_icons").canonicalPath
+            val candidate = File(iconPath).canonicalPath
+            if (candidate.startsWith(allowedDir)) candidate else ""
+        }.getOrDefault("")
         currentUrlState = startUrl
 
         val defaultBg = android.graphics.Color.parseColor("#080B10")
@@ -163,7 +204,14 @@ class WebAppActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(themeColorInt),
             navigationBarStyle = SystemBarStyle.dark(bgColorInt),
         )
-        applyTaskDescription(pwaName, iconPath, themeColorInt)
+        applyTaskDescription(pwaName, safeIconPath, themeColorInt)
+
+        lifecycleScope.launch {
+            PreferencesRepository(applicationContext).preferencesFlow.collect { stored ->
+                prefsState = stored
+                pushStylesToPwa()
+            }
+        }
 
         if (displayMode == "fullscreen") {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -216,7 +264,15 @@ class WebAppActivity : FragmentActivity() {
             )
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                QBrowseTheme {
+                val p = prefsState
+                QBrowseTheme(
+                    space = SpaceType.PERSONAL,
+                    surfaceMode = p.surfaceMode,
+                    userAccentHex = p.userAccentHex,
+                    glassBlurDp = p.glassBlurDp,
+                    glassTintOpacity = p.glassTintOpacity,
+                ) {
+                    val qColors = LocalQBrowseColors.current
                     val showBar = displayMode == "minimal-ui" || outOfScopeState
                     Box(modifier = Modifier.fillMaxSize()) {
                         AnimatedVisibility(
@@ -234,8 +290,8 @@ class WebAppActivity : FragmentActivity() {
                                     .background(
                                         Brush.horizontalGradient(
                                             listOf(
-                                                Color(0xFFD4BC94).copy(alpha = 0.5f),
-                                                Color(0xFFD4BC94),
+                                                qColors.spaceAccent.copy(alpha = 0.5f),
+                                                qColors.spaceAccent,
                                             ),
                                         ),
                                     ),
@@ -256,7 +312,7 @@ class WebAppActivity : FragmentActivity() {
                                     .fillMaxWidth()
                                     .liquidGlassSurface(
                                         shape = RoundedCornerShape(999.dp),
-                                        blurRadius = 22.dp,
+                                        blurRadius = qColors.glassBlurDp.dp,
                                     )
                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -278,20 +334,20 @@ class WebAppActivity : FragmentActivity() {
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Close",
-                                        tint = Color(0xFFF5F6FA),
+                                        tint = qColors.textPrimary,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
                                     contentDescription = null,
-                                    tint = Color(0xFF34D399),
+                                    tint = qColors.shieldGreen,
                                     modifier = Modifier.size(13.dp),
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = extractHost(currentUrlState).ifBlank { pwaName },
-                                        color = Color(0xFFF5F6FA),
+                                        color = qColors.textPrimary,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -308,7 +364,7 @@ class WebAppActivity : FragmentActivity() {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
                                         contentDescription = "Reload",
-                                        tint = Color(0xFFF5F6FA),
+                                        tint = qColors.textPrimary,
                                         modifier = Modifier.size(15.dp),
                                     )
                                 }
@@ -322,10 +378,32 @@ class WebAppActivity : FragmentActivity() {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                         contentDescription = "Open in QBrowse",
-                                        tint = Color(0xFFD4BC94),
+                                        tint = qColors.spaceAccent,
                                         modifier = Modifier.size(15.dp),
                                     )
                                 }
+                            }
+                        }
+
+                        pendingGeoPrompt?.let { (host, cb) ->
+                            GlassModalDialog(
+                                title = "Location Permission",
+                                onDismiss = {
+                                    pendingGeoPrompt = null
+                                    cb(false)
+                                },
+                                confirmLabel = "Allow",
+                                onConfirm = {
+                                    pendingGeoPrompt = null
+                                    cb(true)
+                                },
+                                dismissLabel = "Block",
+                            ) {
+                                Text(
+                                    text = "$host wants to access your device location.",
+                                    color = qColors.textSecondary,
+                                    fontSize = 13.sp,
+                                )
                             }
                         }
                     }
@@ -338,6 +416,30 @@ class WebAppActivity : FragmentActivity() {
         setContentView(root)
         ViewCompat.requestApplyInsets(geckoHost)
 
+        val delegate = object : GeckoRuntime.ActivityDelegate {
+            override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent> {
+                val result = GeckoResult<Intent>()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        result.completeExceptionally(IllegalStateException("Activity unavailable"))
+                        return@runOnUiThread
+                    }
+                    pendingGeckoResult = result
+                    try {
+                        geckoIntentSenderLauncher.launch(
+                            IntentSenderRequest.Builder(intent.intentSender).build(),
+                        )
+                    } catch (t: Throwable) {
+                        pendingGeckoResult = null
+                        result.completeExceptionally(t)
+                    }
+                }
+                return result
+            }
+        }
+        geckoActivityDelegate = delegate
+        GeckoEngine.attachActivityDelegate(applicationContext, delegate)
+
         val runtime = GeckoEngine.getRuntime(applicationContext)
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(false)
@@ -346,6 +448,28 @@ class WebAppActivity : FragmentActivity() {
             .build()
         val s = GeckoSession(settings)
         configureSessionDelegates(s)
+        GeckoEngine.withExtension(applicationContext) { ext ->
+            s.webExtensionController.setMessageDelegate(
+                ext,
+                object : WebExtension.MessageDelegate {
+                    override fun onConnect(port: WebExtension.Port) {
+                        extPort = port
+                        port.setDelegate(
+                            object : WebExtension.PortDelegate {
+                                override fun onPortMessage(message: Any, p: WebExtension.Port) {
+                                    val obj = message as? JSONObject ?: return
+                                    if (obj.optString("type") == "ready") {
+                                        pushStylesToPwa()
+                                    }
+                                }
+                            },
+                        )
+                        pushStylesToPwa()
+                    }
+                },
+                "qbrowse_tab",
+            )
+        }
         s.open(runtime)
         s.loadUri(startUrl)
         session = s
@@ -549,11 +673,44 @@ class WebAppActivity : FragmentActivity() {
                     }
                     return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
                 }
+                if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION) {
+                    val res = GeckoResult<Int>()
+                    val host = extractHost(perm.uri).ifBlank { extractHost(currentUrlState) }.ifBlank { pwaName }
+                    val done = AtomicBoolean(false)
+                    runOnUiThread {
+                        pendingGeoPrompt = host to { allowed ->
+                            if (!allowed) {
+                                if (done.compareAndSet(false, true)) {
+                                    res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                                }
+                            } else if (ContextCompat.checkSelfPermission(this@WebAppActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                                if (done.compareAndSet(false, true)) {
+                                    res.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                                }
+                            } else {
+                                pendingPermCallback = { osOk ->
+                                    if (done.compareAndSet(false, true)) {
+                                        res.complete(
+                                            if (osOk) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                            else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
+                                        )
+                                    }
+                                }
+                                permissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    return res
+                }
                 val allow = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE ||
-                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS ||
-                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION
+                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS
                 return GeckoResult.fromValue(
                     if (allow) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
                     else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
@@ -601,8 +758,42 @@ class WebAppActivity : FragmentActivity() {
         }
     }
 
+    private fun pushStylesToPwa() {
+        val port = extPort ?: return
+        val p = prefsState
+        val url = currentUrlState.ifBlank { startUrl }
+        val host = extractHost(url).lowercase()
+        val sd = p.smartDarkSettings
+        val siteMode = sd.modeForHost(host)
+        val smartDarkActive = when (siteMode) {
+            SmartDarkSiteMode.OFF -> false
+            SmartDarkSiteMode.DYNAMIC, SmartDarkSiteMode.FILTER -> url.startsWith("http")
+            SmartDarkSiteMode.AUTO -> sd.enabled && url.startsWith("http")
+        }
+        val sh = p.shieldSettings
+        val shieldPaused = host.isNotBlank() && p.pausedShieldDomains.any { it.equals(host, ignoreCase = true) }
+        val msg = JSONObject()
+            .put("type", "applyStyles")
+            .put("smartDark", smartDarkActive)
+            .put("siteMode", siteMode.name)
+            .put("engine", sd.engine.name)
+            .put("oledTrueBlack", sd.oledTrueBlack)
+            .put("excludeMedia", sd.excludeMedia)
+            .put("brightness", sd.brightness.toDouble())
+            .put("contrast", sd.contrast.toDouble())
+            .put("cosmeticHiding", sh.enabled && !shieldPaused && sh.cosmeticHiding)
+            .put("blockAnnoyances", sh.enabled && !shieldPaused && sh.blockAnnoyances)
+            .put("blockYoutubeAds", sh.enabled && !shieldPaused && sh.blockYoutubeAds)
+            .put("highlightHex", p.textHighlightHex)
+            .put("zoomPercent", p.pageZoomPercent)
+            .put("erasedSelectors", JSONArray(p.erasedSelectorsByHost[host].orEmpty()))
+            .put("qvaultPasskeyRps", JSONArray(emptyList<String>()))
+        runCatching { port.postMessage(msg) }
+    }
+
     override fun onStart() {
         super.onStart()
+        geckoActivityDelegate?.let { GeckoEngine.attachActivityDelegate(applicationContext, it) }
         session?.setActive(true)
         session?.setPriorityHint(GeckoSession.PRIORITY_HIGH)
         geckoView?.requestRedrawAfterResume()
@@ -610,6 +801,7 @@ class WebAppActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        geckoActivityDelegate?.let { GeckoEngine.attachActivityDelegate(applicationContext, it) }
         session?.setActive(true)
         session?.setFocused(true)
         geckoView?.requestRedrawAfterResume()
@@ -622,9 +814,14 @@ class WebAppActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        pendingGeoPrompt = null
         pendingFileCallback?.invoke(emptyArray())
         pendingFileCallback = null
         pendingPermCallback = null
+        extPort?.disconnect()
+        extPort = null
+        GeckoEngine.detachActivityDelegate(geckoActivityDelegate)
+        geckoActivityDelegate = null
         geckoView?.destroy()
         geckoView = null
         session?.let { s ->

@@ -17,9 +17,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,6 +90,7 @@ private val FEATURED_ADDONS = listOf(
 
 @Composable
 fun ExtensionsSheet(
+    onOpenUrl: (String) -> Unit = {},
     onToast: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -255,6 +258,54 @@ fun ExtensionsSheet(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (addon.enabled) {
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = qColors.spaceAccent.copy(alpha = 0.18f),
+                                            borderColor = qColors.spaceAccent.copy(alpha = 0.45f),
+                                        )
+                                        .bounceClick {
+                                            val opened = GeckoEngine.openExtension(context, addon, onOpenUrl)
+                                            if (!opened) {
+                                                onToast("This add-on runs automatically in the background")
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = if (addon.badgeText.isNotBlank()) "Open (${addon.badgeText})" else "Open",
+                                        color = qColors.spaceAccent,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                if (addon.optionsPageUrl.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .glassCard(
+                                                shape = RoundedCornerShape(999.dp),
+                                                backgroundColor = qColors.surfaceElevated,
+                                                borderColor = qColors.uniformBorder,
+                                            )
+                                            .bounceClick { onOpenUrl(addon.optionsPageUrl) }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = qColors.textSecondary, modifier = Modifier.size(12.dp))
+                                            Text("Options", color = qColors.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -348,6 +399,24 @@ fun ExtensionsSheet(
                             )
                         }
                     }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassCard(
+                        shape = RoundedCornerShape(14.dp),
+                        backgroundColor = qColors.spaceAccent.copy(alpha = 0.14f),
+                        borderColor = qColors.spaceAccent.copy(alpha = 0.40f),
+                    )
+                    .bounceClick { onOpenUrl("https://addons.mozilla.org/android/") }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(15.dp))
+                    Text("Browse Firefox Add-ons (AMO)", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

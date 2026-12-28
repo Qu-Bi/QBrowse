@@ -120,29 +120,53 @@ jobs:
         shell: bash
         run: |
           chmod +x android/gradlew
+          RELEASE_ARGS=""
+          if [ -n "$ANDROID_RELEASE_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$HOME/.android/release.keystore"
+            RELEASE_ARGS="-PreleaseKeystorePath=$HOME/.android/release.keystore -PreleaseKeystorePassword=$ANDROID_KEYSTORE_PASSWORD -PreleaseKeyAlias=$ANDROID_KEY_ALIAS -PreleaseKeyPassword=$ANDROID_KEY_PASSWORD"
+            echo "Using production release keystore."
+          else
+            RELEASE_ARGS="-PtestingKeystorePath=$HOME/.android/debug.keystore"
+            echo "Using testing keystore."
+          fi
           ./android/gradlew -p android testDebugUnitTest assembleRelease \
             -PtargetAbi=arm64-v8a \
-            -PtestingKeystorePath="$HOME/.android/debug.keystore" \
+            $RELEASE_ARGS \
             -PappVersionCode=$((100 + ${{ github.run_number }})) \
             -PappVersionName="1.6.0-test.${{ github.run_number }}" \
             --no-daemon
         env:
           VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
-      - name: Stage APK for download
+      - name: Stage APK & SHA-256 Checksum
         shell: bash
         run: |
           mkdir -p dist-android
           cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk dist-android/QBrowse-Android-arm64-v8a.apk
+          (cd dist-android && sha256sum QBrowse-Android-arm64-v8a.apk > SHA256SUMS.txt)
           ls -lh dist-android/
+          cat dist-android/SHA256SUMS.txt
           keytool -printcert -jarfile dist-android/QBrowse-Android-arm64-v8a.apk | grep -iE 'Owner|SHA256' || true
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7
         with:
           name: qbrowse-android-arm64-apk
-          path: dist-android/QBrowse-Android-arm64-v8a.apk
+          path: |
+            dist-android/QBrowse-Android-arm64-v8a.apk
+            dist-android/SHA256SUMS.txt
+
+      - name: Upload R8 Mapping Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbrowse-android-r8-mapping
+          path: android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
 
       - name: Publish Rolling Android Testing Release
         uses: softprops/action-gh-release@v2
@@ -151,7 +175,9 @@ jobs:
           name: Android Testing Build (arm64-v8a)
           prerelease: true
           make_latest: "false"
-          files: dist-android/QBrowse-Android-arm64-v8a.apk
+          files: |
+            dist-android/QBrowse-Android-arm64-v8a.apk
+            dist-android/SHA256SUMS.txt
           body: |
             Automated R8-minified `arm64-v8a` release APK **v1.6.0-test.${{ github.run_number }}** built from commit `${{ github.sha }}` for remote phone testing.
         env:

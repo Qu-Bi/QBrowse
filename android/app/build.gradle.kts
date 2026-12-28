@@ -28,6 +28,8 @@ android {
   val firebaseApiKey = envMap["VITE_FIREBASE_API_KEY"]?.takeIf { it.isNotBlank() } ?: System.getenv("VITE_FIREBASE_API_KEY") ?: ""
   val firebaseProjectId = envMap["VITE_FIREBASE_PROJECT_ID"]?.takeIf { it.isNotBlank() } ?: System.getenv("VITE_FIREBASE_PROJECT_ID") ?: ""
 
+  val geckoViewVersion = "153.0.20260810162159"
+
   defaultConfig {
     applicationId = "com.qbrowse.android"
     minSdk = 26
@@ -39,11 +41,35 @@ android {
     resourceConfigurations += listOf("en", "pl", "fr", "de", "es", "pt", "zh", "ja", "ru", "it", "uk", "ko")
     buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
     buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
+    buildConfigField("String", "GECKO_VERSION", "\"${geckoViewVersion.substringBefore('.')}\"")
+    buildConfigField("String", "UPDATE_REPO", "\"Qu-Bi/QBrowse\"")
   }
+
+  val releaseKeystoreFile = (project.findProperty("releaseKeystorePath")?.toString()
+    ?: System.getenv("ANDROID_RELEASE_KEYSTORE_PATH"))
+    ?.trim()?.takeIf { it.isNotEmpty() }?.let { file(it) }?.takeIf { it.exists() }
+  val releaseKeystorePassword = (project.findProperty("releaseKeystorePassword")?.toString()
+    ?: System.getenv("ANDROID_RELEASE_KEYSTORE_PASSWORD"))?.trim().orEmpty()
+  val releaseKeyAlias = (project.findProperty("releaseKeyAlias")?.toString()
+    ?: System.getenv("ANDROID_RELEASE_KEY_ALIAS"))?.trim().orEmpty()
+  val releaseKeyPassword = (project.findProperty("releaseKeyPassword")?.toString()
+    ?: System.getenv("ANDROID_RELEASE_KEY_PASSWORD"))?.trim().orEmpty()
+  val hasReleaseSigning = releaseKeystoreFile != null &&
+    releaseKeystorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
 
   val testingKeystoreFile = project.findProperty("testingKeystorePath")?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { file(it) }?.takeIf { it.exists() }
 
   signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = releaseKeystoreFile
+        storePassword = releaseKeystorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
+    }
     if (testingKeystoreFile != null) {
       create("testing") {
         storeFile = testingKeystoreFile
@@ -58,7 +84,11 @@ android {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = if (testingKeystoreFile != null) signingConfigs.getByName("testing") else signingConfigs.getByName("debug")
+      signingConfig = when {
+        hasReleaseSigning -> signingConfigs.getByName("release")
+        testingKeystoreFile != null -> signingConfigs.getByName("testing")
+        else -> signingConfigs.getByName("debug")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }

@@ -57,6 +57,7 @@ class MainActivity : FragmentActivity() {
     private var pendingGeckoResult: GeckoResult<Intent>? = null
     private val isInPipModeState = mutableStateOf(false)
     private var hostGeckoView: QBrowseGeckoView? = null
+    private var geckoActivityDelegate: GeckoRuntime.ActivityDelegate? = null
 
     private val geckoIntentSenderLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
@@ -79,29 +80,29 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         enableHighRefreshRate()
-        GeckoEngine.setPendingActivityDelegate(
-            object : GeckoRuntime.ActivityDelegate {
-                override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent> {
-                    val result = GeckoResult<Intent>()
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) {
-                            result.completeExceptionally(IllegalStateException("Activity unavailable"))
-                            return@runOnUiThread
-                        }
-                        pendingGeckoResult = result
-                        try {
-                            geckoIntentSenderLauncher.launch(
-                                IntentSenderRequest.Builder(intent.intentSender).build(),
-                            )
-                        } catch (t: Throwable) {
-                            pendingGeckoResult = null
-                            result.completeExceptionally(t)
-                        }
+        val delegate = object : GeckoRuntime.ActivityDelegate {
+            override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent> {
+                val result = GeckoResult<Intent>()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        result.completeExceptionally(IllegalStateException("Activity unavailable"))
+                        return@runOnUiThread
                     }
-                    return result
+                    pendingGeckoResult = result
+                    try {
+                        geckoIntentSenderLauncher.launch(
+                            IntentSenderRequest.Builder(intent.intentSender).build(),
+                        )
+                    } catch (t: Throwable) {
+                        pendingGeckoResult = null
+                        result.completeExceptionally(t)
+                    }
                 }
-            },
-        )
+                return result
+            }
+        }
+        geckoActivityDelegate = delegate
+        GeckoEngine.setPendingActivityDelegate(delegate)
         handleIncomingIntent(intent)
         publishDynamicShortcuts()
         val baseBgColor = android.graphics.Color.parseColor("#080B10")
@@ -264,7 +265,8 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         hostGeckoView?.destroy()
         hostGeckoView = null
-        GeckoEngine.detachActivityDelegate(this)
+        GeckoEngine.detachActivityDelegate(geckoActivityDelegate)
+        geckoActivityDelegate = null
         super.onDestroy()
     }
 

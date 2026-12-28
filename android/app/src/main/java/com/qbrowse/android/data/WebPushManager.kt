@@ -273,13 +273,16 @@ object WebPushManager {
         synchronized(storeLock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val raw = prefs.getString(KEY_SUBSCRIPTIONS, null) ?: return emptyList()
-            runCatching { json.decodeFromString<List<StoredWebPushSubscription>>(raw) }.getOrDefault(emptyList())
+            val decoded = SecretCrypto.decrypt(raw)
+            if (decoded.isBlank()) return emptyList()
+            runCatching { json.decodeFromString<List<StoredWebPushSubscription>>(decoded) }.getOrDefault(emptyList())
         }
 
     private fun saveSubscriptions(context: Context, list: List<StoredWebPushSubscription>) {
         synchronized(storeLock) {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().putString(KEY_SUBSCRIPTIONS, json.encodeToString(list)).apply()
+            val encrypted = SecretCrypto.encrypt(json.encodeToString(list))
+            prefs.edit().putString(KEY_SUBSCRIPTIONS, encrypted).apply()
         }
     }
 
