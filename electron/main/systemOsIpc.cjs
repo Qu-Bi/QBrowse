@@ -75,8 +75,8 @@ module.exports = function registerSystemOsIpc(ctx) {
             }
 
             const possiblePngs = [
-                path.join(__dirname, '..', 'public', 'icon.png'),
-                path.join(__dirname, '..', 'icon.png'),
+                path.join(__dirname, '..', '..', 'public', 'icon.png'),
+                path.join(__dirname, '..', '..', 'icon.png'),
                 path.join(process.resourcesPath || '', 'icon.png'),
                 path.join(process.resourcesPath || '', 'app.asar.unpacked', 'icon.png')
             ];
@@ -122,7 +122,7 @@ module.exports = function registerSystemOsIpc(ctx) {
         try {
             const isPackaged = app.isPackaged;
             const exePath = process.execPath;
-            const mainScript = path.resolve(__dirname, 'main.cjs');
+            const mainScript = path.resolve(__dirname, '..', 'main.cjs');
 
             const openCmd = isPackaged 
                 ? `"${exePath}" "%1"` 
@@ -265,7 +265,7 @@ module.exports = function registerSystemOsIpc(ctx) {
                 ? `"${process.env.APPIMAGE}"`
                 : app.isPackaged
                     ? `"${process.execPath}"`
-                    : `"${process.execPath}" "${path.resolve(__dirname, 'main.cjs')}"`;
+                    : `"${process.execPath}" "${path.resolve(__dirname, '..', 'main.cjs')}"`;
 
             let iconPath = 'QBrowse';
             const projectIcon = resolveAppIconPath();

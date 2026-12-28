@@ -4334,15 +4334,17 @@ app.whenReady().then(async () => {
       console.warn('[Protocol] Failed to register qbrowse handler:', e.message);
   }
 
-  try {
-      if (process.defaultApp) {
-          if (process.argv.length >= 2) {
-              app.setAsDefaultProtocolClient('qbrowse', process.execPath, [path.resolve(process.argv[1])]);
+  if (app.isPackaged && !isSmokeTestMode) {
+      try {
+          if (process.defaultApp) {
+              if (process.argv.length >= 2) {
+                  app.setAsDefaultProtocolClient('qbrowse', process.execPath, [path.resolve(process.argv[1])]);
+              }
+          } else {
+              app.setAsDefaultProtocolClient('qbrowse');
           }
-      } else {
-          app.setAsDefaultProtocolClient('qbrowse');
-      }
-  } catch (_) {}
+      } catch (_) {}
+  }
 
   if (process.platform === 'darwin') {
       try {
@@ -4452,13 +4454,15 @@ app.whenReady().then(async () => {
           }
       } catch (_) {}
 
-      try {
-          if (process.platform === 'win32') {
-              registerWindowsBrowser();
-          } else if (process.platform === 'linux') {
-              ensureLinuxDesktopEntry();
-          }
-      } catch (_) {}
+      if (app.isPackaged && !isSmokeTestMode) {
+          try {
+              if (process.platform === 'win32') {
+                  registerWindowsBrowser();
+              } else if (process.platform === 'linux') {
+                  ensureLinuxDesktopEntry();
+              }
+          } catch (_) {}
+      }
 
       // Silent background sync with GitHub Releases on startup and every 4 hours
       // On Linux non-AppImage installs (.deb/.rpm/.pacman/tarball/flatpak/snap), notify without silently downloading packages.
