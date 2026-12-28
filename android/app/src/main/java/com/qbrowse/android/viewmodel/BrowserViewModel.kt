@@ -16,6 +16,7 @@ import com.qbrowse.android.data.LiveSuggestClient
 import com.qbrowse.android.data.LocalAiEngine
 import com.qbrowse.android.data.OfflineReadingStore
 import com.qbrowse.android.data.PreferencesRepository
+import com.qbrowse.android.data.resolveRestoredSpaceId
 import com.qbrowse.android.data.PwaManager
 import com.qbrowse.android.data.QSyncClient
 import com.qbrowse.android.data.FcmTokenRegistrar
@@ -135,6 +136,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private var nextTabId = 100L
     private var restoredTabsOnce = false
+    private var userChangedSpaceBeforeRestore = false
     private var saveExtractedHtmlOffline = false
 
     private val _uiState = MutableStateFlow(
@@ -216,7 +218,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
                 _uiState.update { state ->
                     val loadedSpaces = stored.customSpaces.ifEmpty { CustomSpace.DEFAULT_SPACES }
-                    val validSpaceIds = loadedSpaces.map { it.id } + CustomSpace.GHOST_ID
+                    val validNormalSpaceIds = loadedSpaces.map { it.id }
+                    val validSpaceIds = validNormalSpaceIds + CustomSpace.GHOST_ID
                     val seededTabs = tabsToUse.toMutableList()
                     validSpaceIds.forEach { spId ->
                         if (seededTabs.none { it.effectiveSpaceId == spId }) {
@@ -224,8 +227,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                     val activeIdMap = validSpaceIds.associateWith { spId ->
-                        state.activeTabIdBySpaceId[spId]
-                            ?.takeIf { id -> seededTabs.any { it.id == id && it.effectiveSpaceId == spId } }
+                        val restoredId = if (wasFirstRestore && stored.restoreTabsOnStartup && stored.savedTabs.isNotEmpty()) {
+                            stored.lastActiveTabIdBySpaceId[spId]
+                                ?.takeIf { id -> seededTabs.any { it.id == id && it.effectiveSpaceId == spId } }
+                        } else {
+                            null
+                        }
+                        restoredId
+                            ?: state.activeTabIdBySpaceId[spId]
+                                ?.takeIf { id -> seededTabs.any { it.id == id && it.effectiveSpaceId == spId } }
                             ?: seededTabs.first { it.effectiveSpaceId == spId }.id
                     }
                     val activeMap = mapOf(
@@ -233,13 +243,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         SpaceType.WORK to (activeIdMap[CustomSpace.WORK_ID] ?: seededTabs.first().id),
                         SpaceType.GHOST to (activeIdMap[CustomSpace.GHOST_ID] ?: seededTabs.first().id),
                     )
-                    val safeActiveSpaceId = if (state.activeSpaceId in validSpaceIds) state.activeSpaceId else CustomSpace.PERSONAL_ID
+                    val safeActiveSpaceId = if (wasFirstRestore && !userChangedSpaceBeforeRestore) {
+                        resolveRestoredSpaceId(stored.lastActiveSpaceId, validNormalSpaceIds)
+                    } else if (state.activeSpaceId in validSpaceIds) {
+                        state.activeSpaceId
+                    } else {
+                        CustomSpace.PERSONAL_ID
+                    }
+                    val safeLastNormalSpaceId = if (wasFirstRestore && !userChangedSpaceBeforeRestore) {
+                        safeActiveSpaceId
+                    } else if (state.lastNormalSpaceId in validNormalSpaceIds) {
+                        state.lastNormalSpaceId
+                    } else {
+                        CustomSpace.PERSONAL_ID
+                    }
                     state.copy(
                         tabs = seededTabs,
                         customSpaces = loadedSpaces,
                         tabFolders = stored.tabFolders,
                         activeSpaceId = safeActiveSpaceId,
                         activeSpace = spaceTypeFromId(safeActiveSpaceId),
+                        lastNormalSpaceId = safeLastNormalSpaceId,
+                        lastNormalSpace = spaceTypeFromId(safeLastNormalSpaceId),
                         activeTabIdBySpace = activeMap,
                         activeTabIdBySpaceId = activeIdMap,
                         preset = stored.preset,
@@ -382,6 +407,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeTabIdBySpaceId = state.activeTabIdBySpaceId + (cleanId to targetTabId),
                 statusBanner = null,
             )
+        }
+        if (!restoredTabsOnce) userChangedSpaceBeforeRestore = true
+        if (targetSpace != SpaceType.GHOST) {
+            persistLastActiveSpaceAsync(cleanId)
+            persistActiveTabIdsAsync()
         }
     }
 
@@ -667,6 +697,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         persistCustomSpacesAndSync(updatedSpaces)
         persistTabsAsync()
+        if (state.activeSpaceId == spaceId || state.lastNormalSpaceId == spaceId) {
+            persistLastActiveSpaceAsync(CustomSpace.PERSONAL_ID)
+        }
     }
 
     fun reorderCustomSpace(spaceId: String, delta: Int) {
@@ -782,6 +815,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         persistTabsAsync()
+        if (!restoredTabsOnce) userChangedSpaceBeforeRestore = true
+        if (resolvedSpace != SpaceType.GHOST) {
+            persistLastActiveSpaceAsync(effectiveSpaceId)
+        }
         if (normalized.isNotBlank() && !isGhostGame) {
             _webCommands.tryEmit(WebViewCommand.LoadUrl(newId, normalized))
         }
@@ -807,6 +844,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 isOmniboxOpen = false,
             )
         }
+        if (!restoredTabsOnce) userChangedSpaceBeforeRestore = true
+        if (tab.space != SpaceType.GHOST) {
+            persistLastActiveSpaceAsync(spId)
+        }
+        persistActiveTabIdsAsync()
     }
 
     fun closeTab(tabId: Long) {
@@ -2217,6 +2259,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     webContextMenu = null,
                 )
             }
+            if (targetSpace != SpaceType.GHOST) {
+                persistLastActiveSpaceAsync(targetSpaceId)
+                persistActiveTabIdsAsync()
+            }
             return
         }
         val validNormalSpaceIds = state.customSpaces.map { it.id }
@@ -2536,9 +2582,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             merged
         } ?: _uiState.value.customSpaces
 
+        var clampedActiveSpaceToPersonal = false
         _uiState.update { state ->
             val validSpaceIds = resolvedCustomSpaces.map { it.id } + CustomSpace.GHOST_ID
             val safeActiveSpaceId = if (state.activeSpaceId in validSpaceIds) state.activeSpaceId else CustomSpace.PERSONAL_ID
+            if (safeActiveSpaceId != state.activeSpaceId) clampedActiveSpaceToPersonal = true
             val safeLastNormalId = if (state.lastNormalSpaceId in validSpaceIds && state.lastNormalSpaceId != CustomSpace.GHOST_ID) {
                 state.lastNormalSpaceId
             } else {
@@ -2576,6 +2624,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 ),
                 statusBanner = if (silent) null else "QSync complete • ${filteredRemoteTabs.size} tabs • ${appliedPinned?.size ?: 0} pinned",
             )
+        }
+        if (clampedActiveSpaceToPersonal) {
+            persistLastActiveSpaceAsync(CustomSpace.PERSONAL_ID)
         }
     }
 
@@ -3856,8 +3907,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun persistTabsAsync() {
-        val nonGhost = _uiState.value.tabs.filter { it.space != SpaceType.GHOST }
-        viewModelScope.launch { prefsRepo.setSavedTabs(nonGhost) }
+        val snapshot = _uiState.value
+        val nonGhost = snapshot.tabs.filter { it.space != SpaceType.GHOST }
+        val activeIds = snapshot.activeTabIdBySpaceId.filterKeys { it != CustomSpace.GHOST_ID }
+        viewModelScope.launch {
+            prefsRepo.setSavedTabs(nonGhost)
+            prefsRepo.setLastActiveTabIdBySpaceId(activeIds)
+        }
+    }
+
+    private fun persistLastActiveSpaceAsync(spaceId: String) {
+        if (spaceId.isBlank() || spaceId == CustomSpace.GHOST_ID) return
+        viewModelScope.launch { prefsRepo.setLastActiveSpaceId(spaceId) }
+    }
+
+    private fun persistActiveTabIdsAsync() {
+        val activeIds = _uiState.value.activeTabIdBySpaceId.filterKeys { it != CustomSpace.GHOST_ID }
+        viewModelScope.launch { prefsRepo.setLastActiveTabIdBySpaceId(activeIds) }
     }
 
     private fun isOnWifiOrUnmetered(): Boolean {

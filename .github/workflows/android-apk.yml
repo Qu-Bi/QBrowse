@@ -106,7 +106,11 @@ jobs:
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > android/app/google-services.json
+            if ! python3 -m json.tool android/app/google-services.json > /dev/null 2>&1; then
+              echo "::error::ANDROID_GOOGLE_SERVICES_JSON_BASE64 did not decode to valid JSON. Re-encode android/app/google-services.json as single-line UTF-8 base64 and update the GitHub secret."
+              exit 1
+            fi
             echo "Restored android/app/google-services.json from secret (FCM enabled)."
           else
             echo "ANDROID_GOOGLE_SERVICES_JSON_BASE64 not set — building without google-services.json."

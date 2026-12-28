@@ -91,4 +91,14 @@ class WorkspaceAndPrivacyTest {
         assertTrue(dntOff.sendGpc)
         assertFalse(dntOff.sendDnt)
     }
+
+    @Test
+    fun resolveRestoredSpaceId_restoresValidSpacesAndRejectsGhostOrDeleted() {
+        val valid = listOf("personal", "work", "space_123")
+        assertEquals("work", resolveRestoredSpaceId("work", valid))
+        assertEquals("space_123", resolveRestoredSpaceId("space_123", valid))
+        assertEquals("personal", resolveRestoredSpaceId("ghost", valid))
+        assertEquals("personal", resolveRestoredSpaceId("", valid))
+        assertEquals("personal", resolveRestoredSpaceId("deleted_space", valid))
+    }
 }

@@ -24,6 +24,13 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep enum com.qbrowse.android.model.** { *; }
+-keep,includedescriptorclasses class com.qbrowse.android.data.StoredWebPushSubscription$$serializer { *; }
+-keepclassmembers class com.qbrowse.android.data.StoredWebPushSubscription {
+    *** Companion;
+}
+-keepclasseswithmembers class com.qbrowse.android.data.StoredWebPushSubscription {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 # Room / WorkManager (R8 full mode strips no-arg <init>() on RoomDatabase_Impl subclasses)
 -keep class * extends androidx.room.RoomDatabase {

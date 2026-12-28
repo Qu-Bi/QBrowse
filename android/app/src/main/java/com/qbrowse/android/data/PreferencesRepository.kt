@@ -36,6 +36,14 @@ import kotlinx.serialization.json.Json
 
 private val Context.qbrowseDataStore by preferencesDataStore(name = "qbrowse_prefs")
 
+fun resolveRestoredSpaceId(savedSpaceId: String, validNormalSpaceIds: Collection<String>): String {
+    val clean = savedSpaceId.trim()
+    if (clean.isBlank() || clean == com.qbrowse.android.model.CustomSpace.GHOST_ID) {
+        return com.qbrowse.android.model.CustomSpace.PERSONAL_ID
+    }
+    return if (clean in validNormalSpaceIds) clean else com.qbrowse.android.model.CustomSpace.PERSONAL_ID
+}
+
 data class QSyncSession(
     val uid: String = "",
     val email: String = "",
@@ -104,6 +112,8 @@ data class StoredPreferences(
     val spaceCustomizations: Map<SpaceType, com.qbrowse.android.model.SpaceCustomization> = emptyMap(),
     val customSpaces: List<com.qbrowse.android.model.CustomSpace> = com.qbrowse.android.model.CustomSpace.DEFAULT_SPACES,
     val tabFolders: List<com.qbrowse.android.model.TabFolder> = emptyList(),
+    val lastActiveSpaceId: String = com.qbrowse.android.model.CustomSpace.PERSONAL_ID,
+    val lastActiveTabIdBySpaceId: Map<String, Long> = emptyMap(),
     val sitePermissions: Map<String, Map<String, Boolean>> = emptyMap(),
     val installedPwas: List<com.qbrowse.android.model.InstalledPwa> = emptyList(),
     val clearedLegacyPermsV1: Boolean = false,
@@ -124,6 +134,8 @@ class PreferencesRepository(private val context: Context) {
         val GLASS_TINT_OPACITY = floatPreferencesKey("glass_tint_opacity")
         val CUSTOM_SPACES = stringPreferencesKey("custom_spaces_json")
         val TAB_FOLDERS = stringPreferencesKey("tab_folders_json")
+        val LAST_ACTIVE_SPACE_ID = stringPreferencesKey("last_active_space_id")
+        val LAST_ACTIVE_TAB_IDS = stringPreferencesKey("last_active_tab_ids_json")
         val COLLAPSE_PILL_ON_SCROLL = booleanPreferencesKey("collapse_pill_on_scroll")
         val DEFAULT_DESKTOP_MODE = booleanPreferencesKey("default_desktop_mode")
         val USE_24H_CLOCK = booleanPreferencesKey("use_24h_clock")
@@ -326,6 +338,12 @@ class PreferencesRepository(private val context: Context) {
         val tabFolders = prefs[Keys.TAB_FOLDERS]?.let {
             runCatching { json.decodeFromString<List<com.qbrowse.android.model.TabFolder>>(it) }.getOrNull()
         } ?: emptyList()
+        val lastActiveSpaceId = prefs[Keys.LAST_ACTIVE_SPACE_ID]?.trim()?.takeIf {
+            it.isNotBlank() && it != com.qbrowse.android.model.CustomSpace.GHOST_ID
+        } ?: com.qbrowse.android.model.CustomSpace.PERSONAL_ID
+        val lastActiveTabIdBySpaceId = prefs[Keys.LAST_ACTIVE_TAB_IDS]?.let {
+            runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull()
+        } ?: emptyMap()
 
         StoredPreferences(
             preset = preset,
@@ -387,6 +405,8 @@ class PreferencesRepository(private val context: Context) {
             spaceCustomizations = spaceCustomizations,
             customSpaces = customSpaces,
             tabFolders = tabFolders,
+            lastActiveSpaceId = lastActiveSpaceId,
+            lastActiveTabIdBySpaceId = lastActiveTabIdBySpaceId,
             sitePermissions = sitePermissions,
             installedPwas = installedPwas,
             clearedLegacyPermsV1 = prefs[Keys.CLEARED_LEGACY_PERMS_V1] ?: false,
@@ -641,6 +661,17 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setTabFolders(folders: List<com.qbrowse.android.model.TabFolder>) {
         context.qbrowseDataStore.edit { it[Keys.TAB_FOLDERS] = json.encodeToString(folders) }
+    }
+
+    suspend fun setLastActiveSpaceId(spaceId: String) {
+        val clean = spaceId.trim()
+        if (clean.isBlank() || clean == com.qbrowse.android.model.CustomSpace.GHOST_ID) return
+        context.qbrowseDataStore.edit { it[Keys.LAST_ACTIVE_SPACE_ID] = clean }
+    }
+
+    suspend fun setLastActiveTabIdBySpaceId(map: Map<String, Long>) {
+        val filtered = map.filterKeys { it != com.qbrowse.android.model.CustomSpace.GHOST_ID }
+        context.qbrowseDataStore.edit { it[Keys.LAST_ACTIVE_TAB_IDS] = json.encodeToString(filtered) }
     }
 
     suspend fun setAppLanguage(code: String) {
