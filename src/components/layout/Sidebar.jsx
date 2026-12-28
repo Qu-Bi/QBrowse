@@ -1600,7 +1600,17 @@ export default function Sidebar() {
                 }}
                 className={`sidebar-container min-w-0 shrink-0 flex flex-col ${
                     isFloatingOverlay
-                        ? `sidebar-floating-overlay fixed! ${sidebarPosition === 'right' ? 'right-3!' : 'left-3!'} ${isChromeHidden ? 'top-3!' : 'top-[68px]!'} bottom-3! z-[99980]! bg-transparent border-0 shadow-none overflow-visible`
+                        ? `sidebar-floating-overlay fixed! ${sidebarPosition === 'right' ? 'right-3!' : 'left-3!'} ${isChromeHidden ? 'top-3!' : 'top-[68px]!'} bottom-3! z-[99980]! overflow-hidden ${
+                            frameCurvature === 'square'
+                                ? 'rounded-none rounded-none!'
+                                : frameCurvature === 'cohesive'
+                                ? 'rounded-2xl'
+                                : 'rounded-[2rem]'
+                        } ${
+                            isBright
+                                ? 'sidebar-floating-glass-bright shadow-[0_20px_55px_rgba(0,0,0,0.20)]'
+                                : 'sidebar-floating-glass-dark shadow-[0_25px_70px_rgba(0,0,0,0.68)]'
+                        }`
                         : `${frameCurvature === 'square'
                             ? 'rounded-none rounded-none!'
                             : frameCurvature === 'cohesive'
@@ -1663,9 +1673,7 @@ export default function Sidebar() {
                         : 'rounded-[2rem]'
                 } ${
                     isFloatingOverlay
-                        ? (isBright
-                            ? 'sidebar-floating-glass-bright shadow-[0_20px_55px_rgba(0,0,0,0.20)]'
-                            : 'sidebar-floating-glass-dark shadow-[0_25px_70px_rgba(0,0,0,0.68)]')
+                        ? 'bg-transparent border-0 shadow-none'
                         : (isBright
                             ? 'liquid-glass-bright shadow-none!'
                             : 'liquid-glass-dark shadow-none!')

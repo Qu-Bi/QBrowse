@@ -963,17 +963,18 @@ aside#qbrowse-sidebar.sidebar-container,
 
 aside#qbrowse-sidebar.sidebar-floating-overlay {
   contain: none;
+  isolation: auto;
 }
 
 .sidebar-floating-glass-dark {
-  background-color: rgba(16, 18, 28, 0.58) !important;
+  background-color: rgba(16, 18, 28, 0.66) !important;
   backdrop-filter: blur(var(--glass-blur, 28px)) saturate(185%) brightness(0.82);
   -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(185%) brightness(0.82);
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
 }
 
 .sidebar-floating-glass-bright {
-  background-color: rgba(255, 255, 255, 0.72) !important;
+  background-color: rgba(255, 255, 255, 0.76) !important;
   backdrop-filter: blur(var(--glass-blur, 28px)) saturate(180%) brightness(1.04);
   -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(180%) brightness(1.04);
   border: 1px solid rgba(0, 0, 0, 0.10) !important;

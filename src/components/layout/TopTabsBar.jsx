@@ -594,21 +594,11 @@ export default function TopTabsBar({
         );
     };
 
-    return (
-        <div
-            onMouseEnter={handleTopBarMouseEnter}
-            onMouseLeave={handleTopBarMouseLeave}
-            className={isChromeHidden
-                ? `fixed ${topBarPosition === 'bottom' ? 'bottom-3' : 'top-3'} left-4 right-4 z-[99990] bg-transparent transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
-                    isPeeking
-                        ? 'translate-y-0 pointer-events-auto'
-                        : (topBarPosition === 'bottom' ? 'translate-y-[calc(100%+24px)] pointer-events-none' : '-translate-y-[calc(100%+24px)] pointer-events-none')
-                }`
-                : 'relative z-[60] mt-0 translate-y-0 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform pointer-events-auto'
-            }
-        >
+    const topBarElement = (
             <div
                 id="qbrowse-topbar"
+                onMouseEnter={isChromeHidden ? handleTopBarMouseEnter : undefined}
+                onMouseLeave={isChromeHidden ? handleTopBarMouseLeave : undefined}
                 onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}
                 onDoubleClick={(e) => {
                     if (!e.target.closest('button, input, select, textarea, [data-no-drag], [data-top-tab-id]')) {
@@ -617,17 +607,25 @@ export default function TopTabsBar({
                 }}
                 className={`drag-region flex mx-0 ${
                     isChromeHidden
-                        ? (uiScale === 'compact' ? 'my-0 h-[42px]' : 'my-0 h-[48px]')
+                        ? `fixed ${topBarPosition === 'bottom' ? 'bottom-3' : 'top-3'} left-4 right-4 z-[99990] ${uiScale === 'compact' ? 'my-0 h-[42px]' : 'my-0 h-[48px]'}`
                         : topBarPosition === 'bottom'
                             ? (uiScale === 'compact' ? 'mt-1.5 mb-0 h-[42px]' : 'mt-2.5 mb-0 h-[48px]')
                             : (uiScale === 'compact' ? 'mb-1.5 mt-0 h-[42px]' : 'mb-2.5 mt-0 h-[48px]')
                 } z-50 items-center justify-between gap-2 px-2.5 ${radiusClass} transition-[background-color,border-color,box-shadow] duration-300 ${
                     isChromeHidden
                         ? (isBright
-                            ? 'liquid-glass-bright bg-white/82! backdrop-blur-2xl border-black/10! shadow-[0_20px_50px_rgba(0,0,0,0.22)]! text-zinc-900'
-                            : 'liquid-glass-dark bg-[#0c0d14]/80! backdrop-blur-2xl border-white/15! shadow-[0_24px_65px_rgba(0,0,0,0.75)]! text-white')
+                            ? 'sidebar-floating-glass-bright shadow-[0_20px_50px_rgba(0,0,0,0.22)]! text-zinc-900'
+                            : 'sidebar-floating-glass-dark shadow-[0_24px_65px_rgba(0,0,0,0.75)]! text-white')
                         : (isBright ? 'liquid-glass-bright text-zinc-900' : 'liquid-glass-dark text-white')
                 }`}
+                style={isChromeHidden ? {
+                    transform: isPeeking
+                        ? 'translate3d(0, 0, 0)'
+                        : (topBarPosition === 'bottom' ? 'translate3d(0, calc(100% + 24px), 0)' : 'translate3d(0, calc(-100% - 24px), 0)'),
+                    transition: 'transform 300ms cubic-bezier(0.16, 1, 0.3, 1)',
+                    pointerEvents: isPeeking ? 'auto' : 'none',
+                    willChange: 'transform'
+                } : undefined}
             >
                 {/* LEFT CLUSTER: Window Controls + Nav + Compact Adaptive Omnibox */}
                 <div style={{ WebkitAppRegion: 'no-drag' }} className="flex items-center gap-1.5 shrink-0">
@@ -1034,6 +1032,21 @@ export default function TopTabsBar({
                     </div>
                 </div>
             </div>
+    );
+
+    return (
+        <>
+            {isChromeHidden
+                ? (typeof document !== 'undefined' ? createPortal(topBarElement, document.body) : topBarElement)
+                : (
+                    <div
+                        onMouseEnter={handleTopBarMouseEnter}
+                        onMouseLeave={handleTopBarMouseLeave}
+                        className="relative z-[60] mt-0 pointer-events-auto"
+                    >
+                        {topBarElement}
+                    </div>
+                )}
 
             {/* Spaces Switcher Portaled Popover */}
             {spacesMenuOpen && typeof document !== 'undefined' && createPortal(
@@ -1110,6 +1123,6 @@ export default function TopTabsBar({
                 </div>,
                 document.body
             )}
-        </div>
+        </>
     );
 }

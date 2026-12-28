@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { PanelLeft, PanelRight, Lock, Unlock, Search, X, RefreshCw, SplitSquareHorizontal, Moon, Sun, ShieldCheck, Download, Music, ChevronLeft, ChevronRight, BookOpen, SlidersHorizontal, Minimize2, Puzzle, Clock, Settings, Home } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
@@ -351,23 +352,11 @@ export default function TopBar() {
         );
     }
 
-    return (
-        <>
-            <div 
-                onMouseEnter={handleTopBarMouseEnter}
-                onMouseLeave={handleTopBarMouseLeave}
-                className={isChromeHidden 
-                    ? `fixed ${topBarPosition === 'bottom' ? 'bottom-3' : 'top-3'} left-4 right-4 z-[99990] bg-transparent transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
-                        isPeeking 
-                            ? 'translate-y-0 pointer-events-auto' 
-                            : (topBarPosition === 'bottom' ? 'translate-y-[calc(100%+24px)] pointer-events-none' : '-translate-y-[calc(100%+24px)] pointer-events-none')
-                    }` 
-                    : 'relative z-[60] mt-0 translate-y-0 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform pointer-events-auto'
-                }
-            >
-                {/* SINGLE BUBBLE TOPBAR */}
-                <div 
+    const topBarElement = (
+                <div
                     id="qbrowse-topbar"
+                    onMouseEnter={isChromeHidden ? handleTopBarMouseEnter : undefined}
+                    onMouseLeave={isChromeHidden ? handleTopBarMouseLeave : undefined}
                     onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}
                     onDoubleClick={(e) => {
                         if (!e.target.closest('button, input, select, textarea, [data-no-drag]')) {
@@ -376,7 +365,7 @@ export default function TopBar() {
                     }}
                     className={`drag-region flex mx-0 ${
                         isChromeHidden
-                            ? (uiScale === 'compact' ? 'my-0 h-[44px]' : 'my-0 h-[50px]')
+                            ? `fixed ${topBarPosition === 'bottom' ? 'bottom-3' : 'top-3'} left-4 right-4 z-[99990] ${uiScale === 'compact' ? 'my-0 h-[44px]' : 'my-0 h-[50px]'}`
                             : topBarPosition === 'bottom'
                             ? (uiScale === 'compact' ? 'mt-1.5 mb-0 h-[44px]' : 'mt-3 mb-0 h-[50px]')
                             : (uiScale === 'compact' ? 'mb-1.5 mt-0 h-[44px]' : 'mb-3 mt-0 h-[50px]')
@@ -389,10 +378,19 @@ export default function TopBar() {
                     } transition-[background-color,border-color,box-shadow] duration-300 ${
                     isChromeHidden
                         ? (isBright
-                            ? 'liquid-glass-bright bg-white/82! backdrop-blur-2xl border-black/10! shadow-[0_20px_50px_rgba(0,0,0,0.22)]! text-zinc-900'
-                            : 'liquid-glass-dark bg-[#0c0d14]/80! backdrop-blur-2xl border-white/15! shadow-[0_24px_65px_rgba(0,0,0,0.75)]! text-white')
+                            ? 'sidebar-floating-glass-bright shadow-[0_20px_50px_rgba(0,0,0,0.22)]! text-zinc-900'
+                            : 'sidebar-floating-glass-dark shadow-[0_24px_65px_rgba(0,0,0,0.75)]! text-white')
                         : (isBright ? 'liquid-glass-bright text-zinc-900' : 'liquid-glass-dark text-white')
-                }`}>
+                }`}
+                    style={isChromeHidden ? {
+                        transform: isPeeking
+                            ? 'translate3d(0, 0, 0)'
+                            : (topBarPosition === 'bottom' ? 'translate3d(0, calc(100% + 24px), 0)' : 'translate3d(0, calc(-100% - 24px), 0)'),
+                        transition: 'transform 300ms cubic-bezier(0.16, 1, 0.3, 1)',
+                        pointerEvents: isPeeking ? 'auto' : 'none',
+                        willChange: 'transform'
+                    } : undefined}
+                >
 
                     {/* LEFT BLOCK: Zen Mode, Navigation or Extensions based on sidebarPosition */}
                     {(() => {
@@ -963,7 +961,19 @@ export default function TopBar() {
                         );
                     })()}
                 </div>
-            </div>
-        </>
+    );
+
+    if (isChromeHidden) {
+        return typeof document !== 'undefined' ? createPortal(topBarElement, document.body) : topBarElement;
+    }
+
+    return (
+        <div
+            onMouseEnter={handleTopBarMouseEnter}
+            onMouseLeave={handleTopBarMouseLeave}
+            className="relative z-[60] mt-0 pointer-events-auto"
+        >
+            {topBarElement}
+        </div>
     );
 }
