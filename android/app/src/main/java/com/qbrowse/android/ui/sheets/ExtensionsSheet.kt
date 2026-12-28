@@ -217,10 +217,19 @@ fun ExtensionsSheet(
                 )
             } else {
                 addons.forEach { addon ->
+                    val openAddon: () -> Unit = {
+                        GeckoEngine.openExtension(
+                            context = context,
+                            addon = addon,
+                            onOpenUrl = { url -> onOpenUrl(url) },
+                            onStatusMessage = { msg -> onToast(msg) },
+                        )
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .glassCard(shape = RoundedCornerShape(16.dp), backgroundColor = qColors.surfaceCard)
+                            .bounceClick(enabled = addon.enabled) { openAddon() }
                             .padding(horizontal = 13.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -269,12 +278,7 @@ fun ExtensionsSheet(
                                             backgroundColor = qColors.spaceAccent.copy(alpha = 0.18f),
                                             borderColor = qColors.spaceAccent.copy(alpha = 0.45f),
                                         )
-                                        .bounceClick {
-                                            val opened = GeckoEngine.openExtension(context, addon, onOpenUrl)
-                                            if (!opened) {
-                                                onToast("This add-on runs automatically in the background")
-                                            }
-                                        }
+                                        .bounceClick { openAddon() }
                                         .padding(horizontal = 10.dp, vertical = 5.dp),
                                 ) {
                                     Text(

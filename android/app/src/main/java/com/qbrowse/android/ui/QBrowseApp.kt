@@ -296,6 +296,7 @@ fun QBrowseApp(
     var openTabSwitcherDesktopTabs by remember { mutableStateOf(false) }
     var installedAddons by remember { mutableStateOf<List<com.qbrowse.android.engine.InstalledAddonInfo>>(emptyList()) }
     var activeExtensionPopup by remember { mutableStateOf<Pair<String, org.mozilla.geckoview.GeckoSession>?>(null) }
+    var activeExtensionPopupUrl by remember { mutableStateOf("") }
     var activeWebPrompt by remember { mutableStateOf<com.qbrowse.android.model.WebPromptRequest?>(null) }
 
     fun checkDefaultBrowserHeld(): Boolean = runCatching {
@@ -333,14 +334,21 @@ fun QBrowseApp(
     DisposableEffect(context) {
         com.qbrowse.android.engine.GeckoEngine.onExtensionPopupRequested = { title, session ->
             activeExtensionPopup?.second?.let { old -> runCatching { if (old.isOpen) old.close() } }
+            activeExtensionPopupUrl = ""
             activeExtensionPopup = title to session
+            viewModel.closeSheet()
+        }
+        com.qbrowse.android.engine.GeckoEngine.onExtensionPopupUrlChanged = { url ->
+            activeExtensionPopupUrl = url
         }
         com.qbrowse.android.engine.GeckoEngine.onExtensionPopupCloseRequested = {
             activeExtensionPopup?.second?.let { old -> runCatching { if (old.isOpen) old.close() } }
+            activeExtensionPopupUrl = ""
             activeExtensionPopup = null
         }
         com.qbrowse.android.engine.GeckoEngine.onExtensionOpenTabRequested = { url ->
             activeExtensionPopup?.second?.let { old -> runCatching { if (old.isOpen) old.close() } }
+            activeExtensionPopupUrl = ""
             activeExtensionPopup = null
             viewModel.closeSheet()
             viewModel.newTab(url = url)
@@ -351,6 +359,7 @@ fun QBrowseApp(
         com.qbrowse.android.engine.GeckoEngine.listUserExtensions(context) { installedAddons = it }
         onDispose {
             com.qbrowse.android.engine.GeckoEngine.onExtensionPopupRequested = null
+            com.qbrowse.android.engine.GeckoEngine.onExtensionPopupUrlChanged = null
             com.qbrowse.android.engine.GeckoEngine.onExtensionPopupCloseRequested = null
             com.qbrowse.android.engine.GeckoEngine.onExtensionOpenTabRequested = null
             com.qbrowse.android.engine.GeckoEngine.onExtensionActionsChanged = null
@@ -1763,13 +1772,15 @@ fun QBrowseApp(
                             pwaManifest = activeTab?.id?.let { state.pwaManifestByTabId[it] },
                             installedExtensions = installedAddons,
                             onOpenExtension = { addon ->
-                                val opened = com.qbrowse.android.engine.GeckoEngine.openExtension(context, addon) { url ->
-                                    viewModel.closeSheet()
-                                    viewModel.newTab(url = url)
-                                }
-                                if (!opened) {
-                                    viewModel.showToast("This add-on runs automatically in the background")
-                                }
+                                com.qbrowse.android.engine.GeckoEngine.openExtension(
+                                    context = context,
+                                    addon = addon,
+                                    onOpenUrl = { url ->
+                                        viewModel.closeSheet()
+                                        viewModel.newTab(url = url)
+                                    },
+                                    onStatusMessage = { msg -> viewModel.showToast(msg) },
+                                )
                             },
                             onInstallPwa = {
                                 val tab = activeTab ?: return@QuickMenuSheet
@@ -2545,6 +2556,7 @@ fun QBrowseApp(
                         title = extTitle,
                         onDismiss = {
                             runCatching { if (extSession.isOpen) extSession.close() }
+                            activeExtensionPopupUrl = ""
                             activeExtensionPopup = null
                         },
                         leadingIcon = {
@@ -2555,21 +2567,46 @@ fun QBrowseApp(
                                 modifier = Modifier.size(19.dp),
                             )
                         },
+                        headerActions = {
+                            if (activeExtensionPopupUrl.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        val urlToOpen = activeExtensionPopupUrl
+                                        runCatching { if (extSession.isOpen) extSession.close() }
+                                        activeExtensionPopupUrl = ""
+                                        activeExtensionPopup = null
+                                        viewModel.newTab(url = urlToOpen)
+                                    },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "Open in Tab",
+                                        tint = LocalQBrowseColors.current.spaceAccent,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        },
                     ) {
                         androidx.compose.ui.viewinterop.AndroidView(
                             factory = { ctx ->
                                 org.mozilla.geckoview.GeckoView(ctx).apply {
+                                    setViewBackend(org.mozilla.geckoview.GeckoView.BACKEND_TEXTURE_VIEW)
+                                    extSession.setActive(true)
+                                    extSession.setFocused(true)
                                     setSession(extSession)
                                 }
                             },
                             update = { gv ->
+                                extSession.setActive(true)
+                                extSession.setFocused(true)
                                 if (gv.session !== extSession) {
                                     gv.setSession(extSession)
                                 }
                             },
                             onRelease = { gv ->
                                 runCatching { gv.releaseSession() }
-                                runCatching { if (extSession.isOpen) extSession.close() }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
