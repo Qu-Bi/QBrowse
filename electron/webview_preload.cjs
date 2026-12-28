@@ -67,6 +67,21 @@ const isGoogleAuth = isGoogleAuthTarget(currentHostname) || isGoogleAuthTarget(c
 
 // Authentic Google Chrome desktop stealth hardening: preserve native prototypes & align Client Hints
 let __qbrowseStealthDispatched = false;
+let __qbrowsePrivacySignals = { gpc: true, dnt: true };
+if (!isExtensionPage) {
+    try {
+        const sig = ipcRenderer.sendSync('get-privacy-signals-sync');
+        if (sig && typeof sig === 'object') {
+            __qbrowsePrivacySignals = {
+                gpc: sig.gpc !== false,
+                dnt: sig.dnt !== false
+            };
+        }
+    } catch (_) {}
+}
+const __qbrowseIsHttpWebPage = typeof window !== 'undefined' && window.location && (
+    window.location.protocol === 'https:' || window.location.protocol === 'http:'
+);
 try {
     const chromeFull = String((process && process.versions && process.versions.chrome) || '134.0.0.0').replace(/[^0-9.]/g, '') || '134.0.0.0';
     const chromeMajor = chromeFull.split('.')[0] || '134';
@@ -259,6 +274,38 @@ try {
                     try { delete winProto.IdentityCredential; } catch (_) {}
                     try { delete winProto.FederatedCredential; } catch (_) {}
                 } catch (_) {}
+
+                // 3b. Expose Global Privacy Control (GPC) & Do Not Track (DNT) signals on HTTP/HTTPS pages
+                if (${Boolean(__qbrowseIsHttpWebPage)} && typeof Navigator !== 'undefined' && Navigator.prototype) {
+                    if (${Boolean(__qbrowsePrivacySignals.gpc)}) {
+                        try {
+                            const gpcGetter = function globalPrivacyControl() {
+                                return true;
+                            };
+                            try { Object.defineProperty(gpcGetter, 'name', { value: 'get globalPrivacyControl', configurable: true }); } catch (_) {}
+                            maskNative(gpcGetter, 'get globalPrivacyControl');
+                            Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', {
+                                get: gpcGetter,
+                                configurable: true,
+                                enumerable: true
+                            });
+                        } catch (_) {}
+                    }
+                    if (${Boolean(__qbrowsePrivacySignals.dnt)}) {
+                        try {
+                            const dntGetter = function doNotTrack() {
+                                return '1';
+                            };
+                            try { Object.defineProperty(dntGetter, 'name', { value: 'get doNotTrack', configurable: true }); } catch (_) {}
+                            maskNative(dntGetter, 'get doNotTrack');
+                            Object.defineProperty(Navigator.prototype, 'doNotTrack', {
+                                get: dntGetter,
+                                configurable: true,
+                                enumerable: true
+                            });
+                        } catch (_) {}
+                    }
+                }
 
                 // 4. HTML5 Tokenizer spec compatibility for HTML5Test only (never mutate Element.prototype.innerHTML on auth/general sites)
                 if (${enableHtml5TestShim}) {

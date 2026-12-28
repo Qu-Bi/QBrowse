@@ -278,6 +278,7 @@ const defaultSettings = {
     isolation: false,
     webrtc: true,
     dnt: true,
+    gpc: true,
     block3rdParty: false,
     clearOnExit: false,
     hardware: true,

@@ -468,6 +468,6 @@ jobs:
           node scripts/generate-aur-pkgbuild.cjs --version "$VERSION" --sha256 "$SHA256" --outdir aur-repo
           cd aur-repo
           git config user.name "QuBI"
-          git config user.email "qu@qubirpi3b.tk"
+          git config user.email "qu@qubi.uk"
           git add PKGBUILD .SRCINFO
           GIT_SSH_COMMAND="ssh -i ~/.ssh/aur_key -o IdentitiesOnly=yes" bash -c 'git diff --cached --quiet || (git commit -m "Update to '"${VERSION}"'" && git push)'

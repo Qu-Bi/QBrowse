@@ -23,7 +23,7 @@ function main() {
   const pkgrel = Number.isFinite(parsedPkgrel) && parsedPkgrel > 0 ? parsedPkgrel : 1;
   const sha256 = args.sha256 || 'SKIP';
 
-  const pkgbuild = `# Maintainer: QuBI <qu@qubirpi3b.tk>
+  const pkgbuild = `# Maintainer: QuBI <qu@qubi.uk>
 pkgname=qbrowse-bin
 pkgver=${version}
 pkgrel=${pkgrel}

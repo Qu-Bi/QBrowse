@@ -5,7 +5,7 @@
   "description": "Privacy-first desktop browser powered by an in-process Rust core, with isolated spaces, built-in Tor, local AI, BitTorrent, and zero-knowledge sync.",
   "author": {
     "name": "QuBI",
-    "email": "qu@qubirpi3b.tk"
+    "email": "qu@qubi.uk"
   },
   "private": false,
   "license": "MIT",
@@ -30,7 +30,7 @@
     "build:all": "npm run build && electron-builder build -w -l --x64 --publish never",
     "build:installer": "node scripts/build-installer.cjs",
     "lint": "eslint src electron scripts",
-    "test:unit": "node tests/sync_lww.test.mjs && node tests/zoom_pinch.test.mjs && node tests/tab_switcher.test.mjs && node tests/performance_helpers.test.mjs && node tests/electron_update.test.mjs",
+    "test:unit": "node tests/sync_lww.test.mjs && node tests/zoom_pinch.test.mjs && node tests/tab_switcher.test.mjs && node tests/performance_helpers.test.mjs && node tests/electron_update.test.mjs && node tests/privacy_signals.test.mjs",
     "test:smoke": "node scripts/run-smoke-test.cjs"
   },
   "dependencies": {
@@ -180,7 +180,7 @@
       "artifactName": "${productName}-${version}-${arch}.${ext}",
       "category": "Network;WebBrowser;",
       "icon": "icon.png",
-      "maintainer": "QuBI <qu@qubirpi3b.tk>",
+      "maintainer": "QuBI <qu@qubi.uk>",
       "vendor": "QuBI",
       "synopsis": "Privacy-first desktop browser with Rust core, Tor, local AI, and sync",
       "description": "Privacy-first desktop browser powered by an in-process Rust core, with isolated spaces, built-in Tor, local AI, BitTorrent, and zero-knowledge sync.",

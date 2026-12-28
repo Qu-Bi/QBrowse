@@ -54,6 +54,7 @@ object GeckoEngine {
             .consoleOutput(false)
             .javaScriptEnabled(true)
             .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_DARK)
+            .globalPrivacyControlEnabled(true)
             .webFontsEnabled(true)
             .automaticFontSizeAdjustment(true)
             .extensionsWebAPIEnabled(true)

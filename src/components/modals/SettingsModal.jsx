@@ -1308,7 +1308,7 @@ const SettingsModalContent = () => {
             category: 'Preferences',
             categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
             localizedKeywords: t('cfg.navKeywords.privacy', null, ''),
-            keywords: ['tor', 'onion', 'ghost', 'incognito', 'doh', 'dns over https', 'history', 'cache', 'clear browsing data', 'vault', 'passwords', 'autofill', 'https', 'telemetry', 'webrtc', 'leak']
+            keywords: ['tor', 'onion', 'ghost', 'incognito', 'doh', 'dns over https', 'history', 'cache', 'clear browsing data', 'vault', 'passwords', 'autofill', 'https', 'telemetry', 'webrtc', 'leak', 'gpc', 'global privacy control', 'privacy signals', 'dnt', 'do not track']
         },
         {
             id: 'cookies',
@@ -1442,7 +1442,7 @@ const SettingsModalContent = () => {
             setPrivacySubTab('vault');
         } else if (/(tor|onion|sync|cloud|clear|browsing data|history|cache)/.test(trimmedQuery)) {
             setPrivacySubTab('data');
-        } else if (/(shield|https|isolation|sandbox|webrtc|dnt|do not track)/.test(trimmedQuery)) {
+        } else if (/(shield|https|isolation|sandbox|webrtc|dnt|do not track|gpc|global privacy|privacy signal)/.test(trimmedQuery)) {
             setPrivacySubTab('protection');
         }
     }, [trimmedQuery]);

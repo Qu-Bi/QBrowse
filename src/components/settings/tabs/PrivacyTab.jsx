@@ -299,9 +299,9 @@ export default function PrivacyTab(props) {
                             ]}
                             value={
                                 settings.privacyLevel || (
-                                    (settings.httpsOnly && settings.isolation && settings.webrtc && settings.dnt)
+                                    (settings.httpsOnly && settings.isolation && settings.webrtc && settings.gpc !== false && settings.dnt)
                                         ? 'strict'
-                                        : (settings.httpsOnly && !settings.isolation && settings.webrtc && settings.dnt)
+                                        : (settings.httpsOnly && !settings.isolation && settings.webrtc && settings.gpc !== false && settings.dnt)
                                             ? 'standard'
                                             : 'custom'
                                 )
@@ -312,6 +312,7 @@ export default function PrivacyTab(props) {
                                     setSettingValue('httpsOnly', true);
                                     setSettingValue('isolation', false);
                                     setSettingValue('webrtc', true);
+                                    setSettingValue('gpc', true);
                                     setSettingValue('dnt', true);
                                     showToast(t('cfg.privacy.toastShieldStandard', null, 'Privacy Shield: Standard profile applied'));
                                 } else if (level === 'strict') {
@@ -319,6 +320,7 @@ export default function PrivacyTab(props) {
                                     setSettingValue('httpsOnly', true);
                                     setSettingValue('isolation', true);
                                     setSettingValue('webrtc', true);
+                                    setSettingValue('gpc', true);
                                     setSettingValue('dnt', true);
                                     showToast(t('cfg.privacy.toastShieldStrict', null, 'Privacy Shield: Strict profile applied'));
                                 } else {
@@ -363,15 +365,37 @@ export default function PrivacyTab(props) {
                         />
                     </SettingCard>
 
-                    <SettingCard icon={Eye} title={t('cfg.privacy.dntTitle', null, "Send 'Do Not Track' (DNT) Header")} description={t('cfg.privacy.dntDesc', null, 'Request that web networks and advertisers omit cross-site tracking.')}>
-                        <SettingToggle
-                            isChecked={!!settings.dnt}
-                            onToggle={() => {
-                                setSettingValue('privacyLevel', 'custom');
-                                toggleSetting('dnt');
-                            }}
-                        />
-                    </SettingCard>
+                    <div className={`rounded-2xl border p-5 transition-all duration-200 space-y-3 ${isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'
+                        }`}>
+                        <div>
+                            <h4 className={`text-sm font-semibold tracking-tight ${isBright ? 'text-zinc-900' : 'text-white'}`}>
+                                {t('cfg.privacy.privacySignalsTitle', null, 'Privacy Signals')}
+                            </h4>
+                            <p className={`text-xs mt-0.5 leading-snug ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>
+                                {t('cfg.privacy.privacySignalsNote', null, 'Privacy signals communicate your preferences, but do not determine how websites act. Global Privacy Control is more likely to be respected than Do Not Track.')}
+                            </p>
+                        </div>
+
+                        <SettingCard icon={ShieldCheck} title={t('cfg.privacy.gpcTitle', null, 'Global Privacy Control (GPC)')} description={t('cfg.privacy.gpcDesc', null, 'Tell websites not to sell or share your personal data (Sec-GPC: 1 & navigator.globalPrivacyControl).')}>
+                            <SettingToggle
+                                isChecked={settings.gpc !== false}
+                                onToggle={() => {
+                                    setSettingValue('privacyLevel', 'custom');
+                                    setSettingValue('gpc', settings.gpc === false);
+                                }}
+                            />
+                        </SettingCard>
+
+                        <SettingCard icon={Eye} title={t('cfg.privacy.dntTitle', null, "Send 'Do Not Track' (DNT) Header")} description={t('cfg.privacy.dntDesc', null, 'Request that web networks and advertisers omit cross-site tracking.')}>
+                            <SettingToggle
+                                isChecked={!!settings.dnt}
+                                onToggle={() => {
+                                    setSettingValue('privacyLevel', 'custom');
+                                    toggleSetting('dnt');
+                                }}
+                            />
+                        </SettingCard>
+                    </div>
                 </div>
             )}
 

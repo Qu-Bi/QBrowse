@@ -11,6 +11,7 @@ let shieldConfig = {
   blockAnnoyances: true,
   stripTrackingParams: true,
   sendDnt: true,
+  sendGpc: true,
   pausedDomains: [],
   customBlockedDomains: [],
 };
@@ -127,6 +128,7 @@ try {
         blockAnnoyances: msg.blockAnnoyances !== false,
         stripTrackingParams: msg.stripTrackingParams !== false,
         sendDnt: msg.sendDnt !== false,
+        sendGpc: msg.sendGpc !== false,
         pausedDomains: Array.isArray(msg.pausedDomains) ? msg.pausedDomains : [],
         customBlockedDomains: Array.isArray(msg.customBlockedDomains) ? msg.customBlockedDomains : [],
       };
@@ -233,16 +235,32 @@ if (browser.webRequest && browser.webRequest.onBeforeRequest) {
 if (browser.webRequest && browser.webRequest.onBeforeSendHeaders) {
   browser.webRequest.onBeforeSendHeaders.addListener(
     (details) => {
-      if (!shieldConfig.enabled || !shieldConfig.sendDnt || !details || !Array.isArray(details.requestHeaders)) {
+      if (!details || !details.url || !Array.isArray(details.requestHeaders)) {
         return {};
       }
-      if (isPagePaused(details)) return {};
+      if (!details.url.startsWith("http://") && !details.url.startsWith("https://")) {
+        return {};
+      }
+      if (!shieldConfig.sendDnt && !shieldConfig.sendGpc) {
+        return {};
+      }
       const headers = details.requestHeaders.slice();
-      const hasDnt = headers.some((h) => h.name && h.name.toLowerCase() === "dnt");
-      const hasGpc = headers.some((h) => h.name && h.name.toLowerCase() === "sec-gpc");
-      if (!hasDnt) headers.push({ name: "DNT", value: "1" });
-      if (!hasGpc) headers.push({ name: "Sec-GPC", value: "1" });
-      return { requestHeaders: headers };
+      let changed = false;
+      if (shieldConfig.sendDnt) {
+        const hasDnt = headers.some((h) => h.name && h.name.toLowerCase() === "dnt");
+        if (!hasDnt) {
+          headers.push({ name: "DNT", value: "1" });
+          changed = true;
+        }
+      }
+      if (shieldConfig.sendGpc) {
+        const hasGpc = headers.some((h) => h.name && h.name.toLowerCase() === "sec-gpc");
+        if (!hasGpc) {
+          headers.push({ name: "Sec-GPC", value: "1" });
+          changed = true;
+        }
+      }
+      return changed ? { requestHeaders: headers } : {};
     },
     { urls: ["<all_urls>"] },
     ["blocking", "requestHeaders"]

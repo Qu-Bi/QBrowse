@@ -193,6 +193,24 @@ function buildChromeSecChUaHeader(existingHeaderVal, versionStr, defaultGreaseVe
 }
 
 
+function applyPrivacySignalHeaders(requestHeaders, reqUrl, settingsStore) {
+    if (!requestHeaders || typeof requestHeaders !== 'object') return;
+    const urlStr = String(reqUrl || '');
+    if (!urlStr.startsWith('http://') && !urlStr.startsWith('https://')) return;
+
+    if (settingsStore?.gpc !== false) {
+        setHeaderCaseInsensitive(requestHeaders, 'Sec-GPC', '1');
+    } else {
+        deleteHeadersCaseInsensitive(requestHeaders, 'sec-gpc');
+    }
+
+    if (settingsStore?.dnt !== false) {
+        setHeaderCaseInsensitive(requestHeaders, 'DNT', '1');
+    } else {
+        deleteHeadersCaseInsensitive(requestHeaders, 'dnt');
+    }
+}
+
 function createHeadersPrivacy(ctx) {
     const { webContents, isGoogleAuthUrl, CHROME_USER_AGENT, CHROME_VERSION, extensionDnrEngine } = ctx;
 
@@ -310,9 +328,7 @@ function createHeadersPrivacy(ctx) {
                 setHeaderCaseInsensitive(details.requestHeaders, existingFullVer.key, `"${CHROME_VERSION}"`);
             }
 
-            if (ctx.settingsStore.dnt !== false) {
-                setHeaderCaseInsensitive(details.requestHeaders, 'DNT', '1');
-            }
+            applyPrivacySignalHeaders(details.requestHeaders, reqUrl, ctx.settingsStore);
 
             // Prompt SSR websites with the effective color scheme (including Windows OS dark mode)
             if (isTrustworthyOrigin && (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame')) {
@@ -395,5 +411,6 @@ module.exports = {
     getHeaderCaseInsensitive,
     setHeaderCaseInsensitive,
     buildChromeSecChUaHeader,
+    applyPrivacySignalHeaders,
     createHeadersPrivacy
 };

@@ -2,7 +2,7 @@ export const QBROWSE_META = {
     name: 'QBrowse',
     version: '1.4.3',
     author: 'QuBI',
-    contactEmail: 'qu@qubirpi3b.tk',
+    contactEmail: 'qu@qubi.uk',
     license: 'MIT',
     lastUpdated: 'November 2026'
 };

@@ -537,6 +537,13 @@ ipcMain.on('get-dialog-port', (event) => {
     event.returnValue = { port: localDialogPort, token: localDialogAuthToken };
 });
 
+ipcMain.on('get-privacy-signals-sync', (event) => {
+    event.returnValue = {
+        gpc: settingsStore?.gpc !== false,
+        dnt: settingsStore?.dnt !== false
+    };
+});
+
 // Suppress internal native OS message boxes and route alerts/confirms through in-tab custom sheets
 const originalShowMessageBoxSync = dialog.showMessageBoxSync;
 const originalShowMessageBox = dialog.showMessageBox;

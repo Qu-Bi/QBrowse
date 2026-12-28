@@ -5,6 +5,7 @@ import com.qbrowse.android.model.BrowserUiState
 import com.qbrowse.android.model.HistoryEntry
 import com.qbrowse.android.model.PinnedSite
 import com.qbrowse.android.model.RecentSearchEntry
+import com.qbrowse.android.model.ShieldSettings
 import com.qbrowse.android.model.SpaceType
 import com.qbrowse.android.model.TorrentSearchEngine
 import org.junit.Assert.assertEquals
@@ -74,5 +75,20 @@ class WorkspaceAndPrivacyTest {
         assertEquals(TorrentSearchEngine.DUCKDUCKGO_ONION, state.torrentSearchEngine)
         assertTrue(state.torrentSearchEngine.isOnion)
         assertTrue(state.torrentSearchEngine.searchUrlTemplate.contains(".onion"))
+    }
+
+    @Test
+    fun shieldSettings_gpcAndDntDefaultOnAndToggleIndependently() {
+        val defaults = ShieldSettings()
+        assertTrue(defaults.sendGpc)
+        assertTrue(defaults.sendDnt)
+
+        val gpcOff = defaults.copy(sendGpc = false)
+        assertFalse(gpcOff.sendGpc)
+        assertTrue(gpcOff.sendDnt)
+
+        val dntOff = defaults.copy(sendDnt = false)
+        assertTrue(dntOff.sendGpc)
+        assertFalse(dntOff.sendDnt)
     }
 }

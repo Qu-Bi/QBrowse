@@ -34,6 +34,6 @@ You can customize these options under **Settings → Accessibility**:
 If you encounter an accessibility barrier in QBrowse or have suggestions to improve usability, please let us know:
 
 - **GitHub Issues:** [Open a Bug Report](https://github.com/Qu-Bi/QBrowse/issues/new?template=bug_report.yml) with the `accessibility` mention.
-- **Email:** **qu@qubirpi3b.tk**
+- **Email:** **qu@qubi.uk**
 
 We aim to review and respond to accessibility reports promptly.
