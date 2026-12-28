@@ -907,8 +907,136 @@
         window.dispatchEvent(new CustomEvent("qb_wa_res_" + waToken, { detail: cloned }));
         break;
       }
+      case "detectPwa":
+        detectWebAppManifest();
+        break;
     }
   });
+
+  function resolveUrlSafe(raw, base) {
+    try {
+      return raw ? new URL(raw, base).href : "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function pickBestManifestIcon(manifestIcons, manifestUrl) {
+    const candidates = [];
+    if (Array.isArray(manifestIcons)) {
+      for (const ic of manifestIcons) {
+        if (!ic || !ic.src) continue;
+        const src = resolveUrlSafe(ic.src, manifestUrl || location.href);
+        if (!src) continue;
+        const type = String(ic.type || "").toLowerCase();
+        const isSvg = type.includes("svg") || /\.svg(\?|$)/i.test(src);
+        let maxSize = 0;
+        const sizes = String(ic.sizes || "").toLowerCase();
+        if (sizes === "any") {
+          maxSize = 512;
+        } else {
+          for (const part of sizes.split(/\s+/)) {
+            const w = parseInt(part.split("x")[0], 10);
+            if (!isNaN(w) && w > maxSize) maxSize = w;
+          }
+        }
+        const purpose = String(ic.purpose || "any").toLowerCase();
+        const score = (isSvg ? -100 : 100) + (purpose.includes("maskable") ? 15 : 0) + Math.min(maxSize, 1024);
+        candidates.push({ src, score });
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    if (candidates.length > 0) return candidates[0].src;
+
+    const apple = document.querySelector('link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]');
+    if (apple && apple.getAttribute("href")) {
+      return resolveUrlSafe(apple.getAttribute("href"), location.href);
+    }
+    const fav = document.querySelector('link[rel~="icon"][href]');
+    if (fav && fav.getAttribute("href")) {
+      return resolveUrlSafe(fav.getAttribute("href"), location.href);
+    }
+    return "";
+  }
+
+  let lastDetectedPwaHref = "";
+  async function detectWebAppManifest() {
+    if (location.protocol !== "https:" && location.protocol !== "http:") return;
+    const href = location.href;
+    if (href === lastDetectedPwaHref && document.readyState !== "complete") return;
+    lastDetectedPwaHref = href;
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    const fallbackTheme = (metaTheme && metaTheme.getAttribute("content") || "").trim();
+    const linkEl = document.querySelector('link[rel="manifest"][href]');
+    let manifestUrl = linkEl ? resolveUrlSafe(linkEl.getAttribute("href"), href) : "";
+    let manifestJson = null;
+
+    if (manifestUrl) {
+      try {
+        const res = await fetch(manifestUrl, { credentials: "include" });
+        if (res.ok) {
+          manifestJson = await res.json();
+        }
+      } catch (_) {
+        try {
+          const res2 = await fetch(manifestUrl, { credentials: "omit" });
+          if (res2.ok) {
+            manifestJson = await res2.json();
+          }
+        } catch (_) {}
+      }
+    }
+
+    const base = manifestUrl || href;
+    const rawName = manifestJson && typeof manifestJson.name === "string" ? manifestJson.name.trim() : "";
+    const rawShort = manifestJson && typeof manifestJson.short_name === "string" ? manifestJson.short_name.trim() : "";
+    const name = rawName || rawShort || document.title || location.hostname;
+    const shortName = rawShort || rawName || document.title || location.hostname;
+    const startUrl = manifestJson && manifestJson.start_url ? resolveUrlSafe(manifestJson.start_url, base) : href;
+    const scope = manifestJson && manifestJson.scope ? resolveUrlSafe(manifestJson.scope, base) : resolveUrlSafe(".", startUrl);
+    const display = manifestJson && typeof manifestJson.display === "string"
+      ? manifestJson.display.toLowerCase().trim()
+      : "browser";
+    const themeColor = (manifestJson && typeof manifestJson.theme_color === "string" && manifestJson.theme_color.trim())
+      ? manifestJson.theme_color.trim()
+      : fallbackTheme;
+    const backgroundColor = (manifestJson && typeof manifestJson.background_color === "string")
+      ? manifestJson.background_color.trim()
+      : "";
+    const iconUrl = pickBestManifestIcon(manifestJson ? manifestJson.icons : null, base);
+    const hasIcon = Boolean(iconUrl);
+    const isInstallablePwa = Boolean(
+      manifestJson &&
+      (rawName || rawShort) &&
+      (display === "standalone" || display === "fullscreen" || display === "minimal-ui" || hasIcon)
+    );
+
+    try {
+      port.postMessage({
+        type: "pwaManifest",
+        url: href,
+        isInstallablePwa,
+        manifestUrl,
+        name,
+        shortName,
+        startUrl: startUrl || href,
+        scope: scope || startUrl || href,
+        display: display || "standalone",
+        themeColor,
+        backgroundColor,
+        iconUrl,
+      });
+    } catch (_) {}
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      setTimeout(detectWebAppManifest, 250);
+    }, { once: true });
+  } else {
+    setTimeout(detectWebAppManifest, 250);
+  }
 
   port.postMessage({ type: "ready", url: location.href });
 })();

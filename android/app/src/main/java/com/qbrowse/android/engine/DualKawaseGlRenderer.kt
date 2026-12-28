@@ -433,6 +433,57 @@ class DualKawaseGlRenderer(
         scheduleFrame()
     }
 
+    fun onSessionSwitched() {
+        if (released.get() || !started.get()) return
+        blurDirty.set(true)
+        overlayDirty.set(true)
+        scheduleFrame()
+    }
+
+    fun recreateGeckoSurface() {
+        if (released.get() || !started.get()) return
+        glHandler.post {
+            if (released.get() || !isReady) return@post
+            if (eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT) {
+                val targetSurf = if (windowSurface != EGL14.EGL_NO_SURFACE) windowSurface else pbufferSurface
+                if (targetSurf != EGL14.EGL_NO_SURFACE) {
+                    EGL14.eglMakeCurrent(eglDisplay, targetSurf, targetSurf, eglContext)
+                }
+            }
+            runCatching { geckoSurface?.release() }
+            geckoSurface = null
+            runCatching { geckoSurfaceTexture?.setOnFrameAvailableListener(null) }
+            runCatching { geckoSurfaceTexture?.release() }
+            geckoSurfaceTexture = null
+            hasGeckoFrame = false
+            blurTexValid = false
+            blurDirty.set(true)
+            overlayDirty.set(true)
+            if (oesTexId != 0 && viewportW > 0 && viewportH > 0) {
+                val st = SurfaceTexture(oesTexId)
+                st.setDefaultBufferSize(viewportW, viewportH)
+                st.setOnFrameAvailableListener(
+                    {
+                        geckoFramePending.set(true)
+                        scheduleFrame()
+                    },
+                    glHandler,
+                )
+                val newSurf = Surface(st)
+                geckoSurfaceTexture = st
+                geckoSurface = newSurf
+                val w = viewportW
+                val h = viewportH
+                mainHandler.post {
+                    if (!released.get()) {
+                        onGeckoSurfaceReady(newSurf, w, h)
+                    }
+                }
+            }
+            scheduleFrame()
+        }
+    }
+
     fun release() {
         if (!released.compareAndSet(false, true)) return
         registry.setOnChangedListener(null)

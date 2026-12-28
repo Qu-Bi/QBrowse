@@ -35,6 +35,7 @@ object TabThumbnailCache {
     private val lruOrder = mutableListOf<Long>()
 
     fun put(tabId: Long, bitmap: Bitmap) {
+        if (bitmap.isRecycled) return
         lruOrder.remove(tabId)
         lruOrder.add(tabId)
         map[tabId] = bitmap
@@ -44,7 +45,7 @@ object TabThumbnailCache {
         }
     }
 
-    fun get(tabId: Long): Bitmap? = map[tabId]
+    fun get(tabId: Long): Bitmap? = map[tabId]?.takeUnless { it.isRecycled }
 
     fun remove(tabId: Long) {
         lruOrder.remove(tabId)

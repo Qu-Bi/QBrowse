@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,6 +137,11 @@ fun MorphingBottomPill(
 ) {
     val qColors = LocalQBrowseColors.current
     val haptics = rememberQBrowseHaptics()
+    val latestSwipeTabsEnabled by rememberUpdatedState(swipeTabsEnabled)
+    val latestOnSwipeTab by rememberUpdatedState(onSwipeTab)
+    val latestOnPillStateChange by rememberUpdatedState(onPillStateChange)
+    val latestOnOpenTabSwitcher by rememberUpdatedState(onOpenTabSwitcher)
+    val latestOnGesturePulse by rememberUpdatedState(onGesturePulse)
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
     val animatedOffsetX by animateFloatAsState(
@@ -249,7 +255,7 @@ fun MorphingBottomPill(
                         onDragStart = {
                             dragX = 0f
                             dragY = 0f
-                            onGesturePulse()
+                            latestOnGesturePulse()
                         },
                         onDragCancel = {
                             dragX = 0f
@@ -261,24 +267,24 @@ fun MorphingBottomPill(
                             val expandSwipe = if (isTop) dragY > 0f else dragY < 0f
                             if (absY > absX && absY > 34f) {
                                 haptics.pillSnap()
-                                onGesturePulse()
+                                latestOnGesturePulse()
                                 if (expandSwipe) {
                                     when (pillState) {
-                                        PillState.COLLAPSED -> onPillStateChange(PillState.MINIMAL)
-                                        PillState.MINIMAL -> onPillStateChange(PillState.DOCK_EXPANDED)
-                                        PillState.DOCK_EXPANDED -> onOpenTabSwitcher()
+                                        PillState.COLLAPSED -> latestOnPillStateChange(PillState.MINIMAL)
+                                        PillState.MINIMAL -> latestOnPillStateChange(PillState.DOCK_EXPANDED)
+                                        PillState.DOCK_EXPANDED -> latestOnOpenTabSwitcher()
                                     }
                                 } else {
                                     when (pillState) {
-                                        PillState.DOCK_EXPANDED -> onPillStateChange(PillState.MINIMAL)
-                                        PillState.MINIMAL -> onPillStateChange(PillState.COLLAPSED)
+                                        PillState.DOCK_EXPANDED -> latestOnPillStateChange(PillState.MINIMAL)
+                                        PillState.MINIMAL -> latestOnPillStateChange(PillState.COLLAPSED)
                                         PillState.COLLAPSED -> Unit
                                     }
                                 }
-                            } else if (swipeTabsEnabled && absX > absY && absX > 52f && pillState != PillState.COLLAPSED) {
+                            } else if (latestSwipeTabsEnabled && absX > absY && absX > 52f && pillState != PillState.COLLAPSED) {
                                 haptics.pillSnap()
-                                onGesturePulse()
-                                if (dragX < 0f) onSwipeTab(1) else onSwipeTab(-1)
+                                latestOnGesturePulse()
+                                if (dragX < 0f) latestOnSwipeTab(1) else latestOnSwipeTab(-1)
                             }
                             dragX = 0f
                             dragY = 0f
@@ -290,7 +296,7 @@ fun MorphingBottomPill(
                             val now = System.currentTimeMillis()
                             if (now - lastPulseMs >= 48L) {
                                 lastPulseMs = now
-                                onGesturePulse()
+                                latestOnGesturePulse()
                             }
                         },
                     )

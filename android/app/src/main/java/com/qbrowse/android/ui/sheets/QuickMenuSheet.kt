@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
@@ -73,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import com.qbrowse.android.i18n.LocalQStrings
 import com.qbrowse.android.media.MediaPlaybackController
 import com.qbrowse.android.model.ActiveSheet
+import com.qbrowse.android.model.WebAppManifestInfo
 import com.qbrowse.android.model.extractHost
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
@@ -101,6 +103,8 @@ fun QuickMenuSheet(
     blockedCount: Int = 0,
     pageZoomPercent: Int = 100,
     isBookmarked: Boolean = false,
+    pwaManifest: WebAppManifestInfo? = null,
+    onInstallPwa: () -> Unit = {},
     onNewTab: () -> Unit,
     onToggleShield: () -> Unit,
     onToggleSmartDark: () -> Unit,
@@ -393,6 +397,42 @@ fun QuickMenuSheet(
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = "Zoom in", tint = qColors.textSecondary, modifier = Modifier.size(14.dp))
                             }
+                        }
+                    }
+
+                    if (pwaManifest?.isInstallablePwa == true) {
+                        val pwaLabel = pwaManifest.shortName.ifBlank { pwaManifest.name }.ifBlank { "App" }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(
+                                    shape = RoundedCornerShape(12.dp),
+                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.14f),
+                                    borderColor = qColors.spaceAccent.copy(alpha = 0.42f),
+                                )
+                                .bounceClick {
+                                    onInstallPwa()
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.InstallMobile,
+                                contentDescription = null,
+                                tint = qColors.spaceAccent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Install $pwaLabel",
+                                color = qColors.spaceAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

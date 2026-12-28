@@ -174,6 +174,7 @@ import com.qbrowse.android.model.PasskeyPromptRequest
 import com.qbrowse.android.model.PillState
 import com.qbrowse.android.model.SitePermissionType
 import com.qbrowse.android.model.SpaceType
+import com.qbrowse.android.model.WebAppManifestInfo
 import com.qbrowse.android.model.WebContextMenuRequest
 import com.qbrowse.android.model.WebPermissionPromptRequest
 import com.qbrowse.android.model.extractHost
@@ -482,6 +483,7 @@ fun QBrowseApp(
         val coroutineScope = rememberCoroutineScope()
         val haptics = rememberQBrowseHaptics()
         var pendingPasskeyPrompt by remember { mutableStateOf<PasskeyPromptRequest?>(null) }
+        var pendingInstallPwaManifest by remember { mutableStateOf<WebAppManifestInfo?>(null) }
         val pendingSitePermissions = remember { mutableStateListOf<WebPermissionPromptRequest>() }
         val activeSitePermissionPrompt = pendingSitePermissions.firstOrNull()
         var isPillHiddenByGesture by remember { mutableStateOf(false) }
@@ -502,6 +504,7 @@ fun QBrowseApp(
                 state.webContextMenu != null ||
                 state.pendingSaveCredential != null ||
                 pendingPasskeyPrompt != null ||
+                pendingInstallPwaManifest != null ||
                 activeSitePermissionPrompt != null
             )
         val activePageError = activeTab?.id?.let { state.pageErrorsByTabId[it] }
@@ -920,6 +923,9 @@ fun QBrowseApp(
                         onRequestSitePermission = { req -> pendingSitePermissions.add(req) },
                         onRememberSitePermissions = { host, keys, allowed ->
                             viewModel.setSitePermissionsForHost(host, keys, allowed)
+                        },
+                        onPwaManifestDetected = { id, info ->
+                            viewModel.onPwaManifestDetected(id, info)
                         },
                         modifier = Modifier
                             .fillMaxSize()
@@ -1673,6 +1679,12 @@ fun QBrowseApp(
                             blockedCount = activeTab?.blockedCount ?: 0,
                             pageZoomPercent = state.pageZoomPercent,
                             isBookmarked = isCurrentBookmarked,
+                            pwaManifest = activeTab?.id?.let { state.pwaManifestByTabId[it] },
+                            onInstallPwa = {
+                                val tab = activeTab ?: return@QuickMenuSheet
+                                pendingInstallPwaManifest = state.pwaManifestByTabId[tab.id]
+                                    ?: viewModel.buildFallbackPwaManifest(tab)
+                            },
                             onNewTab = { viewModel.newTab() },
                             onToggleShield = { viewModel.setShieldEnabled(!state.shieldEnabled) },
                             onToggleSmartDark = { viewModel.setSmartDarkEnabled(!state.smartDarkEnabled) },
@@ -1734,6 +1746,10 @@ fun QBrowseApp(
                         )
                         ActiveSheet.SETTINGS -> SettingsSheet(
                             qSyncAccount = state.qSyncAccount,
+                            qSyncProfile = state.qSyncProfile,
+                            installedPwas = state.installedPwas,
+                            onLaunchPwa = { viewModel.launchInstalledPwa(it) },
+                            onRemovePwa = { viewModel.removeInstalledPwa(it) },
                             searchEngine = state.searchEngine,
                             torrentSearchEngine = state.torrentSearchEngine,
                             tabSwitcherLayout = state.tabSwitcherLayout,
@@ -1954,6 +1970,12 @@ fun QBrowseApp(
                             isBookmarked = isCurrentBookmarked,
                             isTorActive = state.isTorActive,
                             torState = state.torState,
+                            pwaManifest = activeTab?.id?.let { state.pwaManifestByTabId[it] },
+                            onInstallPwa = {
+                                val tab = activeTab ?: return@SiteInfoSheet
+                                pendingInstallPwaManifest = state.pwaManifestByTabId[tab.id]
+                                    ?: viewModel.buildFallbackPwaManifest(tab)
+                            },
                             onTogglePauseSite = { host -> viewModel.togglePauseShieldForHost(host) },
                             onPauseSiteTemporarily = { host, mins -> viewModel.pauseShieldTemporarily(host, mins) },
                             onResumeShieldForSite = { host -> viewModel.resumeShieldForHost(host) },
@@ -2455,7 +2477,155 @@ fun QBrowseApp(
                         onDone = { pendingSitePermissions.remove(req) },
                     )
                 }
+
+                // Liquid Glass Install PWA / Add to Home Screen Modal
+                pendingInstallPwaManifest?.let { manifest ->
+                    InstallPwaDialog(
+                        manifest = manifest,
+                        onInstall = { chosenName ->
+                            viewModel.installPwa(manifest, chosenName)
+                            pendingInstallPwaManifest = null
+                        },
+                        onDismiss = { pendingInstallPwaManifest = null },
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun InstallPwaDialog(
+    manifest: WebAppManifestInfo,
+    onInstall: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    val initialName = remember(manifest.startUrl) {
+        manifest.shortName.ifBlank { manifest.name }.ifBlank { extractHost(manifest.startUrl) }.take(28)
+    }
+    var appName by remember(manifest.startUrl) { mutableStateOf(initialName) }
+    val modeLabel = when {
+        !manifest.isInstallablePwa -> "Web Shortcut"
+        manifest.display.equals("fullscreen", true) -> "Fullscreen App"
+        manifest.display.equals("minimal-ui", true) -> "Minimal UI App"
+        else -> "Standalone App"
+    }
+
+    GlassModalDialog(
+        title = if (manifest.isInstallablePwa) "Install App" else "Add to Home Screen",
+        onDismiss = onDismiss,
+        confirmLabel = if (manifest.isInstallablePwa) "Install" else "Add",
+        confirmEnabled = appName.isNotBlank(),
+        onConfirm = { onInstall(appName.trim()) },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassCard(
+                        shape = RoundedCornerShape(16.dp),
+                        backgroundColor = qColors.surfaceCard,
+                        borderColor = qColors.uniformBorder,
+                    )
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (manifest.iconUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(manifest.iconUrl)
+                            .size(128)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.06f)),
+                    )
+                } else {
+                    FaviconImage(
+                        url = manifest.startUrl,
+                        title = appName,
+                        size = 46.dp,
+                        cornerRadius = 12.dp,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = extractHost(manifest.startUrl),
+                        color = qColors.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .glassCard(
+                                shape = RoundedCornerShape(999.dp),
+                                backgroundColor = qColors.spaceAccent.copy(alpha = 0.14f),
+                                borderColor = qColors.spaceAccent.copy(alpha = 0.38f),
+                            )
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = modeLabel,
+                            color = qColors.spaceAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
+            BasicTextField(
+                value = appName,
+                onValueChange = { appName = it.take(32) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (appName.isNotBlank()) onInstall(appName.trim())
+                    },
+                ),
+                textStyle = TextStyle(
+                    color = qColors.textPrimary,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                cursorBrush = SolidColor(qColors.spaceAccent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glassCard(
+                        shape = RoundedCornerShape(14.dp),
+                        backgroundColor = qColors.surfaceCard,
+                        borderColor = qColors.uniformBorder,
+                    )
+                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (appName.isEmpty()) {
+                            Text(
+                                text = "App name",
+                                color = qColors.textSecondary.copy(alpha = 0.65f),
+                                fontSize = 14.sp,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+            Text(
+                text = "Runs in its own standalone QBrowse window using your signed-in session and Shield protection.",
+                color = qColors.textSecondary,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
         }
     }
 }
@@ -3117,11 +3287,11 @@ private fun FloatingPillOverlay(
         modifier = modifier,
     ) {
         val activeIdx = spaceTabs.indexOfFirst { it.id == tab?.id }
-        val prevTab = if (spaceTabs.size > 1 && activeIdx >= 0) {
-            spaceTabs[(activeIdx - 1 + spaceTabs.size) % spaceTabs.size]
+        val prevTab = if (spaceTabs.size > 1 && activeIdx > 0) {
+            spaceTabs.getOrNull(activeIdx - 1)
         } else null
-        val nextTab = if (spaceTabs.size > 1 && activeIdx >= 0) {
-            spaceTabs[(activeIdx + 1) % spaceTabs.size]
+        val nextTab = if (spaceTabs.size > 1 && activeIdx in 0 until spaceTabs.lastIndex) {
+            spaceTabs.getOrNull(activeIdx + 1)
         } else null
         MorphingBottomPill(
             tab = tab,

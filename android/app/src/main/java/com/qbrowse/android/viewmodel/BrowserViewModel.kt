@@ -16,6 +16,7 @@ import com.qbrowse.android.data.LiveSuggestClient
 import com.qbrowse.android.data.LocalAiEngine
 import com.qbrowse.android.data.OfflineReadingStore
 import com.qbrowse.android.data.PreferencesRepository
+import com.qbrowse.android.data.PwaManager
 import com.qbrowse.android.data.QSyncClient
 import com.qbrowse.android.data.FcmTokenRegistrar
 import com.qbrowse.android.data.QSyncNotificationWorker
@@ -38,6 +39,7 @@ import com.qbrowse.android.model.DownloadFileItem
 import com.qbrowse.android.model.DownloadsTab
 import com.qbrowse.android.model.ExperiencePreset
 import com.qbrowse.android.model.HistoryEntry
+import com.qbrowse.android.model.InstalledPwa
 import com.qbrowse.android.model.LocalAiTier
 import com.qbrowse.android.model.PendingSaveCredential
 import com.qbrowse.android.model.PillState
@@ -72,6 +74,7 @@ import com.qbrowse.android.model.VaultCredentialItem
 import com.qbrowse.android.model.WallpaperConfig
 import com.qbrowse.android.model.WallpaperPreset
 import com.qbrowse.android.model.WallpaperSource
+import com.qbrowse.android.model.WebAppManifestInfo
 import com.qbrowse.android.model.WebContextMenuRequest
 import com.qbrowse.android.model.WebPageError
 import com.qbrowse.android.model.extractHost
@@ -293,6 +296,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         globalScratchpad = stored.globalScratchpad,
                         siteNotes = stored.siteNotes,
                         sitePermissions = stored.sitePermissions,
+                        installedPwas = stored.installedPwas,
                         spaceCustomizations = stored.spaceCustomizations,
                         appLanguage = stored.appLanguage,
                     )
@@ -838,6 +842,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 activeTabIdBySpaceId = state.activeTabIdBySpaceId + (spId to nextActive),
                 recentlyClosedTabs = nextClosed,
                 pageErrorsByTabId = state.pageErrorsByTabId - tabId,
+                pwaManifestByTabId = state.pwaManifestByTabId - tabId,
                 torEnabledInGhost = if (stoppingGhostTor) false else state.torEnabledInGhost,
                 torState = if (stoppingGhostTor) TorConnectionState() else state.torState,
             )
@@ -1051,7 +1056,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         val now = System.currentTimeMillis()
         _uiState.update { state ->
+            val oldTab = state.tabs.firstOrNull { it.id == tabId }
+            val oldHost = oldTab?.url?.let { extractHost(it).lowercase() }.orEmpty()
+            val newHost = extractHost(url).lowercase()
+            val hostChanged = oldHost.isNotBlank() && newHost.isNotBlank() && oldHost != newHost
             state.copy(
+                pwaManifestByTabId = if (hostChanged) state.pwaManifestByTabId - tabId else state.pwaManifestByTabId,
                 tabs = state.tabs.map { tab ->
                     if (tab.id == tabId) {
                         tab.copy(
@@ -2438,6 +2448,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 httpsOnly = synced.httpsOnly ?: curShield.httpsOnly,
                 blockThirdPartyCookies = synced.block3rdParty ?: curShield.blockThirdPartyCookies,
                 sendDnt = synced.dnt ?: curShield.sendDnt,
+                sendGpc = synced.gpc ?: curShield.sendGpc,
                 blockPopups = synced.blockPopups ?: curShield.blockPopups,
                 customBlockedDomains = synced.adblockCustomBlockedDomains ?: curShield.customBlockedDomains,
             )
@@ -3775,6 +3786,69 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun showToast(message: String) {
         _uiState.update { it.copy(statusBanner = message) }
+    }
+
+    fun onPwaManifestDetected(tabId: Long, info: WebAppManifestInfo) {
+        _uiState.update { state ->
+            state.copy(pwaManifestByTabId = state.pwaManifestByTabId + (tabId to info))
+        }
+    }
+
+    fun buildFallbackPwaManifest(tab: BrowserTab): WebAppManifestInfo {
+        val url = tab.url.ifBlank { "https://qbrowse.app" }
+        val host = extractHost(url).ifBlank { "Web App" }
+        val short = tab.title.trim().takeIf { it.isNotBlank() && it != "New Tab" } ?: host
+        return WebAppManifestInfo(
+            startUrl = url,
+            scope = runCatching {
+                val u = Uri.parse(url)
+                "${u.scheme}://${u.authority}/"
+            }.getOrDefault(url),
+            name = short,
+            shortName = short.take(18),
+            display = "standalone",
+            isInstallablePwa = false,
+        )
+    }
+
+    fun installPwa(manifest: WebAppManifestInfo, customName: String) {
+        val appCtx = getApplication<Application>().applicationContext
+        viewModelScope.launch {
+            val res = PwaManager.installPwa(appCtx, manifest, customName)
+            res.onSuccess { pwa ->
+                val updated = (_uiState.value.installedPwas.filterNot { it.id == pwa.id } + pwa)
+                    .sortedByDescending { it.installedAtMs }
+                _uiState.update {
+                    it.copy(
+                        installedPwas = updated,
+                        statusBanner = "${pwa.name} installed as Web App",
+                    )
+                }
+                prefsRepo.setInstalledPwas(updated)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(statusBanner = "Couldn't install web app: ${err.localizedMessage ?: "error"}")
+                }
+            }
+        }
+    }
+
+    fun launchInstalledPwa(pwa: InstalledPwa) {
+        PwaManager.launchPwa(getApplication<Application>().applicationContext, pwa)
+    }
+
+    fun removeInstalledPwa(id: String) {
+        val appCtx = getApplication<Application>().applicationContext
+        val existing = _uiState.value.installedPwas.firstOrNull { it.id == id } ?: return
+        PwaManager.deletePwaAssets(appCtx, existing)
+        val updated = _uiState.value.installedPwas.filterNot { it.id == id }
+        _uiState.update {
+            it.copy(
+                installedPwas = updated,
+                statusBanner = "Removed ${existing.name}",
+            )
+        }
+        viewModelScope.launch { prefsRepo.setInstalledPwas(updated) }
     }
 
     fun clearStatusBanner() {

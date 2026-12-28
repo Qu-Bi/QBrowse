@@ -52,7 +52,7 @@ import java.lang.ref.WeakReference
 class QBrowseGeckoView(
     context: Context,
     val liveGlassRegistry: LiveGlassRegistry,
-) : FrameLayout(context) {
+) : FrameLayout(context), GeckoDisplay.NewSurfaceProvider {
     companion object {
         private val BASE_BG_COLOR = Color.parseColor("#080B10")
     }
@@ -277,6 +277,7 @@ class QBrowseGeckoView(
 
     fun setSession(newSession: GeckoSession) {
         if (newSession === session) return
+        if (!newSession.isOpen) return
         releaseSession()
         session = newSession
         newSession.compositorController.setClearColor(BASE_BG_COLOR)
@@ -307,22 +308,46 @@ class QBrowseGeckoView(
         if (newSession.accessibility.view == null) {
             newSession.accessibility.setView(this)
         }
-        if (newSession.selectionActionDelegate == null) {
-            selectionDelegate?.let { newSession.selectionActionDelegate = it }
+        selectionDelegate?.let {
+            if (newSession.selectionActionDelegate == null) {
+                newSession.selectionActionDelegate = it
+            }
         }
 
-        geckoDisplay = newSession.acquireDisplay()
+        val acquired = runCatching { newSession.acquireDisplay() }.getOrNull()
+        if (acquired == null) {
+            runCatching { newSession.compositorController.setFirstPaintCallback(null) }
+            runCatching { newSession.overscrollEdgeEffect.setInvalidationCallback(null) }
+            if (newSession.textInput.view === this) {
+                runCatching { newSession.textInput.setView(null) }
+            }
+            if (newSession.accessibility.view === this) {
+                runCatching { newSession.accessibility.setView(null) }
+            }
+            if (selectionDelegate != null && newSession.selectionActionDelegate === selectionDelegate) {
+                runCatching { newSession.selectionActionDelegate = null }
+            }
+            session = null
+            return
+        }
+        geckoDisplay = acquired
         if (currentSurface != null && surfaceW > 0 && surfaceH > 0) {
             pushSurfaceInfoToDisplay()
             notifyOriginAndInsets()
             geckoDisplay?.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
             geckoDisplay?.setVerticalClipping(lastVerticalClippingPx)
         }
+        glRenderer?.onSessionSwitched()
         ViewCompat.requestApplyInsets(this)
     }
 
     fun releaseSession(): GeckoSession? {
         val old = session ?: return null
+        touchGestureSeq++
+        runCatching { old.setFocused(false) }
+        if (!com.qbrowse.android.media.MediaPlaybackController.isSessionPlaying(old)) {
+            runCatching { old.setActive(false) }
+        }
         val disp = geckoDisplay
         geckoDisplay = null
         if (disp != null) {
@@ -337,8 +362,29 @@ class QBrowseGeckoView(
         if (old.accessibility.view === this) {
             runCatching { old.accessibility.setView(null) }
         }
+        if (selectionDelegate != null && old.selectionActionDelegate === selectionDelegate) {
+            runCatching { old.selectionActionDelegate = null }
+        }
         session = null
         return old
+    }
+
+    override fun requestNewSurface() {
+        mainHandler.post {
+            if (liveGlassRequested && !glFailed) {
+                glRenderer?.recreateGeckoSurface()
+            } else if (windowSurfaceValid && windowSurfaceW > 0 && windowSurfaceH > 0) {
+                val surf = surfaceView.holder.surface
+                if (surf != null && surf.isValid) {
+                    currentSurface = surf
+                    currentSurfaceControl = if (Build.VERSION.SDK_INT >= 29) surfaceView.surfaceControl else null
+                    surfaceW = windowSurfaceW
+                    surfaceH = windowSurfaceH
+                    pushSurfaceInfoToDisplay()
+                    notifyOriginAndInsets()
+                }
+            }
+        }
     }
 
     fun setDynamicToolbarMaxHeight(heightPx: Int) {
@@ -544,11 +590,14 @@ class QBrowseGeckoView(
         val surf = currentSurface ?: return
         if (!surf.isValid || surfaceW <= 0 || surfaceH <= 0) return
         val builder = GeckoDisplay.SurfaceInfo.Builder(surf)
+            .newSurfaceProvider(this)
             .size(surfaceW, surfaceH)
         currentSurfaceControl?.let { builder.surfaceControl(it) }
-        disp.surfaceChanged(builder.build())
-        disp.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
-        disp.setVerticalClipping(lastVerticalClippingPx)
+        runCatching {
+            disp.surfaceChanged(builder.build())
+            disp.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
+            disp.setVerticalClipping(lastVerticalClippingPx)
+        }
     }
 
     private fun notifyOriginAndInsets() {

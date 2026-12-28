@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Remove
@@ -43,6 +44,7 @@ import com.qbrowse.android.model.SmartDarkSettings
 import com.qbrowse.android.model.SmartDarkSiteMode
 import com.qbrowse.android.model.TorConnectionState
 import com.qbrowse.android.model.TorExitCountry
+import com.qbrowse.android.model.WebAppManifestInfo
 import com.qbrowse.android.model.extractHost
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
@@ -63,6 +65,8 @@ fun SiteInfoSheet(
     isBookmarked: Boolean,
     isTorActive: Boolean = false,
     torState: TorConnectionState = TorConnectionState(),
+    pwaManifest: WebAppManifestInfo? = null,
+    onInstallPwa: () -> Unit = {},
     onTogglePauseSite: (String) -> Unit,
     onPauseSiteTemporarily: (String, Int?) -> Unit = { _, _ -> },
     onResumeShieldForSite: (String) -> Unit = {},
@@ -503,24 +507,63 @@ fun SiteInfoSheet(
                 }
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .glassCard(
-                            shape = RoundedCornerShape(14.dp),
-                            backgroundColor = qColors.spaceAccent.copy(alpha = 0.12f),
-                            borderColor = qColors.spaceAccent.copy(alpha = 0.35f),
-                        )
-                        .bounceClick {
-                            onSendToDevice()
-                            onDismiss()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(com.qbrowse.android.ui.components.QBrowseIcons.Laptop, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("Send Tab to QSync Devices", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .glassCard(
+                                shape = RoundedCornerShape(14.dp),
+                                backgroundColor = qColors.spaceAccent.copy(alpha = 0.12f),
+                                borderColor = qColors.spaceAccent.copy(alpha = 0.35f),
+                            )
+                            .bounceClick {
+                                onSendToDevice()
+                                onDismiss()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(com.qbrowse.android.ui.components.QBrowseIcons.Laptop, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Send Tab", color = qColors.spaceAccent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    val isPwa = pwaManifest?.isInstallablePwa == true
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .glassCard(
+                                shape = RoundedCornerShape(14.dp),
+                                backgroundColor = if (isPwa) qColors.spaceAccent.copy(alpha = 0.18f) else qColors.surfaceCard,
+                                borderColor = if (isPwa) qColors.spaceAccent.copy(alpha = 0.48f) else qColors.uniformBorder,
+                            )
+                            .bounceClick {
+                                onInstallPwa()
+                                onDismiss()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.InstallMobile,
+                            contentDescription = null,
+                            tint = if (isPwa) qColors.spaceAccent else qColors.textPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isPwa) "Install App" else "Add to Home",
+                            color = if (isPwa) qColors.spaceAccent else qColors.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
                 Row(

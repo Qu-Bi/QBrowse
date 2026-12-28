@@ -213,6 +213,7 @@ data class ShieldSettings(
     val httpsOnly: Boolean = true,
     val blockThirdPartyCookies: Boolean = false,
     val sendDnt: Boolean = true,
+    val sendGpc: Boolean = true,
     val blockPopups: Boolean = true,
     val stripTrackingParams: Boolean = true,
     val javaScriptEnabled: Boolean = true,
@@ -788,6 +789,37 @@ data class SiteDataSnapshot(
 )
 
 @Immutable
+@Serializable
+data class WebAppManifestInfo(
+    val startUrl: String,
+    val scope: String,
+    val name: String,
+    val shortName: String = "",
+    val display: String = "standalone",
+    val themeColor: String = "",
+    val backgroundColor: String = "",
+    val iconUrl: String = "",
+    val manifestUrl: String = "",
+    val isInstallablePwa: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class InstalledPwa(
+    val id: String,
+    val name: String,
+    val shortName: String = "",
+    val startUrl: String,
+    val scope: String,
+    val display: String = "standalone",
+    val themeColor: String = "",
+    val backgroundColor: String = "",
+    val iconUrl: String = "",
+    val iconPath: String = "",
+    val installedAtMs: Long = System.currentTimeMillis(),
+)
+
+@Immutable
 data class BrowserUiState(
     val activeSpace: SpaceType = SpaceType.PERSONAL,
     val lastNormalSpace: SpaceType = SpaceType.PERSONAL,
@@ -900,6 +932,8 @@ data class BrowserUiState(
     val pendingSaveCredential: PendingSaveCredential? = null,
     val tabFolders: List<TabFolder> = emptyList(),
     val sitePermissions: Map<String, Map<String, Boolean>> = emptyMap(),
+    val pwaManifestByTabId: Map<Long, WebAppManifestInfo> = emptyMap(),
+    val installedPwas: List<InstalledPwa> = emptyList(),
     val activeSiteData: SiteDataSnapshot? = null,
     val burningSiteHost: String? = null,
     val statusBanner: String? = null,

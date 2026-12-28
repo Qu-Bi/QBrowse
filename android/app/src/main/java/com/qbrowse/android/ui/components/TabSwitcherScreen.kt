@@ -1713,7 +1713,7 @@ private fun TabCard(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            if (thumb != null && !tab.isNewTab) {
+            if (thumb != null && !thumb.isRecycled && !tab.isNewTab) {
                 Image(
                     bitmap = thumb.asImageBitmap(),
                     contentDescription = null,

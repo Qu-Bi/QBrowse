@@ -1,11 +1,14 @@
 package com.qbrowse.android.ui.sheets
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -33,14 +36,45 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +92,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +101,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,8 +116,10 @@ import com.qbrowse.android.model.AppIconStyle
 import com.qbrowse.android.model.CustomSpace
 import com.qbrowse.android.model.DockAction
 import com.qbrowse.android.model.ExperiencePreset
+import com.qbrowse.android.model.InstalledPwa
 import com.qbrowse.android.model.LocalAiTier
 import com.qbrowse.android.model.QSyncAccountState
+import com.qbrowse.android.model.QSyncProfile
 import com.qbrowse.android.model.SearchEngine
 import com.qbrowse.android.model.ShieldLevel
 import com.qbrowse.android.model.ShieldSettings
@@ -101,11 +139,14 @@ import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.glassCard
 import com.qbrowse.android.theme.parseAccentHex
+import com.qbrowse.android.ui.components.FaviconImage
 import com.qbrowse.android.ui.components.QBrowseColorPicker
 import com.qbrowse.android.ui.components.QBrowseIcons
 import com.qbrowse.android.ui.components.QBrowseSlider
 import com.qbrowse.android.ui.components.QBrowseSwitch
+import com.qbrowse.android.ui.components.QSyncAvatar
 import com.qbrowse.android.ui.components.SlidingPillSwitcher
+import java.io.File
 import com.qbrowse.android.ui.components.iconForDockAction
 import com.qbrowse.android.ui.components.rememberGifImageLoader
 import com.qbrowse.android.ui.components.spaceIconForName
@@ -136,6 +177,10 @@ private val ACCENT_SWATCHES = listOf(
 @Composable
 fun SettingsSheet(
     qSyncAccount: QSyncAccountState,
+    qSyncProfile: QSyncProfile = QSyncProfile(),
+    installedPwas: List<InstalledPwa> = emptyList(),
+    onLaunchPwa: (InstalledPwa) -> Unit = {},
+    onRemovePwa: (String) -> Unit = {},
     searchEngine: SearchEngine,
     torrentSearchEngine: TorrentSearchEngine = TorrentSearchEngine.DUCKDUCKGO_ONION,
     tabSwitcherLayout: TabSwitcherLayout,
@@ -280,189 +325,407 @@ fun SettingsSheet(
                 ) {
                     when (currentTab) {
                     SettingsTab.GENERAL -> {
-                        SettingsSection("QSYNC CLOUD ACCOUNT") {
-                            Row(
+                        var expandLanguage by remember { mutableStateOf(false) }
+                        var expandSearchEngine by remember { mutableStateOf(false) }
+                        var expandTorrentEngine by remember { mutableStateOf(false) }
+
+                        // QSync Account Hero Card
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(
+                                    shape = RoundedCornerShape(22.dp),
+                                    backgroundColor = qColors.surfaceCard,
+                                    borderColor = if (qSyncAccount.isSignedIn) qColors.spaceAccent.copy(alpha = 0.42f) else qColors.uniformBorder,
+                                )
+                                .bounceClick { onOpenQSyncAuth() }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            QSyncAvatar(
+                                profile = qSyncProfile,
+                                size = 42.dp,
+                                displayName = if (qSyncAccount.isSignedIn) qSyncProfile.resolvedDisplayName(qSyncAccount.email) else "Q",
+                                backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                iconTint = qColors.spaceAccent,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (qSyncAccount.isSignedIn) {
+                                        qSyncProfile.resolvedDisplayName(qSyncAccount.email)
+                                    } else {
+                                        "Sign in to QSync"
+                                    },
+                                    color = qColors.textPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (qSyncAccount.isSignedIn) {
+                                        val extra = buildList {
+                                            add("${qSyncAccount.syncedDesktopTabCount} tabs")
+                                            if (qSyncAccount.syncedAccentFromPc) add("accent")
+                                            if (wallpaper.source == WallpaperSource.QSYNC_URL) add("wallpaper")
+                                        }.joinToString(" • ")
+                                        "${qSyncAccount.email} • $extra"
+                                    } else {
+                                        "Sync tabs, wallpapers, accent, QVault & history"
+                                    },
+                                    color = qColors.textSecondary,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
                                     .glassCard(
-                                        shape = RoundedCornerShape(16.dp),
-                                        backgroundColor = qColors.surfaceCard,
-                                        borderColor = if (qSyncAccount.isSignedIn) qColors.spaceAccent.copy(alpha = 0.5f) else qColors.uniformBorder,
+                                        shape = RoundedCornerShape(999.dp),
+                                        backgroundColor = if (qSyncAccount.isSignedIn) qColors.shieldGreen.copy(alpha = 0.14f) else qColors.spaceAccent.copy(alpha = 0.16f),
+                                        borderColor = if (qSyncAccount.isSignedIn) qColors.shieldGreen.copy(alpha = 0.42f) else qColors.spaceAccent.copy(alpha = 0.45f),
                                     )
-                                    .bounceClick { onOpenQSyncAuth() }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
                             ) {
-                                Icon(Icons.Rounded.Sync, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (qSyncAccount.isSignedIn) qSyncAccount.email else "Sign in to QSync",
-                                        color = qColors.textPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = if (qSyncAccount.isSignedIn) {
-                                            val extra = buildList {
-                                                add("${qSyncAccount.syncedDesktopTabCount} tabs")
-                                                if (qSyncAccount.syncedAccentFromPc) add("accent synced")
-                                                if (wallpaper.source == WallpaperSource.QSYNC_URL) add("wallpaper synced")
-                                            }.joinToString(" • ")
-                                            "$extra • Tap to manage"
-                                        } else {
-                                            "Sync tabs, wallpapers, accent, Shield, QVault & history"
-                                        },
-                                        color = qColors.textSecondary,
-                                        fontSize = 11.sp,
-                                    )
-                                }
+                                Text(
+                                    text = if (qSyncAccount.isSignedIn) "Synced" else "Sign In",
+                                    color = if (qSyncAccount.isSignedIn) qColors.shieldGreen else qColors.spaceAccent,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
                         }
 
-                        SettingsSection(s.languageSection) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                AppLanguage.entries.forEach { lang ->
-                                    val selected = appLanguage.equals(lang.code, ignoreCase = true)
-                                    Box(
-                                        modifier = Modifier
-                                            .glassCard(
-                                                shape = RoundedCornerShape(14.dp),
-                                                backgroundColor = if (selected) qColors.spaceAccent.copy(alpha = 0.22f) else qColors.surfaceCard,
-                                                borderColor = if (selected) qColors.spaceAccent else qColors.uniformBorder,
-                                            )
-                                            .bounceClick { onSetAppLanguage(lang.code) }
-                                            .padding(horizontal = 11.dp, vertical = 8.dp),
-                                    ) {
-                                        Text(
-                                            text = "${lang.flag} ${lang.nativeName}",
-                                            color = if (selected) qColors.spaceAccent else qColors.textPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        SettingsSection("DEFAULT SEARCH ENGINE") {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                SearchEngine.entries.forEach { engine ->
-                                    val selected = searchEngine == engine
-                                    Box(
-                                        modifier = Modifier
-                                            .glassCard(
-                                                shape = RoundedCornerShape(14.dp),
-                                                backgroundColor = if (selected) qColors.spaceAccent.copy(alpha = 0.22f) else qColors.surfaceCard,
-                                                borderColor = if (selected) qColors.spaceAccent else qColors.uniformBorder,
-                                            )
-                                            .bounceClick { onSetSearchEngine(engine) }
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    ) {
-                                        Text(
-                                            text = engine.label,
-                                            color = if (selected) qColors.spaceAccent else qColors.textPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        SettingsSection("DEFAULT TORRENT / ONION SEARCH ENGINE") {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                TorrentSearchEngine.entries.forEach { engine ->
-                                    val selected = torrentSearchEngine == engine
-                                    Box(
-                                        modifier = Modifier
-                                            .glassCard(
-                                                shape = RoundedCornerShape(14.dp),
-                                                backgroundColor = if (selected) qColors.spaceAccent.copy(alpha = 0.22f) else qColors.surfaceCard,
-                                                borderColor = if (selected) qColors.spaceAccent else qColors.uniformBorder,
-                                            )
-                                            .bounceClick { onSetTorrentSearchEngine(engine) }
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    ) {
-                                        Text(
-                                            text = engine.label,
-                                            color = if (selected) qColors.spaceAccent else qColors.textPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        SettingsSection("TAB SWITCHER STYLE") {
-                            SlidingPillSwitcher(
-                                items = TabSwitcherLayout.entries.map { it to it.shortLabel },
-                                selected = tabSwitcherLayout,
-                                onSelect = onSetTabLayout,
-                                modifier = Modifier.fillMaxWidth(),
-                                heightDp = 38,
+                        // Search & Language (collapsible clean rows inside GroupedGlassCard)
+                        SettingsSectionHeader("SEARCH & LANGUAGE")
+                        val currentLang = AppLanguage.entries.firstOrNull { it.code.equals(appLanguage, ignoreCase = true) } ?: AppLanguage.SYSTEM
+                        GroupedGlassCard {
+                            SettingsValueRow(
+                                icon = Icons.Rounded.Language,
+                                iconTint = qColors.spaceAccent,
+                                title = "Language",
+                                trailingText = "${currentLang.flag} ${currentLang.nativeName}",
+                                expanded = expandLanguage,
+                                onClick = { expandLanguage = !expandLanguage },
                             )
-                        }
-
-                        SettingsSection("ADDRESS BAR POSITION") {
-                            SlidingPillSwitcher(
-                                items = AddressBarPosition.entries.map { it to it.label },
-                                selected = addressBarPosition,
-                                onSelect = onSetAddressBarPosition,
-                                modifier = Modifier.fillMaxWidth(),
-                                heightDp = 38,
+                            AnimatedVisibility(
+                                visible = expandLanguage,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    AppLanguage.entries.forEach { lang ->
+                                        val selected = appLanguage.equals(lang.code, ignoreCase = true)
+                                        Box(
+                                            modifier = Modifier
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    backgroundColor = if (selected) qColors.spaceAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.04f),
+                                                    borderColor = if (selected) qColors.spaceAccent else qColors.uniformBorder,
+                                                )
+                                                .bounceClick {
+                                                    onSetAppLanguage(lang.code)
+                                                    expandLanguage = false
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        ) {
+                                            Text(
+                                                text = "${lang.flag} ${lang.nativeName}",
+                                                color = if (selected) qColors.spaceAccent else qColors.textPrimary,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            GroupedGlassDivider()
+                            SettingsValueRow(
+                                icon = Icons.Rounded.Search,
+                                iconTint = Color(0xFF38BDF8),
+                                title = "Default Search Engine",
+                                trailingText = searchEngine.label,
+                                expanded = expandSearchEngine,
+                                onClick = { expandSearchEngine = !expandSearchEngine },
                             )
+                            AnimatedVisibility(
+                                visible = expandSearchEngine,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    SearchEngine.entries.forEach { engine ->
+                                        val selected = searchEngine == engine
+                                        Box(
+                                            modifier = Modifier
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    backgroundColor = if (selected) qColors.spaceAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.04f),
+                                                    borderColor = if (selected) qColors.spaceAccent else qColors.uniformBorder,
+                                                )
+                                                .bounceClick {
+                                                    onSetSearchEngine(engine)
+                                                    expandSearchEngine = false
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                                        ) {
+                                            Text(
+                                                text = engine.label,
+                                                color = if (selected) qColors.spaceAccent else qColors.textPrimary,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            GroupedGlassDivider()
+                            SettingsValueRow(
+                                icon = Icons.Rounded.Security,
+                                iconTint = qColors.torPurple,
+                                title = "Torrent / Onion Search",
+                                trailingText = torrentSearchEngine.label,
+                                expanded = expandTorrentEngine,
+                                onClick = { expandTorrentEngine = !expandTorrentEngine },
+                            )
+                            AnimatedVisibility(
+                                visible = expandTorrentEngine,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp, top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    TorrentSearchEngine.entries.forEach { engine ->
+                                        val selected = torrentSearchEngine == engine
+                                        Box(
+                                            modifier = Modifier
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    backgroundColor = if (selected) qColors.torPurple.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.04f),
+                                                    borderColor = if (selected) qColors.torPurple else qColors.uniformBorder,
+                                                )
+                                                .bounceClick {
+                                                    onSetTorrentSearchEngine(engine)
+                                                    expandTorrentEngine = false
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                                        ) {
+                                            Text(
+                                                text = engine.label,
+                                                color = if (selected) qColors.torPurple else qColors.textPrimary,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
-                        SettingsSection("BROWSING & STARTUP") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ToggleRow("Restore Open Tabs on Launch", restoreTabsOnStartup, onSetRestoreTabsOnStartup)
-                                ToggleRow("Suggest Copied Links in Omnibox", clipboardLinkSuggestions, onSetClipboardLinkSuggestions)
-                                ToggleRow("Recent Search Suggestions", recentSearchesEnabled, onSetRecentSearchesEnabled)
-                                if (recentSearchesEnabled) {
+                        // Installed Web Apps (PWAs)
+                        if (installedPwas.isNotEmpty()) {
+                            SettingsSectionHeader("INSTALLED WEB APPS", badge = "${installedPwas.size}")
+                            GroupedGlassCard {
+                                installedPwas.forEachIndexed { idx, pwa ->
+                                    if (idx > 0) GroupedGlassDivider()
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .glassCard(shape = RoundedCornerShape(14.dp), backgroundColor = qColors.surfaceCard)
-                                            .bounceClick { onClearRecentSearches() }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            .bounceClick {
+                                                onLaunchPwa(pwa)
+                                                onDismiss()
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
-                                        Text("Clear Recent Searches", color = qColors.textPrimary, fontSize = 12.5.sp)
-                                        Text("Clear", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        val iconFile = pwa.iconPath.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+                                        if (iconFile != null) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(LocalContext.current).data(iconFile).size(96).build(),
+                                                contentDescription = pwa.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)),
+                                            )
+                                        } else {
+                                            FaviconImage(url = pwa.startUrl, title = pwa.name, size = 32.dp, cornerRadius = 9.dp)
+                                        }
+                                        Spacer(Modifier.width(11.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = pwa.name,
+                                                color = qColors.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = extractHost(pwa.startUrl),
+                                                color = qColors.textSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .glassCard(
+                                                    shape = CircleShape,
+                                                    backgroundColor = qColors.dangerRed.copy(alpha = 0.12f),
+                                                    borderColor = qColors.dangerRed.copy(alpha = 0.30f),
+                                                )
+                                                .bounceClick { onRemovePwa(pwa.id) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", tint = qColors.dangerRed, modifier = Modifier.size(15.dp))
+                                        }
                                     }
                                 }
-                                ToggleRow("Auto-Collapse Pill on Scroll", collapsePillOnScroll, onSetCollapsePillOnScroll)
-                                ToggleRow("Hide System Status Bar", hideStatusBar, onSetHideStatusBar)
-                                ToggleRow("Request Desktop Sites by Default", defaultDesktopMode, onSetDefaultDesktopMode)
-                                ToggleRow("24-Hour Clock on New Tab", use24HourClock, onSetUse24HourClock)
                             }
                         }
 
-                        SettingsSection("DOWNLOADS, TORRENTS & HAPTICS") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ToggleRow("Haptic Feedback (Tactile Ticks)", hapticsEnabled, onSetHapticsEnabled)
-                                ToggleRow("Wi-Fi Only for Torrents", wifiOnlyTorrents, onSetWifiOnlyTorrents)
-                                ToggleRow("Stop Seeding on Complete (Battery Saver)", stopSeedingOnComplete, onSetStopSeeding)
+                        // Browsing & Startup
+                        SettingsSectionHeader("BROWSING & STARTUP")
+                        GroupedGlassCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SettingsIconBadge(Icons.Rounded.ViewCarousel, qColors.spaceAccent)
+                                    Text("Tab Switcher Style", color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                }
+                                SlidingPillSwitcher(
+                                    items = TabSwitcherLayout.entries.map { it to it.shortLabel },
+                                    selected = tabSwitcherLayout,
+                                    onSelect = onSetTabLayout,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    heightDp = 36,
+                                )
                             }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Restore,
+                                iconTint = Color(0xFF34D399),
+                                title = "Restore Open Tabs on Launch",
+                                checked = restoreTabsOnStartup,
+                                onCheckedChange = onSetRestoreTabsOnStartup,
+                            )
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.ContentPaste,
+                                iconTint = Color(0xFF38BDF8),
+                                title = "Suggest Copied Links in Omnibox",
+                                checked = clipboardLinkSuggestions,
+                                onCheckedChange = onSetClipboardLinkSuggestions,
+                            )
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.History,
+                                iconTint = Color(0xFFA855F7),
+                                title = "Recent Search Suggestions",
+                                checked = recentSearchesEnabled,
+                                onCheckedChange = onSetRecentSearchesEnabled,
+                            )
+                            if (recentSearchesEnabled) {
+                                GroupedGlassDivider()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bounceClick { onClearRecentSearches() }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("Clear Recent Searches", color = qColors.textSecondary, fontSize = 12.5.sp, modifier = Modifier.padding(start = 40.dp))
+                                    Text("Clear", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.DesktopWindows,
+                                iconTint = Color(0xFFFB923C),
+                                title = "Request Desktop Sites by Default",
+                                checked = defaultDesktopMode,
+                                onCheckedChange = onSetDefaultDesktopMode,
+                            )
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Schedule,
+                                iconTint = qColors.spaceAccent,
+                                title = "24-Hour Clock on New Tab",
+                                checked = use24HourClock,
+                                onCheckedChange = onSetUse24HourClock,
+                            )
                         }
 
-                        Text(
-                            text = "Core: ${QBrowseNativeBridge.coreVersion()}",
-                            color = qColors.textSecondary,
-                            fontSize = 11.sp,
-                        )
+                        // Downloads, Torrents & Haptics
+                        SettingsSectionHeader("DOWNLOADS, TORRENTS & HAPTICS")
+                        GroupedGlassCard {
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Vibration,
+                                iconTint = qColors.spaceAccent,
+                                title = "Haptic Feedback",
+                                subtitle = "Tactile ticks for gestures & selection",
+                                checked = hapticsEnabled,
+                                onCheckedChange = onSetHapticsEnabled,
+                            )
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Wifi,
+                                iconTint = Color(0xFF38BDF8),
+                                title = "Wi-Fi Only for Torrents",
+                                checked = wifiOnlyTorrents,
+                                onCheckedChange = onSetWifiOnlyTorrents,
+                            )
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.BatterySaver,
+                                iconTint = Color(0xFF34D399),
+                                title = "Stop Seeding on Complete",
+                                subtitle = "Saves battery after download finishes",
+                                checked = stopSeedingOnComplete,
+                                onCheckedChange = onSetStopSeeding,
+                            )
+                        }
+
+                        // About QBrowse Footer Card
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glassCard(shape = RoundedCornerShape(18.dp), backgroundColor = qColors.surfaceCard)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.qbrowse_logo),
+                                contentDescription = "QBrowse",
+                                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)),
+                            )
+                            Spacer(Modifier.width(11.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("QBrowse Mobile", color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("Core: ${QBrowseNativeBridge.coreVersion()}", color = qColors.textSecondary, fontSize = 11.sp)
+                            }
+                            Text("GeckoView 153", color = qColors.textSecondary.copy(alpha = 0.72f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
 
                     SettingsTab.APPEARANCE -> {
@@ -1433,58 +1696,82 @@ fun SettingsSheet(
                     }
 
                     SettingsTab.SHIELD -> {
-                        SettingsSection("QBROWSE SHIELD") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ToggleRow(
-                                    label = "Enable QBrowse Shield",
-                                    checked = shieldSettings.enabled,
-                                    onCheckedChange = { v -> onUpdateShieldSettings { it.copy(enabled = v) } },
-                                )
+                        SettingsSectionHeader("QBROWSE SHIELD")
+                        GroupedGlassCard {
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Shield,
+                                iconTint = qColors.shieldGreen,
+                                title = "Enable QBrowse Shield",
+                                subtitle = "Ad, tracker & annoyance protection",
+                                checked = shieldSettings.enabled,
+                                onCheckedChange = { v -> onUpdateShieldSettings { it.copy(enabled = v) } },
+                            )
+                            GroupedGlassDivider()
+                            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 SlidingPillSwitcher(
                                     items = ShieldLevel.entries.map { it to it.label },
                                     selected = shieldSettings.level,
                                     onSelect = onSetShieldLevel,
                                     modifier = Modifier.fillMaxWidth(),
-                                    heightDp = 38,
+                                    heightDp = 36,
                                 )
                             }
                         }
 
-                        SettingsSection("PROTECTION FILTERS") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ToggleRow("Cosmetic Element Hiding", shieldSettings.cosmeticHiding) { v ->
-                                    onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, cosmeticHiding = v) }
-                                }
-                                ToggleRow("Block Annoyances & Cookie Banners", shieldSettings.blockAnnoyances) { v ->
-                                    onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, blockAnnoyances = v) }
-                                }
-                                ToggleRow("Block Telemetry & Analytics", shieldSettings.blockTelemetry) { v ->
-                                    onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, blockTelemetry = v) }
-                                }
-                                ToggleRow("Block Malware & Phishing", shieldSettings.blockMalware) { v ->
-                                    onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, blockMalware = v) }
-                                }
-                                ToggleRow("YouTube Ad Shield", shieldSettings.blockYoutubeAds) { v ->
-                                    onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, blockYoutubeAds = v) }
-                                }
-                                ToggleRow("HTTPS-Only Connection Upgrade", shieldSettings.httpsOnly) { v ->
-                                    onUpdateShieldSettings { it.copy(httpsOnly = v) }
-                                }
-                                ToggleRow("Block 3rd-Party Tracking Cookies", shieldSettings.blockThirdPartyCookies) { v ->
-                                    onUpdateShieldSettings { it.copy(blockThirdPartyCookies = v) }
-                                }
-                                ToggleRow("Send Do Not Track & GPC Signal", shieldSettings.sendDnt) { v ->
-                                    onUpdateShieldSettings { it.copy(sendDnt = v) }
-                                }
-                                ToggleRow("Block Pop-ups", shieldSettings.blockPopups) { v ->
-                                    onUpdateShieldSettings { it.copy(blockPopups = v) }
-                                }
-                                ToggleRow("Strip URL Tracking Parameters (utm, fbclid)", shieldSettings.stripTrackingParams) { v ->
-                                    onUpdateShieldSettings { it.copy(stripTrackingParams = v) }
-                                }
-                                ToggleRow("Allow JavaScript", shieldSettings.javaScriptEnabled) { v ->
-                                    onUpdateShieldSettings { it.copy(javaScriptEnabled = v) }
-                                }
+                        SettingsSectionHeader("CONTENT BLOCKING")
+                        GroupedGlassCard {
+                            SettingsToggleRow(Icons.Rounded.Block, Color(0xFF34D399), "Cosmetic Element Hiding", null, shieldSettings.cosmeticHiding) { v ->
+                                onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, cosmeticHiding = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.Cookie, Color(0xFFFB923C), "Cookie Banners & Annoyances", null, shieldSettings.blockAnnoyances) { v ->
+                                onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, blockAnnoyances = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.Block, Color(0xFFF87171), "YouTube Ad Shield", null, shieldSettings.blockYoutubeAds) { v ->
+                                onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, blockYoutubeAds = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.Block, Color(0xFFA855F7), "Block Pop-ups", null, shieldSettings.blockPopups) { v ->
+                                onUpdateShieldSettings { it.copy(blockPopups = v) }
+                            }
+                        }
+
+                        SettingsSectionHeader("TRACKING & NETWORK")
+                        GroupedGlassCard {
+                            SettingsToggleRow(Icons.Rounded.PrivacyTip, Color(0xFF38BDF8), "Block Telemetry & Analytics", null, shieldSettings.blockTelemetry) { v ->
+                                onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, blockTelemetry = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.Security, Color(0xFFF87171), "Block Malware & Phishing", null, shieldSettings.blockMalware) { v ->
+                                onUpdateShieldSettings { it.copy(level = ShieldLevel.CUSTOM, blockMalware = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.Lock, Color(0xFF34D399), "HTTPS-Only Upgrade", null, shieldSettings.httpsOnly) { v ->
+                                onUpdateShieldSettings { it.copy(httpsOnly = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.LinkOff, qColors.spaceAccent, "Strip URL Tracking Params", "Removes utm_, fbclid, gclid", shieldSettings.stripTrackingParams) { v ->
+                                onUpdateShieldSettings { it.copy(stripTrackingParams = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.Cookie, Color(0xFFF472B6), "Block 3rd-Party Cookies", null, shieldSettings.blockThirdPartyCookies) { v ->
+                                onUpdateShieldSettings { it.copy(blockThirdPartyCookies = v) }
+                            }
+                        }
+
+                        SettingsSectionHeader("PRIVACY SIGNALS & ADVANCED")
+                        GroupedGlassCard {
+                            SettingsToggleRow(Icons.Rounded.PrivacyTip, qColors.shieldGreen, "Global Privacy Control (GPC)", "Widely respected opt-out signal", shieldSettings.sendGpc) { v ->
+                                onUpdateShieldSettings { it.copy(sendGpc = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.PrivacyTip, qColors.textSecondary, "Do Not Track (DNT)", "Legacy browser preference header", shieldSettings.sendDnt) { v ->
+                                onUpdateShieldSettings { it.copy(sendDnt = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.Code, Color(0xFFFB923C), "Allow JavaScript", null, shieldSettings.javaScriptEnabled) { v ->
+                                onUpdateShieldSettings { it.copy(javaScriptEnabled = v) }
                             }
                         }
 
@@ -1557,44 +1844,53 @@ fun SettingsSheet(
                     }
 
                     SettingsTab.SMART_DARK -> {
-                        SettingsSection("SMART DARK MODE") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ToggleRow(
-                                    label = "Enable Smart Dark Mode",
-                                    checked = smartDarkSettings.enabled,
-                                    onCheckedChange = { v -> onUpdateSmartDarkSettings { it.copy(enabled = v) } },
-                                )
+                        SettingsSectionHeader("SMART DARK MODE")
+                        GroupedGlassCard {
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.DarkMode,
+                                iconTint = qColors.spaceAccent,
+                                title = "Enable Smart Dark Mode",
+                                subtitle = "Automatically adapts bright pages",
+                                checked = smartDarkSettings.enabled,
+                                onCheckedChange = { v -> onUpdateSmartDarkSettings { it.copy(enabled = v) } },
+                            )
+                            GroupedGlassDivider()
+                            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 SlidingPillSwitcher(
                                     items = SmartDarkEngine.entries.map { it to it.label },
                                     selected = smartDarkSettings.engine,
                                     onSelect = { eng -> onUpdateSmartDarkSettings { it.copy(engine = eng) } },
                                     modifier = Modifier.fillMaxWidth(),
-                                    heightDp = 38,
+                                    heightDp = 36,
                                 )
                             }
                         }
 
-                        SettingsSection("DARKENING TUNING") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ToggleRow("Exclude Images & Videos", smartDarkSettings.excludeMedia) { v ->
-                                    onUpdateSmartDarkSettings { it.copy(excludeMedia = v) }
-                                }
-                                ToggleRow("OLED True Black Background", smartDarkSettings.oledTrueBlack) { v ->
-                                    onUpdateSmartDarkSettings { it.copy(oledTrueBlack = v) }
-                                }
-                                SliderRow(
-                                    label = "Brightness (${(smartDarkSettings.brightness * 100).roundToInt()}%)",
-                                    value = smartDarkSettings.brightness,
-                                    range = 0.65f..1.25f,
-                                    onValueChange = { b -> onUpdateSmartDarkSettings { it.copy(brightness = b) } },
-                                )
-                                SliderRow(
-                                    label = "Contrast (${(smartDarkSettings.contrast * 100).roundToInt()}%)",
-                                    value = smartDarkSettings.contrast,
-                                    range = 0.75f..1.35f,
-                                    onValueChange = { c -> onUpdateSmartDarkSettings { it.copy(contrast = c) } },
-                                )
+                        SettingsSectionHeader("DARKENING TUNING")
+                        GroupedGlassCard {
+                            SettingsToggleRow(Icons.Rounded.Image, Color(0xFF38BDF8), "Exclude Images & Videos", null, smartDarkSettings.excludeMedia) { v ->
+                                onUpdateSmartDarkSettings { it.copy(excludeMedia = v) }
                             }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(Icons.Rounded.DarkMode, Color(0xFFA855F7), "OLED True Black Background", "Pure #000000 surfaces", smartDarkSettings.oledTrueBlack) { v ->
+                                onUpdateSmartDarkSettings { it.copy(oledTrueBlack = v) }
+                            }
+                            GroupedGlassDivider()
+                            SettingsSliderRow(
+                                label = "Brightness",
+                                valueLabel = "${(smartDarkSettings.brightness * 100).roundToInt()}%",
+                                value = smartDarkSettings.brightness,
+                                range = 0.65f..1.25f,
+                                onValueChange = { b -> onUpdateSmartDarkSettings { it.copy(brightness = b) } },
+                            )
+                            GroupedGlassDivider()
+                            SettingsSliderRow(
+                                label = "Contrast",
+                                valueLabel = "${(smartDarkSettings.contrast * 100).roundToInt()}%",
+                                value = smartDarkSettings.contrast,
+                                range = 0.75f..1.35f,
+                                onValueChange = { c -> onUpdateSmartDarkSettings { it.copy(contrast = c) } },
+                            )
                         }
 
                         DomainListSection(
@@ -1607,6 +1903,46 @@ fun SettingsSheet(
                     }
 
                     SettingsTab.DOCK_AI -> {
+                        SettingsSectionHeader("ADDRESS BAR & PILL")
+                        GroupedGlassCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SettingsIconBadge(Icons.Rounded.Apps, qColors.spaceAccent)
+                                    Text("Address Bar Position", color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                }
+                                SlidingPillSwitcher(
+                                    items = AddressBarPosition.entries.map { it to it.label },
+                                    selected = addressBarPosition,
+                                    onSelect = onSetAddressBarPosition,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    heightDp = 36,
+                                )
+                            }
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Swipe,
+                                iconTint = Color(0xFF38BDF8),
+                                title = "Auto-Collapse Pill on Scroll",
+                                subtitle = "Shrinks to a minimal domain capsule",
+                                checked = collapsePillOnScroll,
+                                onCheckedChange = onSetCollapsePillOnScroll,
+                            )
+                            GroupedGlassDivider()
+                            SettingsToggleRow(
+                                icon = Icons.Rounded.Fullscreen,
+                                iconTint = Color(0xFFA855F7),
+                                title = "Hide System Status Bar",
+                                subtitle = "Immersive full-height web browsing",
+                                checked = hideStatusBar,
+                                onCheckedChange = onSetHideStatusBar,
+                            )
+                        }
+
                         SettingsSection("BOTTOM DOCK (${dockActions.size}/7 ICONS • MIN 3)") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
@@ -1862,24 +2198,32 @@ private fun SettingsInputField(
     placeholder: String,
 ) {
     val qColors = LocalQBrowseColors.current
-    Box(
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = qColors.textPrimary,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        ),
+        cursorBrush = SolidColor(qColors.spaceAccent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(),
         modifier = Modifier
             .fillMaxWidth()
             .glassCard(shape = RoundedCornerShape(14.dp), backgroundColor = qColors.surfaceCard)
             .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        if (value.isEmpty()) {
-            Text(placeholder, color = qColors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = TextStyle(color = qColors.textPrimary, fontSize = 12.sp),
-            cursorBrush = SolidColor(qColors.spaceAccent),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+        decorationBox = { inner ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(placeholder, color = qColors.textSecondary.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                inner()
+            }
+        },
+    )
 }
 
 @Composable
@@ -1907,16 +2251,181 @@ private fun SliderRow(
 
 @Composable
 private fun SettingsSection(title: String, content: @Composable () -> Unit) {
-    val qColors = LocalQBrowseColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsSectionHeader(title)
+        content()
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String, badge: String? = null) {
+    val qColors = LocalQBrowseColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
         Text(
             text = title,
             color = qColors.textSecondary,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.7.sp,
+            letterSpacing = 0.8.sp,
         )
-        content()
+        if (!badge.isNullOrBlank()) {
+            Text(
+                text = badge,
+                color = qColors.spaceAccent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsIconBadge(
+    icon: ImageVector,
+    tint: Color,
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .glassCard(
+                shape = RoundedCornerShape(9.dp),
+                backgroundColor = tint.copy(alpha = 0.14f),
+                borderColor = tint.copy(alpha = 0.28f),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsIconBadge(icon, iconTint)
+        Spacer(Modifier.width(11.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = qColors.textSecondary, fontSize = 11.sp)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        QBrowseSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+}
+
+@Composable
+private fun SettingsValueRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    trailingText: String,
+    expanded: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(180),
+        label = "settingsChevronRot",
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsIconBadge(icon, iconTint)
+        Spacer(Modifier.width(11.dp))
+        Text(
+            text = title,
+            color = qColors.textPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = trailingText,
+            color = qColors.spaceAccent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.Rounded.ExpandMore,
+            contentDescription = null,
+            tint = qColors.textSecondary,
+            modifier = Modifier
+                .size(18.dp)
+                .graphicsLayer { rotationZ = chevronRot },
+        )
+    }
+}
+
+@Composable
+private fun SettingsSliderRow(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+) {
+    val qColors = LocalQBrowseColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, color = qColors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+            Box(
+                modifier = Modifier
+                    .glassCard(
+                        shape = RoundedCornerShape(999.dp),
+                        backgroundColor = qColors.spaceAccent.copy(alpha = 0.14f),
+                        borderColor = qColors.spaceAccent.copy(alpha = 0.34f),
+                    )
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(valueLabel, color = qColors.spaceAccent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        QBrowseSlider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+        )
     }
 }
 

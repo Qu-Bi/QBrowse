@@ -105,6 +105,7 @@ data class StoredPreferences(
     val customSpaces: List<com.qbrowse.android.model.CustomSpace> = com.qbrowse.android.model.CustomSpace.DEFAULT_SPACES,
     val tabFolders: List<com.qbrowse.android.model.TabFolder> = emptyList(),
     val sitePermissions: Map<String, Map<String, Boolean>> = emptyMap(),
+    val installedPwas: List<com.qbrowse.android.model.InstalledPwa> = emptyList(),
     val clearedLegacyPermsV1: Boolean = false,
     val appLanguage: String = "system",
 )
@@ -172,6 +173,7 @@ class PreferencesRepository(private val context: Context) {
         val GLOBAL_SCRATCHPAD = stringPreferencesKey("global_scratchpad")
         val SITE_NOTES = stringPreferencesKey("site_notes_json")
         val SITE_PERMISSIONS = stringPreferencesKey("site_permissions_json")
+        val INSTALLED_PWAS = stringPreferencesKey("installed_pwas_json")
         val CLEARED_LEGACY_PERMS_V1 = booleanPreferencesKey("cleared_legacy_perms_v1")
         val SPACE_CUSTOMIZATIONS = stringPreferencesKey("space_customizations_json")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
@@ -275,6 +277,9 @@ class PreferencesRepository(private val context: Context) {
         val sitePermissions = prefs[Keys.SITE_PERMISSIONS]?.let {
             runCatching { json.decodeFromString<Map<String, Map<String, Boolean>>>(it) }.getOrNull()
         } ?: emptyMap()
+        val installedPwas = prefs[Keys.INSTALLED_PWAS]?.let {
+            runCatching { json.decodeFromString<List<com.qbrowse.android.model.InstalledPwa>>(it) }.getOrNull()
+        } ?: emptyList()
 
         val spaceCustomizations = prefs[Keys.SPACE_CUSTOMIZATIONS]?.let {
             runCatching {
@@ -383,6 +388,7 @@ class PreferencesRepository(private val context: Context) {
             customSpaces = customSpaces,
             tabFolders = tabFolders,
             sitePermissions = sitePermissions,
+            installedPwas = installedPwas,
             clearedLegacyPermsV1 = prefs[Keys.CLEARED_LEGACY_PERMS_V1] ?: false,
             appLanguage = prefs[Keys.APP_LANGUAGE]?.takeIf { it.isNotBlank() } ?: "system",
         )
@@ -614,6 +620,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSitePermissions(map: Map<String, Map<String, Boolean>>) {
         context.qbrowseDataStore.edit { it[Keys.SITE_PERMISSIONS] = json.encodeToString(map) }
+    }
+
+    suspend fun setInstalledPwas(pwas: List<com.qbrowse.android.model.InstalledPwa>) {
+        context.qbrowseDataStore.edit { it[Keys.INSTALLED_PWAS] = json.encodeToString(pwas) }
     }
 
     suspend fun markLegacyPermsCleared() {
