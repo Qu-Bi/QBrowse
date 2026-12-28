@@ -42,8 +42,17 @@ object WebNotificationManager {
 
     private val activeNotifications = ConcurrentHashMap<Int, WebNotification>()
     private val tagToId = ConcurrentHashMap<String, Int>()
+    private val oneShotShownListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
     private val nextId = AtomicInteger(410_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun addOneShotShownListener(listener: () -> Unit) {
+        oneShotShownListeners.add(listener)
+    }
+
+    fun removeShownListener(listener: () -> Unit) {
+        oneShotShownListeners.remove(listener)
+    }
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -119,6 +128,11 @@ object WebNotificationManager {
                 )
                 runCatching {
                     NotificationManagerCompat.from(appCtx).notify(notifId, baseBuilder.build())
+                }
+                if (oneShotShownListeners.isNotEmpty()) {
+                    val snapshot = oneShotShownListeners.toList()
+                    oneShotShownListeners.clear()
+                    snapshot.forEach { cb -> runCatching { cb() } }
                 }
 
                 val imageUrl = notification.imageUrl

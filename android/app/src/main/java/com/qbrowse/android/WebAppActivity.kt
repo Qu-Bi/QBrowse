@@ -529,11 +529,30 @@ class WebAppActivity : FragmentActivity() {
                 session: GeckoSession,
                 perm: GeckoSession.PermissionDelegate.ContentPermission,
             ): GeckoResult<Int> {
+                if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION) {
+                    com.qbrowse.android.data.WebNotificationManager.ensureChannel(this@WebAppActivity)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(this@WebAppActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        val res = GeckoResult<Int>()
+                        val done = AtomicBoolean(false)
+                        pendingPermCallback = { ok ->
+                            if (done.compareAndSet(false, true)) {
+                                res.complete(
+                                    if (ok) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                    else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
+                                )
+                            }
+                        }
+                        permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        return res
+                    }
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                }
                 val allow = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS ||
-                    perm.permission == GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION ||
                     perm.permission == GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION
                 return GeckoResult.fromValue(
                     if (allow) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW

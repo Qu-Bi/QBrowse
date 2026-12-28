@@ -19,6 +19,7 @@ class QSyncFirebaseMessagingService : FirebaseMessagingService() {
         runCatching {
             runBlocking(Dispatchers.IO) {
                 withTimeoutOrNull(12_000L) {
+                    WebPushManager.onFcmTokenRotated(applicationContext, token)
                     val prefsRepo = PreferencesRepository(applicationContext)
                     val stored = prefsRepo.preferencesFlow.first()
                     val session = stored.qSyncSession
@@ -51,6 +52,10 @@ class QSyncFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val type = message.data["type"].orEmpty()
+        if (type == "web_push") {
+            WebPushManager.handleIncomingFcmPush(applicationContext, message.data)
+            return
+        }
         if (type.isNotBlank() && type != "qsync_wake" && type != "qsync_tab") {
             return
         }

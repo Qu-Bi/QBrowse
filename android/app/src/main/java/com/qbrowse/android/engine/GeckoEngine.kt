@@ -71,6 +71,7 @@ object GeckoEngine {
 
         val rt = GeckoRuntime.create(appCtx, settings)
         rt.webNotificationDelegate = com.qbrowse.android.data.WebNotificationManager.createDelegate(appCtx)
+        rt.webPushController.setDelegate(com.qbrowse.android.data.WebPushManager.createDelegate(appCtx))
         rt.settings.setFetchPriorityEnabled(true)
         pendingActivityDelegate?.let { rt.activityDelegate = it }
         rt.webExtensionController.setPromptDelegate(

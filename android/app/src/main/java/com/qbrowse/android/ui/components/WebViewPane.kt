@@ -705,6 +705,7 @@ fun WebViewPane(
             private fun completeWithOsCheck(res: GeckoResult<Int>, type: SitePermissionType) {
                 when (type) {
                     SitePermissionType.NOTIFICATIONS -> {
+                        com.qbrowse.android.data.WebNotificationManager.ensureChannel(context)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             !isPermissionGranted(Manifest.permission.POST_NOTIFICATIONS)
                         ) {
