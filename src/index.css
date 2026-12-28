@@ -969,39 +969,33 @@ aside#qbrowse-sidebar.sidebar-floating-overlay {
 .sidebar-floating-glass-dark {
   background-color: rgba(16, 18, 28, 0.66) !important;
   backdrop-filter: blur(var(--glass-blur, 28px)) saturate(185%) brightness(0.82);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(185%) brightness(0.82);
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
 }
 
 .sidebar-floating-glass-bright {
   background-color: rgba(255, 255, 255, 0.76) !important;
   backdrop-filter: blur(var(--glass-blur, 28px)) saturate(180%) brightness(1.04);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(180%) brightness(1.04);
   border: 1px solid rgba(0, 0, 0, 0.10) !important;
 }
 
 html.no-glass .sidebar-floating-glass-dark {
   background-color: rgba(12, 14, 20, 0.94) !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 html.eco-mode .sidebar-floating-glass-dark {
   background-color: rgba(14, 16, 24, 0.74) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
 
 html.no-glass .sidebar-floating-glass-bright {
   background-color: rgba(244, 244, 245, 0.96) !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 html.eco-mode .sidebar-floating-glass-bright {
   background-color: rgba(248, 249, 252, 0.80) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
 
 .sidebar-inner {
@@ -1028,7 +1022,6 @@ aside#qbrowse-sidebar.is-hidden {
   padding: 0 !important;
   margin: 0 !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   background-color: transparent !important;
   transition: border-radius 0.3s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.3s ease, border-color 0.25s ease !important;
 }
@@ -1522,7 +1515,6 @@ aside#qbrowse-sidebar.is-hidden {
 .liquid-glass-dark {
   background-color: rgba(18, 20, 32, 0.44) !important;
   backdrop-filter: blur(var(--glass-blur, 24px)) saturate(160%);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(160%);
   border: 1px solid rgba(255, 255, 255, 0.06) !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28) !important;
   transform: translateZ(0);
@@ -1534,7 +1526,6 @@ aside#qbrowse-sidebar.is-hidden {
 .liquid-glass-bright {
   background-color: rgba(255, 255, 255, 0.68) !important;
   backdrop-filter: blur(var(--glass-blur, 24px)) saturate(125%);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(125%);
   border: 1px solid rgba(255, 255, 255, 0.75) !important;
   box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08) !important;
   transform: translateZ(0);
@@ -1599,28 +1590,24 @@ html.eco-mode {
 html.no-glass .liquid-glass-dark {
   background-color: rgba(12, 14, 20, 0.68) !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
 }
 
 html.eco-mode .liquid-glass-dark {
   background-color: rgba(14, 16, 24, 0.74) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
 }
 
 html.no-glass .liquid-glass-bright {
   background-color: rgba(244, 244, 245, 0.76) !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06) !important;
 }
 
 html.eco-mode .liquid-glass-bright {
   background-color: rgba(248, 249, 252, 0.80) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08) !important;
 }
 
@@ -1628,13 +1615,11 @@ html.no-glass [class*="backdrop-blur"],
 html.no-glass [data-context-menu],
 html.no-glass .liquid-glass-surface {
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 html.eco-mode [data-context-menu],
 html.eco-mode .liquid-glass-surface {
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
 
 /* =========================================================
@@ -1679,7 +1664,6 @@ html:not(.theme-light).eco-mode #omnibox-dropdown,
 html:not(.theme-light).eco-mode .tab-switcher-card {
   background-color: rgba(14, 16, 24, 0.74) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
   color: #ffffff !important;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52) !important;
@@ -1745,7 +1729,6 @@ html.theme-light.eco-mode #omnibox-dropdown,
 html.theme-light.eco-mode .tab-switcher-card {
   background-color: rgba(248, 249, 252, 0.80) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   border-color: rgba(0, 0, 0, 0.10) !important;
   color: #18181b !important;
   box-shadow: 0 16px 38px rgba(0, 0, 0, 0.12) !important;
@@ -1788,7 +1771,6 @@ html:not(.theme-light).eco-mode .absolute.inset-0.z-\[200\],
 html:not(.theme-light).eco-mode .absolute.inset-0.z-\[80\] {
   background-color: rgba(0, 0, 0, 0.48) !important;
   backdrop-filter: blur(6px) !important;
-  -webkit-backdrop-filter: blur(6px) !important;
 }
 
 html.theme-light.eco-mode .animate-modal,
@@ -1803,14 +1785,12 @@ html.theme-light.eco-mode .absolute.inset-0.z-\[200\],
 html.theme-light.eco-mode .absolute.inset-0.z-\[80\] {
   background-color: rgba(0, 0, 0, 0.24) !important;
   backdrop-filter: blur(6px) !important;
-  -webkit-backdrop-filter: blur(6px) !important;
 }
 
 /* TopBar Pills & Capsule Controls in Eco Mode */
 html:not(.theme-light).eco-mode .liquid-pill-dark {
   background-color: rgba(18, 20, 30, 0.64) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
 }
 html:not(.theme-light).eco-mode .liquid-pill-dark:hover {
@@ -1821,7 +1801,6 @@ html:not(.theme-light).eco-mode .liquid-pill-dark:hover {
 html.theme-light.eco-mode .liquid-pill-bright {
   background-color: rgba(248, 249, 252, 0.76) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   border-color: rgba(0, 0, 0, 0.10) !important;
 }
 html.theme-light.eco-mode .liquid-pill-bright:hover {
@@ -1867,13 +1846,11 @@ html.ultra-mode:not(.a11y-reduced-motion) .animate-slide-in-left {
 
 html.ultra-mode .liquid-glass-dark {
   backdrop-filter: blur(var(--glass-blur, 28px)) saturate(180%) contrast(102%) !important;
-  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(180%) contrast(102%) !important;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.38) !important;
 }
 
 html.ultra-mode .liquid-glass-bright {
   backdrop-filter: blur(var(--glass-blur, 28px)) saturate(125%) contrast(104%) !important;
-  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(125%) contrast(104%) !important;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.08) !important;
 }
 
@@ -2180,12 +2157,10 @@ html.a11y-focus-rings *:focus-visible {
   0% {
     opacity: 0;
     backdrop-filter: blur(0px);
-    -webkit-backdrop-filter: blur(0px);
   }
   100% {
     opacity: 1;
     backdrop-filter: blur(32px);
-    -webkit-backdrop-filter: blur(32px);
   }
 }
 
@@ -2193,12 +2168,10 @@ html.a11y-focus-rings *:focus-visible {
   0% {
     opacity: 1;
     backdrop-filter: blur(32px);
-    -webkit-backdrop-filter: blur(32px);
   }
   100% {
     opacity: 0;
     backdrop-filter: blur(0px);
-    -webkit-backdrop-filter: blur(0px);
   }
 }
 
@@ -2338,20 +2311,17 @@ html.a11y-focus-rings *:focus-visible {
 .tabmap-overlay-dark {
   background: rgba(12, 13, 18, 0.75) !important;
   backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
 }
 
 .tabmap-overlay-bright {
   background: rgba(245, 246, 250, 0.8) !important;
   backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
 }
 
 /* Floating top/bottom HUD bars outside scaled canvas */
 .tabmap-hud-glass-dark {
   background: rgba(24, 25, 32, 0.88) !important;
   backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4) !important;
 }
@@ -2359,7 +2329,6 @@ html.a11y-focus-rings *:focus-visible {
 .tabmap-hud-glass-bright {
   background: rgba(255, 255, 255, 0.92) !important;
   backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(0, 0, 0, 0.08) !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06) !important;
 }
@@ -2468,52 +2437,44 @@ html.a11y-focus-rings *:focus-visible {
 html.no-glass .tabmap-overlay-dark {
   background: #08090e !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 html.eco-mode .tabmap-overlay-dark {
   background: rgba(8, 10, 16, 0.72) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
 
 html.no-glass .tabmap-overlay-bright {
   background: #f4f5f8 !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 html.eco-mode .tabmap-overlay-bright {
   background: rgba(244, 246, 250, 0.78) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
 
 html.no-glass .tabmap-hud-glass-dark {
   background: #12131b !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7) !important;
 }
 
 html.eco-mode .tabmap-hud-glass-dark {
   background: rgba(14, 16, 24, 0.74) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45) !important;
 }
 
 html.no-glass .tabmap-hud-glass-bright {
   background: #ffffff !important;
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1) !important;
 }
 
 html.eco-mode .tabmap-hud-glass-bright {
   background: rgba(248, 249, 252, 0.80) !important;
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08) !important;
 }
 
@@ -2521,14 +2482,12 @@ html.no-glass .tabmap-zone-glass-dark,
 html.no-glass .tabmap-subzone-glass-dark,
 html.no-glass .tabmap-card-glass-dark {
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 
 html.eco-mode .tabmap-zone-glass-dark,
 html.eco-mode .tabmap-subzone-glass-dark,
 html.eco-mode .tabmap-card-glass-dark {
   backdrop-filter: blur(10px) saturate(1.18) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.18) !important;
 }
 
 html.eco-mode .animate-tabmap-orb,
@@ -2584,7 +2543,6 @@ html.a11y-reduced-motion .animate-tabmap-orb {
   color: rgba(255, 255, 255, 0.92);
   background: rgba(18, 19, 24, 0.82);
   backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.5), 0 2px 8px -1px rgba(0, 0, 0, 0.35);
   opacity: 0;
