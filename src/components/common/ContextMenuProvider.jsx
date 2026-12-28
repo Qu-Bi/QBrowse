@@ -307,7 +307,7 @@ function MenuItem({
                 {Icon && (
                     <Icon 
                         size={14} 
-                        className={`flex-shrink-0 transition-transform duration-150 ${
+                        className={`shrink-0 transition-transform duration-150 ${
                             isBright
                                 ? (danger ? 'text-red-500 group-hover:scale-110' : accent ? 'text-accent group-hover:scale-110' : 'text-zinc-400 group-hover:text-zinc-900 group-hover:scale-105')
                                 : (danger ? 'text-red-400 group-hover:scale-110' : accent ? 'text-accent group-hover:scale-110' : 'text-white/65 group-hover:text-white group-hover:scale-105')
@@ -317,7 +317,7 @@ function MenuItem({
                 <span className="truncate">{label}</span>
             </div>
             {shortcut && (
-                <span className={`text-[10px] font-mono ml-2 flex-shrink-0 ${
+                <span className={`text-[10px] font-mono ml-2 shrink-0 ${
                     isBright ? 'text-zinc-400 group-hover:text-zinc-600' : 'text-white/50 font-mono group-hover:text-white/75'
                 }`}>
                     {shortcut}
@@ -1924,7 +1924,7 @@ export default function ContextMenuProvider({ children }) {
                             isBright ? 'bg-black/[0.035] border-black/[0.06]' : 'bg-black/25 border-white/[0.08]'
                         }`}>
                             <div className="flex items-center gap-2 min-w-0">
-                                <div className={`w-6 h-6 rounded-lg border flex items-center justify-center p-1 flex-shrink-0 ${
+                                <div className={`w-6 h-6 rounded-lg border flex items-center justify-center p-1 shrink-0 ${
                                     isBright ? 'bg-black/[0.04] border-black/10' : 'bg-white/5 border-white/10'
                                 }`}>
                                     {getSafeFaviconUrl(pin.domain, settings, 64) ? (
@@ -1951,7 +1951,7 @@ export default function ContextMenuProvider({ children }) {
                                     </span>
                                 </div>
                             </div>
-                            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full border flex-shrink-0 ${
+                            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full border shrink-0 ${
                                 isBright ? 'bg-black/5 text-zinc-700 border-black/10' : 'bg-white/10 text-white/70 border-white/10'
                             }`}>
                                 {formatTabCount(pinTabs.length)}
@@ -1981,7 +1981,7 @@ export default function ContextMenuProvider({ children }) {
                                                 }`}
                                             >
                                                 <div className="flex items-center gap-2 min-w-0 pr-1">
-                                                    <div className="w-3.5 h-3.5 flex-shrink-0 flex items-center justify-center">
+                                                    <div className="w-3.5 h-3.5 shrink-0 flex items-center justify-center">
                                                         {getSafeFaviconUrl(tab.url, settings, 64) ? (
                                                             <img 
                                                                 src={getSafeFaviconUrl(tab.url, settings, 64)} 
@@ -2000,7 +2000,7 @@ export default function ContextMenuProvider({ children }) {
                                                     </span>
                                                 </div>
 
-                                                <div className="flex items-center gap-1.5 flex-shrink-0">
+                                                <div className="flex items-center gap-1.5 shrink-0">
                                                     {isAudible && (
                                                         <Volume2 size={11} className="text-emerald-500 animate-pulse" />
                                                     )}

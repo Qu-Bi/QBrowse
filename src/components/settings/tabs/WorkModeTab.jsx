@@ -234,7 +234,7 @@ export default function WorkModeTab(props) {
                             }`}>
                             <div className="flex items-center justify-between gap-3">
                                 <div className="flex items-center gap-3">
-                                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center border flex-shrink-0 ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent border-white/[0.06]'
+                                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center border shrink-0 ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent border-white/[0.06]'
                                         }`}>
                                         <Key size={15} />
                                     </div>
@@ -247,7 +247,7 @@ export default function WorkModeTab(props) {
                                     type="button"
                                     disabled={isTestingGitHub || ghIsLoading}
                                     onClick={handleTestAndSyncGitHub}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 flex-shrink-0 ${(isTestingGitHub || ghIsLoading)
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 ${(isTestingGitHub || ghIsLoading)
                                             ? 'bg-emerald-500/15 text-emerald-400/70 cursor-wait'
                                             : isBright
                                                 ? 'bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 cursor-pointer active:scale-95'
@@ -296,7 +296,7 @@ export default function WorkModeTab(props) {
                             {/* Optional Public GitHub Username */}
                             <div className={`pt-3 border-t space-y-2 ${isBright ? 'border-black/[0.06]' : 'border-white/[0.06]'}`}>
                                 <div className="flex items-center gap-2">
-                                    <User size={13} className="text-accent flex-shrink-0" />
+                                    <User size={13} className="text-accent shrink-0" />
                                     <div>
                                         <p className={`font-medium text-xs ${isBright ? 'text-zinc-900' : 'text-white'}`}>{t('cfg.workmode.usernameTitle', null, 'GitHub Username (Optional — Public Repos)')}</p>
                                         <p className={`text-[11px] ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>{t('cfg.workmode.usernameDesc', null, 'Track public PRs and issues by username without signing in or adding a token:')}</p>
@@ -358,13 +358,13 @@ export default function WorkModeTab(props) {
                                 return (
                                     <div className={`flex items-start gap-2 px-3 py-2 rounded-xl border text-[11px] leading-snug ${bannerClasses}`}>
                                         {activeStatus.type === 'success' ? (
-                                            <CheckCircle2 size={14} className="flex-shrink-0 mt-0.5" />
+                                            <CheckCircle2 size={14} className="shrink-0 mt-0.5" />
                                         ) : activeStatus.type === 'warning' ? (
-                                            <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+                                            <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                                         ) : activeStatus.type === 'error' ? (
-                                            <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
+                                            <AlertCircle size={14} className="shrink-0 mt-0.5" />
                                         ) : (
-                                            <Info size={14} className="flex-shrink-0 mt-0.5" />
+                                            <Info size={14} className="shrink-0 mt-0.5" />
                                         )}
                                         <span className="break-words">{activeStatus.message}</span>
                                     </div>

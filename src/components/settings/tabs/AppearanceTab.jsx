@@ -143,7 +143,7 @@ export default function AppearanceTab(props) {
                         }`}>
                         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                             <div className="flex items-center gap-3 min-w-0">
-                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${isBright ? 'bg-black/[0.04] text-accent border border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border border-white/[0.06]'
+                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isBright ? 'bg-black/[0.04] text-accent border border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border border-white/[0.06]'
                                     }`}>
                                     <Palette size={15} />
                                 </div>
@@ -157,7 +157,7 @@ export default function AppearanceTab(props) {
                                 </div>
                             </div>
 
-                            <div className="flex gap-2.5 items-center flex-wrap flex-shrink-0">
+                            <div className="flex gap-2.5 items-center flex-wrap shrink-0">
                                 {[
                                     { hex: '#d4bc94', name: t('cfg.appearance.accents.sand', null, 'Sand') },
                                     { hex: '#3b82f6', name: t('cfg.appearance.accents.ocean', null, 'Ocean') },
@@ -199,7 +199,7 @@ export default function AppearanceTab(props) {
                         }`}>
                         <div className="flex items-start justify-between gap-3 flex-wrap">
                             <div className="flex items-center gap-3">
-                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 border ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
+                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
                                     }`}>
                                     <Sparkles size={15} />
                                 </div>
@@ -361,7 +361,7 @@ export default function AppearanceTab(props) {
                                         </p>
                                     </div>
 
-                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                    <div className="flex items-center gap-1 shrink-0">
                                         <button
                                             type="button"
                                             onClick={handleResetDarkWhitelist}
@@ -421,7 +421,7 @@ export default function AppearanceTab(props) {
 
                                     {darkWhitelistError && (
                                         <p className="text-[11px] text-rose-400 flex items-center gap-1.5 pl-1">
-                                            <AlertCircle size={11} className="flex-shrink-0" />
+                                            <AlertCircle size={11} className="shrink-0" />
                                             <span>{darkWhitelistError}</span>
                                         </p>
                                     )}
@@ -587,7 +587,7 @@ export default function AppearanceTab(props) {
                                             <div className="flex items-center gap-1.5 min-w-0">
                                                 <span className="text-xs font-bold truncate">{displayName}</span>
                                                 {isSelected && (
-                                                    <span className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />
+                                                    <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
                                                 )}
                                             </div>
                                         </button>
@@ -782,7 +782,7 @@ export default function AppearanceTab(props) {
                                         <button
                                             type="submit"
                                             disabled={isImportingUrl || !wallpaperUrlInput.trim()}
-                                            className="py-1.5 px-3 rounded-lg text-xs font-semibold bg-accent text-black hover:bg-accent/90 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+                                            className="py-1.5 px-3 rounded-lg text-xs font-semibold bg-accent text-black hover:bg-accent/90 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                                         >
                                             {isImportingUrl ? (
                                                 <RefreshCw size={12} className="animate-spin" />
@@ -800,7 +800,7 @@ export default function AppearanceTab(props) {
                             title={t('cfg.appearance.dimmingTitle', null, 'Backdrop Contrast Dimming')}
                             description={t('cfg.appearance.dimmingDesc', null, 'Adjust dark overlay to ensure text and tab readability over bright wallpapers.')}
                         >
-                            <div className="flex items-center gap-3 flex-shrink-0">
+                            <div className="flex items-center gap-3 shrink-0">
                                 <input
                                     type="range"
                                     min={0}
@@ -831,7 +831,7 @@ export default function AppearanceTab(props) {
                                 title={t('cfg.appearance.wallpaperBlurAmountTitle', null, 'Wallpaper Blur Intensity')}
                                 description={t('cfg.appearance.wallpaperBlurAmountDesc', null, 'Adjust background wallpaper blur without affecting UI panel frosted glass blur.')}
                             >
-                                <div className="flex items-center gap-3 flex-shrink-0">
+                                <div className="flex items-center gap-3 shrink-0">
                                     <input
                                         type="range"
                                         min={0}
@@ -880,7 +880,7 @@ export default function AppearanceTab(props) {
                                                 : t('cfg.appearance.dissolveDurationDesc', null, 'Length of the blending overlap window between loop endings and beginnings.')
                                         }
                                     >
-                                        <div className="flex items-center gap-3 flex-shrink-0">
+                                        <div className="flex items-center gap-3 shrink-0">
                                             <input
                                                 type="range"
                                                 min={0.4}
@@ -964,7 +964,7 @@ export default function AppearanceTab(props) {
                         title={t('cfg.appearance.frostedBlurTitle', null, 'Liquid Glass UI Frosted Blur')}
                         description={t('cfg.appearance.frostedBlurDesc', null, 'Adjust frosted glass diffusion on UI surfaces (Sidebar, TopBar, and tab windows).')}
                     >
-                        <div className="flex items-center gap-3 flex-shrink-0">
+                        <div className="flex items-center gap-3 shrink-0">
                             <input
                                 type="range"
                                 min={0}

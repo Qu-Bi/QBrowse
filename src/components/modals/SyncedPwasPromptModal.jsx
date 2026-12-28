@@ -89,7 +89,7 @@ export default function SyncedPwasPromptModal() {
             >
                 <div className="flex items-start justify-between gap-3 mb-4">
                     <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-accent/20 border border-accent/35 text-accent flex items-center justify-center flex-shrink-0">
+                        <div className="w-10 h-10 rounded-2xl bg-accent/20 border border-accent/35 text-accent flex items-center justify-center shrink-0">
                             <CloudDownload size={19} />
                         </div>
                         <div>
@@ -128,7 +128,7 @@ export default function SyncedPwasPromptModal() {
                                         : (isBright ? 'border-black/[0.08] opacity-75' : 'border-white/[0.08] opacity-75')
                                 }`}
                             >
-                                <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 overflow-hidden ${isBright ? 'bg-black/[0.04]' : 'bg-white/[0.06]'}`}>
+                                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 overflow-hidden ${isBright ? 'bg-black/[0.04]' : 'bg-white/[0.06]'}`}>
                                     {pwa.iconUrl ? (
                                         <WebsiteFavicon url={pwa.startUrl} iconUrl={pwa.iconUrl} size={22} />
                                     ) : (

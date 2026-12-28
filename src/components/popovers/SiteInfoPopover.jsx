@@ -283,9 +283,9 @@ export default function SiteInfoPopover({ isClosing }) {
                     <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                             {isInsecure ? (
-                                <Unlock size={13} className="text-amber-500 flex-shrink-0" />
+                                <Unlock size={13} className="text-amber-500 shrink-0" />
                             ) : (
-                                <Lock size={13} className="text-emerald-500 flex-shrink-0" />
+                                <Lock size={13} className="text-emerald-500 shrink-0" />
                             )}
                             <span
                                 className={`text-xs font-bold truncate ${isBright ? 'text-zinc-900' : 'text-white/90'}`}
@@ -294,7 +294,7 @@ export default function SiteInfoPopover({ isClosing }) {
                                 {domain || t('pop.site.currentSite', null, 'Current Site')}
                             </span>
                         </div>
-                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
                             {isInsecure ? (
                                 <span className="text-[9px] font-semibold tracking-wide uppercase text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
                                     {t('pop.site.notSecure', null, 'Not Secure')}
@@ -376,12 +376,12 @@ export default function SiteInfoPopover({ isClosing }) {
                     >
                         <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 min-w-0">
-                                <VerdictIcon size={13} className={`${levelConfig.iconClass} flex-shrink-0`} />
+                                <VerdictIcon size={13} className={`${levelConfig.iconClass} shrink-0`} />
                                 <span className={`text-[11px] font-semibold truncate ${isBright ? 'text-zinc-900' : 'text-white/90'}`}>
                                     Website Security Check
                                 </span>
                             </div>
-                            <span className={`text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border flex-shrink-0 ${levelConfig.badgeClass}`}>
+                            <span className={`text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border shrink-0 ${levelConfig.badgeClass}`}>
                                 {levelConfig.label} · {securityAnalysis.score}
                             </span>
                         </div>
@@ -526,9 +526,9 @@ export default function SiteInfoPopover({ isClosing }) {
                     <div className={`pt-2.5 border-t flex items-center justify-between gap-2 text-xs ${isDark ? 'border-white/[0.06]' : 'border-black/[0.06]'}`}>
                         <div className="flex items-center gap-2 min-w-0">
                             {darkMatch.excluded ? (
-                                <Sun size={13} className="text-amber-500 flex-shrink-0" />
+                                <Sun size={13} className="text-amber-500 shrink-0" />
                             ) : (
-                                <Moon size={13} className={isForceDark ? 'text-accent flex-shrink-0' : (isBright ? 'text-zinc-400 flex-shrink-0' : 'text-white/40 flex-shrink-0')} />
+                                <Moon size={13} className={isForceDark ? 'text-accent shrink-0' : (isBright ? 'text-zinc-400 shrink-0' : 'text-white/40 shrink-0')} />
                             )}
                             <div className="flex flex-col min-w-0">
                                 <span className={`text-[11px] font-medium truncate ${isBright ? 'text-zinc-800' : 'text-white/90'}`}>
@@ -552,7 +552,7 @@ export default function SiteInfoPopover({ isClosing }) {
                         <button
                             type="button"
                             onClick={handleToggleForceDarkExclusion}
-                            className={`flex-shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer active:scale-95 ${
+                            className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-semibold border transition cursor-pointer active:scale-95 ${
                                 darkMatch.excluded
                                     ? (isBright
                                         ? 'bg-amber-500/10 border-amber-500/30 text-amber-800 hover:bg-amber-500/20'

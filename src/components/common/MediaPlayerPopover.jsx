@@ -96,7 +96,7 @@ export default function MediaPlayerPopover() {
             {/* Media Info Section */}
             <div className="p-4 flex gap-3.5 items-center">
                 {/* Album Art / Thumbnail */}
-                <div className={`w-14 h-14 rounded-2xl overflow-hidden relative shadow-md flex-shrink-0 flex items-center justify-center ${
+                <div className={`w-14 h-14 rounded-2xl overflow-hidden relative shadow-md shrink-0 flex items-center justify-center ${
                     isBright ? 'bg-black/[0.04] border border-black/10' : 'bg-white/5 border border-white/10'
                 }`}>
                     {mediaState.albumArt ? (

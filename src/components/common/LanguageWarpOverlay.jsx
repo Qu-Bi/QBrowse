@@ -130,7 +130,7 @@ export default function LanguageWarpOverlay() {
                 className={`relative z-10 flex flex-col items-center justify-center p-8 sm:p-10 rounded-[32px] border transition-all duration-300 overflow-hidden ${
                     isReducedMotion 
                         ? 'animate-fade-in bg-[#0c0e17]/95 border-white/20' 
-                        : 'animate-lang-portal bg-gradient-to-b from-[#161a2e]/95 via-[#0b0d17]/98 to-[#181d33]/95 border-white/30 shadow-[0_30px_90px_rgba(0,0,0,0.8),0_0_80px_rgba(var(--accent-rgb,212,188,148),0.35)]'
+                        : 'animate-lang-portal bg-linear-to-b from-[#161a2e]/95 via-[#0b0d17]/98 to-[#181d33]/95 border-white/30 shadow-[0_30px_90px_rgba(0,0,0,0.8),0_0_80px_rgba(var(--accent-rgb,212,188,148),0.35)]'
                 }`}
                 style={{
                     minWidth: '380px',
@@ -139,11 +139,11 @@ export default function LanguageWarpOverlay() {
             >
                 {/* Holographic Specular Reflection Sweep */}
                 {!isReducedMotion && (
-                    <div className="absolute inset-x-0 h-24 bg-gradient-to-b from-transparent via-white/10 to-transparent pointer-events-none animate-lang-holoscan" />
+                    <div className="absolute inset-x-0 h-24 bg-linear-to-b from-transparent via-white/10 to-transparent pointer-events-none animate-lang-holoscan" />
                 )}
 
                 {/* Glowing Outer Rim Halo */}
-                <div className="absolute -inset-1 rounded-[34px] bg-gradient-to-r from-accent/40 via-white/25 to-accent/40 blur-md pointer-events-none opacity-90" />
+                <div className="absolute -inset-1 rounded-[34px] bg-linear-to-r from-accent/40 via-white/25 to-accent/40 blur-md pointer-events-none opacity-90" />
 
                 <div className="relative z-10 flex flex-col items-center text-center space-y-4">
                     {/* Top Vector Flag Shield & Holographic Badge */}
@@ -151,7 +151,7 @@ export default function LanguageWarpOverlay() {
                         <div className="p-3 rounded-2xl bg-black/50 border border-white/20 flex items-center justify-center shadow-[inset_0_2px_15px_rgba(0,0,0,0.6)] relative overflow-hidden group">
                             <LanguageFlag code={meta.id} className="w-20 h-14 rounded-lg shadow-xl" />
                             {!isReducedMotion && (
-                                <div className="absolute inset-0 bg-gradient-to-tr from-accent/20 via-transparent to-white/25 animate-pulse pointer-events-none" />
+                                <div className="absolute inset-0 bg-linear-to-tr from-accent/20 via-transparent to-white/25 animate-pulse pointer-events-none" />
                             )}
                         </div>
 

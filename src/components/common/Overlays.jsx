@@ -74,14 +74,14 @@ export default function Overlays() {
                 >
                     <div className={`flex items-center gap-3 p-3 ${isBright ? 'bg-black/[0.03] border-b border-black/[0.06]' : 'bg-white/5 border-b border-white/10'}`}>
                         {getSafeFaviconUrl(activeCard.tab?.url, settings, 64) ? (
-                            <img src={getSafeFaviconUrl(activeCard.tab.url, settings, 64)} alt="icon" className="w-4 h-4 rounded-sm flex-shrink-0" onError={(e) => e.target.style.display = 'none'} />
+                            <img src={getSafeFaviconUrl(activeCard.tab.url, settings, 64)} alt="icon" className="w-4 h-4 rounded-sm shrink-0" onError={(e) => e.target.style.display = 'none'} />
                         ) : (
                             <Globe size={14} className={isBright ? "text-zinc-500" : "text-white/50"} />
                         )}
                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
                             <span className={`text-sm font-semibold truncate ${isBright ? 'text-zinc-900' : 'text-white/90'}`}>{activeCard.tab?.title || t('chrome.untitledTab', null, 'Untitled')}</span>
                             {activeCard.tab?.suspended && (
-                                <span className={`flex-shrink-0 px-1.5 py-0.2 rounded text-[9px] font-medium border ${
+                                <span className={`shrink-0 px-1.5 py-0.2 rounded text-[9px] font-medium border ${
                                     isBright
                                         ? 'bg-amber-500/15 text-amber-800 border-amber-500/30'
                                         : 'bg-amber-500/20 text-amber-300 border-amber-500/30'

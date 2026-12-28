@@ -1478,7 +1478,7 @@ const SettingsModalContent = () => {
                 onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}
             >
                 {/* LEFT NAVIGATION SIDEBAR */}
-                <div className={`w-64 border-r flex flex-col flex-shrink-0 h-full no-drag ${isBright
+                <div className={`w-64 border-r flex flex-col shrink-0 h-full no-drag ${isBright
                         ? 'bg-black/[0.02] border-black/10'
                         : 'bg-white/[0.015] border-white/[0.06]'
                     }`} style={{ WebkitAppRegion: 'no-drag' }}>
@@ -1589,7 +1589,7 @@ const SettingsModalContent = () => {
                             <div className={`p-2.5 rounded-xl border animate-pop-in flex flex-col gap-2 ${isBright ? 'bg-rose-50/90 border-rose-200' : 'bg-red-950/30 border-red-500/30'
                                 }`}>
                                 <div className="flex items-center gap-1.5 text-red-400">
-                                    <AlertTriangle size={13} className="flex-shrink-0 text-red-500" />
+                                    <AlertTriangle size={13} className="shrink-0 text-red-500" />
                                     <span className={`text-[11px] font-semibold ${isBright ? 'text-rose-900' : 'text-red-200'}`}>
                                         {t('cfg.reset.confirmTitle', null, 'Reset all settings?')}
                                     </span>

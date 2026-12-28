@@ -259,7 +259,7 @@ export default function DrmHandOffBanner({
                 className={`pointer-events-auto rounded-2xl p-3 flex items-center justify-between gap-3 transition-all duration-300 ${getLiquidGlassSurfaceClasses(isBright)}`}
             >
                 <div className="flex items-center gap-3 min-w-0">
-                    <div className={`w-8 h-8 rounded-xl border flex items-center justify-center flex-shrink-0 ${
+                    <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
                         isBright ? 'bg-black/[0.04] border-black/10 text-zinc-600' : 'bg-white/[0.06] border-white/10 text-zinc-300'
                     }`}>
                         {platform ? <Tv className="w-4 h-4" /> : <ShieldAlert className={`w-4 h-4 ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`} />}
@@ -281,7 +281,7 @@ export default function DrmHandOffBanner({
                     </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 flex-shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                     {info.protocol && (
                         <button
                             onClick={handleOpenAppProtocol}

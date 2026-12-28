@@ -145,7 +145,7 @@ export default function KeyboardShortcutsSettings({ isBright, showToast, t }) {
                         setRecordingActionId(null);
                         showToast?.(tr('cfg.shortcuts.resetAllToast', 'All keyboard shortcuts restored to defaults'));
                     }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1.5 flex-shrink-0 ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1.5 shrink-0 ${
                         customizedCount === 0
                             ? 'opacity-40 cursor-not-allowed'
                             : 'cursor-pointer active:scale-95'
@@ -193,7 +193,7 @@ export default function KeyboardShortcutsSettings({ isBright, showToast, t }) {
                     isBright ? 'bg-amber-500/10 border-amber-500/30 text-amber-900' : 'bg-amber-500/15 border-amber-500/30 text-amber-200'
                 }`}>
                     <div className="flex items-start gap-2.5 text-xs">
-                        <AlertTriangle size={16} className="text-amber-500 flex-shrink-0 mt-0.5" />
+                        <AlertTriangle size={16} className="text-amber-500 shrink-0 mt-0.5" />
                         <div>
                             <p className="font-semibold">
                                 {tr('cfg.shortcuts.conflictBound', '{combo} is already bound to "{action}".', {
@@ -206,7 +206,7 @@ export default function KeyboardShortcutsSettings({ isBright, showToast, t }) {
                             </p>
                         </div>
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                         <button
                             type="button"
                             onClick={handleSwapReplace}
@@ -282,7 +282,7 @@ export default function KeyboardShortcutsSettings({ isBright, showToast, t }) {
                                                 )}
                                             </div>
 
-                                            <div className="flex items-center gap-2 flex-shrink-0">
+                                            <div className="flex items-center gap-2 shrink-0">
                                                 <button
                                                     type="button"
                                                     onClick={() => {

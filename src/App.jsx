@@ -952,9 +952,9 @@ export default function App() {
                 } ${
                     isBright ? 'bg-[#edf0f6] text-zinc-900' : 'bg-[#08080a] text-white'
                 } transition-[padding] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                    isChromeHidden ? '!p-0 !m-0' : uiScale === 'compact' ? 'p-1.5' : 'p-3 md:p-4'
+                    isChromeHidden ? 'p-0! m-0!' : uiScale === 'compact' ? 'p-1.5' : 'p-3 md:p-4'
                 } ${
-                    frameCurvature === 'square' ? 'rounded-none !rounded-none' : ''
+                    frameCurvature === 'square' ? 'rounded-none rounded-none!' : ''
                 }`}
                 onClick={() => closeContextMenus()}
                 onContextMenu={handleContextMenu}

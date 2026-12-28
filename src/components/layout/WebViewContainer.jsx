@@ -2293,7 +2293,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             onWheel={focusThisSplitPane}
             className={`absolute ${isBright ? 'bg-white' : 'bg-[#0c0d14]'} ${
                 tab.isClosing ? 'webview-closing-anim' : ''
-            } ${isHtmlFs ? 'fixed inset-0 !z-[999999] !w-screen !h-screen bg-black' : ''}`} 
+            } ${isHtmlFs ? 'fixed inset-0 z-[999999]! w-screen! h-screen! bg-black' : ''}`} 
             style={isHtmlFs ? {
                 position: 'fixed',
                 top: 0,
@@ -2556,7 +2556,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             {selectionToolsMode === 'popup' && selectionPill && shouldShow && typeof document !== 'undefined' && createPortal(
                 <div
                     id="qbrowse-highlight-pill"
-                    className={`fixed z-[99998] flex items-center gap-1.5 px-3 py-1.5 !rounded-full animate-pop-in select-none font-sans ${getLiquidGlassSurfaceClasses(isBright)}`}
+                    className={`fixed z-[99998] flex items-center gap-1.5 px-3 py-1.5 rounded-full! animate-pop-in select-none font-sans ${getLiquidGlassSurfaceClasses(isBright)}`}
                     style={{
                         ...getLiquidGlassInlineStyle(isBright),
                         top: `${pillTop}px`,

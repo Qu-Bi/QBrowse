@@ -382,15 +382,15 @@ export default function TopBar() {
                             : (uiScale === 'compact' ? 'mb-1.5 mt-0 h-[44px]' : 'mb-3 mt-0 h-[50px]')
                     } z-50 items-center justify-between px-3 ${
                         frameCurvature === 'square'
-                            ? 'rounded-none !rounded-none'
+                            ? 'rounded-none rounded-none!'
                             : frameCurvature === 'cohesive'
                             ? 'rounded-2xl'
                             : 'rounded-full'
                     } transition-[background-color,border-color,box-shadow] duration-300 ${
                     isChromeHidden
                         ? (isBright
-                            ? 'liquid-glass-bright !bg-white/82 backdrop-blur-2xl !border-black/10 !shadow-[0_20px_50px_rgba(0,0,0,0.22)] text-zinc-900'
-                            : 'liquid-glass-dark !bg-[#0c0d14]/80 backdrop-blur-2xl !border-white/15 !shadow-[0_24px_65px_rgba(0,0,0,0.75)] text-white')
+                            ? 'liquid-glass-bright bg-white/82! backdrop-blur-2xl border-black/10! shadow-[0_20px_50px_rgba(0,0,0,0.22)]! text-zinc-900'
+                            : 'liquid-glass-dark bg-[#0c0d14]/80! backdrop-blur-2xl border-white/15! shadow-[0_24px_65px_rgba(0,0,0,0.75)]! text-white')
                         : (isBright ? 'liquid-glass-bright text-zinc-900' : 'liquid-glass-dark text-white')
                 }`}>
 
@@ -421,8 +421,8 @@ export default function TopBar() {
                                                 showToast(nextState ? t('chrome.toastZenActive', null, 'Zen Mode active') : t('chrome.toastSidebarVisible', null, 'Sidebar visible')); 
                                             }
                                         }}
-                                        className={`h-9 w-9 flex-shrink-0 flex items-center justify-center ${
-                                            frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
+                                        className={`h-9 w-9 shrink-0 flex items-center justify-center ${
+                                            frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
                                         } transition-all duration-300 active:scale-95 group cursor-pointer ${
                                             isBright 
                                                 ? ((isOverlaySidebarMode ? isSidebarPeeking : isSidebarHidden) ? 'bg-accent/25 border border-accent text-zinc-950 font-bold shadow-xs' : 'liquid-pill-bright') 
@@ -441,8 +441,8 @@ export default function TopBar() {
                                             toggleFramelessMode(false);
                                             showToast(t('stores.shortcuts.framelessOff', null, 'Frameless Mode: Off'));
                                         }}
-                                        className={`h-8 px-2.5 flex-shrink-0 flex items-center gap-1.5 ${
-                                            frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
+                                        className={`h-8 px-2.5 shrink-0 flex items-center gap-1.5 ${
+                                            frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
                                         } text-[11px] font-semibold transition-all duration-200 active:scale-95 cursor-pointer border ${
                                             isBright
                                                 ? 'bg-accent/20 border-accent/40 text-zinc-900 hover:bg-accent/30'
@@ -457,8 +457,8 @@ export default function TopBar() {
 
                                 {/* Compact Segmented Navigation Pill */}
                                 <div className={`flex items-center p-0.5 px-1 h-9 ${
-                                    frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
-                                } transition-all flex-shrink-0 ${
+                                    frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
+                                } transition-all shrink-0 ${
                                     isBright ? 'liquid-pill-bright' : 'liquid-pill-dark'
                                 }`}>
                                     <button 
@@ -483,7 +483,7 @@ export default function TopBar() {
                                         }}
                                         disabled={!canGoBack}
                                         className={`w-7 h-7 flex items-center justify-center ${
-                                            frameCurvature === 'square' ? 'rounded-none !rounded-none' : 'rounded-full'
+                                            frameCurvature === 'square' ? 'rounded-none rounded-none!' : 'rounded-full'
                                         } transition-all ${
                                             canGoBack 
                                                 ? (isBright ? 'text-zinc-700 hover:text-zinc-950 hover:bg-black/[0.06] active:scale-90 cursor-pointer' : 'text-white/80 hover:text-white hover:bg-white/15 active:scale-90 cursor-pointer')
@@ -518,7 +518,7 @@ export default function TopBar() {
                                         }}
                                         disabled={!canGoForward}
                                         className={`w-7 h-7 flex items-center justify-center ${
-                                            frameCurvature === 'square' ? 'rounded-none !rounded-none' : 'rounded-full'
+                                            frameCurvature === 'square' ? 'rounded-none rounded-none!' : 'rounded-full'
                                         } transition-all ${
                                             canGoForward 
                                                 ? (isBright ? 'text-zinc-700 hover:text-zinc-950 hover:bg-black/[0.06] active:scale-90 cursor-pointer' : 'text-white/80 hover:text-white hover:bg-white/15 active:scale-90 cursor-pointer')
@@ -542,8 +542,8 @@ export default function TopBar() {
                                                 showToast(nextState ? t('chrome.toastZenActive', null, 'Zen Mode active') : t('chrome.toastSidebarVisible', null, 'Sidebar visible')); 
                                             }
                                         }}
-                                        className={`h-9 w-9 flex-shrink-0 flex items-center justify-center ${
-                                            frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
+                                        className={`h-9 w-9 shrink-0 flex items-center justify-center ${
+                                            frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
                                         } transition-all duration-300 active:scale-95 group cursor-pointer ${
                                             isBright 
                                                 ? ((isOverlaySidebarMode ? isSidebarPeeking : isSidebarHidden) ? 'bg-accent/25 border border-accent text-zinc-950 font-bold shadow-xs' : 'liquid-pill-bright') 
@@ -630,8 +630,8 @@ export default function TopBar() {
                                             const y = Math.min(e.clientY, window.innerHeight - 280);
                                             useUIStore.getState().setTopBarContextMenu({ x, y, isHubGeneral: true });
                                         }}
-                                        className={`flex items-center gap-0.5 lg:gap-1 flex-shrink-0 lg:min-w-max h-9 ${
-                                            frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
+                                        className={`flex items-center gap-0.5 lg:gap-1 shrink-0 lg:min-w-max h-9 ${
+                                            frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
                                         } px-1.5 lg:px-2 ${
                                             isBright ? 'liquid-pill-bright' : 'liquid-pill-dark'
                                         }`}
@@ -928,7 +928,7 @@ export default function TopBar() {
                                 {isSidebarRight ? extensionsBlock : navBlock}
 
                                 {/* CENTER BLOCK: Multi-stage Centered to Fluid URL Bar */}
-                                <div style={{ WebkitAppRegion: 'no-drag' }} className={`flex-1 lg:flex-initial lg:flex-shrink lg:grow-0 w-full min-w-[120px] lg:min-w-[140px] z-30 mx-2 flex items-center justify-center relative transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                                <div style={{ WebkitAppRegion: 'no-drag' }} className={`flex-1 lg:flex-initial lg:shrink lg:grow-0 w-full min-w-[120px] lg:min-w-[140px] z-30 mx-2 flex items-center justify-center relative transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                                     omniboxStyle === 'wide'
                                         ? (isTopBarOmniboxActive ? 'max-w-5xl' : 'max-w-4xl')
                                         : omniboxStyle === 'minimal'

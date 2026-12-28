@@ -935,7 +935,7 @@ export default function GlassPdfViewer({ url, filePath, fileName, initialFileDat
                     </button>
 
                     <div className="flex items-center gap-2 min-w-0">
-                        <FileText size={15} className="text-rose-400 flex-shrink-0" />
+                        <FileText size={15} className="text-rose-400 shrink-0" />
                         <span
                             className="text-xs font-semibold truncate max-w-[160px] sm:max-w-xs"
                             title={fileName || t('tools.pdfViewer.fallbackName', null, 'PDF Document')}
@@ -943,7 +943,7 @@ export default function GlassPdfViewer({ url, filePath, fileName, initialFileDat
                             {fileName || t('tools.pdfViewer.fallbackName', null, 'PDF Document')}
                         </span>
                         {numPages > 0 && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-accent/15 text-accent font-mono border border-accent/20 flex-shrink-0">
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-accent/15 text-accent font-mono border border-accent/20 shrink-0">
                                 {numPages === 1
                                     ? t('tools.pdfViewer.pageSingular', { count: numPages }, `${numPages} page`)
                                     : t('tools.pdfViewer.pagePlural', { count: numPages }, `${numPages} pages`)}
@@ -1000,7 +1000,7 @@ export default function GlassPdfViewer({ url, filePath, fileName, initialFileDat
                 )}
 
                 {/* Right: Zoom, Fit, Rotate, Theme, Search, Print, AI & External */}
-                <div className="flex items-center gap-1.5 flex-shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                     {/* Zoom Dock */}
                     <div
                         className={`flex items-center p-0.5 rounded-xl border text-xs ${
@@ -1153,7 +1153,7 @@ export default function GlassPdfViewer({ url, filePath, fileName, initialFileDat
                                 : 'bg-[#171821]/85 border-white/15 text-white'
                         }`}
                     >
-                        <Search size={13} className="text-accent flex-shrink-0" />
+                        <Search size={13} className="text-accent shrink-0" />
                         <input
                             ref={searchInputRef}
                             type="text"

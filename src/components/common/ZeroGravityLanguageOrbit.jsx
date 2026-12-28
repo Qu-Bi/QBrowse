@@ -55,7 +55,7 @@ export default function ZeroGravityLanguageOrbit({
             className={`relative w-full overflow-hidden select-none transition-all flex flex-col items-center justify-center ${
                 isFullscreen 
                     ? 'min-h-[580px] h-full flex-1 rounded-3xl bg-[#07080f]' 
-                    : 'h-[360px] rounded-3xl border border-white/10 bg-gradient-to-b from-[#090b14]/95 via-[#06070c]/98 to-[#0a0d18]/95 shadow-2xl'
+                    : 'h-[360px] rounded-3xl border border-white/10 bg-linear-to-b from-[#090b14]/95 via-[#06070c]/98 to-[#0a0d18]/95 shadow-2xl'
             }`}
         >
             {/* Deep Cosmic Background & Ambient Starlight */}

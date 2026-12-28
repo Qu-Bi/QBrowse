@@ -9,7 +9,7 @@ export default function LanguageFlag({ code, className = 'w-6 h-4', shadow = tru
 
     const flagWrapper = (svgContent) => (
         <span
-            className={`inline-flex items-center justify-center overflow-hidden rounded-[3px] flex-shrink-0 select-none ${shadow ? 'shadow-[0_1px_3px_rgba(0,0,0,0.35),0_0_0_1px_rgba(255,255,255,0.12)]' : ''
+            className={`inline-flex items-center justify-center overflow-hidden rounded-[3px] shrink-0 select-none ${shadow ? 'shadow-[0_1px_3px_rgba(0,0,0,0.35),0_0_0_1px_rgba(255,255,255,0.12)]' : ''
                 } ${className}`}
             style={{ aspectRatio: '3 / 2' }}
         >

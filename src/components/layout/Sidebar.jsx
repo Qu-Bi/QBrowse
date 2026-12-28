@@ -664,11 +664,11 @@ export default function Sidebar() {
 
         const renderTabIcon = (size = 14) => {
             if (spaceType === 'ghost') {
-                return <Ghost size={size} className={`flex-shrink-0 transition-colors duration-200 ${tab.active ? (isBright ? 'text-zinc-800' : 'text-accent') : 'opacity-50'} ${tab.suspended ? 'grayscale opacity-30' : ''}`} />;
+                return <Ghost size={size} className={`shrink-0 transition-colors duration-200 ${tab.active ? (isBright ? 'text-zinc-800' : 'text-accent') : 'opacity-50'} ${tab.suspended ? 'grayscale opacity-30' : ''}`} />;
             }
             if (spaceType === 'tor') {
                 return (
-                    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={`flex-shrink-0 text-purple-400 opacity-70 transition-colors duration-200 ${tab.suspended ? 'grayscale opacity-30' : ''}`}>
+                    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 text-purple-400 opacity-70 transition-colors duration-200 ${tab.suspended ? 'grayscale opacity-30' : ''}`}>
                         <path d="M12 2C8 2 4 6 4 11c0 5 4 11 8 11s8-6 8-11c0-5-4-9-8-9z" />
                         <path d="M12 6c-2.5 0-5 2.5-5 5.5s2.5 6.5 5 6.5 5-3.5 5-6.5S14.5 6 12 6z" />
                         <circle cx="12" cy="12" r="1.5" />
@@ -682,12 +682,12 @@ export default function Sidebar() {
                         src={safeFavicon}
                         alt="icon"
                         style={{ width: size, height: size }}
-                        className={`rounded-sm flex-shrink-0 transition-all duration-300 ${tab.suspended ? 'grayscale opacity-50' : ''} ${tab.active && faviconGlow !== false ? 'shadow-[0_0_12px_var(--accent)] shadow-accent/60 scale-105' : ''}`}
+                        className={`rounded-sm shrink-0 transition-all duration-300 ${tab.suspended ? 'grayscale opacity-50' : ''} ${tab.active && faviconGlow !== false ? 'shadow-[0_0_12px_var(--accent)] shadow-accent/60 scale-105' : ''}`}
                         onError={(e) => { e.target.style.display = 'none'; }}
                     />
                 );
             }
-            return <Globe size={size} className={`flex-shrink-0 transition-colors duration-200 ${tab.active ? (isBright ? 'text-zinc-800' : 'text-accent') : 'opacity-50'} ${tab.suspended ? 'grayscale opacity-30' : ''}`} />;
+            return <Globe size={size} className={`shrink-0 transition-colors duration-200 ${tab.active ? (isBright ? 'text-zinc-800' : 'text-accent') : 'opacity-50'} ${tab.suspended ? 'grayscale opacity-30' : ''}`} />;
         };
 
         const renderActionButtons = (size = 'normal') => {
@@ -697,7 +697,7 @@ export default function Sidebar() {
                     } gap-0.5 ${isBright
                         ? 'bg-white/90 border border-black/[0.08] text-zinc-700 shadow-sm'
                         : 'bg-[#1a1a1c]/95 border border-white/10 text-white shadow-sm'
-                    } ${isSquare ? 'rounded-none !rounded-none' : isCompactSize ? 'rounded-md' : 'rounded-xl'} z-20`}>
+                    } ${isSquare ? 'rounded-none rounded-none!' : isCompactSize ? 'rounded-md' : 'rounded-xl'} z-20`}>
                     <button
                         onClick={(e) => { e.stopPropagation(); handleToggleMute(tab.id, spaceType); }}
                         className={`p-1 ${isSquare ? 'rounded-none' : 'rounded'} transition-all duration-150 hover:scale-115 active:scale-85 ${tab.isMuted ? 'text-red-500 hover:bg-red-500/20' : (isBright ? 'text-zinc-600 hover:text-zinc-950 hover:bg-black/5' : 'text-accent opacity-70 hover:opacity-100 hover:bg-accent-10')}`}
@@ -760,7 +760,7 @@ export default function Sidebar() {
             return (
                 <div
                     {...commonProps}
-                    className={`sidebar-tab-item group relative flex items-center justify-between py-1 px-2.5 ${isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-lg' : 'rounded-md'
+                    className={`sidebar-tab-item group relative flex items-center justify-between py-1 px-2.5 ${isSquare ? 'rounded-none rounded-none!' : isCohesive ? 'rounded-lg' : 'rounded-md'
                         } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-150 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/35' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
                             ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
                             : tab.active
@@ -801,7 +801,7 @@ export default function Sidebar() {
             return (
                 <div
                     {...commonProps}
-                    className={`sidebar-tab-item group relative flex flex-col justify-between p-2.5 ${isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-2xl' : 'rounded-xl'
+                    className={`sidebar-tab-item group relative flex flex-col justify-between p-2.5 ${isSquare ? 'rounded-none rounded-none!' : isCohesive ? 'rounded-2xl' : 'rounded-xl'
                         } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
                             ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
                             : tab.active
@@ -821,7 +821,7 @@ export default function Sidebar() {
                                 <Check size={10} strokeWidth={3} />
                             </span>
                         )}
-                        <div className={`w-6 h-6 ${isSquare ? 'rounded-none' : 'rounded-lg'} flex items-center justify-center flex-shrink-0 border ${isBright ? 'bg-black/[0.04] border-black/[0.08]' : 'bg-white/[0.06] border-white/10 shadow-xs'
+                        <div className={`w-6 h-6 ${isSquare ? 'rounded-none' : 'rounded-lg'} flex items-center justify-center shrink-0 border ${isBright ? 'bg-black/[0.04] border-black/[0.08]' : 'bg-white/[0.06] border-white/10 shadow-xs'
                             }`}>
                             {renderTabIcon(13)}
                         </div>
@@ -863,7 +863,7 @@ export default function Sidebar() {
             <div
                 {...commonProps}
                 className={`sidebar-tab-item group relative flex items-center justify-between ${uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
-                    } ${isSquare ? 'rounded-none !rounded-none' : isCohesive ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
+                    } ${isSquare ? 'rounded-none rounded-none!' : isCohesive ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
                     } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
                         ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
                         : tab.active
@@ -930,7 +930,7 @@ export default function Sidebar() {
         const hasSecondaryTab = slots.slice(1, slotCount).some(Boolean);
 
         const groupRadiusClass = isSquare
-            ? 'rounded-none !rounded-none'
+            ? 'rounded-none rounded-none!'
             : (tabPresentation === 'compact'
                 ? (isCohesive ? 'rounded-xl' : 'rounded-lg')
                 : (isCohesive ? 'rounded-2xl' : 'rounded-xl'));
@@ -1364,7 +1364,7 @@ export default function Sidebar() {
                     const isDeleting = deletingFolderIds.has(folder.id);
                     const hasActiveChild = folderTabs.some(t => t.active);
                     const folderRadius = frameCurvature === 'square'
-                        ? 'rounded-none !rounded-none'
+                        ? 'rounded-none rounded-none!'
                         : frameCurvature === 'cohesive'
                             ? 'rounded-xl'
                             : 'rounded-xl';
@@ -1598,11 +1598,11 @@ export default function Sidebar() {
                         e.stopPropagation();
                     }
                 }}
-                className={`sidebar-container min-w-0 flex-shrink-0 flex flex-col ${
+                className={`sidebar-container min-w-0 shrink-0 flex flex-col ${
                     isFloatingOverlay
-                        ? `sidebar-floating-overlay !fixed ${sidebarPosition === 'right' ? '!right-3' : '!left-3'} ${isChromeHidden ? '!top-3' : '!top-[68px]'} !bottom-3 !z-[99980] bg-transparent border-0 shadow-none overflow-visible`
+                        ? `sidebar-floating-overlay fixed! ${sidebarPosition === 'right' ? 'right-3!' : 'left-3!'} ${isChromeHidden ? 'top-3!' : 'top-[68px]!'} bottom-3! z-[99980]! bg-transparent border-0 shadow-none overflow-visible`
                         : `${frameCurvature === 'square'
-                            ? 'rounded-none !rounded-none'
+                            ? 'rounded-none rounded-none!'
                             : frameCurvature === 'cohesive'
                             ? 'rounded-2xl'
                             : 'rounded-[2rem]'
@@ -1655,9 +1655,9 @@ export default function Sidebar() {
         >
             {/* Fixed-Width Inner Glass Container: separates backdrop-filter from outer transform/slide layer */}
             <div 
-                className={`sidebar-inner h-full flex flex-col flex-shrink-0 overflow-hidden ${
+                className={`sidebar-inner h-full flex flex-col shrink-0 overflow-hidden ${
                     frameCurvature === 'square'
-                        ? 'rounded-none !rounded-none'
+                        ? 'rounded-none rounded-none!'
                         : frameCurvature === 'cohesive'
                         ? 'rounded-2xl'
                         : 'rounded-[2rem]'
@@ -1667,8 +1667,8 @@ export default function Sidebar() {
                             ? 'sidebar-floating-glass-bright shadow-[0_20px_55px_rgba(0,0,0,0.20)]'
                             : 'sidebar-floating-glass-dark shadow-[0_25px_70px_rgba(0,0,0,0.68)]')
                         : (isBright
-                            ? 'liquid-glass-bright !shadow-none'
-                            : 'liquid-glass-dark !shadow-none')
+                            ? 'liquid-glass-bright shadow-none!'
+                            : 'liquid-glass-dark shadow-none!')
                 }`}
                 style={{
                     width: clampedSidebarWidth,
@@ -2024,12 +2024,12 @@ export default function Sidebar() {
                                                                 onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
                                                                 onAuxClick={handleNewTabAuxClick}
                                                                 className={`group relative flex items-center justify-between ${uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
-                                                                    } ${frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
+                                                                    } ${frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
                                                                     } bg-[color:var(--sidebar-bg-hover)] border border-[color:var(--sidebar-border)] hover:border-accent/40 hover:shadow-[0_0_15px_var(--accent-20)] border-dashed text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`}
                                                                 title={t('chrome.newTabBtnTooltip', null, 'New Tab (CMD+T) • Middle-click for background')}
                                                             >
                                                                 <div className="flex items-center gap-3 w-full justify-start pointer-events-none pr-8">
-                                                                    <Plus size={14} className="flex-shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
+                                                                    <Plus size={14} className="shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
                                                                     <span className="text-sm font-medium truncate block italic">{t('nav.newTab', null, 'New Tab')}</span>
                                                                 </div>
                                                             </button>
@@ -2074,10 +2074,10 @@ export default function Sidebar() {
                                             if (filtered.length === 0 && !hasSplitInGhost) {
                                                 return (
                                                     <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className={`group relative flex items-center justify-between ${uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
-                                                        } ${frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
+                                                        } ${frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
                                                         } bg-[color:var(--sidebar-bg-hover)] border border-[color:var(--sidebar-border)] border-dashed text-[color:var(--sidebar-text-muted)] hover:text-[color:var(--sidebar-text-hover)] cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`} title={t('chrome.newIncognitoTabTooltip', null, 'New Incognito Tab (CMD+T) • Middle-click for background')}>
                                                         <div className="flex items-center gap-3 w-full justify-start pointer-events-none pr-8">
-                                                            <Plus size={14} className="flex-shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
+                                                            <Plus size={14} className="shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
                                                             <span className="text-sm font-medium truncate block italic">{t('chrome.newIncognitoTab', null, 'New Incognito Tab')}</span>
                                                         </div>
                                                     </button>
@@ -2127,10 +2127,10 @@ export default function Sidebar() {
                                             const hasSplitInTor = (isSplitView && activeSpace === 'tor') || parkedSplitGroups.some(pg => pg?.space === 'tor');
                                             if (filtered.length === 0 && !hasSplitInTor) {
                                                 return (
-                                                    <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className={`group relative flex items-center justify-between p-3 ${frameCurvature === 'square' ? 'rounded-none !rounded-none' : 'rounded-xl'
+                                                    <button onClick={() => handleNewTab()} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={handleNewTabAuxClick} className={`group relative flex items-center justify-between p-3 ${frameCurvature === 'square' ? 'rounded-none rounded-none!' : 'rounded-xl'
                                                         } bg-purple-500/5 border border-purple-500/20 border-dashed text-purple-300/60 hover:text-purple-200 cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.98] w-full shadow-sm animate-pop-in`} title={t('chrome.newTorTabTooltip', null, 'New Tor Tab (CMD+T) • Middle-click for background')}>
                                                         <div className="flex items-center gap-3 w-full justify-start pointer-events-none pr-8">
-                                                            <Plus size={14} className="flex-shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
+                                                            <Plus size={14} className="shrink-0 opacity-50 transition-transform duration-200 group-hover:rotate-90" />
                                                             <span className="text-sm font-medium truncate block italic">{t('chrome.newTorTab', null, 'New Tor Tab')}</span>
                                                         </div>
                                                     </button>
@@ -2577,7 +2577,7 @@ export default function Sidebar() {
                                     fallbackSpace: 'ghost'
                                 });
                             }}
-                            className={`relative p-2 rounded-2xl transition-all duration-300 active:scale-90 hover:scale-105 border flex-shrink-0 overflow-hidden group cursor-pointer ${(isTorEnabled ? isTor : isIncognito)
+                            className={`relative p-2 rounded-2xl transition-all duration-300 active:scale-90 hover:scale-105 border shrink-0 overflow-hidden group cursor-pointer ${(isTorEnabled ? isTor : isIncognito)
                                 ? (isTorEnabled
                                     ? 'border-purple-500/30 text-purple-300 bg-purple-500/20 shadow-[0_0_15px_rgba(168,85,247,0.35)]'
                                     : 'border-accent/30 text-accent bg-accent-15 shadow-accent')

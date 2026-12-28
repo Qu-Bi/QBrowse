@@ -208,7 +208,7 @@ export default function PinnedStackPopup() {
                 {/* Header: Service Info & Actions */}
                 <div className={`flex items-center justify-between pb-2 border-b ${isBright ? 'border-black/[0.08]' : 'border-white/10'}`}>
                     <div className="flex items-center gap-2.5 min-w-0">
-                        <div className={`w-7 h-7 rounded-lg flex items-center justify-center p-1 flex-shrink-0 shadow-inner ${
+                        <div className={`w-7 h-7 rounded-lg flex items-center justify-center p-1 shrink-0 shadow-inner ${
                             isBright ? 'bg-black/5 border border-black/10' : 'bg-white/5 border border-white/10'
                         }`}>
                             {getSafeFaviconUrl(pin.domain, settings, 64) ? (
@@ -308,7 +308,7 @@ export default function PinnedStackPopup() {
                                     }`}
                                 >
                                     <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                                        <div className="w-4 h-4 flex-shrink-0 flex items-center justify-center">
+                                        <div className="w-4 h-4 shrink-0 flex items-center justify-center">
                                             {getSafeFaviconUrl(tab.url, settings, 64) ? (
                                                 <img 
                                                     src={getSafeFaviconUrl(tab.url, settings, 64)} 
@@ -333,12 +333,12 @@ export default function PinnedStackPopup() {
                                     </div>
 
                                     {/* Right Status / Actions */}
-                                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                                    <div className="flex items-center gap-1.5 shrink-0">
                                         {isAudible && (
-                                            <Volume2 size={12} className="text-emerald-500 animate-pulse flex-shrink-0" />
+                                            <Volume2 size={12} className="text-emerald-500 animate-pulse shrink-0" />
                                         )}
                                         {tab.active && (
-                                            <span className="w-1.5 h-1.5 rounded-full bg-accent shadow-[0_0_6px_var(--accent)] flex-shrink-0" />
+                                            <span className="w-1.5 h-1.5 rounded-full bg-accent shadow-[0_0_6px_var(--accent)] shrink-0" />
                                         )}
                                         <button
                                             onClick={(e) => handleAnimateCloseTab(e, tab.id)}

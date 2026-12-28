@@ -1352,7 +1352,7 @@ export default function Omnibox() {
                                             : '0 0 35px -5px var(--accent-30), 0 25px 80px rgba(0,0,0,0.85), inset 0 1px 0 0 rgba(255, 255, 255, 0.06)'))
                     }}
                 >
-                    <div className="w-6 h-6 flex items-center justify-center flex-shrink-0">
+                    <div className="w-6 h-6 flex items-center justify-center shrink-0">
                         <OmniboxLeadingIcon
                             inputValue={selectedOptionText !== null ? selectedOptionText : searchQuery}
                             isCommandMode={isCommandMode}
@@ -1368,7 +1368,7 @@ export default function Omnibox() {
                     {/* Active Bang Badge Chip */}
                     {activeBang && (
                         <div 
-                            className="flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold border shadow-sm select-none flex-shrink-0 animate-pop-in"
+                            className="flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold border shadow-sm select-none shrink-0 animate-pop-in"
                             style={{ 
                                 backgroundColor: `${activeBang.color}20`, 
                                 borderColor: `${activeBang.color}40`, 
@@ -1419,7 +1419,7 @@ export default function Omnibox() {
                         spellCheck="false"
                     />
 
-                    <div className="flex items-center gap-1.5 flex-shrink-0 select-none">
+                    <div className="flex items-center gap-1.5 shrink-0 select-none">
                         <div className={`flex items-center gap-1 px-2.5 py-1 rounded-xl border text-xs font-medium transition-colors ${
                             isBright ? 'bg-black/[0.03] border-black/[0.06] text-zinc-700' : 'bg-white/5 border-white/10 text-white/50'
                         }`}>

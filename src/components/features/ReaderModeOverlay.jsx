@@ -438,7 +438,7 @@ export default function ReaderModeOverlay() {
         >
             {/* Top Reader Toolbar */}
             <header 
-                className="w-full flex-shrink-0 border-b backdrop-blur-2xl transition-colors duration-300 z-20 px-4 md:px-8 py-3 flex items-center justify-between gap-3 shadow-sm"
+                className="w-full shrink-0 border-b backdrop-blur-2xl transition-colors duration-300 z-20 px-4 md:px-8 py-3 flex items-center justify-between gap-3 shadow-sm"
                 style={{ 
                     backgroundColor: currentTheme.card,
                     borderColor: currentTheme.border 
@@ -449,7 +449,7 @@ export default function ReaderModeOverlay() {
                     <button
                         type="button"
                         onClick={closeReaderMode}
-                        className="px-3 py-1.5 rounded-xl border flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer active:scale-95 flex-shrink-0"
+                        className="px-3 py-1.5 rounded-xl border flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer active:scale-95 shrink-0"
                         style={{ 
                             backgroundColor: `${currentTheme.bg}80`, 
                             borderColor: currentTheme.border,
@@ -478,7 +478,7 @@ export default function ReaderModeOverlay() {
                 </div>
 
                 {/* Right: Customization Controls (Themes, Fonts, Size, Width, Read Aloud) */}
-                <div className="flex items-center gap-2 md:gap-3 flex-shrink-0">
+                <div className="flex items-center gap-2 md:gap-3 shrink-0">
                     
                     {/* Read Aloud Trigger */}
                     <button

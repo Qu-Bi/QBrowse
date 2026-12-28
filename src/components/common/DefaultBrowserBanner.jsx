@@ -293,7 +293,7 @@ export default function DefaultBrowserBanner() {
             >
                 <div className="flex items-start gap-2.5">
                     {/* App icon badge */}
-                    <div className="w-8 h-8 rounded-xl bg-accent-10 border border-accent-30 flex items-center justify-center flex-shrink-0 shadow-sm shadow-accent/10 p-1 mt-0.5">
+                    <div className="w-8 h-8 rounded-xl bg-accent-10 border border-accent-30 flex items-center justify-center shrink-0 shadow-sm shadow-accent/10 p-1 mt-0.5">
                         <img 
                             src={qbrowseLogo} 
                             alt="QBrowse" 

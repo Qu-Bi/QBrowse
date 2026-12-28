@@ -169,7 +169,7 @@ export default function CookiesModal() {
                                         }`}
                                     >
                                         <span className="truncate mr-2">{d}</span>
-                                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md flex-shrink-0 ${isBright ? 'bg-black/5 text-zinc-600' : 'opacity-60 bg-white/10'}`}>{count}</span>
+                                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md shrink-0 ${isBright ? 'bg-black/5 text-zinc-600' : 'opacity-60 bg-white/10'}`}>{count}</span>
                                     </button>
                                 );
                             })}

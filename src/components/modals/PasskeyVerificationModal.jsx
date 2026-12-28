@@ -351,7 +351,7 @@ const PasskeyVerificationModal = () => {
             <div
                 id="passkey-modal"
                 className={`w-full max-w-[380px] rounded-3xl p-4 relative overflow-hidden transition-all duration-300 border ${isClosing ? 'animate-modal-dialog-out' : 'animate-modal-dialog'} ${getLiquidGlassSurfaceClasses(isBright)} ${
-                    authStatus === 'success' ? '!border-emerald-500/40' : ''
+                    authStatus === 'success' ? 'border-emerald-500/40!' : ''
                 }`}
                 style={getLiquidGlassInlineStyle(isBright)}
                 onClick={e => e.stopPropagation()}

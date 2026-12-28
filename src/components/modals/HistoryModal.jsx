@@ -299,7 +299,7 @@ export default function HistoryModal() {
             {/* Left Side: Favicon + Clean Human Title + Subtitle Domain */}
             <div className="flex items-center gap-3 min-w-0 flex-1 pr-3">
                 {/* Favicon */}
-                <div className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 overflow-hidden border ${
+                <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 overflow-hidden border ${
                     isBright ? 'bg-black/[0.03] border-black/[0.06]' : 'bg-white/[0.04] border-white/[0.08]'
                 }`}>
                     {faviconUrl ? (
@@ -336,7 +336,7 @@ export default function HistoryModal() {
             </div>
 
             {/* Right Side: Quick Action Buttons & Clean Timestamp */}
-            <div className="flex items-center gap-2.5 flex-shrink-0">
+            <div className="flex items-center gap-2.5 shrink-0">
                 <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
                         type="button"
@@ -499,7 +499,7 @@ export default function HistoryModal() {
                             <button
                                 key={seg.id}
                                 onClick={() => setSelectedSegment(seg.id)}
-                                className={`px-3.5 py-1 rounded-full text-xs transition-all cursor-pointer flex items-center gap-1.5 flex-shrink-0 ${
+                                className={`px-3.5 py-1 rounded-full text-xs transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
                                     selectedSegment === seg.id
                                         ? (isBright 
                                             ? 'bg-zinc-900 text-white shadow-xs font-semibold' 
@@ -524,7 +524,7 @@ export default function HistoryModal() {
                             <button
                                 type="button"
                                 onClick={toggleAllDisplayedGroups}
-                                className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer flex-shrink-0 ${
+                                className={`px-3 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer shrink-0 ${
                                     isBright
                                         ? 'bg-black/[0.03] hover:bg-black/[0.06] border-black/10 text-zinc-600 hover:text-zinc-900'
                                         : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-white/60 hover:text-white'

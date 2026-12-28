@@ -370,7 +370,7 @@ export default function TopBarMiniOmnibox({
                     useUIStore.getState().setTopBarContextMenu({ x, y, url: rawUrl, tabId: focusedTab?.id });
                 }}
                 className={`relative w-full flex items-center justify-between px-3 h-9 ${
-                    frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
+                    frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
                 } transition-[border-color,box-shadow,background-color] duration-200 group min-w-0 gap-2 border select-none antialiased ${
                     isBright 
                         ? 'liquid-pill-bright hover:border-accent/60' 
@@ -388,14 +388,14 @@ export default function TopBarMiniOmnibox({
             >
                 {/* Refresh Progress Indicator */}
                 <div className={`absolute inset-0 ${
-                    frameCurvature === 'square' ? 'rounded-none !rounded-none' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
+                    frameCurvature === 'square' ? 'rounded-none rounded-none!' : frameCurvature === 'cohesive' ? 'rounded-xl' : 'rounded-full'
                 } overflow-hidden pointer-events-none`}>
                     <div className={`absolute bottom-0 left-0 h-[2px] bg-accent transition-all ease-out ${isRefreshing ? 'w-full duration-1000 opacity-100' : 'w-0 duration-0 opacity-0'}`} />
                 </div>
 
                 {/* Left Security Icon / Tor Indicator / Smart Search Engine or Website Favicon */}
                 {isTopBarOmniboxActive ? (
-                    <div className="flex items-center justify-center flex-shrink-0 w-4 h-4">
+                    <div className="flex items-center justify-center shrink-0 w-4 h-4">
                         <OmniboxLeadingIcon
                             inputValue={selectedOptionText !== null ? selectedOptionText : inputValue}
                             isCommandMode={isCommandMode}
@@ -407,11 +407,11 @@ export default function TopBarMiniOmnibox({
                         />
                     </div>
                 ) : isCommandMode ? (
-                    <Terminal size={15} className="text-yellow-500 animate-pulse flex-shrink-0" />
+                    <Terminal size={15} className="text-yellow-500 animate-pulse shrink-0" />
                 ) : isTor ? (
                     <div
                         id="tour-omnibox-tor-trigger"
-                        className="relative group/tor flex items-center flex-shrink-0 z-10 cursor-pointer"
+                        className="relative group/tor flex items-center shrink-0 z-10 cursor-pointer"
                         onClick={(e) => {
                             e.stopPropagation();
                             togglePopover('tor');
@@ -456,7 +456,7 @@ export default function TopBarMiniOmnibox({
                 ) : (
                     <div
                         id="tour-siteinfo-trigger"
-                        className={`p-1 rounded-lg ${isBright ? 'hover:bg-black/10' : 'hover:bg-white/20'} transition-colors z-10 cursor-pointer group/lock flex-shrink-0 relative`}
+                        className={`p-1 rounded-lg ${isBright ? 'hover:bg-black/10' : 'hover:bg-white/20'} transition-colors z-10 cursor-pointer group/lock shrink-0 relative`}
                         onClick={(e) => {
                             e.stopPropagation();
                             togglePopover('siteinfo');
@@ -480,7 +480,7 @@ export default function TopBarMiniOmnibox({
                 {/* Active Bang Chip */}
                 {isTopBarOmniboxActive && activeBang && (
                     <div
-                        className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border shadow-xs select-none flex-shrink-0 animate-pop-in"
+                        className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border shadow-xs select-none shrink-0 animate-pop-in"
                         style={{
                             backgroundColor: `${activeBang.color}20`,
                             borderColor: `${activeBang.color}40`,
@@ -548,9 +548,9 @@ export default function TopBarMiniOmnibox({
                 )}
 
                 {/* Right Action Icons */}
-                <div className="flex items-center gap-1.5 z-10 flex-shrink-0">
+                <div className="flex items-center gap-1.5 z-10 shrink-0">
                     {isTopBarOmniboxActive ? (
-                        <div className="flex items-center gap-1 flex-shrink-0 select-none">
+                        <div className="flex items-center gap-1 shrink-0 select-none">
                             {inputValue.length > 0 && (
                                 <button
                                     type="button"

@@ -304,7 +304,7 @@ export default function HomepageOmnibox({
                                         : '0 20px 50px rgba(0, 0, 0, 0.4)'))
                 }}
             >
-                <div className="w-6 h-6 flex items-center justify-center flex-shrink-0">
+                <div className="w-6 h-6 flex items-center justify-center shrink-0">
                     <OmniboxLeadingIcon
                         inputValue={selectedOptionText !== null ? selectedOptionText : inputValue}
                         isCommandMode={isCommandMode}
@@ -319,7 +319,7 @@ export default function HomepageOmnibox({
                 {/* Active Bang Badge Chip */}
                 {activeBang && (
                     <div
-                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border shadow-xs select-none flex-shrink-0 animate-pop-in"
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border shadow-xs select-none shrink-0 animate-pop-in"
                         style={{
                             backgroundColor: `${activeBang.color}20`,
                             borderColor: `${activeBang.color}40`,
@@ -395,7 +395,7 @@ export default function HomepageOmnibox({
                     />
                 </div>
 
-                <div className="h-[26px] flex items-center gap-1.5 flex-shrink-0 select-none">
+                <div className="h-[26px] flex items-center gap-1.5 shrink-0 select-none">
                     {inputValue.length > 0 ? (
                         <button
                             type="button"

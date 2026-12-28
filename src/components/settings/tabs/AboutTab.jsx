@@ -599,7 +599,7 @@ export default function AboutTab(props) {
                 <div className="grid grid-cols-2 gap-4">
                     <div className={`p-4 border rounded-2xl flex items-center gap-3 ${isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'
                         }`}>
-                        <CheckCircle2 size={20} className="text-emerald-400 flex-shrink-0" />
+                        <CheckCircle2 size={20} className="text-emerald-400 shrink-0" />
                         <div>
                             <p className={`font-semibold text-xs ${isBright ? 'text-zinc-900' : 'text-white'}`}>{t('cfg.about.sqliteSyncTitle', null, 'SQLite History Sync')}</p>
                             <p className={`text-[11px] mt-0.5 ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>{t('cfg.about.sqliteSyncDesc', null, 'Encrypted local database active')}</p>
@@ -607,7 +607,7 @@ export default function AboutTab(props) {
                     </div>
                     <div className={`p-4 border rounded-2xl flex items-center gap-3 ${isBright ? 'bg-black/[0.02] border-black/[0.07]' : 'bg-white/[0.02] border-white/[0.06]'
                         }`}>
-                        <Layers size={20} className="text-accent flex-shrink-0" />
+                        <Layers size={20} className="text-accent shrink-0" />
                         <div>
                             <p className={`font-semibold text-xs ${isBright ? 'text-zinc-900' : 'text-white'}`}>{t('cfg.about.zenEngineTitle', null, 'Zen Workspace Engine')}</p>
                             <p className={`text-[11px] mt-0.5 ${isBright ? 'text-zinc-500' : 'text-zinc-400'}`}>{t('cfg.about.zenEngineDesc', null, 'Personal, Work & Incognito spaces')}</p>

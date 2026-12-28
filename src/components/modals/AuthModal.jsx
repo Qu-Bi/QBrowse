@@ -227,7 +227,7 @@ const AuthModal = () => {
                         }`}>
                             {/* Scanning Laser Bar during active authentication */}
                             {authStatus === 'authenticating' && (
-                                <div className="absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-accent to-transparent animate-faceid-laser pointer-events-none shadow-[0_0_8px_var(--accent)]"></div>
+                                <div className="absolute inset-x-0 h-1 bg-linear-to-r from-transparent via-accent to-transparent animate-faceid-laser pointer-events-none shadow-[0_0_8px_var(--accent)]"></div>
                             )}
 
                             {/* Dynamic Icon */}
@@ -409,7 +409,7 @@ const AuthModal = () => {
                         {(validationError || authError) && (
                             <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-xs text-red-600 dark:text-red-300 flex items-center justify-between gap-2 animate-pop-in">
                                 <div className="flex items-center gap-2 min-w-0">
-                                    <AlertCircle size={14} className="flex-shrink-0 text-red-500" />
+                                    <AlertCircle size={14} className="shrink-0 text-red-500" />
                                     <span className="truncate">{validationError || authError}</span>
                                 </div>
                                 {authError && authError.includes('already exists') && (
@@ -610,7 +610,7 @@ const AuthModal = () => {
                                     }`}
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
-                                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${
+                                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                                             useAccountPassAsMaster 
                                                 ? (isBright ? 'bg-black/5 text-zinc-600' : 'bg-white/10 text-white/70')
                                                 : 'bg-accent/20 text-accent border border-accent/30 shadow-[0_0_12px_var(--accent-30)]'
@@ -631,7 +631,7 @@ const AuthModal = () => {
 
                                     {/* Smooth iOS-style Sliding Glass Switch */}
                                     <div 
-                                        className={`w-10 h-5.5 rounded-full border transition-colors duration-300 relative flex items-center p-0.5 flex-shrink-0 ${
+                                        className={`w-10 h-5.5 rounded-full border transition-colors duration-300 relative flex items-center p-0.5 shrink-0 ${
                                             useAccountPassAsMaster 
                                                 ? 'shadow-[0_0_14px_var(--accent-40)]' 
                                                 : (isBright ? 'bg-black/15 border-black/10' : 'bg-white/15 border-transparent')

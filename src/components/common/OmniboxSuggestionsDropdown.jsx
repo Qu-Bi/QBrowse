@@ -164,7 +164,7 @@ export default function OmniboxSuggestionsDropdown({
                                             : unselectedItemClasses
                                     }`}
                                 >
-                                    <div className={`${iconBoxSize} flex items-center justify-center flex-shrink-0 transition-transform duration-150 ${
+                                    <div className={`${iconBoxSize} flex items-center justify-center shrink-0 transition-transform duration-150 ${
                                         isSelected ? 'bg-yellow-500/20 scale-105' : (isBright ? 'bg-black/[0.04]' : 'bg-white/[0.06]')
                                     } ${cmd.color || 'text-yellow-400'}`}>
                                         <CmdIcon size={iconSize} />
@@ -186,7 +186,7 @@ export default function OmniboxSuggestionsDropdown({
                                         </span>
                                     </div>
                                     {isSelected ? (
-                                        <div className="flex items-center gap-1.5 flex-shrink-0 animate-fade-in">
+                                        <div className="flex items-center gap-1.5 shrink-0 animate-fade-in">
                                             {shortcutLabel && (
                                                 <kbd className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded-md border ${
                                                     isBright ? 'border-black/10 bg-white/70 text-zinc-700' : 'border-white/15 bg-black/30 text-white/70'
@@ -204,7 +204,7 @@ export default function OmniboxSuggestionsDropdown({
                                             <Zap size={13} className="text-yellow-500" />
                                         </div>
                                     ) : shortcutLabel ? (
-                                        <kbd className={`flex-shrink-0 text-[9px] font-mono font-medium px-1.5 py-0.5 rounded-md border opacity-75 ${
+                                        <kbd className={`shrink-0 text-[9px] font-mono font-medium px-1.5 py-0.5 rounded-md border opacity-75 ${
                                             isBright ? 'border-black/10 bg-black/[0.03] text-zinc-600' : 'border-white/10 bg-white/[0.05] text-white/50'
                                         }`}>
                                             {shortcutLabel}
@@ -255,7 +255,7 @@ export default function OmniboxSuggestionsDropdown({
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
                                         <div
-                                            className={`${iconBoxSize} flex items-center justify-center flex-shrink-0 transition-transform duration-150 ${isSelected ? 'scale-105' : ''}`}
+                                            className={`${iconBoxSize} flex items-center justify-center shrink-0 transition-transform duration-150 ${isSelected ? 'scale-105' : ''}`}
                                             style={{ backgroundColor: `${bangColor}22`, color: bangColor }}
                                         >
                                             <BangIcon size={iconSize} />
@@ -326,7 +326,7 @@ export default function OmniboxSuggestionsDropdown({
                                     }`}
                                 >
                                     <div
-                                        className={`${iconBoxSize} flex items-center justify-center flex-shrink-0 transition-transform duration-150 ${
+                                        className={`${iconBoxSize} flex items-center justify-center shrink-0 transition-transform duration-150 ${
                                             pred.isLocalFile
                                                 ? (pred.isDirectory ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-accent/20 text-accent border border-accent/30')
                                                 : (pred.bang
@@ -383,7 +383,7 @@ export default function OmniboxSuggestionsDropdown({
                                     </div>
 
                                     {pred.isLocalFile && pred.isDirectory ? (
-                                        <div className="flex items-center gap-1 flex-shrink-0 animate-fade-in">
+                                        <div className="flex items-center gap-1 shrink-0 animate-fade-in">
                                             <button
                                                 type="button"
                                                 onClick={(e) => {
@@ -409,7 +409,7 @@ export default function OmniboxSuggestionsDropdown({
                                             )}
                                         </div>
                                     ) : isSelected ? (
-                                        <div className="flex items-center gap-1.5 flex-shrink-0 animate-fade-in">
+                                        <div className="flex items-center gap-1.5 shrink-0 animate-fade-in">
                                             <span className={`border text-[9px] font-mono font-medium px-1.5 py-0.5 rounded-lg ${
                                                 isBright ? 'border-black/10 bg-black/5 text-zinc-700' : 'border-white/15 bg-white/10 text-white/80'
                                             }`}>

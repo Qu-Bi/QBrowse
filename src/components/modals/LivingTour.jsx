@@ -721,7 +721,7 @@ export default function LivingTour({ onExit }) {
 
                 {/* Top Specular Rim Reflection */}
                 <div
-                    className={`absolute top-0 inset-x-6 h-px bg-gradient-to-r from-transparent ${
+                    className={`absolute top-0 inset-x-6 h-px bg-linear-to-r from-transparent ${
                         isBright ? 'via-black/10' : 'via-white/30'
                     } to-transparent pointer-events-none`}
                 />

@@ -81,7 +81,7 @@ export default function PrivacyTab(props) {
                         {/* Header Row */}
                         <div className="flex items-center justify-between gap-3 flex-wrap">
                             <div className="flex items-center gap-3">
-                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 border ${isBright
+                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${isBright
                                         ? 'bg-black/[0.04] text-accent border-black/[0.07]'
                                         : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
                                     }`}>
@@ -244,7 +244,7 @@ export default function PrivacyTab(props) {
                                                     showToast(t('cfg.privacy.toastDnsSaved', null, 'Custom DNS server saved & applied'));
                                                     handleTestDns(formatted);
                                                 }}
-                                                className="px-3.5 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-zinc-950 font-bold text-xs transition cursor-pointer active:scale-95 shadow-sm flex items-center gap-1.5 flex-shrink-0"
+                                                className="px-3.5 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-zinc-950 font-bold text-xs transition cursor-pointer active:scale-95 shadow-sm flex items-center gap-1.5 shrink-0"
                                             >
                                                 <Check size={12} strokeWidth={2.5} />
                                                 <span>{t('cfg.common.apply', null, 'Apply')}</span>
@@ -257,7 +257,7 @@ export default function PrivacyTab(props) {
                                 <div className={`flex items-center justify-between p-2.5 px-3 rounded-xl border text-[11px] font-mono ${isBright ? 'bg-black/[0.02] border-black/[0.07] text-zinc-600' : 'bg-white/[0.02] border-white/[0.06] text-zinc-400'
                                     }`}>
                                     <div className="flex items-center gap-2 min-w-0">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />
+                                        <span className="w-1.5 h-1.5 rounded-full bg-accent shrink-0" />
                                         <span className="truncate">
                                             {t('cfg.privacy.dnsActivePrefix', null, 'Active:')} {settings.doh === 'custom'
                                                 ? (customDnsUrl || t('cfg.privacy.dnsCustomFallback', null, 'Custom DoH Endpoint'))

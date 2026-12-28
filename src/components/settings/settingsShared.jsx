@@ -77,7 +77,7 @@ export const SettingCard = ({ icon: Icon, title, description, badge, children })
             }`}>
             <div className="flex items-center gap-3 min-w-0 pr-4">
                 {Icon && (
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 transition-all duration-200 group-hover:scale-110 ${isBright
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all duration-200 group-hover:scale-110 ${isBright
                             ? 'bg-black/[0.04] text-accent border border-black/[0.07] group-hover:border-accent/40'
                             : 'bg-white/[0.03] text-accent/80 border border-white/[0.06] group-hover:border-accent/25 group-hover:text-accent'
                         }`}>
@@ -107,7 +107,7 @@ export const SettingCard = ({ icon: Icon, title, description, badge, children })
                         }`}>{description}</div>}
                 </div>
             </div>
-            <div className="flex-shrink-0">
+            <div className="shrink-0">
                 {children}
             </div>
         </div>
@@ -154,7 +154,7 @@ export const SectionHeader = ({ icon: Icon, title, description, subtitle, badge,
         <div className="flex items-center justify-between gap-3 pt-2 pb-1">
             <div className="flex items-center gap-2.5 min-w-0">
                 {Icon && (
-                    <div className={`w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 ${isBright ? 'bg-black/[0.04] text-accent border border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border border-white/[0.06]'
+                    <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${isBright ? 'bg-black/[0.04] text-accent border border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border border-white/[0.06]'
                         }`}>
                         <Icon size={13} />
                     </div>
@@ -181,7 +181,7 @@ export const SectionHeader = ({ icon: Icon, title, description, subtitle, badge,
                     )}
                 </div>
             </div>
-            {action && <div className="flex-shrink-0">{action}</div>}
+            {action && <div className="shrink-0">{action}</div>}
         </div>
     );
 };

@@ -103,7 +103,7 @@ export default function AccessibilityTab(props) {
                 >
                     <div className="flex items-center gap-2">
                         {/* Dedicated Reset Slot on the LEFT - Fixed width (40px) so stepper pill NEVER shifts position! */}
-                        <div className="w-10 h-10 flex items-center justify-center flex-shrink-0">
+                        <div className="w-10 h-10 flex items-center justify-center shrink-0">
                             <button
                                 type="button"
                                 onClick={() => {

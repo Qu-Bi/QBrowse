@@ -130,7 +130,7 @@ export default function GlassDocumentViewer({ url, filePath, fileName, extension
                 isBright ? 'bg-white/85 border-black/10' : 'bg-[#13141a]/85 border-white/10'
             }`}>
                 <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-accent/15 text-accent border border-accent/25 flex items-center justify-center flex-shrink-0">
+                    <div className="w-8 h-8 rounded-xl bg-accent/15 text-accent border border-accent/25 flex items-center justify-center shrink-0">
                         {isMarkdown ? <FileText size={16} /> : isMediaImage ? <ImageIcon size={16} /> : isMediaVideo ? <Film size={16} /> : isMediaAudio ? <Music size={16} /> : <FileCode size={16} />}
                     </div>
                     <div className="min-w-0">
@@ -145,7 +145,7 @@ export default function GlassDocumentViewer({ url, filePath, fileName, extension
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                     {/* Markdown Mode Toggle */}
                     {isMarkdown && (
                         <div className={`flex items-center p-0.5 rounded-xl border text-xs font-semibold ${

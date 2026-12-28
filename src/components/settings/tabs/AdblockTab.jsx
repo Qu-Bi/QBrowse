@@ -107,7 +107,7 @@ export default function AdblockTab(props) {
                         }`}>
                         <div className="flex items-center justify-between gap-4 flex-wrap">
                             <div className="flex items-center gap-3.5">
-                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors border ${isAdblockActive
+                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors border ${isAdblockActive
                                         ? (isBright ? 'bg-accent/15 text-accent border-accent/30' : 'bg-accent/15 text-accent border-accent/30')
                                         : (isBright ? 'bg-black/[0.04] text-zinc-400 border-black/[0.07]' : 'bg-white/[0.04] text-zinc-400 border-white/[0.06]')
                                     }`}>

@@ -28,7 +28,7 @@ import {
 } from '../../utils/splitLayoutHelpers';
 
 function getToastIcon(message, isBright = false) {
-    const iconClass = isBright ? "text-zinc-700 flex-shrink-0" : "text-white/80 flex-shrink-0";
+    const iconClass = isBright ? "text-zinc-700 shrink-0" : "text-white/80 shrink-0";
     if (!message) return <Info size={13} className={iconClass} />;
     const str = String(message).toLowerCase();
 
@@ -51,7 +51,7 @@ function getToastIcon(message, isBright = false) {
         str.includes('エラー') || str.includes('失敗') || str.includes('無効') ||
         str.includes('오류') || str.includes('실패') || str.includes('비활성화')
     ) {
-        return <AlertCircle size={13} className={isBright ? "text-red-500 flex-shrink-0" : "text-red-400 flex-shrink-0"} />;
+        return <AlertCircle size={13} className={isBright ? "text-red-500 shrink-0" : "text-red-400 shrink-0"} />;
     }
 
     // Performance / Mode / Settings / Toggles
@@ -97,7 +97,7 @@ function getToastIcon(message, isBright = false) {
         str.includes('保存') || str.includes('コピー') || str.includes('接続') || str.includes('有効') ||
         str.includes('저장') || str.includes('복사') || str.includes('연결') || str.includes('활성화')
     ) {
-        return <Check size={13} className={isBright ? "text-emerald-600 flex-shrink-0" : "text-emerald-400 flex-shrink-0"} />;
+        return <Check size={13} className={isBright ? "text-emerald-600 shrink-0" : "text-emerald-400 shrink-0"} />;
     }
 
     // Default Info
@@ -205,7 +205,7 @@ const HomeHeroClock = React.memo(function HomeHeroClock({
             )}
             {homeShowClock && (
                 <h1
-                    className={`qbrowse-hero-clock ${clockStyleClasses} leading-none text-transparent bg-clip-text bg-gradient-to-b ${isSpaceTor
+                    className={`qbrowse-hero-clock ${clockStyleClasses} leading-none text-transparent bg-clip-text bg-linear-to-b ${isSpaceTor
                             ? 'from-purple-200 via-purple-300/85 to-purple-500/20'
                             : (isDark
                                 ? 'from-white via-white/90 to-white/20'
@@ -326,7 +326,7 @@ const DownloadPopup = () => {
             >
                 <div className={`flex items-center justify-between px-2.5 py-1.5 text-xs font-semibold border-b mb-1 ${isBright ? 'text-zinc-700 border-black/[0.08]' : 'text-white/75 border-white/[0.08]'}`}>
                     <div className="flex items-center gap-2 min-w-0">
-                        <Download size={13} className="text-accent flex-shrink-0" />
+                        <Download size={13} className="text-accent shrink-0" />
                         <span className="truncate">
                             {activeCount > 0
                                 ? t('chrome.downloadingMultiTitle', { count: activeCount }, `Downloading ${activeCount} files`)
@@ -477,13 +477,13 @@ const DownloadPopup = () => {
                 }`}>
                 <div className="flex items-center gap-2 truncate">
                     {popupData.isScreenshot ? (
-                        <Camera size={13} className="text-accent flex-shrink-0" />
+                        <Camera size={13} className="text-accent shrink-0" />
                     ) : popupData.state === 'cancelled' ? (
-                        <XCircle size={13} className={isBright ? 'text-rose-500 flex-shrink-0' : 'text-rose-400 flex-shrink-0'} />
+                        <XCircle size={13} className={isBright ? 'text-rose-500 shrink-0' : 'text-rose-400 shrink-0'} />
                     ) : popupData.state === 'failed' || popupData.state === 'interrupted' ? (
-                        <AlertCircle size={13} className={isBright ? 'text-rose-500 flex-shrink-0' : 'text-rose-400 flex-shrink-0'} />
+                        <AlertCircle size={13} className={isBright ? 'text-rose-500 shrink-0' : 'text-rose-400 shrink-0'} />
                     ) : (
-                        <Download size={13} className="text-accent flex-shrink-0" />
+                        <Download size={13} className="text-accent shrink-0" />
                     )}
                     <span className="truncate">
                         {popupData.isScreenshot
@@ -733,7 +733,7 @@ const CwsExtensionPopup = () => {
         >
             <div className={`flex items-center justify-between px-2.5 py-1 text-xs font-semibold border-b mb-1 ${isBright ? 'text-zinc-600 border-black/[0.08]' : 'text-white/60 border-white/[0.08]'}`}>
                 <div className="flex items-center gap-2 truncate">
-                    <Puzzle size={13} className="text-accent flex-shrink-0" />
+                    <Puzzle size={13} className="text-accent shrink-0" />
                     <span className="truncate">{t('tools.extensions.chromeWebStore', null, 'Chrome Web Store')}</span>
                 </div>
                 <button
@@ -1833,7 +1833,7 @@ export default function MainFrame() {
                                                     : 'bg-white/[0.04] border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                                                 }`}>
                                                 <div className="flex items-center gap-2.5 min-w-0">
-                                                    <div className={`relative w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 border ${isBright
+                                                    <div className={`relative w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border ${isBright
                                                             ? 'bg-black/[0.04] border-black/[0.08]'
                                                             : 'bg-white/[0.06] border-white/[0.10]'
                                                         }`}>
@@ -1869,7 +1869,7 @@ export default function MainFrame() {
                                                             showToast(t('pop.site.darkIncludedToast', { domain: res.rule }, `Removed ${res.rule} from Force Dark whitelist`));
                                                         }
                                                     }}
-                                                    className={`flex-shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition-all cursor-pointer active:scale-95 ${darkMatch.excluded
+                                                    className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-semibold border transition-all cursor-pointer active:scale-95 ${darkMatch.excluded
                                                             ? (isBright
                                                                 ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-700 hover:bg-emerald-500/20'
                                                                 : 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300 hover:bg-emerald-500/25')
@@ -2012,7 +2012,7 @@ export default function MainFrame() {
                             } ${isAdblockActive ? 'opacity-100' : 'opacity-30'}`}>
                             {adblockStats.domains.length === 0 && <div className={`text-center py-2 ${isBright ? 'text-zinc-500' : 'text-white/45'}`}>{t('chrome.noTrackersBlocked', null, 'No trackers blocked yet')}</div>}
                             {adblockStats.domains.map((domain, i) => (
-                                <div key={i} className="flex justify-between"><span className="truncate mr-2">{domain}</span><span className={`flex-shrink-0 font-semibold ${isBright ? 'text-red-600' : 'text-red-400'}`}>{t('chrome.blocked', null, 'Blocked')}</span></div>
+                                <div key={i} className="flex justify-between"><span className="truncate mr-2">{domain}</span><span className={`shrink-0 font-semibold ${isBright ? 'text-red-600' : 'text-red-400'}`}>{t('chrome.blocked', null, 'Blocked')}</span></div>
                             ))}
                         </div>
                     </div>
@@ -2040,7 +2040,7 @@ export default function MainFrame() {
                         <div className={`p-3 rounded-xl flex flex-col gap-2 relative overflow-hidden group transition ${getLiquidGlassCardClasses(isBright)}`}>
                             <div className="flex justify-between items-start relative z-10">
                                 <div className="flex items-center gap-3 overflow-hidden">
-                                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 shadow-inner ${isBright ? 'bg-blue-500/15 text-blue-600' : 'bg-blue-500/20 text-blue-400'}`}><Cpu size={14} /></div>
+                                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 shadow-inner ${isBright ? 'bg-blue-500/15 text-blue-600' : 'bg-blue-500/20 text-blue-400'}`}><Cpu size={14} /></div>
                                     <div className="flex flex-col truncate">
                                         <span className={`text-sm font-semibold truncate ${isBright ? 'text-zinc-900' : 'text-white/95'}`}>ubuntu-24.04-desktop.iso</span>
                                         <span className={`text-[10px] font-mono mt-0.5 ${isBright ? 'text-zinc-600' : 'text-white/50'}`}>1.2 GB / 4.5 GB • 12 MB/s</span>
@@ -2059,7 +2059,7 @@ export default function MainFrame() {
                         </div>
                         <div className={`p-3 rounded-xl flex items-center justify-between transition group cursor-pointer mt-1 ${getLiquidGlassCardClasses(isBright)}`}>
                             <div className="flex items-center gap-3 overflow-hidden">
-                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 shadow-inner ${isBright ? 'bg-emerald-500/15 text-emerald-600' : 'bg-green-500/20 text-green-400'}`}><FolderOpen size={14} /></div>
+                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 shadow-inner ${isBright ? 'bg-emerald-500/15 text-emerald-600' : 'bg-green-500/20 text-green-400'}`}><FolderOpen size={14} /></div>
                                 <div className="flex flex-col truncate">
                                     <span className={`text-sm font-medium truncate ${isBright ? 'text-zinc-800 group-hover:text-zinc-950' : 'text-white/85 group-hover:text-white'}`}>Q4_Financial_Report.pdf</span>
                                     <span className={`text-[10px] font-mono mt-0.5 ${isBright ? 'text-emerald-600' : 'text-emerald-400'}`}>{t('chrome.completed', null, 'Completed')} • 2.4 MB</span>
@@ -2161,13 +2161,13 @@ export default function MainFrame() {
                                     : 'border-radius 300ms ease, box-shadow 300ms ease, border-color 300ms ease, --split-x 500ms cubic-bezier(0.22,1,0.36,1), --split-y 500ms cubic-bezier(0.22,1,0.36,1)'
                             }}
                             className={`relative w-full h-full overflow-hidden ${isChromeHidden
-                                    ? 'is-fullscreen-frame rounded-none border-transparent shadow-none !border-0 !shadow-none'
+                                    ? 'is-fullscreen-frame rounded-none border-transparent shadow-none border-0! shadow-none!'
                                     : (() => {
                                         const hasWebContent = !isSpaceEmpty(activeSpace);
                                         const frameGlass = hasWebContent
                                             ? (isBright ? 'liquid-frame-opaque-bright' : 'liquid-frame-opaque-dark')
                                             : (isBright ? 'liquid-glass-bright' : 'liquid-glass-dark');
-                                        if (frameCurvature === 'square') return `rounded-none !rounded-none ${frameGlass}`;
+                                        if (frameCurvature === 'square') return `rounded-none rounded-none! ${frameGlass}`;
                                         if (frameCurvature === 'cohesive') return `rounded-2xl ${frameGlass}`;
                                         if (uiScale === 'compact') return `rounded-[1.25rem] ${frameGlass}`;
                                         return `rounded-[2rem] ${frameGlass}`;
@@ -2218,7 +2218,7 @@ export default function MainFrame() {
                                         return (
                                             <div
                                                 key={sp.id}
-                                                className={`flex-shrink-0 h-full flex flex-col items-center justify-center relative overflow-hidden ${isActive ? 'pointer-events-auto' : 'pointer-events-none select-none'
+                                                className={`shrink-0 h-full flex flex-col items-center justify-center relative overflow-hidden ${isActive ? 'pointer-events-auto' : 'pointer-events-none select-none'
                                                     } ${isSpaceGhost || isSpaceTor ? 'text-white' : (!isBright ? 'text-white' : 'text-zinc-900')
                                                     }`}
                                                 style={{ width: `${100 / visibleSpaces.length}%`, order: visualOrder >= 0 ? visualOrder : 0 }}
@@ -2324,7 +2324,7 @@ export default function MainFrame() {
                                                         {getSafeFaviconUrl(slotTab.url, settings, 32) ? (
                                                             <img
                                                                 src={getSafeFaviconUrl(slotTab.url, settings, 32)}
-                                                                className="w-3.5 h-3.5 rounded-full flex-shrink-0"
+                                                                className="w-3.5 h-3.5 rounded-full shrink-0"
                                                                 onError={e => { e.target.style.display = 'none'; }}
                                                             />
                                                         ) : (
@@ -2776,7 +2776,7 @@ export default function MainFrame() {
                         left: isOverlayAboveWebview ? '50%' : `${toastCenterX}px`,
                         bottom: '24px'
                     }}
-                    className={`fixed -translate-x-1/2 z-[99999] px-4 py-2 !rounded-full text-xs font-medium ${getLiquidGlassSurfaceClasses(isBright)} ${isToastClosing ? 'animate-toast-out' : 'animate-toast'
+                    className={`fixed -translate-x-1/2 z-[99999] px-4 py-2 rounded-full! text-xs font-medium ${getLiquidGlassSurfaceClasses(isBright)} ${isToastClosing ? 'animate-toast-out' : 'animate-toast'
                         } flex items-center gap-2.5 max-w-md pointer-events-none select-none tracking-wide ${isBright ? 'text-zinc-900' : 'text-white/95'
                         }`}
                 >

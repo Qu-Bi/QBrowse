@@ -542,7 +542,7 @@ export default function FlagsPage() {
                         ? 'bg-amber-50 border-amber-300 text-amber-900 shadow-amber-500/5' 
                         : 'bg-amber-500/10 border-amber-500/25 text-amber-300 shadow-amber-500/5'
                 } border flex items-start gap-3 text-xs leading-relaxed shadow-lg`}>
-                    <AlertTriangle size={18} className="text-amber-500 flex-shrink-0 mt-0.5" />
+                    <AlertTriangle size={18} className="text-amber-500 shrink-0 mt-0.5" />
                     <div>
                         <span className={`font-bold ${isBright ? 'text-amber-950' : 'text-amber-200'} uppercase tracking-wide`}>{t('tools.flags.warningTitle', null, 'Warning: Experimental Features Ahead!')} </span>
                         {t('tools.flags.warningBody', null, 'Enabling these experimental switches alters underlying Chromium V8 execution, hardware compositing, or TLS parameters. Relaunching is required for changes to take effect.')}
@@ -655,13 +655,13 @@ export default function FlagsPage() {
                                             </p>
                                         </div>
 
-                                        <div className="flex items-center gap-3 flex-shrink-0">
+                                        <div className="flex items-center gap-3 shrink-0">
                                             <CustomSelect 
                                                 value={val}
                                                 onChange={selected => handleFlagChange(flag.id, selected)}
                                                 isBright={isBright}
                                                 className={`min-w-[140px] ${
-                                                    isModified ? '!border-accent !text-accent font-bold' : ''
+                                                    isModified ? 'border-accent! text-accent! font-bold' : ''
                                                 }`}
                                                 options={[
                                                     { value: 'default', label: t('tools.flags.options.default', null, 'Default'), badge: t(`tools.flags.options.${flag.defaultState}`, null, flag.defaultState) },

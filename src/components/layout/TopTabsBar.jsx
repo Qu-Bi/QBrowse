@@ -227,7 +227,7 @@ export default function TopTabsBar({
     };
 
     const radiusClass = frameCurvature === 'square'
-        ? 'rounded-none !rounded-none'
+        ? 'rounded-none rounded-none!'
         : frameCurvature === 'cohesive'
             ? 'rounded-2xl'
             : 'rounded-full';
@@ -346,7 +346,7 @@ export default function TopTabsBar({
                         handleCloseTab(tab.id, e);
                     }}
                     className={`p-0.5 rounded-full transition-opacity shrink-0 cursor-pointer ${
-                        isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-80 hover:!opacity-100'
+                        isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-80 hover:opacity-100!'
                     } ${isBright ? 'hover:bg-black/10 text-zinc-700' : 'hover:bg-white/15 text-white/80'}`}
                     title={t('chrome.closeTabTooltip', null, 'Close Tab')}
                 >
@@ -393,7 +393,7 @@ export default function TopTabsBar({
                             e.stopPropagation();
                             clearParkedSplitGroup(groupId);
                         }}
-                        className={`p-0.5 rounded-full opacity-0 group-hover:opacity-80 hover:!opacity-100 transition cursor-pointer shrink-0 ${
+                        className={`p-0.5 rounded-full opacity-0 group-hover:opacity-80 hover:opacity-100! transition cursor-pointer shrink-0 ${
                             isBright ? 'hover:bg-black/10 text-zinc-700' : 'hover:bg-white/15 text-white/80'
                         }`}
                         title={t('chrome.closeSplitGroupTooltip', null, 'Close Split Group')}
@@ -478,7 +478,7 @@ export default function TopTabsBar({
                                             }
                                             handleCloseTab(tabObj.id, e);
                                         }}
-                                        className="opacity-0 group-hover/pane:opacity-80 hover:!opacity-100 p-0.5 rounded-full hover:bg-white/15 cursor-pointer shrink-0"
+                                        className="opacity-0 group-hover/pane:opacity-80 hover:opacity-100! p-0.5 rounded-full hover:bg-white/15 cursor-pointer shrink-0"
                                         title={t('nav.closeTab', null, 'Close Tab')}
                                     >
                                         <X size={9} />
@@ -624,8 +624,8 @@ export default function TopTabsBar({
                 } z-50 items-center justify-between gap-2 px-2.5 ${radiusClass} transition-[background-color,border-color,box-shadow] duration-300 ${
                     isChromeHidden
                         ? (isBright
-                            ? 'liquid-glass-bright !bg-white/82 backdrop-blur-2xl !border-black/10 !shadow-[0_20px_50px_rgba(0,0,0,0.22)] text-zinc-900'
-                            : 'liquid-glass-dark !bg-[#0c0d14]/80 backdrop-blur-2xl !border-white/15 !shadow-[0_24px_65px_rgba(0,0,0,0.75)] text-white')
+                            ? 'liquid-glass-bright bg-white/82! backdrop-blur-2xl border-black/10! shadow-[0_20px_50px_rgba(0,0,0,0.22)]! text-zinc-900'
+                            : 'liquid-glass-dark bg-[#0c0d14]/80! backdrop-blur-2xl border-white/15! shadow-[0_24px_65px_rgba(0,0,0,0.75)]! text-white')
                         : (isBright ? 'liquid-glass-bright text-zinc-900' : 'liquid-glass-dark text-white')
                 }`}
             >

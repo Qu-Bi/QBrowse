@@ -320,7 +320,7 @@ function WallpaperPreviewThumbnail({
     const visualTransform = (blurEnabled && blur > 0) ? 'scale(1.05)' : 'scale(1)';
 
     return (
-        <div className={`w-36 h-20 rounded-lg overflow-hidden relative border border-white/10 shadow-md flex-shrink-0 bg-black/60 select-none ${className}`}>
+        <div className={`w-36 h-20 rounded-lg overflow-hidden relative border border-white/10 shadow-md shrink-0 bg-black/60 select-none ${className}`}>
             {isVideo ? (
                 loopMode === 'crossfade' ? (
                     <>

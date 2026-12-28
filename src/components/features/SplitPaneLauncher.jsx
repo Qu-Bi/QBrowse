@@ -292,7 +292,7 @@ export default function SplitPaneLauncher({
                         <h2
                             className={`${
                                 isQuadSplit ? 'text-3xl md:text-4xl' : 'text-[3rem] md:text-[5rem]'
-                            } leading-none font-black tracking-tighter text-transparent bg-clip-text bg-gradient-to-b ${
+                            } leading-none font-black tracking-tighter text-transparent bg-clip-text bg-linear-to-b ${
                                 isTor
                                     ? 'from-purple-200 via-purple-300/85 to-purple-500/20'
                                     : (isDark
@@ -368,10 +368,10 @@ export default function SplitPaneLauncher({
                         }}
                     >
                         {isCommandMode ? (
-                            <Terminal size={isQuadSplit ? 16 : 20} className="text-yellow-500 drop-shadow-[0_0_8px_rgba(234,179,8,0.5)] animate-pulse flex-shrink-0" />
+                            <Terminal size={isQuadSplit ? 16 : 20} className="text-yellow-500 drop-shadow-[0_0_8px_rgba(234,179,8,0.5)] animate-pulse shrink-0" />
                         ) : activeBang ? (
                             <div
-                                className="w-5 h-5 flex items-center justify-center flex-shrink-0"
+                                className="w-5 h-5 flex items-center justify-center shrink-0"
                                 style={{ color: activeBang.color, filter: `drop-shadow(0 0 6px ${activeBang.color}70)` }}
                             >
                                 {activeBang.icon ? <activeBang.icon size={isQuadSplit ? 16 : 20} /> : <Search size={isQuadSplit ? 16 : 20} />}
@@ -379,7 +379,7 @@ export default function SplitPaneLauncher({
                         ) : (
                             <Search
                                 size={isQuadSplit ? 16 : 20}
-                                className={`transition-colors flex-shrink-0 ${
+                                className={`transition-colors shrink-0 ${
                                     isTor ? 'text-purple-400 group-hover:text-purple-300' : (isDark ? 'text-white/40 group-hover:text-accent' : 'text-zinc-600 group-hover:text-accent')
                                 }`}
                             />
@@ -387,7 +387,7 @@ export default function SplitPaneLauncher({
 
                         {activeBang && (
                             <div
-                                className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border shadow-xs select-none flex-shrink-0 animate-pop-in"
+                                className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border shadow-xs select-none shrink-0 animate-pop-in"
                                 style={{
                                     backgroundColor: `${activeBang.color}20`,
                                     borderColor: `${activeBang.color}40`,
@@ -442,7 +442,7 @@ export default function SplitPaneLauncher({
                             />
                         </div>
 
-                        <div className="h-[26px] flex items-center gap-1.5 flex-shrink-0 select-none">
+                        <div className="h-[26px] flex items-center gap-1.5 shrink-0 select-none">
                             {inputValue.length > 0 ? (
                                 <button
                                     type="button"
@@ -577,7 +577,7 @@ export default function SplitPaneLauncher({
                                         {getSafeFaviconUrl(tabItem.url, settings, 32) ? (
                                             <img
                                                 src={getSafeFaviconUrl(tabItem.url, settings, 32)}
-                                                className="w-3.5 h-3.5 rounded-full flex-shrink-0"
+                                                className="w-3.5 h-3.5 rounded-full shrink-0"
                                                 onError={(e) => { e.target.style.display = 'none'; }}
                                             />
                                         ) : (

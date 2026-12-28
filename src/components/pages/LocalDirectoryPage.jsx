@@ -204,7 +204,7 @@ export default function LocalDirectoryPage({ url, onNavigate }) {
                             onClick={handleParentClick}
                             disabled={!dirData?.parentPath}
                             title={t('tools.localDir.parentFolderTitle', null, 'Go to Parent Folder')}
-                            className={`p-1.5 rounded-xl border transition flex items-center justify-center flex-shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
+                            className={`p-1.5 rounded-xl border transition flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
                                 isBright 
                                     ? 'bg-black/5 hover:bg-black/10 border-black/10 text-zinc-800' 
                                     : 'bg-white/5 hover:bg-white/10 border-white/10 text-white'
@@ -214,13 +214,13 @@ export default function LocalDirectoryPage({ url, onNavigate }) {
                         </button>
 
                         <div className="flex items-center gap-1 min-w-0">
-                            <span className="text-zinc-500 flex items-center gap-1 flex-shrink-0">
+                            <span className="text-zinc-500 flex items-center gap-1 shrink-0">
                                 <HardDrive size={13} className="text-accent" />
                             </span>
 
                             {breadcrumbs.map((crumb, idx) => (
                                 <React.Fragment key={crumb.path}>
-                                    <ChevronRight size={12} className="text-zinc-500/60 flex-shrink-0" />
+                                    <ChevronRight size={12} className="text-zinc-500/60 shrink-0" />
                                     <button
                                         onClick={() => {
                                             if (!crumb.isLast && onNavigate) {
@@ -245,7 +245,7 @@ export default function LocalDirectoryPage({ url, onNavigate }) {
                     </div>
 
                     {/* Quick Action Buttons */}
-                    <div className="flex items-center gap-2 flex-shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                         <button
                             onClick={loadDirectory}
                             title={t('tools.localDir.reloadTitle', null, 'Reload folder')}
@@ -458,7 +458,7 @@ export default function LocalDirectoryPage({ url, onNavigate }) {
                                         }`}
                                     >
                                         <div className="col-span-6 sm:col-span-7 flex items-center gap-2.5 min-w-0 pr-2">
-                                            <div className={`w-7 h-7 rounded-lg border flex items-center justify-center flex-shrink-0 ${bg} ${color}`}>
+                                            <div className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${bg} ${color}`}>
                                                 <IconComp size={14} />
                                             </div>
                                             <span className="truncate font-medium">{item.name}</span>

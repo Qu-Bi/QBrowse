@@ -41,7 +41,7 @@ export default function CookiesTab(props) {
                 >
                     <button
                         onClick={() => openModal('cookies')}
-                        className={`px-3 py-1.5 border font-medium rounded-lg text-xs transition cursor-pointer flex-shrink-0 active:scale-95 ${isBright ? 'bg-black/[0.04] hover:bg-black/[0.08] text-zinc-800 border-black/[0.07]' : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.06] text-white'
+                        className={`px-3 py-1.5 border font-medium rounded-lg text-xs transition cursor-pointer shrink-0 active:scale-95 ${isBright ? 'bg-black/[0.04] hover:bg-black/[0.08] text-zinc-800 border-black/[0.07]' : 'bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.06] text-white'
                             }`}
                     >
                         {t('cfg.cookies.openExplorer', null, 'Open Explorer')}

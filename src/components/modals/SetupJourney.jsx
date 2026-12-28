@@ -1237,7 +1237,7 @@ export default function SetupJourney({ onFinish, onStartTour }) {
                                 {defaultBrowserHint && !isDefault && (
                                     <div className="mx-auto max-w-md p-3.5 rounded-2xl bg-accent/10 border border-accent/25 text-accent text-xs leading-relaxed flex flex-col items-center gap-2.5 animate-fade-in shadow-inner">
                                         <div className="flex items-center gap-2 font-medium text-center">
-                                            <AlertCircle size={16} className="flex-shrink-0 text-accent" />
+                                            <AlertCircle size={16} className="shrink-0 text-accent" />
                                             <span>{t('tools.setup.defaultHint', { label: defaultAppsLabel }, `${defaultAppsLabel} opened — select QBrowse in the system window to confirm.`)}</span>
                                         </div>
                                         <button

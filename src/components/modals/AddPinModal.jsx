@@ -100,7 +100,7 @@ export default function AddPinModal() {
                     <div className={`p-4 border rounded-2xl flex items-center gap-3 ${
                         isBright ? 'bg-black/[0.03] border-black/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]' : 'bg-white/[0.03] border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                     }`}>
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden flex-shrink-0 border ${
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden shrink-0 border ${
                             isBright ? 'bg-white/80 border-black/10 shadow-sm' : 'bg-white/[0.06] border-white/10 shadow-inner'
                         }`}>
                             {getSafeFaviconUrl(cleanDomain, settings, 64) ? (

@@ -1312,7 +1312,7 @@ export default function UserProfilePopover({ isClosing }) {
                                                     {/* Device Header */}
                                                     <div className={`flex items-start justify-between gap-2 ${isExpanded && devTabs.length > 0 ? `pb-2 mb-2 border-b ${isBright ? 'border-black/[0.05]' : 'border-white/[0.04]'}` : ''}`}>
                                                         <div className="flex items-start gap-2 min-w-0 flex-1">
-                                                            <div className={`w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0 border mt-0.5 ${
+                                                            <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border mt-0.5 ${
                                                                 isBright ? 'bg-black/[0.04] border-black/[0.06] text-accent' : 'bg-white/[0.05] border-white/[0.08] text-accent'
                                                             }`}>
                                                                 <DeviceIcon size={13} />
@@ -1334,7 +1334,7 @@ export default function UserProfilePopover({ isClosing }) {
                                                             </div>
                                                         </div>
 
-                                                        <div className="flex items-center gap-1 flex-shrink-0">
+                                                        <div className="flex items-center gap-1 shrink-0">
                                                             <button
                                                                 type="button"
                                                                 onClick={() => sendTabToDevices(null, device)}
@@ -1500,11 +1500,11 @@ export default function UserProfilePopover({ isClosing }) {
                                                                                 <img 
                                                                                     src={getSafeFaviconUrl(tab.url, settings, 32)} 
                                                                                     alt="" 
-                                                                                    className="w-3.5 h-3.5 rounded-xs flex-shrink-0"
+                                                                                    className="w-3.5 h-3.5 rounded-xs shrink-0"
                                                                                     onError={e => { e.target.style.display = 'none'; }} 
                                                                                 />
                                                                             ) : (
-                                                                                <Globe size={12} className="opacity-40 flex-shrink-0" />
+                                                                                <Globe size={12} className="opacity-40 shrink-0" />
                                                                             )}
                                                                             <span className={`text-xs block font-medium truncate ${
                                                                                 isBright ? 'text-zinc-800' : 'text-zinc-200'
@@ -1512,7 +1512,7 @@ export default function UserProfilePopover({ isClosing }) {
                                                                                 {cleanTitle}
                                                                             </span>
                                                                             {tab.spaceName && (
-                                                                                <span className={`text-[9px] uppercase tracking-wider font-mono px-1.5 py-0.2 rounded-xs flex-shrink-0 ${
+                                                                                <span className={`text-[9px] uppercase tracking-wider font-mono px-1.5 py-0.2 rounded-xs shrink-0 ${
                                                                                     isBright ? 'bg-black/[0.05] text-zinc-600' : 'bg-white/[0.06] text-zinc-400'
                                                                                 }`}>
                                                                                     {tab.spaceName}

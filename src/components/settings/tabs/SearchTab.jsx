@@ -66,7 +66,7 @@ export default function SearchTab(props) {
                         : 'bg-white/[0.02] border-white/[0.06]'
                     }`}>
                     <div className="flex items-center gap-3">
-                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 border ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
+                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
                             }`}>
                             <Search size={15} />
                         </div>
@@ -100,7 +100,7 @@ export default function SearchTab(props) {
                                         }`}
                                 >
                                     <span
-                                        className="w-2 h-2 rounded-full flex-shrink-0"
+                                        className="w-2 h-2 rounded-full shrink-0"
                                         style={{ backgroundColor: isDefault ? '#09090b' : (se.color || '#4285F4') }}
                                     />
                                     <span>{se.name}</span>
@@ -125,7 +125,7 @@ export default function SearchTab(props) {
                     }`}>
                     <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 border ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
+                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
                                 }`}>
                                 <Compass size={15} />
                             </div>
@@ -278,7 +278,7 @@ export default function SearchTab(props) {
                                             }`}
                                     >
                                         <div className="flex items-center gap-3 min-w-0 flex-1">
-                                            <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: engine.color || '#d4bc94' }} />
+                                            <div className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: engine.color || '#d4bc94' }} />
                                             <div className="min-w-0">
                                                 <div className="flex items-center gap-2">
                                                     <span className={`text-xs font-bold ${isBright ? 'text-zinc-900' : 'text-white'}`}>{engine.name}</span>
@@ -290,7 +290,7 @@ export default function SearchTab(props) {
                                             </div>
                                         </div>
 
-                                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                                        <div className="flex items-center gap-1.5 shrink-0">
                                             {!isDefault && (
                                                 <button
                                                     type="button"
@@ -346,7 +346,7 @@ export default function SearchTab(props) {
                     }`}>
                     <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 border ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
+                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${isBright ? 'bg-black/[0.04] text-accent border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border-white/[0.06]'
                                 }`}>
                                 <Sparkles size={15} />
                             </div>
@@ -518,7 +518,7 @@ export default function SearchTab(props) {
                                             >
                                                 <div className="flex items-center gap-2.5 min-w-0">
                                                     <div
-                                                        className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0"
+                                                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
                                                         style={{ backgroundColor: `${bang.color}20`, color: bang.color }}
                                                     >
                                                         <BangIcon size={16} />
@@ -549,7 +549,7 @@ export default function SearchTab(props) {
                                                             removeCustomBang(bang.prefix);
                                                             showToast(t('cfg.search.toastBangRemoved', { prefix: bang.prefix }, `Removed custom bang "!${bang.prefix}"`));
                                                         }}
-                                                        className={`p-1.5 rounded-lg hover:bg-red-500/20 hover:text-red-400 transition cursor-pointer flex-shrink-0 ${isBright ? 'text-zinc-400' : 'text-white/30'
+                                                        className={`p-1.5 rounded-lg hover:bg-red-500/20 hover:text-red-400 transition cursor-pointer shrink-0 ${isBright ? 'text-zinc-400' : 'text-white/30'
                                                             }`}
                                                         title={t('cfg.search.deleteCustomBangTitle', null, 'Delete custom bang')}
                                                     >

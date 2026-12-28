@@ -186,7 +186,7 @@ export default function GitHubLiveFolder({ spaceId = 'work' }) {
                     onClick={toggleLiveFolder}
                 >
                     <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-5 h-5 rounded-lg bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center flex-shrink-0 shadow-xs">
+                        <div className="w-5 h-5 rounded-lg bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center shrink-0 shadow-xs">
                             <GitPullRequest size={12} className="text-emerald-400" />
                         </div>
                         <span className="text-xs font-semibold text-[color:var(--sidebar-text-muted)] group-hover:text-[color:var(--sidebar-text-hover)] truncate tracking-tight">
@@ -198,13 +198,13 @@ export default function GitHubLiveFolder({ spaceId = 'work' }) {
                             </span>
                         )}
                         {settings.githubBadgeCountEnabled && (reviewRequests || []).length > 0 && (
-                            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 flex-shrink-0 animate-pulse">
+                            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0 animate-pulse">
                                 {reviewRequests.length}
                             </span>
                         )}
                     </div>
 
-                    <div className="flex items-center gap-1 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                         <button 
                             onClick={handleManualRefresh}
                             disabled={isLoading}
@@ -373,9 +373,9 @@ export default function GitHubLiveFolder({ spaceId = 'work' }) {
                                                                 {t('chrome.githubDraft', null, 'Draft')}
                                                             </span>
                                                         ) : effectiveSubFilter === 'issues' ? (
-                                                            <AlertCircle size={11} className="text-emerald-400 flex-shrink-0" />
+                                                            <AlertCircle size={11} className="text-emerald-400 shrink-0" />
                                                         ) : (
-                                                            <GitBranch size={11} className="text-emerald-400 flex-shrink-0" />
+                                                            <GitBranch size={11} className="text-emerald-400 shrink-0" />
                                                         )}
                                                         <span className="text-[10px] text-[color:var(--sidebar-text-muted)] truncate font-mono">
                                                             {item.repo} #{item.number}
@@ -386,7 +386,7 @@ export default function GitHubLiveFolder({ spaceId = 'work' }) {
                                                     </p>
                                                 </div>
 
-                                                <div className="flex items-center gap-1 flex-shrink-0 text-[10px] text-[color:var(--sidebar-text-muted)] pt-0.5">
+                                                <div className="flex items-center gap-1 shrink-0 text-[10px] text-[color:var(--sidebar-text-muted)] pt-0.5">
                                                     {item.comments > 0 && (
                                                         <span className="flex items-center gap-0.5 text-zinc-400">
                                                             <MessageSquare size={9} />

@@ -169,12 +169,12 @@ export default function BrowserDialogOverlay() {
                 {/* Ambient Glowing Highlights matching ToolHub & AuthModal */}
                 <div className="absolute top-0 right-0 w-64 h-44 bg-accent/25 rounded-full blur-2xl pointer-events-none opacity-80" />
                 <div className="absolute bottom-0 left-0 w-56 h-36 bg-accent/15 rounded-full blur-2xl pointer-events-none opacity-70" />
-                <div className="absolute inset-0 bg-gradient-to-b from-white/[0.06] to-transparent pointer-events-none rounded-2xl" />
+                <div className="absolute inset-0 bg-linear-to-b from-white/[0.06] to-transparent pointer-events-none rounded-2xl" />
 
                 {/* Header: Domain Badge & Type (Unified with zero dividers) */}
                 <div className="relative z-10 flex justify-between items-center">
                     <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 bg-accent/15 text-accent border border-accent/25 shadow-[0_0_10px_var(--accent-20)]">
+                        <div className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 bg-accent/15 text-accent border border-accent/25 shadow-[0_0_10px_var(--accent-20)]">
                             {getIcon()}
                         </div>
                         <div className="flex items-center gap-2 min-w-0">
@@ -221,7 +221,7 @@ export default function BrowserDialogOverlay() {
                                 <div className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border ${
                                     isBright ? 'bg-black/[0.03] border-black/10 focus-within:border-accent' : 'bg-black/40 border-white/10 focus-within:border-accent'
                                 }`}>
-                                    <User size={13} className="text-[color:var(--sidebar-text-muted)] flex-shrink-0" />
+                                    <User size={13} className="text-[color:var(--sidebar-text-muted)] shrink-0" />
                                     <input 
                                         ref={usernameRef}
                                         type="text"
@@ -234,7 +234,7 @@ export default function BrowserDialogOverlay() {
                                 <div className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border ${
                                     isBright ? 'bg-black/[0.03] border-black/10 focus-within:border-accent' : 'bg-black/40 border-white/10 focus-within:border-accent'
                                 }`}>
-                                    <Lock size={13} className="text-[color:var(--sidebar-text-muted)] flex-shrink-0" />
+                                    <Lock size={13} className="text-[color:var(--sidebar-text-muted)] shrink-0" />
                                     <input 
                                         type={showPassword ? 'text' : 'password'}
                                         value={authPassword}

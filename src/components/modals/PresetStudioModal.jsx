@@ -926,8 +926,8 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                     className={`relative w-full max-w-3xl aspect-[16/10] max-h-[460px] ${isSquareFrame ? 'rounded-none' : isCohesiveFrame ? 'rounded-[22px]' : 'rounded-3xl'
                                         } ${isCohesiveFrame ? 'p-2' : isCompactScale ? 'p-2.5' : 'p-3'
                                         } shadow-2xl border transition-all duration-300 flex overflow-hidden ${isSystemBright
-                                            ? 'bg-gradient-to-br from-zinc-200 via-stone-100 to-zinc-300 border-black/[0.07]'
-                                            : 'bg-gradient-to-br from-[#121524] via-[#0b0d18] to-[#15192b] border-white/[0.06]'
+                                            ? 'bg-linear-to-br from-zinc-200 via-stone-100 to-zinc-300 border-black/[0.07]'
+                                            : 'bg-linear-to-br from-[#121524] via-[#0b0d18] to-[#15192b] border-white/[0.06]'
                                         }`}
                                     style={{
                                         '--accent': draft.accentColor || '#d4bc94',
@@ -1030,8 +1030,8 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                                     ? (draft.theme === 'light' ? 'ring-1 ring-inset ring-black/[0.06]' : 'ring-1 ring-inset ring-white/[0.08]')
                                                     : ''
                                                 } ${draft.theme === 'light'
-                                                    ? 'bg-gradient-to-b from-white via-zinc-50/80 to-zinc-100/90 border-black/[0.07] text-zinc-900'
-                                                    : 'bg-gradient-to-b from-[#0d0f17] via-[#090b12] to-[#0d0e16] border-white/[0.06] text-white'
+                                                    ? 'bg-linear-to-b from-white via-zinc-50/80 to-zinc-100/90 border-black/[0.07] text-zinc-900'
+                                                    : 'bg-linear-to-b from-[#0d0f17] via-[#090b12] to-[#0d0e16] border-white/[0.06] text-white'
                                                 }`}>
                                                 {/* Subtle Ambient Background Mesh in Viewport */}
                                                 <div
@@ -1050,7 +1050,7 @@ export default function PresetStudioModal({ initialPresetId = null }) {
                                                         </span>
 
                                                         {/* Apple-grade Live Clock Digits (isolated from app font via .qbrowse-hero-clock) */}
-                                                        <h1 className={`qbrowse-hero-clock text-3xl font-bold tracking-tight bg-clip-text text-transparent bg-gradient-to-b ${draft.theme === 'light'
+                                                        <h1 className={`qbrowse-hero-clock text-3xl font-bold tracking-tight bg-clip-text text-transparent bg-linear-to-b ${draft.theme === 'light'
                                                                 ? 'from-zinc-900 via-zinc-800 to-zinc-600'
                                                                 : 'from-white via-white/95 to-white/70'
                                                             } leading-none mb-3.5`}>

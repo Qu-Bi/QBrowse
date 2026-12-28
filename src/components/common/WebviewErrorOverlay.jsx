@@ -556,7 +556,7 @@ export default function WebviewErrorOverlay({
                     <h2 className={`text-sm font-semibold tracking-tight flex items-center gap-2 ${
                         isBright ? 'text-zinc-900' : 'text-white'
                     }`}>
-                        {isInsecure && <Unlock size={14} className="text-amber-400 flex-shrink-0" />}
+                        {isInsecure && <Unlock size={14} className="text-amber-400 shrink-0" />}
                         <span>{meta.title}</span>
                     </h2>
                     <p className={`text-xs leading-relaxed ${
@@ -575,9 +575,9 @@ export default function WebviewErrorOverlay({
                     }`}>
                         <div className="flex items-center gap-2 min-w-0 flex-1">
                             {isInsecure ? (
-                                <Unlock size={13} className="text-amber-400 flex-shrink-0" />
+                                <Unlock size={13} className="text-amber-400 shrink-0" />
                             ) : (
-                                <Globe size={13} className={isBright ? 'text-zinc-400 flex-shrink-0' : 'text-white/40 flex-shrink-0'} />
+                                <Globe size={13} className={isBright ? 'text-zinc-400 shrink-0' : 'text-white/40 shrink-0'} />
                             )}
                             <span className="truncate select-text">{targetUrl}</span>
                         </div>
@@ -585,7 +585,7 @@ export default function WebviewErrorOverlay({
                             type="button"
                             onClick={handleCopyUrl}
                             title={t('chrome.errCopyUrlTooltip', null, 'Copy URL to clipboard')}
-                            className={`p-1 rounded-lg transition cursor-pointer flex-shrink-0 flex items-center justify-center ${
+                            className={`p-1 rounded-lg transition cursor-pointer shrink-0 flex items-center justify-center ${
                                 isBright
                                     ? 'hover:bg-black/5 text-zinc-500 hover:text-zinc-800'
                                     : 'hover:bg-white/10 text-white/40 hover:text-white'
@@ -623,10 +623,10 @@ export default function WebviewErrorOverlay({
                                 }`}
                             >
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                    <ShieldCheck size={14} className="flex-shrink-0 text-emerald-400" />
+                                    <ShieldCheck size={14} className="shrink-0 text-emerald-400" />
                                     <span>{t('chrome.errReturnToSafety', null, 'Return to Safety (Recommended)')}</span>
                                 </div>
-                                <span className={`text-[10px] font-mono ml-2 flex-shrink-0 opacity-60`}>
+                                <span className={`text-[10px] font-mono ml-2 shrink-0 opacity-60`}>
                                     Esc
                                 </span>
                             </button>
@@ -646,7 +646,7 @@ export default function WebviewErrorOverlay({
                                         <Search size={14} className={isBright ? 'text-zinc-400 group-hover:text-zinc-900' : 'text-white/50 group-hover:text-white'} />
                                         <span className="truncate">{t('chrome.errSearchSecure', null, 'Search for secure version')}</span>
                                     </div>
-                                    <span className={`text-[10px] font-mono ml-2 flex-shrink-0 opacity-40 group-hover:opacity-60`}>
+                                    <span className={`text-[10px] font-mono ml-2 shrink-0 opacity-40 group-hover:opacity-60`}>
                                         ↵
                                     </span>
                                 </button>
@@ -672,10 +672,10 @@ export default function WebviewErrorOverlay({
                                         }`}
                                     >
                                         <div className="flex items-center gap-2.5 min-w-0">
-                                            <AlertTriangle size={14} className="flex-shrink-0 text-rose-400" />
+                                            <AlertTriangle size={14} className="shrink-0 text-rose-400" />
                                             <span className="truncate">{buttonLabel}</span>
                                         </div>
-                                        <span className={`text-[10px] font-mono ml-2 flex-shrink-0 opacity-40 group-hover:opacity-60`}>
+                                        <span className={`text-[10px] font-mono ml-2 shrink-0 opacity-40 group-hover:opacity-60`}>
                                             {t('chrome.errUnsafeBadge', null, 'Unsafe')}
                                         </span>
                                     </button>
@@ -697,11 +697,11 @@ export default function WebviewErrorOverlay({
                                 <div className="flex items-center gap-2.5 min-w-0">
                                     <RotateCw 
                                         size={14} 
-                                        className={`flex-shrink-0 transition-transform ${isRetrying ? 'animate-spin' : 'group-hover:rotate-45'}`} 
+                                        className={`shrink-0 transition-transform ${isRetrying ? 'animate-spin' : 'group-hover:rotate-45'}`} 
                                     />
                                     <span>{t('chrome.errTryAgain', null, 'Try Again')}</span>
                                 </div>
-                                <span className={`text-[10px] font-mono ml-2 flex-shrink-0 opacity-60`}>
+                                <span className={`text-[10px] font-mono ml-2 shrink-0 opacity-60`}>
                                     Ctrl+R
                                 </span>
                             </button>
@@ -721,7 +721,7 @@ export default function WebviewErrorOverlay({
                                         <Search size={14} className={isBright ? 'text-zinc-400 group-hover:text-zinc-900' : 'text-white/50 group-hover:text-white'} />
                                         <span className="truncate">{t('chrome.errSearchWebFor', { query: cleanQuery }, `Search web for "${cleanQuery}"`)}</span>
                                     </div>
-                                    <span className={`text-[10px] font-mono ml-2 flex-shrink-0 opacity-40 group-hover:opacity-60`}>
+                                    <span className={`text-[10px] font-mono ml-2 shrink-0 opacity-40 group-hover:opacity-60`}>
                                         ↵
                                     </span>
                                 </button>
@@ -741,7 +741,7 @@ export default function WebviewErrorOverlay({
                                     <Compass size={14} className={isBright ? 'text-zinc-400 group-hover:text-zinc-900' : 'text-white/50 group-hover:text-white'} />
                                     <span>{t('chrome.errReturnDashboard', null, 'Return to Dashboard')}</span>
                                 </div>
-                                <span className={`text-[10px] font-mono ml-2 flex-shrink-0 opacity-40 group-hover:opacity-60`}>
+                                <span className={`text-[10px] font-mono ml-2 shrink-0 opacity-40 group-hover:opacity-60`}>
                                     Esc
                                 </span>
                             </button>

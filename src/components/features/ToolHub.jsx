@@ -898,7 +898,7 @@ export default function ToolHub() {
                         {/* Segmented Subtab Header */}
                         <div 
                             onMouseLeave={() => setHoveredNotesSubTab(null)}
-                            className={`relative flex p-1 rounded-full border shadow-xs mb-3 flex-shrink-0 select-none ${
+                            className={`relative flex p-1 rounded-full border shadow-xs mb-3 shrink-0 select-none ${
                             isBright ? 'bg-black/[0.03] border-black/[0.06]' : 'bg-[#0c0d14]/78 border-white/[0.06] shadow-[0_2px_8px_rgba(0,0,0,0.3)]'
                         }`}>
                             {/* Subtle Hover Preview Pill */}
@@ -979,7 +979,7 @@ export default function ToolHub() {
                                         <>
                                             <div
                                                 onMouseLeave={() => setHoveredScratchpadScope(null)}
-                                                className={`relative flex items-center p-0.5 rounded-full border shadow-xs select-none flex-shrink-0 overflow-hidden ${
+                                                className={`relative flex items-center p-0.5 rounded-full border shadow-xs select-none shrink-0 overflow-hidden ${
                                                     isBright ? 'bg-black/[0.03] border-black/[0.06]' : 'bg-[#0c0d14]/78 border-white/[0.06] shadow-[0_2px_8px_rgba(0,0,0,0.3)]'
                                                 }`}
                                             >
@@ -1055,9 +1055,9 @@ export default function ToolHub() {
                         ) : (
                             <div className="flex-1 flex flex-col min-h-0">
                                 {/* Search & Space Filter Bar */}
-                                <div className="flex flex-col gap-2 mb-3 flex-shrink-0">
+                                <div className="flex flex-col gap-2 mb-3 shrink-0">
                                     <div className={`flex items-center gap-2 ${isBright ? 'bg-black/[0.03] border-black/[0.08]' : 'bg-white/[0.03] border-white/[0.06]'} border rounded-full px-3.5 py-1.5 focus-within:border-accent transition`}>
-                                        <Search size={13} className={isBright ? "text-zinc-400 flex-shrink-0" : "text-white/40 flex-shrink-0"} />
+                                        <Search size={13} className={isBright ? "text-zinc-400 shrink-0" : "text-white/40 shrink-0"} />
                                         <input
                                             type="text"
                                             value={webNotesQuery}
@@ -1143,7 +1143,7 @@ export default function ToolHub() {
                                         <button
                                             onClick={handleExportMarkdown}
                                             disabled={annotations.length === 0}
-                                            className={`flex items-center gap-1.5 px-3 py-1 rounded-full flex-shrink-0 ${
+                                            className={`flex items-center gap-1.5 px-3 py-1 rounded-full shrink-0 ${
                                                 isBright 
                                                     ? 'bg-black/[0.03] hover:bg-black/[0.06] text-zinc-700 hover:text-zinc-950 border-black/10' 
                                                     : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/70 hover:text-white border-white/[0.08]'
@@ -1212,7 +1212,7 @@ export default function ToolHub() {
                                                         } transition text-left cursor-pointer border-b`}
                                                     >
                                                         <div className="flex items-center gap-2.5 min-w-0">
-                                                            <Globe size={13} className="text-accent flex-shrink-0" />
+                                                            <Globe size={13} className="text-accent shrink-0" />
                                                             <span className={`text-xs font-bold ${isBright ? 'text-zinc-900' : 'text-white/95'} tracking-wide truncate`}>{group.domain}</span>
                                                             <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${isBright ? 'bg-black/10 text-zinc-700 border-black/5' : 'bg-white/10 text-white/70 border-white/5'} border`}>
                                                                 {group.count}
@@ -1251,7 +1251,7 @@ export default function ToolHub() {
                                                                         <div className="flex items-center justify-between gap-2">
                                                                             <div className="flex items-center gap-2 min-w-0">
                                                                                 <div 
-                                                                                    className="w-2.5 h-2.5 rounded-full flex-shrink-0 shadow-[0_0_8px_currentColor]" 
+                                                                                    className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_8px_currentColor]" 
                                                                                     style={{ backgroundColor: colorConfig.border, color: colorConfig.border }} 
                                                                                     title={t('tools.toolhub.colorTitle', { color: t(`tools.common.colors.${ann.color || 'accent'}`, null, colorConfig.label) }, `Color: ${colorConfig.label}`)}
                                                                                 />
@@ -1334,7 +1334,7 @@ export default function ToolHub() {
                                                                                 } border text-xs cursor-pointer transition group/note shadow-xs`}
                                                                                 title={t('tools.toolhub.clickToEditNote', null, 'Click to edit note')}
                                                                             >
-                                                                                <StickyNote size={12} className="text-accent flex-shrink-0 mt-0.5" />
+                                                                                <StickyNote size={12} className="text-accent shrink-0 mt-0.5" />
                                                                                 <span className="flex-1 leading-snug">{ann.note}</span>
                                                                             </div>
                                                                         ) : null}
@@ -1591,7 +1591,7 @@ export default function ToolHub() {
                                                         ? t('tools.toolhub.downloadingFile', { filename: downloadDetail.filename }, `Downloading ${downloadDetail.filename}`)
                                                         : t('tools.toolhub.downloadingWeights', null, 'Downloading weights...')}
                                                 </span>
-                                                <span className="font-bold flex-shrink-0 ml-2">
+                                                <span className="font-bold shrink-0 ml-2">
                                                     {downloadDetail?.downloadedBytes 
                                                         ? `${(downloadDetail.downloadedBytes / 1024 / 1024).toFixed(0)}MB / ${(downloadDetail.totalBytes / 1024 / 1024).toFixed(0)}MB (${downloadProgress}%)` 
                                                         : `${downloadProgress || 0}%`}
@@ -1625,7 +1625,7 @@ export default function ToolHub() {
                                                 : 'bg-accent/10 border-accent/30 text-white'
                                         } flex flex-col gap-2.5 shadow-xs mb-1`}>
                                             <div className="flex items-start gap-2.5">
-                                                <div className="w-8 h-8 rounded-xl bg-accent/20 border border-accent/40 flex items-center justify-center flex-shrink-0 text-accent">
+                                                <div className="w-8 h-8 rounded-xl bg-accent/20 border border-accent/40 flex items-center justify-center shrink-0 text-accent">
                                                     <Download size={15} />
                                                 </div>
                                                 <div className="flex-1 min-w-0">
@@ -1685,7 +1685,7 @@ export default function ToolHub() {
                                             return (
                                                 <div key={i} className={`flex items-start gap-2.5 w-full ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
                                                     {msg.role === 'ai' && (
-                                                        <div className="w-6 h-6 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center flex-shrink-0 mt-0.5 shadow-xs">
+                                                        <div className="w-6 h-6 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
                                                             <Cpu size={12} />
                                                         </div>
                                                     )}
@@ -1743,7 +1743,7 @@ export default function ToolHub() {
 
                                         {isGenerating && !hasActiveAiPlaceholder && (
                                             <div className="flex items-start gap-2.5 w-full">
-                                                <div className="w-6 h-6 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center flex-shrink-0 mt-0.5 shadow-xs">
+                                                <div className="w-6 h-6 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
                                                     <Cpu size={12} />
                                                 </div>
                                                 <div className={`${isBright ? 'bg-black/[0.03] border-black/10 text-zinc-800' : 'bg-white/[0.03] border-white/8 text-zinc-300'} border p-2.5 px-3 rounded-xl rounded-tl-sm text-xs flex items-center gap-1.5`}>
@@ -1786,7 +1786,7 @@ export default function ToolHub() {
                                                 <img
                                                     src={file.dataUrl}
                                                     alt={file.name}
-                                                    className="w-7 h-7 rounded-lg object-cover border border-white/15 flex-shrink-0"
+                                                    className="w-7 h-7 rounded-lg object-cover border border-white/15 shrink-0"
                                                 />
                                             ) : file.type === 'image' ? (
                                                 <ImageIcon size={11} />
@@ -1816,7 +1816,7 @@ export default function ToolHub() {
                                                 : (isBright ? 'bg-black/[0.03] border-black/10 text-zinc-600 hover:text-zinc-950 hover:border-accent/40' : 'bg-white/[0.03] border-white/[0.08] text-white/50 hover:text-white/80 hover:border-accent/40 hover:bg-white/[0.06]')
                                         }`}
                                     >
-                                        <Globe size={11} className="flex-shrink-0" />
+                                        <Globe size={11} className="shrink-0" />
                                         <span className="truncate">{t('tools.toolhub.contextBtn', null, 'Context')}</span>
                                     </button>
 
@@ -1828,7 +1828,7 @@ export default function ToolHub() {
                                                 : (isBright ? 'bg-black/[0.03] border-black/10 text-zinc-600 hover:text-zinc-950 hover:border-blue-500/40' : 'bg-white/[0.03] border-white/[0.08] text-white/50 hover:text-white/80 hover:border-blue-500/40 hover:bg-white/[0.06]')
                                         }`}
                                     >
-                                        <Search size={11} className="flex-shrink-0" />
+                                        <Search size={11} className="shrink-0" />
                                         <span className="truncate">{t('tools.toolhub.searchBtn', null, 'Search')}</span>
                                     </button>
 
@@ -1840,7 +1840,7 @@ export default function ToolHub() {
                                                 : (isBright ? 'bg-black/[0.03] border-black/10 text-zinc-600 hover:text-zinc-950 hover:border-emerald-500/40' : 'bg-white/[0.03] border-white/[0.08] text-white/50 hover:text-white/80 hover:border-emerald-500/40 hover:bg-white/[0.06]')
                                         }`}
                                     >
-                                        <Volume2 size={11} className="flex-shrink-0" />
+                                        <Volume2 size={11} className="shrink-0" />
                                         <span className="truncate">{t('tools.toolhub.voiceBtn', null, 'Voice')}</span>
                                     </button>
                                 </div>
@@ -1849,7 +1849,7 @@ export default function ToolHub() {
                                     onClick={handleSummarizePage}
                                     className={`px-3 py-1.5 rounded-full ${
                                         isBright ? 'bg-black/[0.04] hover:bg-black/[0.08] border-black/10 text-zinc-700 hover:text-zinc-950' : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] hover:border-white/20 text-white/70 hover:text-white'
-                                    } border text-[10px] font-medium tracking-wide transition cursor-pointer flex-shrink-0 flex items-center gap-1.5`}
+                                    } border text-[10px] font-medium tracking-wide transition cursor-pointer shrink-0 flex items-center gap-1.5`}
                                 >
                                     <FileText size={11} className="opacity-70" />
                                     <span>{t('tools.toolhub.summarizeBtn', null, 'Summarize')}</span>
@@ -2765,9 +2765,9 @@ export default function ToolHub() {
                                             <div className="flex items-center justify-between gap-2 mb-1">
                                                 <div className="flex items-center gap-2 min-w-0 flex-1">
                                                     {isScreenshot ? (
-                                                        <Camera size={13} className="text-accent flex-shrink-0" />
+                                                        <Camera size={13} className="text-accent shrink-0" />
                                                     ) : (
-                                                        <Download size={13} className={isBright ? 'text-zinc-500 flex-shrink-0' : 'text-white/50 flex-shrink-0'} />
+                                                        <Download size={13} className={isBright ? 'text-zinc-500 shrink-0' : 'text-white/50 shrink-0'} />
                                                     )}
                                                     <span className={`text-xs font-semibold ${isBright ? 'text-zinc-900' : 'text-white/90'} truncate`} title={fileName}>
                                                         {fileName}

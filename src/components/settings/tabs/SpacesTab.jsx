@@ -322,7 +322,7 @@ export default function SpacesTab(props) {
                                                             onClick={(e) => e.stopPropagation()}
                                                             onMouseDown={(e) => e.stopPropagation()}
                                                             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                                                            className={`fixed z-[99995] !p-2.5 grid grid-cols-7 gap-1.5 w-64 animate-pop-in ${getLiquidGlassMenuClasses(isBright)}`}
+                                                            className={`fixed z-[99995] p-2.5! grid grid-cols-7 gap-1.5 w-64 animate-pop-in ${getLiquidGlassMenuClasses(isBright)}`}
                                                             style={{
                                                                 ...(iconPickerCoords.openAbove
                                                                     ? { bottom: `${iconPickerCoords.bottom}px` }

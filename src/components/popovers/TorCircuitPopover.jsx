@@ -255,7 +255,7 @@ export default function TorCircuitPopover({ isClosing }) {
                         isBright ? 'bg-black/10 border-black/[0.06]' : 'bg-black/40 border-white/[0.06]'
                     }`}>
                         <div 
-                            className="h-full bg-gradient-to-r from-purple-600 to-fuchsia-500 rounded-full transition-all duration-300 shadow-[0_0_10px_rgba(168,85,247,0.5)]"
+                            className="h-full bg-linear-to-r from-purple-600 to-fuchsia-500 rounded-full transition-all duration-300 shadow-[0_0_10px_rgba(168,85,247,0.5)]"
                             style={{ width: `${isDownloading ? downloadProgress : bootstrapProgress}%` }}
                         />
                     </div>
@@ -356,7 +356,7 @@ export default function TorCircuitPopover({ isClosing }) {
                                     }`}>
                                         <Laptop size={12} />
                                     </div>
-                                    <div className={`w-0.5 h-6 bg-gradient-to-b my-0.5 ${isBright ? 'from-zinc-400/50 to-purple-500/40' : 'from-white/20 to-purple-500/30'}`} />
+                                    <div className={`w-0.5 h-6 bg-linear-to-b my-0.5 ${isBright ? 'from-zinc-400/50 to-purple-500/40' : 'from-white/20 to-purple-500/30'}`} />
                                 </div>
                                 <div className="min-w-0 flex-1 pt-0.5">
                                     <div className="flex items-center justify-between">
@@ -377,7 +377,7 @@ export default function TorCircuitPopover({ isClosing }) {
                                     }`}>
                                         <Shield size={12} />
                                     </div>
-                                    <div className="w-0.5 h-6 bg-gradient-to-b from-purple-500/30 to-indigo-500/30 my-0.5" />
+                                    <div className="w-0.5 h-6 bg-linear-to-b from-purple-500/30 to-indigo-500/30 my-0.5" />
                                 </div>
                                 <div className="min-w-0 flex-1 pt-0.5">
                                     <div className="flex items-center justify-between">
@@ -408,7 +408,7 @@ export default function TorCircuitPopover({ isClosing }) {
                                     }`}>
                                         <Server size={12} />
                                     </div>
-                                    <div className="w-0.5 h-6 bg-gradient-to-b from-indigo-500/30 to-emerald-500/30 my-0.5" />
+                                    <div className="w-0.5 h-6 bg-linear-to-b from-indigo-500/30 to-emerald-500/30 my-0.5" />
                                 </div>
                                 <div className="min-w-0 flex-1 pt-0.5">
                                     <div className="flex items-center justify-between">
@@ -439,7 +439,7 @@ export default function TorCircuitPopover({ isClosing }) {
                                     }`}>
                                         <Globe size={12} />
                                     </div>
-                                    <div className={`w-0.5 h-6 bg-gradient-to-b my-0.5 ${isBright ? 'from-emerald-500/40 to-zinc-400/50' : 'from-emerald-500/30 to-white/20'}`} />
+                                    <div className={`w-0.5 h-6 bg-linear-to-b my-0.5 ${isBright ? 'from-emerald-500/40 to-zinc-400/50' : 'from-emerald-500/30 to-white/20'}`} />
                                 </div>
                                 <div className="min-w-0 flex-1 pt-0.5">
                                     <div className="flex items-center justify-between">

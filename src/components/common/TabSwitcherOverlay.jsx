@@ -193,7 +193,7 @@ export default function TabSwitcherOverlay() {
                                     setSwitcherIndex(idx);
                                     confirmSwitcher();
                                 }}
-                                className={`flex-shrink-0 aspect-[16/10] tab-switcher-card ${
+                                className={`shrink-0 aspect-[16/10] tab-switcher-card ${
                                     isBright 
                                         ? 'bg-white/85 backdrop-blur-3xl border text-zinc-900 shadow-[0_20px_50px_rgba(0,0,0,0.14)]' 
                                         : 'bg-[#141418] border text-white shadow-2xl'
@@ -213,7 +213,7 @@ export default function TabSwitcherOverlay() {
                                 }}
                             >
                                 {/* Card Title Header */}
-                                <div className={`h-10 ${isBright ? 'bg-white/90 border-b border-black/5' : 'bg-black/50 border-b border-white/10'} flex items-center px-4 justify-between flex-shrink-0`}>
+                                <div className={`h-10 ${isBright ? 'bg-white/90 border-b border-black/5' : 'bg-black/50 border-b border-white/10'} flex items-center px-4 justify-between shrink-0`}>
                                     <div className="flex items-center gap-2.5 min-w-0 pr-2">
                                         {tab.isSplitGroupEntry ? (
                                             <div className="flex items-center gap-1 shrink-0">
@@ -239,17 +239,17 @@ export default function TabSwitcherOverlay() {
                                             <img 
                                                 src={getSafeFaviconUrl(tab.url, settings, 64)} 
                                                 alt="" 
-                                                className="w-4 h-4 rounded-sm flex-shrink-0" 
+                                                className="w-4 h-4 rounded-sm shrink-0" 
                                                 onError={(e) => { e.target.style.display = 'none'; }} 
                                             />
                                         ) : (
-                                            <Globe size={14} className={isBright ? "text-zinc-400 flex-shrink-0" : "text-white/40 flex-shrink-0"} />
+                                            <Globe size={14} className={isBright ? "text-zinc-400 shrink-0" : "text-white/40 shrink-0"} />
                                         )}
                                         <span className={`${isBright ? 'text-zinc-900 font-semibold' : 'text-white font-medium'} text-xs truncate`}>
                                             {tab.title || (tab.url ? tab.url.replace(/^https?:\/\//i, '') : t('nav.newTab', null, 'New Tab'))}
                                         </span>
                                     </div>
-                                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                                    <div className="flex items-center gap-1.5 shrink-0">
                                         {tab.isSplitGroupEntry && (
                                             <span className="text-[10px] uppercase font-bold tracking-wider text-accent bg-accent/15 border border-accent/30 px-2 py-0.5 rounded-full">
                                                 {tab.splitGroupName || (tab.splitOrientation === 'quad' ? '2×2' : t('chrome.splitShortLabel', null, 'Split'))}
@@ -318,7 +318,7 @@ export default function TabSwitcherOverlay() {
                                             className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105" 
                                         />
                                     ) : (
-                                        <div className={`w-full h-full flex flex-col items-center justify-center p-6 ${isBright ? 'bg-gradient-to-br from-black/[0.02] via-transparent to-black/[0.05]' : 'bg-gradient-to-br from-white/[0.05] via-transparent to-black/40'} text-center`}>
+                                        <div className={`w-full h-full flex flex-col items-center justify-center p-6 ${isBright ? 'bg-linear-to-br from-black/[0.02] via-transparent to-black/[0.05]' : 'bg-linear-to-br from-white/[0.05] via-transparent to-black/40'} text-center`}>
                                             <div className={`w-12 h-12 rounded-2xl ${isBright ? 'bg-white/80 border border-black/10 shadow-sm' : 'bg-white/[0.06] border border-white/10 shadow-inner'} flex items-center justify-center mb-3`}>
                                                 {getSafeFaviconUrl(tab.url, settings, 64) ? (
                                                     <img 
@@ -341,7 +341,7 @@ export default function TabSwitcherOverlay() {
                                     )}
 
                                     {/* Subtle Glass Gradient Overlay & Domain Pill */}
-                                    <div className={`absolute inset-0 ${isBright ? 'bg-gradient-to-t from-white/90 via-transparent to-transparent' : 'bg-gradient-to-t from-black/85 via-transparent to-transparent'} pointer-events-none`} />
+                                    <div className={`absolute inset-0 ${isBright ? 'bg-linear-to-t from-white/90 via-transparent to-transparent' : 'bg-linear-to-t from-black/85 via-transparent to-transparent'} pointer-events-none`} />
                                     <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between pointer-events-none">
                                         <span className={`${isBright ? 'text-zinc-800 bg-white/90 border-black/10 shadow-sm' : 'text-white/80 bg-black/60 border-white/10 shadow'} font-mono text-[10px] truncate max-w-[85%] backdrop-blur-md px-2.5 py-1 rounded-full border`}>
                                             {tab.url || 'about:blank'}
