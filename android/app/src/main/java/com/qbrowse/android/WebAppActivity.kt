@@ -123,6 +123,7 @@ class WebAppActivity : FragmentActivity() {
     private var outOfScopeState by mutableStateOf(false)
     private var prefsState by mutableStateOf(StoredPreferences())
     private var pendingGeoPrompt by mutableStateOf<Pair<String, (Boolean) -> Unit>?>(null)
+    private var pendingDownloadState by mutableStateOf<com.qbrowse.android.model.PendingDownloadRequest?>(null)
 
     private var pendingFileCallback: ((Array<Uri>) -> Unit)? = null
     private var pendingPermCallback: ((Boolean) -> Unit)? = null
@@ -406,6 +407,73 @@ class WebAppActivity : FragmentActivity() {
                                 )
                             }
                         }
+
+                        pendingDownloadState?.let { req ->
+                            var fileNameInput by androidx.compose.runtime.remember(req.url, req.fileName) {
+                                mutableStateOf(req.fileName)
+                            }
+                            val inputStyle = androidx.compose.ui.text.TextStyle(
+                                color = qColors.textPrimary,
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.sp,
+                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                            )
+                            GlassModalDialog(
+                                title = "Download file?",
+                                onDismiss = { pendingDownloadState = null },
+                                confirmLabel = "Download",
+                                dismissLabel = "Cancel",
+                                confirmEnabled = fileNameInput.isNotBlank(),
+                                onConfirm = {
+                                    val clean = fileNameInput.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { req.fileName }
+                                    pendingDownloadState = null
+                                    enqueueDownload(clean, req.url, req.mimeType)
+                                },
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = extractHost(req.url).ifBlank { req.url },
+                                        color = qColors.textSecondary,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    androidx.compose.foundation.text.BasicTextField(
+                                        value = fileNameInput,
+                                        onValueChange = { fileNameInput = it },
+                                        singleLine = true,
+                                        textStyle = inputStyle,
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(qColors.spaceAccent),
+                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                                        ),
+                                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                            onDone = {
+                                                if (fileNameInput.isNotBlank()) {
+                                                    val clean = fileNameInput.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { req.fileName }
+                                                    pendingDownloadState = null
+                                                    enqueueDownload(clean, req.url, req.mimeType)
+                                                }
+                                            },
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .glassCard(
+                                                shape = RoundedCornerShape(14.dp),
+                                                backgroundColor = qColors.surfaceCard,
+                                                borderColor = qColors.uniformBorder,
+                                            )
+                                            .padding(horizontal = 12.dp),
+                                        decorationBox = { inner ->
+                                            Box(contentAlignment = Alignment.CenterStart) {
+                                                inner()
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -575,7 +643,11 @@ class WebAppActivity : FragmentActivity() {
                     ?.trim()
                     .takeIf { !it.isNullOrBlank() }
                     ?: "*/*"
-                enqueueDownload(name, url, mime)
+                pendingDownloadState = com.qbrowse.android.model.PendingDownloadRequest(
+                    fileName = name,
+                    url = url,
+                    mimeType = mime,
+                )
             }
         }
 

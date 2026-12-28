@@ -126,6 +126,7 @@ data class StoredPreferences(
         UpdateChannel.STABLE
     },
     val lastUpdateCheckMs: Long = 0L,
+    val hasCompletedOnboarding: Boolean = true,
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -201,6 +202,7 @@ class PreferencesRepository(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
     val preferencesFlow: Flow<StoredPreferences> = context.qbrowseDataStore.data.map { prefs ->
@@ -443,6 +445,7 @@ class PreferencesRepository(private val context: Context) {
                 UpdateChannel.STABLE
             },
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: (savedTabs.isNotEmpty() || history.isNotEmpty()),
         )
     }
 
@@ -726,6 +729,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLastUpdateCheckMs(ms: Long) {
         context.qbrowseDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = ms }
+    }
+
+    suspend fun setOnboardingCompleted(done: Boolean) {
+        context.qbrowseDataStore.edit { it[Keys.ONBOARDING_COMPLETED] = done }
     }
 
     suspend fun clearQSyncSession() {

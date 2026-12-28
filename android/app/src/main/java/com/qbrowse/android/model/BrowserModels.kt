@@ -875,8 +875,17 @@ data class InstalledPwa(
     val installedAtMs: Long = System.currentTimeMillis(),
 )
 
+data class PendingDownloadRequest(
+    val fileName: String,
+    val url: String,
+    val userAgent: String = "",
+    val mimeType: String = "*/*",
+)
+
 @Immutable
 data class BrowserUiState(
+    val showOnboarding: Boolean = false,
+    val pendingDownload: PendingDownloadRequest? = null,
     val activeSpace: SpaceType = SpaceType.PERSONAL,
     val lastNormalSpace: SpaceType = SpaceType.PERSONAL,
     val activeSpaceId: String = activeSpace.toSpaceId(),

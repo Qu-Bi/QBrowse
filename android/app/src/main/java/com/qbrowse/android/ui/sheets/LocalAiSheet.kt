@@ -70,6 +70,7 @@ fun LocalAiSheet(
     downloadDetail: String = "",
     onSelectTier: (LocalAiTier) -> Unit = {},
     onDownloadModel: () -> Unit = {},
+    onImportModel: () -> Unit = {},
     onCancelDownload: () -> Unit = {},
     onDeleteModel: () -> Unit = {},
     onClearResponse: () -> Unit = {},
@@ -286,27 +287,51 @@ fun LocalAiSheet(
                         }
                     }
                     !gemmaModelLoaded -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .glassCard(
-                                    shape = RoundedCornerShape(14.dp),
-                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
-                                    borderColor = qColors.spaceAccent.copy(alpha = 0.45f),
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassCard(
+                                        shape = RoundedCornerShape(14.dp),
+                                        backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                        borderColor = qColors.spaceAccent.copy(alpha = 0.45f),
+                                    )
+                                    .bounceClick { onDownloadModel() }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = "Download Compact LLM (~500 MB)",
+                                    color = qColors.spaceAccent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
                                 )
-                                .bounceClick { onDownloadModel() }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, tint = qColors.spaceAccent, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = "Download Compact LLM (~500 MB)",
-                                color = qColors.spaceAccent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .glassCard(
+                                        shape = RoundedCornerShape(14.dp),
+                                        backgroundColor = qColors.surfaceCard,
+                                        borderColor = qColors.uniformBorder,
+                                    )
+                                    .bounceClick { onImportModel() }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = qColors.textSecondary, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Import Local .task Model",
+                                    color = qColors.textPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                     }
                     else -> {

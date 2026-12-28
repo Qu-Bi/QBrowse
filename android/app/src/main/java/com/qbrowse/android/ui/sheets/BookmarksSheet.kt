@@ -14,20 +14,35 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qbrowse.android.i18n.LocalQStrings
 import com.qbrowse.android.model.BookmarkEntry
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.theme.bounceClick
@@ -45,9 +60,18 @@ fun BookmarksSheet(
     onDismiss: () -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
+    val strings = LocalQStrings.current
+    val focusManager = LocalFocusManager.current
+    var filter by remember { mutableStateOf("") }
+    val filtered = remember(filter, bookmarks) {
+        val f = filter.trim().lowercase()
+        if (f.isEmpty()) bookmarks else bookmarks.filter {
+            it.title.lowercase().contains(f) || it.url.lowercase().contains(f)
+        }
+    }
 
     GlassSheetContainer(
-        title = "Bookmarks",
+        title = strings.bookmarks,
         expandable = true,
         onDismiss = onDismiss,
         leadingIcon = {
@@ -78,14 +102,65 @@ fun BookmarksSheet(
             }
         },
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassCard(shape = RoundedCornerShape(16.dp), backgroundColor = qColors.surfaceCard)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = qColors.textSecondary, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(8.dp))
+            val inputStyle = TextStyle(
+                color = qColors.textPrimary,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            )
+            BasicTextField(
+                value = filter,
+                onValueChange = { filter = it },
+                singleLine = true,
+                textStyle = inputStyle,
+                cursorBrush = SolidColor(qColors.spaceAccent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                modifier = Modifier.weight(1f),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (filter.isEmpty()) {
+                            Text(strings.searchBookmarks, style = inputStyle.copy(color = qColors.textSecondary))
+                        }
+                        inner()
+                    }
+                },
+            )
+            if (filter.isNotEmpty()) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Clear",
+                    tint = qColors.textSecondary,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable { filter = "" },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            if (bookmarks.isEmpty()) {
+            if (filtered.isEmpty()) {
                 Box(modifier = Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
-                    Text("No bookmarks saved yet", color = qColors.textSecondary, fontSize = 13.sp)
+                    Text(
+                        text = if (bookmarks.isEmpty()) "No bookmarks saved yet" else "No matching bookmarks",
+                        color = qColors.textSecondary,
+                        fontSize = 13.sp,
+                    )
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(bookmarks, key = { idx, bm -> "${bm.id}_${bm.url.hashCode()}_$idx" }) { _, bm ->
+                    itemsIndexed(filtered, key = { idx, bm -> "${bm.id}_${bm.url.hashCode()}_$idx" }) { _, bm ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

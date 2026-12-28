@@ -341,6 +341,7 @@ fun QVaultSheet(
     }
 
     val dialogHazeState = rememberHazeState()
+    var itemPendingDelete by remember { mutableStateOf<VaultCredentialItem?>(null) }
     Box(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize().hazeSource(dialogHazeState)) {
             GlassSheetContainer(
@@ -804,7 +805,7 @@ fun QVaultSheet(
                                                     onCopiedNotice(msg)
                                                 },
                                                 onAutofill = { onAutofillCredential(item.username, item.password) },
-                                                onDelete = { onDeleteCredential(item.id) },
+                                                onDelete = { itemPendingDelete = item },
                                             )
                                         }
                                     }
@@ -832,7 +833,7 @@ fun QVaultSheet(
                                                     onCopiedNotice(msg)
                                                 },
                                                 onAutofill = { onAutofillCredential(item.username, item.password) },
-                                                onDelete = { onDeleteCredential(item.id) },
+                                                onDelete = { itemPendingDelete = item },
                                             )
                                         }
                                     }
@@ -1026,7 +1027,7 @@ fun QVaultSheet(
                                                     }
                                                 }
                                                 Spacer(Modifier.weight(1f))
-                                                IconButton(onClick = { onDeleteCredential(item.id) }, modifier = Modifier.size(26.dp)) {
+                                                IconButton(onClick = { itemPendingDelete = item }, modifier = Modifier.size(26.dp)) {
                                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = qColors.textSecondary, modifier = Modifier.size(16.dp))
                                                 }
                                             }
@@ -1143,6 +1144,27 @@ fun QVaultSheet(
             }
         }
     }
+    }
+
+    itemPendingDelete?.let { pending ->
+        GlassModalDialog(
+            title = "Delete saved item?",
+            onDismiss = { itemPendingDelete = null },
+            hazeState = dialogHazeState,
+            confirmLabel = com.qbrowse.android.i18n.LocalQStrings.current.delete,
+            dismissLabel = com.qbrowse.android.i18n.LocalQStrings.current.cancel,
+            onConfirm = {
+                val id = pending.id
+                itemPendingDelete = null
+                onDeleteCredential(id)
+            },
+        ) {
+            Text(
+                text = "Remove \"${pending.title.ifBlank { pending.domain }}\" from QVault?",
+                color = qColors.textSecondary,
+                fontSize = 13.sp,
+            )
+        }
     }
 
     if (showPinSetupDialog) {

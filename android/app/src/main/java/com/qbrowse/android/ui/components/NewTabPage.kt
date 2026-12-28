@@ -512,7 +512,7 @@ private fun ShortcutEditDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
-                                .liquidGlassSurface(shape = RoundedCornerShape(10.dp), backgroundColor = qColors.surfaceCard)
+                                .glassCard(shape = RoundedCornerShape(10.dp), backgroundColor = qColors.surfaceCard)
                                 .bounceClick { onMoveLeft() }
                                 .padding(8.dp),
                         ) {
@@ -520,7 +520,7 @@ private fun ShortcutEditDialog(
                         }
                         Box(
                             modifier = Modifier
-                                .liquidGlassSurface(shape = RoundedCornerShape(10.dp), backgroundColor = qColors.surfaceCard)
+                                .glassCard(shape = RoundedCornerShape(10.dp), backgroundColor = qColors.surfaceCard)
                                 .bounceClick { onMoveRight() }
                                 .padding(8.dp),
                         ) {
@@ -529,7 +529,7 @@ private fun ShortcutEditDialog(
                     }
                     Box(
                         modifier = Modifier
-                            .liquidGlassSurface(
+                            .glassCard(
                                 shape = RoundedCornerShape(10.dp),
                                 backgroundColor = qColors.dangerRed.copy(alpha = 0.14f),
                                 borderColor = qColors.dangerRed.copy(alpha = 0.4f),
@@ -561,7 +561,7 @@ private fun DialogTextInput(value: String, onValueChange: (String) -> Unit, plac
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlassSurface(
+            .glassCard(
                 shape = RoundedCornerShape(14.dp),
                 backgroundColor = qColors.surfaceCard,
                 borderColor = qColors.uniformBorder,
@@ -620,6 +620,11 @@ private fun NewTabClockHero(
             .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val heroShadow = androidx.compose.ui.graphics.Shadow(
+            color = Color.Black.copy(alpha = 0.45f),
+            offset = androidx.compose.ui.geometry.Offset(0f, 2f),
+            blurRadius = 8f,
+        )
         Text(
             text = timeStr,
             color = qColors.textPrimary,
@@ -627,12 +632,14 @@ private fun NewTabClockHero(
             fontWeight = FontWeight.Black,
             letterSpacing = (-2.4).sp,
             lineHeight = 72.sp,
+            style = TextStyle(shadow = heroShadow),
         )
         Text(
             text = dateStr,
-            color = qColors.textPrimary.copy(alpha = 0.72f),
+            color = qColors.textPrimary.copy(alpha = 0.80f),
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
+            style = TextStyle(shadow = heroShadow),
         )
     }
 }

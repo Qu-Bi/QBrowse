@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -81,6 +82,8 @@ import com.qbrowse.android.ui.components.QBrowseSwitch
 import com.qbrowse.android.ui.components.QSYNC_AVATAR_PRESETS
 import com.qbrowse.android.ui.components.QSyncAvatar
 import com.qbrowse.android.ui.components.SlidingPillSwitcher
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 private enum class QSyncSheetTab(val label: String) {
     OVERVIEW("Overview"),
@@ -130,7 +133,11 @@ fun QSyncAuthSheet(
     }
     var editPreset by remember(profile.avatarPreset) { mutableStateOf(profile.avatarPreset) }
     var editAvatarUrl by remember(profile.customAvatarUrl) { mutableStateOf(profile.sanitizedCustomAvatarUrl()) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
+    val dialogHazeState = rememberHazeState()
 
+    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().hazeSource(dialogHazeState)) {
     GlassSheetContainer(
         title = "QSync Cloud",
         onDismiss = onDismiss,
@@ -306,6 +313,24 @@ fun QSyncAuthSheet(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                                    borderColor = qColors.spaceAccent.copy(alpha = 0.42f),
+                                                )
+                                                .bounceClick { onPickAvatarImage() },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Upload,
+                                                contentDescription = "Pick avatar from gallery",
+                                                tint = qColors.spaceAccent,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                         Box(modifier = Modifier.weight(1f)) {
                                             QSyncField(
                                                 value = editAvatarUrl,
@@ -468,7 +493,7 @@ fun QSyncAuthSheet(
                                     backgroundColor = qColors.dangerRed.copy(alpha = 0.12f),
                                     borderColor = qColors.dangerRed.copy(alpha = 0.35f),
                                 )
-                                .bounceClick { onSignOut() }
+                                .bounceClick { showSignOutConfirm = true }
                                 .padding(vertical = 11.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -966,6 +991,27 @@ fun QSyncAuthSheet(
                 }
             }
         }
+    }
+    }
+    if (showSignOutConfirm) {
+        GlassModalDialog(
+            title = "Sign out of QSync?",
+            onDismiss = { showSignOutConfirm = false },
+            hazeState = dialogHazeState,
+            confirmLabel = "Sign Out",
+            dismissLabel = com.qbrowse.android.i18n.LocalQStrings.current.cancel,
+            onConfirm = {
+                showSignOutConfirm = false
+                onSignOut()
+            },
+        ) {
+            Text(
+                text = "Your local tabs and bookmarks stay on this device, but cloud sync will pause until you sign in again.",
+                color = qColors.textSecondary,
+                fontSize = 13.sp,
+            )
+        }
+    }
     }
 }
 

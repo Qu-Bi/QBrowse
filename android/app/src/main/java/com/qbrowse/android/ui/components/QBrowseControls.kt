@@ -28,6 +28,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import com.qbrowse.android.theme.LocalQBrowseColors
 import com.qbrowse.android.ui.rememberQBrowseHaptics
@@ -77,7 +85,11 @@ fun QBrowseSwitch(
                     haptics.segmentSwitch()
                     onCheckedChange(!checked)
                 },
-            ),
+            )
+            .semantics {
+                role = Role.Switch
+                toggleableState = ToggleableState(checked)
+            },
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
@@ -126,6 +138,13 @@ fun QBrowseSlider(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp)
+                .semantics {
+                    progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(valueRange), valueRange)
+                    setProgress { target ->
+                        latestOnChange(target.coerceIn(valueRange))
+                        true
+                    }
+                }
                 .pointerInput(valueRange) {
                     detectTapGestures { offset -> updateFromPx(offset.x) }
                 }

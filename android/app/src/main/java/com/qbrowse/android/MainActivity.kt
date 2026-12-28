@@ -22,6 +22,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -74,7 +77,13 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (isCustomTabIntent(intent)) {
+            launchCustomTab(intent)
+            finish()
+            return
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -189,6 +198,13 @@ class MainActivity : FragmentActivity() {
         rootContainer.addView(composeView, 1)
         setContentView(rootContainer)
         ViewCompat.requestApplyInsets(geckoHost)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            lifecycleScope.launch {
+                MediaPlaybackController.state.collect { media ->
+                    updatePipParams(autoEnter = media.isPlaying && media.isFullscreenVideo)
+                }
+            }
+        }
         window.decorView.post {
             if (!isDestroyed) enableHighRefreshRate()
         }
@@ -251,13 +267,29 @@ class MainActivity : FragmentActivity() {
         isInPipModeState.value = isInPictureInPictureMode
     }
 
+    private fun updatePipParams(autoEnter: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                setPictureInPictureParams(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .setAutoEnterEnabled(autoEnter)
+                        .build(),
+                )
+            }
+        }
+    }
+
     fun enterBrowserPip() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
-                val params = PictureInPictureParams.Builder()
+                val builder = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))
-                    .build()
-                enterPictureInPictureMode(params)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val media = MediaPlaybackController.state.value
+                    builder.setAutoEnterEnabled(media.isPlaying && media.isFullscreenVideo)
+                }
+                enterPictureInPictureMode(builder.build())
             }
         }
     }
@@ -272,8 +304,28 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (isCustomTabIntent(intent)) {
+            launchCustomTab(intent)
+            return
+        }
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    private fun isCustomTabIntent(intent: Intent?): Boolean {
+        if (intent == null || intent.action != Intent.ACTION_VIEW) return false
+        val data = intent.dataString.orEmpty()
+        val isHttp = data.startsWith("http://", ignoreCase = true) || data.startsWith("https://", ignoreCase = true)
+        return isHttp && intent.hasExtra(androidx.browser.customtabs.CustomTabsIntent.EXTRA_SESSION)
+    }
+
+    private fun launchCustomTab(source: Intent) {
+        val ctIntent = Intent(this, CustomTabActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = source.data
+            source.extras?.let { putExtras(it) }
+        }
+        runCatching { startActivity(ctIntent) }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

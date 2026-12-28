@@ -5,6 +5,11 @@
         <item name="android:windowBackground">#080B10</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:forceDarkAllowed">true</item>
+    </style>
+
+    <style name="Theme.QBrowse.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#080B10</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.QBrowse</item>
     </style>
 </resources>

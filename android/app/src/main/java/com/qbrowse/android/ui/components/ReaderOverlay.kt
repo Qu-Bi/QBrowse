@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -163,6 +164,8 @@ fun ReaderOverlay(
             .qStatusBarsPadding()
             .navigationBarsPadding(),
     ) {
+        val chromeBg = readerTheme.fg.copy(alpha = 0.08f)
+        val chromeBorder = readerTheme.fg.copy(alpha = 0.16f)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -170,40 +173,46 @@ fun ReaderOverlay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Box(
                     modifier = Modifier
-                        .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = qColors.surfaceCard)
+                        .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = chromeBg, borderColor = chromeBorder)
                         .bounceClick { fontSizeSp = (fontSizeSp - 2).coerceAtLeast(13) }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
-                    Text("A-", color = qColors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("A-", color = readerTheme.fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Box(
                     modifier = Modifier
-                        .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = qColors.surfaceCard)
+                        .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = chromeBg, borderColor = chromeBorder)
                         .bounceClick { fontSizeSp = (fontSizeSp + 2).coerceAtMost(24) }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
-                    Text("A+", color = qColors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("A+", color = readerTheme.fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Box(
                     modifier = Modifier
-                        .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = qColors.surfaceCard)
+                        .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = chromeBg, borderColor = chromeBorder)
                         .bounceClick {
                             val entries = ReaderFontChoice.entries
                             fontChoice = entries[(fontChoice.ordinal + 1) % entries.size]
                         }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
-                    Text(fontChoice.label, color = qColors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(fontChoice.label, color = readerTheme.fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(
                     modifier = Modifier
                         .glassCard(
                             shape = RoundedCornerShape(999.dp),
-                            backgroundColor = if (isSpeaking) qColors.spaceAccent.copy(alpha = 0.24f) else qColors.surfaceCard,
-                            borderColor = if (isSpeaking) qColors.spaceAccent else qColors.uniformBorder,
+                            backgroundColor = if (isSpeaking) qColors.spaceAccent.copy(alpha = 0.24f) else chromeBg,
+                            borderColor = if (isSpeaking) qColors.spaceAccent else chromeBorder,
                         )
                         .bounceClick { toggleReadAloud() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -212,13 +221,13 @@ fun ReaderOverlay(
                     Icon(
                         imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
                         contentDescription = "Read Aloud",
-                        tint = if (isSpeaking) qColors.spaceAccent else qColors.textPrimary,
+                        tint = if (isSpeaking) qColors.spaceAccent else readerTheme.fg,
                         modifier = Modifier.size(14.dp),
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = if (isSpeaking) s.readerStop else s.readerListen,
-                        color = if (isSpeaking) qColors.spaceAccent else qColors.textPrimary,
+                        color = if (isSpeaking) qColors.spaceAccent else readerTheme.fg,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -226,7 +235,7 @@ fun ReaderOverlay(
                 if (isSpeaking) {
                     Box(
                         modifier = Modifier
-                            .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = qColors.surfaceCard)
+                            .glassCard(shape = RoundedCornerShape(999.dp), backgroundColor = chromeBg, borderColor = chromeBorder)
                             .bounceClick {
                                 val speeds = listOf(0.8f, 1.0f, 1.25f, 1.5f, 2.0f)
                                 val next = speeds[(speeds.indexOfFirst { it == speechRate }.coerceAtLeast(0) + 1) % speeds.size]
@@ -263,8 +272,8 @@ fun ReaderOverlay(
                         modifier = Modifier
                             .glassCard(
                                 shape = RoundedCornerShape(999.dp),
-                                backgroundColor = if (content.isSavedOffline) qColors.shieldGreen.copy(alpha = 0.16f) else qColors.surfaceCard,
-                                borderColor = if (content.isSavedOffline) qColors.shieldGreen.copy(alpha = 0.45f) else qColors.uniformBorder,
+                                backgroundColor = if (content.isSavedOffline) qColors.shieldGreen.copy(alpha = 0.16f) else chromeBg,
+                                borderColor = if (content.isSavedOffline) qColors.shieldGreen.copy(alpha = 0.45f) else chromeBorder,
                             )
                             .bounceClick { if (!isSavingOffline) onSaveOffline() }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -273,7 +282,7 @@ fun ReaderOverlay(
                         Icon(
                             imageVector = if (content.isSavedOffline) Icons.Rounded.BookmarkAdded else Icons.Rounded.DownloadForOffline,
                             contentDescription = s.saveOffline,
-                            tint = if (content.isSavedOffline) qColors.shieldGreen else qColors.textPrimary,
+                            tint = if (content.isSavedOffline) qColors.shieldGreen else readerTheme.fg,
                             modifier = Modifier.size(13.dp),
                         )
                     }

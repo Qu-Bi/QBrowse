@@ -265,6 +265,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         CustomSpace.PERSONAL_ID
                     }
                     state.copy(
+                        showOnboarding = if (wasFirstRestore) !stored.hasCompletedOnboarding else state.showOnboarding,
                         tabs = seededTabs,
                         customSpaces = loadedSpaces,
                         tabFolders = stored.tabFolders,
@@ -1782,6 +1783,36 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Real Android DownloadManager + Rust Torrents ---
+
+    fun completeOnboarding() {
+        _uiState.update { it.copy(showOnboarding = false) }
+        viewModelScope.launch { prefsRepo.setOnboardingCompleted(true) }
+    }
+
+    fun requestStandardDownload(fileName: String, url: String, userAgent: String, mimeType: String) {
+        val safeName = fileName.trim().ifBlank { "download.bin" }
+        _uiState.update {
+            it.copy(
+                pendingDownload = com.qbrowse.android.model.PendingDownloadRequest(
+                    fileName = safeName,
+                    url = url,
+                    userAgent = userAgent,
+                    mimeType = mimeType.ifBlank { "*/*" },
+                ),
+            )
+        }
+    }
+
+    fun dismissPendingDownload() {
+        _uiState.update { it.copy(pendingDownload = null) }
+    }
+
+    fun confirmPendingDownload(editedFileName: String) {
+        val req = _uiState.value.pendingDownload ?: return
+        _uiState.update { it.copy(pendingDownload = null) }
+        val cleanName = editedFileName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { req.fileName }
+        enqueueStandardDownload(cleanName, req.url, req.userAgent, req.mimeType)
+    }
 
     fun enqueueStandardDownload(fileName: String, url: String, userAgent: String, mimeType: String) {
         val ctx = getApplication<Application>().applicationContext

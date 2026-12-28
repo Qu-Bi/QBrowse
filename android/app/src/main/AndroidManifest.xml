@@ -43,6 +43,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
+            android:theme="@style/Theme.QBrowse.Splash"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -86,6 +87,21 @@
             android:exported="true"
             android:theme="@style/Theme.QBrowse"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".CustomTabActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/Theme.QBrowse"
+            android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".QBrowseCustomTabsService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.support.customtabs.action.CustomTabsService" />
+            </intent-filter>
+        </service>
 
         <activity-alias
             android:name=".MainActivityDefault"

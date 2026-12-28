@@ -259,6 +259,7 @@ fun WebViewPane(
     )
     val pendingScrollshotResponses = remember { mutableMapOf<String, CompletableDeferred<JSONObject>>() }
     val backdropCapturer = remember { GeckoBackdropCapturer(scope) }
+    val crashTimesByTab = remember { mutableMapOf<Long, MutableList<Long>>() }
 
     fun pushStylesToHolder(holder: GeckoTabHolder, force: Boolean = false) {
         val port = holder.port ?: return
@@ -635,17 +636,57 @@ fun WebViewPane(
             }
 
             override fun onCrash(session: GeckoSession) {
-                runCatching {
-                    if (!session.isOpen) session.open(runtime)
-                    if (holder.currentUrl.isNotBlank()) session.loadUri(holder.currentUrl)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val list = crashTimesByTab.getOrPut(holder.tabId) { mutableListOf() }
+                list.removeAll { now - it > 30_000L }
+                list.add(now)
+                if (list.size <= 2) {
+                    runCatching {
+                        if (!session.isOpen) session.open(runtime)
+                        if (holder.currentUrl.isNotBlank()) session.loadUri(holder.currentUrl)
+                    }
+                } else {
+                    latestOnPageLoadError(
+                        holder.tabId,
+                        com.qbrowse.android.model.WebPageError(
+                            url = holder.currentUrl,
+                            category = 0,
+                            code = -1,
+                            badge = "RENDERER CRASH",
+                            errorCodeLabel = "TAB_CRASHED_REPEATEDLY",
+                            title = "Tab crashed repeatedly",
+                            message = "This page ran out of memory or crashed multiple times. Tap Retry to reload.",
+                            isSecurityError = false,
+                        ),
+                    )
                 }
                 latestOnRenderCrash()
             }
 
             override fun onKill(session: GeckoSession) {
-                runCatching {
-                    if (!session.isOpen) session.open(runtime)
-                    if (holder.currentUrl.isNotBlank()) session.loadUri(holder.currentUrl)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val list = crashTimesByTab.getOrPut(holder.tabId) { mutableListOf() }
+                list.removeAll { now - it > 30_000L }
+                list.add(now)
+                if (list.size <= 2) {
+                    runCatching {
+                        if (!session.isOpen) session.open(runtime)
+                        if (holder.currentUrl.isNotBlank()) session.loadUri(holder.currentUrl)
+                    }
+                } else {
+                    latestOnPageLoadError(
+                        holder.tabId,
+                        com.qbrowse.android.model.WebPageError(
+                            url = holder.currentUrl,
+                            category = 0,
+                            code = -1,
+                            badge = "RENDERER CRASH",
+                            errorCodeLabel = "TAB_CRASHED_REPEATEDLY",
+                            title = "Tab crashed repeatedly",
+                            message = "This page ran out of memory or crashed multiple times. Tap Retry to reload.",
+                            isSecurityError = false,
+                        ),
+                    )
                 }
                 latestOnRenderCrash()
             }
@@ -1782,6 +1823,7 @@ fun WebViewPane(
                 hostGv.liveGlassRegistry.clearAllActive()
             }
             backdropCapturer.dispose()
+            GeckoEngine.setActiveTabSession(context, null)
             geckoViewRef?.releaseSession()
             sessionCache.values.forEach { holder ->
                 runCatching {
@@ -1842,6 +1884,7 @@ fun WebViewPane(
                 hostGv.setVerticalClipping(-safeHiddenPx)
             }
             val targetSess = curHolder?.session ?: hostGv.session
+            GeckoEngine.setActiveTabSession(context, if (shouldShow) curHolder?.session else null)
             val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
             if (curHolder != null) {
                 if (curHolder.lastActiveSent != wantActive) {
@@ -1919,6 +1962,7 @@ fun WebViewPane(
                     gv.setVerticalClipping(-safeHiddenPx)
                 }
                 val targetSess = curHolder?.session ?: gv.session
+                GeckoEngine.setActiveTabSession(context, if (shouldShow) curHolder?.session else null)
                 val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
                 if (curHolder != null) {
                     if (curHolder.lastActiveSent != wantActive) {

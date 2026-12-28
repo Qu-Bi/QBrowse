@@ -70,6 +70,8 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
@@ -196,6 +198,7 @@ fun TabSwitcherScreen(
     var showDesktopTabs by remember(initialShowDesktopTabs) { mutableStateOf(initialShowDesktopTabs) }
     var isClosingAll by remember { mutableStateOf(false) }
     var tabToMove by remember { mutableStateOf<BrowserTab?>(null) }
+    var showCloseAllConfirm by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(
         LocalHazeState provides switcherHaze,
@@ -1121,14 +1124,7 @@ fun TabSwitcherScreen(
                             )
                             .bounceClick {
                                 if (!isClosingAll) {
-                                    haptics.reject()
-                                    isClosingAll = true
-                                    closeAllScope.launch {
-                                        val staggerMs = (tabs.size.coerceAtMost(8) * 32L) + 210L
-                                        delay(staggerMs)
-                                        onCloseAllTabs()
-                                        isClosingAll = false
-                                    }
+                                    showCloseAllConfirm = true
                                 }
                             }
                             .padding(horizontal = 13.dp),
@@ -1136,7 +1132,52 @@ fun TabSwitcherScreen(
                     ) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = "Close All", tint = qColors.dangerRed, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Close All", color = qColors.dangerRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(com.qbrowse.android.i18n.LocalQStrings.current.closeAll, color = qColors.dangerRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                // Inline layout switcher (Stack / Grid / List)
+                Row(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(999.dp),
+                            backgroundColor = qColors.wallpaperCard,
+                            borderColor = qColors.uniformBorder,
+                            blurRadius = 24.dp,
+                        )
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val layoutOpts = listOf(
+                        TabSwitcherLayout.STACK to Icons.Rounded.Layers,
+                        TabSwitcherLayout.GRID to Icons.Rounded.GridView,
+                        TabSwitcherLayout.LIST to Icons.Rounded.ViewAgenda,
+                    )
+                    layoutOpts.forEach { (mode, icon) ->
+                        val active = layout == mode
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .glassCard(
+                                    shape = CircleShape,
+                                    backgroundColor = if (active) qColors.spaceAccent.copy(alpha = 0.22f) else Color.Transparent,
+                                    borderColor = if (active) qColors.spaceAccent.copy(alpha = 0.50f) else Color.Transparent,
+                                )
+                                .bounceClick {
+                                    haptics.tap()
+                                    onSetLayout(mode)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = mode.name,
+                                tint = if (active) qColors.spaceAccent else qColors.textSecondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                 }
 
@@ -1227,6 +1268,35 @@ fun TabSwitcherScreen(
             }
         }
     }
+
+        if (showCloseAllConfirm) {
+            GlassModalDialog(
+                title = "${com.qbrowse.android.i18n.LocalQStrings.current.closeAll}?",
+                onDismiss = { showCloseAllConfirm = false },
+                hazeState = switcherHaze,
+                confirmLabel = com.qbrowse.android.i18n.LocalQStrings.current.closeAll,
+                dismissLabel = com.qbrowse.android.i18n.LocalQStrings.current.cancel,
+                onConfirm = {
+                    showCloseAllConfirm = false
+                    if (!isClosingAll) {
+                        haptics.reject()
+                        isClosingAll = true
+                        closeAllScope.launch {
+                            val staggerMs = (tabs.size.coerceAtMost(8) * 32L) + 210L
+                            delay(staggerMs)
+                            onCloseAllTabs()
+                            isClosingAll = false
+                        }
+                    }
+                },
+            ) {
+                Text(
+                    text = "Close all ${tabs.size} open tabs in this Space?",
+                    color = qColors.textSecondary,
+                    fontSize = 13.sp,
+                )
+            }
+        }
 
         tabToMove?.let { targetTab ->
             GlassModalDialog(
@@ -1648,7 +1718,7 @@ private fun TabCard(
             .height(cardHeight.dp)
             .glassCard(
                 shape = RoundedCornerShape(20.dp),
-                backgroundColor = if (isActive) Color(0xFF10131D) else Color(0xCC0D1018),
+                backgroundColor = if (isActive) qColors.surfaceElevated else qColors.surfaceCard,
                 borderColor = if (isActive) qColors.spaceAccent else qColors.uniformBorder,
                 borderWidth = if (isActive) 1.5.dp else 1.dp,
             )
@@ -1664,7 +1734,7 @@ private fun TabCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(34.dp)
-                .background(Color(0xDD0D101A))
+                .background(qColors.surfaceElevated)
                 .padding(start = 11.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1741,7 +1811,7 @@ private fun TabCard(
                             Brush.radialGradient(
                                 colors = listOf(
                                     qColors.spaceAccent.copy(alpha = if (isActive) 0.16f else 0.08f),
-                                    Color(0xFF0A0D14),
+                                    qColors.surfaceCard,
                                 ),
                             ),
                         ),

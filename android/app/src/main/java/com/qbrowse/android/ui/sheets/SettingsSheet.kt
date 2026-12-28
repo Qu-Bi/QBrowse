@@ -109,6 +109,7 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.qbrowse.android.R
+import dev.chrisbanes.haze.hazeSource
 import com.qbrowse.android.i18n.AppLanguage
 import com.qbrowse.android.i18n.LocalQStrings
 import com.qbrowse.android.model.AddressBarPosition
@@ -278,7 +279,12 @@ fun SettingsSheet(
     val s = LocalQStrings.current
     val haptics = rememberQBrowseHaptics()
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
+    var spacePendingDelete by remember { mutableStateOf<com.qbrowse.android.model.CustomSpace?>(null) }
+    val dialogHazeState = dev.chrisbanes.haze.rememberHazeState()
 
+    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().hazeSource(dialogHazeState)) {
     GlassSheetContainer(
         title = s.settingsTitle,
         expandable = true,
@@ -1299,8 +1305,7 @@ fun SettingsSheet(
                                                             borderColor = qColors.dangerRed.copy(alpha = 0.45f),
                                                         )
                                                         .bounceClick {
-                                                            onRemoveCustomSpace(editingCustomSpace.id)
-                                                            selectedId = CustomSpace.PERSONAL_ID
+                                                            spacePendingDelete = editingCustomSpace
                                                         }
                                                         .padding(horizontal = 10.dp, vertical = 10.dp),
                                                 ) {
@@ -1938,8 +1943,7 @@ fun SettingsSheet(
                                             borderColor = qColors.dangerRed.copy(alpha = 0.45f),
                                         )
                                         .bounceClick {
-                                            haptics.reject()
-                                            onClearAllData()
+                                            showClearAllConfirm = true
                                         }
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
@@ -2229,6 +2233,50 @@ fun SettingsSheet(
                 }
             }
         }
+    }
+    }
+
+    if (showClearAllConfirm) {
+        GlassModalDialog(
+            title = "Clear all browsing data?",
+            onDismiss = { showClearAllConfirm = false },
+            hazeState = dialogHazeState,
+            confirmLabel = "Clear All",
+            dismissLabel = s.cancel,
+            onConfirm = {
+                showClearAllConfirm = false
+                haptics.reject()
+                onClearAllData()
+            },
+        ) {
+            Text(
+                text = "This clears history, cookies, cache, and site data from this device. Your bookmarks and QVault items stay safe.",
+                color = qColors.textSecondary,
+                fontSize = 13.sp,
+            )
+        }
+    }
+
+    spacePendingDelete?.let { space ->
+        GlassModalDialog(
+            title = "Delete \"${space.name}\" space?",
+            onDismiss = { spacePendingDelete = null },
+            hazeState = dialogHazeState,
+            confirmLabel = s.delete,
+            dismissLabel = s.cancel,
+            onConfirm = {
+                val id = space.id
+                spacePendingDelete = null
+                onRemoveCustomSpace(id)
+            },
+        ) {
+            Text(
+                text = "Tabs in this space will be moved or closed. This cannot be undone.",
+                color = qColors.textSecondary,
+                fontSize = 13.sp,
+            )
+        }
+    }
     }
 }
 

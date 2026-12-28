@@ -793,7 +793,7 @@ private fun GhostHopGameCard(canvasHeightDp: Dp = 180.dp) {
                         modifier = Modifier
                             .glassCard(
                                 shape = RoundedCornerShape(999.dp),
-                                backgroundColor = Color(0xCC0D101A),
+                                backgroundColor = qColors.surfaceElevated,
                                 borderColor = qColors.spaceAccent.copy(alpha = 0.45f),
                             )
                             .padding(horizontal = 14.dp, vertical = 7.dp),

@@ -335,6 +335,10 @@ fun QBrowseApp(
             activeExtensionPopup?.second?.let { old -> runCatching { if (old.isOpen) old.close() } }
             activeExtensionPopup = title to session
         }
+        com.qbrowse.android.engine.GeckoEngine.onExtensionPopupCloseRequested = {
+            activeExtensionPopup?.second?.let { old -> runCatching { if (old.isOpen) old.close() } }
+            activeExtensionPopup = null
+        }
         com.qbrowse.android.engine.GeckoEngine.onExtensionOpenTabRequested = { url ->
             activeExtensionPopup?.second?.let { old -> runCatching { if (old.isOpen) old.close() } }
             activeExtensionPopup = null
@@ -347,6 +351,7 @@ fun QBrowseApp(
         com.qbrowse.android.engine.GeckoEngine.listUserExtensions(context) { installedAddons = it }
         onDispose {
             com.qbrowse.android.engine.GeckoEngine.onExtensionPopupRequested = null
+            com.qbrowse.android.engine.GeckoEngine.onExtensionPopupCloseRequested = null
             com.qbrowse.android.engine.GeckoEngine.onExtensionOpenTabRequested = null
             com.qbrowse.android.engine.GeckoEngine.onExtensionActionsChanged = null
         }
@@ -623,6 +628,7 @@ fun QBrowseApp(
             LocalQStrings provides remember(state.appLanguage) { qStringsFor(state.appLanguage) },
         ) {
             val qColors = LocalQBrowseColors.current
+            val strings = com.qbrowse.android.i18n.LocalQStrings.current
             val activeHost = remember(activeTab?.url) { activeTab?.url?.let { extractHost(it) }.orEmpty() }
             val effectivePausedDomains = remember(state.pausedShieldDomains, state.tempPausedShieldDomains) {
                 state.effectivePausedShieldDomains()
@@ -830,7 +836,7 @@ fun QBrowseApp(
                             viewModel.openSheet(ActiveSheet.DOWNLOADS, DownloadsTab.TORRENTS)
                         },
                         onDownloadRequested = { name, url, ua, mime ->
-                            viewModel.enqueueStandardDownload(name, url, ua, mime)
+                            viewModel.requestStandardDownload(name, url, ua, mime)
                         },
                         onReaderHtmlReady = { html, baseUrl ->
                             viewModel.onHtmlExtractedForReader(html, baseUrl)
@@ -1240,7 +1246,7 @@ fun QBrowseApp(
                 // Dedicated Slim Bottom Nav Bar when Address Bar is at Top (isolated from root recomposition)
                 TopModeBottomNavOverlay(
                     pillStateFlow = viewModel.pillState,
-                    baseVisible = !isPillHiddenByGesture && !isImeVisible && isTopAddressBar && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
+                    baseVisible = !isInPipMode && !isPillHiddenByGesture && !isImeVisible && isTopAddressBar && !state.isTabSwitcherOpen && !state.isOmniboxOpen && !state.isReaderOpen && !isWebFullScreen && state.activeSheet == ActiveSheet.NONE,
                     tab = activeTab,
                     tabCountInSpace = state.activeTabsInSpace.size,
                     onBack = { viewModel.onDockAction(DockAction.BACK) },
@@ -1944,6 +1950,7 @@ fun QBrowseApp(
                             downloadDetail = state.aiDownloadDetail,
                             onSelectTier = { viewModel.setLocalAiTier(it) },
                             onDownloadModel = { viewModel.downloadLocalAiModel() },
+                            onImportModel = { gemmaPickerLauncher.launch(arrayOf("*/*")) },
                             onCancelDownload = { viewModel.cancelLocalAiDownload() },
                             onDeleteModel = { viewModel.deleteLocalAiModel() },
                             onClearResponse = { viewModel.clearAiResponse() },
@@ -2162,6 +2169,7 @@ fun QBrowseApp(
                 // GeckoView Web Prompts (<select>, alert, confirm, prompt, date/time, HTTP Basic Auth)
                 activeWebPrompt?.let { prompt ->
                     val qColors = LocalQBrowseColors.current
+            val strings = com.qbrowse.android.i18n.LocalQStrings.current
                     when (prompt) {
                         is com.qbrowse.android.model.WebPromptRequest.Alert -> {
                             com.qbrowse.android.ui.sheets.GlassModalDialog(
@@ -2416,6 +2424,7 @@ fun QBrowseApp(
                 val updInfo = updState.availableUpdate
                 if (updState.showModal && updInfo != null) {
                     val qColors = LocalQBrowseColors.current
+            val strings = com.qbrowse.android.i18n.LocalQStrings.current
                     val ctaLabel = when {
                         updState.needsInstallPermission -> "Allow & Install"
                         updState.downloadedApkPath != null -> "Install Now"
@@ -2716,7 +2725,7 @@ fun QBrowseApp(
                                     ContextActionRow("Download Image", QBrowseIcons.Download, iconTint = qColors.shieldGreen, index = rowIdx) {
                                         haptics.confirm()
                                         val fname = Uri.parse(req.imageUrl).lastPathSegment?.takeIf { it.isNotBlank() } ?: "image.jpg"
-                                        viewModel.enqueueStandardDownload(fname, req.imageUrl, "", "image/*")
+                                        viewModel.requestStandardDownload(fname, req.imageUrl, "", "image/*")
                                         viewModel.dismissWebContextMenu()
                                     }
                                 }
@@ -2725,9 +2734,118 @@ fun QBrowseApp(
                     }
                 }
 
+                state.pendingDownload?.let { req ->
+                    var fileNameInput by remember(req.url, req.fileName) { mutableStateOf(req.fileName) }
+                    val host = remember(req.url) { extractHost(req.url).ifBlank { req.url } }
+                    val inputStyle = TextStyle(
+                        color = qColors.textPrimary,
+                        fontSize = 13.5.sp,
+                        lineHeight = 18.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    )
+                    GlassModalDialog(
+                        title = strings.downloadConfirmTitle,
+                        onDismiss = { viewModel.dismissPendingDownload() },
+                        confirmLabel = strings.downloadAction,
+                        dismissLabel = strings.cancel,
+                        confirmEnabled = fileNameInput.isNotBlank(),
+                        onConfirm = { viewModel.confirmPendingDownload(fileNameInput) },
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().imePadding(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = host,
+                                    color = qColors.textSecondary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (req.mimeType.isNotBlank() && req.mimeType != "*/*") {
+                                    Box(
+                                        modifier = Modifier
+                                            .glassCard(
+                                                shape = RoundedCornerShape(999.dp),
+                                                backgroundColor = qColors.spaceAccent.copy(alpha = 0.14f),
+                                                borderColor = qColors.spaceAccent.copy(alpha = 0.36f),
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = req.mimeType.substringAfter('/').uppercase().take(12),
+                                            color = qColors.spaceAccent,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                            BasicTextField(
+                                value = fileNameInput,
+                                onValueChange = { fileNameInput = it },
+                                singleLine = true,
+                                textStyle = inputStyle,
+                                cursorBrush = SolidColor(qColors.spaceAccent),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (fileNameInput.isNotBlank()) {
+                                            viewModel.confirmPendingDownload(fileNameInput)
+                                        }
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .glassCard(
+                                        shape = RoundedCornerShape(14.dp),
+                                        backgroundColor = qColors.surfaceCard,
+                                        borderColor = qColors.uniformBorder,
+                                    )
+                                    .padding(horizontal = 12.dp),
+                                decorationBox = { inner ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (fileNameInput.isEmpty()) {
+                                            Text(
+                                                text = strings.fileNamePlaceholder,
+                                                style = inputStyle.copy(color = qColors.textSecondary.copy(alpha = 0.7f)),
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
                 // Burn Site Animated Ember Wipe Overlay
                 state.burningSiteHost?.let {
                     BurnSiteOverlay()
+                }
+
+                if (state.showOnboarding) {
+                    com.qbrowse.android.ui.components.OnboardingOverlay(
+                        wallpaper = state.wallpaper,
+                        currentPreset = state.preset,
+                        addressBarPosition = state.addressBarPosition,
+                        isDefaultBrowser = isDefaultBrowser,
+                        onSelectPreset = { viewModel.applyPreset(it) },
+                        onSelectAddressBarPosition = { viewModel.setAddressBarPosition(it) },
+                        onRequestDefaultBrowser = { requestDefaultBrowser() },
+                        onOpenQSync = {
+                            viewModel.completeOnboarding()
+                            viewModel.openSheet(ActiveSheet.QSYNC_AUTH)
+                        },
+                        onComplete = { viewModel.completeOnboarding() },
+                    )
                 }
 
                 // Floating Liquid Glass Predictive Back Edge Indicator (isolated from root recomposition)
