@@ -2,6 +2,8 @@ package com.qbrowse.android.data
 
 import com.qbrowse.android.i18n.AppLanguage
 import com.qbrowse.android.i18n.qStringsFor
+import com.qbrowse.android.model.BrowserTab
+import com.qbrowse.android.model.SpaceType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,5 +84,11 @@ class Sprint3PreReleaseTest {
         assertFalse(isNewerVersion("1.6.0-test.41", "1.6.0"))
         assertTrue(isNewerVersion("1.6.1", "1.6.0"))
         assertFalse(isNewerVersion("1.6.0", "1.6.0"))
+    }
+
+    @Test
+    fun extensionTabDisplayHostShowsFriendlyLabel() {
+        val tab = BrowserTab(id = 1L, space = SpaceType.PERSONAL, url = "moz-extension://abc-123/popup.html")
+        assertEquals("Extension", tab.displayHost)
     }
 }

@@ -514,6 +514,7 @@ data class BrowserTab(
         get() {
             if (isNewTab) return "Search or enter URL"
             if (isGhostGamePage) return "qbrowse://ghost"
+            if (url.startsWith("moz-extension://", ignoreCase = true)) return "Extension"
             return url
                 .removePrefix("https://")
                 .removePrefix("http://")

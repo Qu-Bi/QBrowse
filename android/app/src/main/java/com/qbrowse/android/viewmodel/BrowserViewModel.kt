@@ -4308,6 +4308,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         return when {
             s.equals("qbrowse://ghost", ignoreCase = true) || s.startsWith("qbrowse://ghost/", ignoreCase = true) || s.startsWith("qbrowse://ghost?", ignoreCase = true) -> "qbrowse://ghost"
+            s.startsWith("moz-extension://", ignoreCase = true) ||
+                s.startsWith("about:", ignoreCase = true) ||
+                s.startsWith("view-source:", ignoreCase = true) -> s
             s.startsWith("!g ") -> "https://www.google.com/search?q=${encoded(s.removePrefix("!g "))}"
             s.startsWith("!yt ") -> "https://m.youtube.com/results?search_query=${encoded(s.removePrefix("!yt "))}"
             s.startsWith("!gh ") -> "https://github.com/search?q=${encoded(s.removePrefix("!gh "))}"

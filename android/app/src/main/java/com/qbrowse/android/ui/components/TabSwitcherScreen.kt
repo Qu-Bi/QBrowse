@@ -70,8 +70,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
@@ -131,6 +129,9 @@ import com.qbrowse.android.theme.liquidGlassSurface
 import com.qbrowse.android.theme.qStatusBarsPadding
 import com.qbrowse.android.ui.rememberQBrowseHaptics
 import com.qbrowse.android.ui.sheets.GlassModalDialog
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -211,7 +212,7 @@ fun TabSwitcherScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(state = switcherHaze),
+                    .hazeSource(state = switcherHaze, zIndex = 0f),
             ) {
                 when {
                     qColors.isAmoled -> Box(modifier = Modifier.fillMaxSize().background(Color.Black))
@@ -956,13 +957,16 @@ fun TabSwitcherScreen(
                                                 rotationX = -2.5f
                                                 cameraDistance = 16f * density
                                                 shadowElevation = 10.dp.toPx()
-                                                shape = RoundedCornerShape(18.dp)
+                                                shape = RoundedCornerShape(20.dp)
+                                                clip = true
                                             },
                                     ) { requestClose ->
                                         TabCard(
                                             tab = tab,
                                             isActive = tab.id == activeTabId,
                                             cardHeight = stackCardHeight,
+                                            stackZIndex = (idx + 1).toFloat(),
+                                            registerAsHazeSource = true,
                                             modifier = Modifier.fillMaxWidth(),
                                             onSelect = { onSelectTab(tab.id) },
                                             onLongPress = {
@@ -1003,6 +1007,8 @@ fun TabSwitcherScreen(
                                             tab = tab,
                                             isActive = tab.id == activeTabId,
                                             cardHeight = gridCardHeight,
+                                            stackZIndex = 1f,
+                                            registerAsHazeSource = false,
                                             modifier = Modifier.fillMaxWidth(),
                                             onSelect = { onSelectTab(tab.id) },
                                             onLongPress = {
@@ -1132,52 +1138,14 @@ fun TabSwitcherScreen(
                     ) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = "Close All", tint = qColors.dangerRed, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text(com.qbrowse.android.i18n.LocalQStrings.current.closeAll, color = qColors.dangerRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                // Inline layout switcher (Stack / Grid / List)
-                Row(
-                    modifier = Modifier
-                        .height(42.dp)
-                        .liquidGlassSurface(
-                            shape = RoundedCornerShape(999.dp),
-                            backgroundColor = qColors.wallpaperCard,
-                            borderColor = qColors.uniformBorder,
-                            blurRadius = 24.dp,
+                        Text(
+                            text = com.qbrowse.android.i18n.LocalQStrings.current.closeAll,
+                            color = qColors.dangerRed,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    val layoutOpts = listOf(
-                        TabSwitcherLayout.STACK to Icons.Rounded.Layers,
-                        TabSwitcherLayout.GRID to Icons.Rounded.GridView,
-                        TabSwitcherLayout.LIST to Icons.Rounded.ViewAgenda,
-                    )
-                    layoutOpts.forEach { (mode, icon) ->
-                        val active = layout == mode
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .glassCard(
-                                    shape = CircleShape,
-                                    backgroundColor = if (active) qColors.spaceAccent.copy(alpha = 0.22f) else Color.Transparent,
-                                    borderColor = if (active) qColors.spaceAccent.copy(alpha = 0.50f) else Color.Transparent,
-                                )
-                                .bounceClick {
-                                    haptics.tap()
-                                    onSetLayout(mode)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = mode.name,
-                                tint = if (active) qColors.spaceAccent else qColors.textSecondary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
                     }
                 }
 
@@ -1227,22 +1195,25 @@ fun TabSwitcherScreen(
                                 onNewTab()
                             },
                         )
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "New Tab",
+                        contentDescription = com.qbrowse.android.i18n.LocalQStrings.current.newTab,
                         tint = qColors.spaceAccent,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "New Tab",
+                        text = com.qbrowse.android.i18n.LocalQStrings.current.newTab,
                         color = qColors.spaceAccent,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -1704,6 +1675,8 @@ private fun TabCard(
     tab: BrowserTab,
     isActive: Boolean,
     cardHeight: Int,
+    stackZIndex: Float = 1f,
+    registerAsHazeSource: Boolean = false,
     modifier: Modifier = Modifier,
     onSelect: () -> Unit,
     onLongPress: () -> Unit = {},
@@ -1711,34 +1684,87 @@ private fun TabCard(
     onClose: () -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
+    val hazeState = LocalHazeState.current
+    val canBlur = LocalBackdropBlurAvailable.current
     val thumb = TabThumbnailCache.get(tab.id)
+    val cardShape = RoundedCornerShape(20.dp)
+    val headerShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
-    Column(
-        modifier = modifier
-            .height(cardHeight.dp)
-            .glassCard(
-                shape = RoundedCornerShape(20.dp),
-                backgroundColor = if (isActive) qColors.surfaceElevated else qColors.surfaceCard,
-                borderColor = if (isActive) qColors.spaceAccent else qColors.uniformBorder,
-                borderWidth = if (isActive) 1.5.dp else 1.dp,
+    val outerModifier = modifier
+        .height(cardHeight.dp)
+        .clip(cardShape)
+        .let { m ->
+            if (registerAsHazeSource && qColors.isLiquidGlass && hazeState != null) {
+                m.hazeSource(state = hazeState, zIndex = stackZIndex, key = tab.id)
+            } else {
+                m
+            }
+        }
+
+    val cardSurfaceModifier = if (qColors.isLiquidGlass && canBlur && hazeState != null) {
+        val tintAlpha = (qColors.glassTintOpacity + 0.08f).coerceIn(0.32f, 0.86f)
+        val effectiveBlur = qColors.glassBlurDp.coerceIn(10f, 34f).dp
+        val cardHazeStyle = remember(qColors.surfaceElevated, tintAlpha, effectiveBlur) {
+            HazeStyle(
+                backgroundColor = Color(0xFF0A0C12),
+                tints = listOf(HazeTint(qColors.surfaceElevated.copy(alpha = tintAlpha))),
+                blurRadius = effectiveBlur,
+                noiseFactor = 0f,
             )
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onSelect,
-                onLongClick = onLongPress,
+        }
+        Modifier
+            .fillMaxSize()
+            .clip(cardShape)
+            .hazeEffect(state = hazeState, style = cardHazeStyle) {
+                canDrawArea = { area -> area.zIndex < stackZIndex }
+            }
+    } else {
+        Modifier
+            .fillMaxSize()
+            .clip(cardShape)
+            .background(if (isActive) qColors.surfaceElevated else qColors.surfaceCard, cardShape)
+    }
+
+    val headerBgModifier = if (qColors.isLiquidGlass) {
+        Modifier.background(
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.09f),
+                    Color.White.copy(alpha = 0.02f),
+                ),
             ),
-    ) {
-        // Top Header Strip (compact & always visible in stacked cascade)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .background(qColors.surfaceElevated)
-                .padding(start = 11.dp, end = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            headerShape,
+        )
+    } else {
+        Modifier.background(qColors.surfaceElevated, headerShape)
+    }
+
+    Box(modifier = outerModifier) {
+        Column(
+            modifier = cardSurfaceModifier
+                .border(
+                    width = if (isActive) 1.5.dp else 1.dp,
+                    color = if (isActive) qColors.spaceAccent else qColors.uniformBorder,
+                    shape = cardShape,
+                )
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onSelect,
+                    onLongClick = onLongPress,
+                ),
         ) {
+            // Top Header Strip (compact, rounded, and live-blurred with card surface)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(headerShape)
+                    .then(headerBgModifier)
+                    .padding(start = 11.dp, end = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                 if (tab.isNewTab) {
                     Image(
@@ -1776,6 +1802,12 @@ private fun TabCard(
                 }
             }
         }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(qColors.uniformBorder),
+        )
 
         // Preview Body
         Box(
@@ -1811,7 +1843,7 @@ private fun TabCard(
                             Brush.radialGradient(
                                 colors = listOf(
                                     qColors.spaceAccent.copy(alpha = if (isActive) 0.16f else 0.08f),
-                                    qColors.surfaceCard,
+                                    if (qColors.isLiquidGlass) Color.Transparent else qColors.surfaceCard,
                                 ),
                             ),
                         ),
@@ -1858,5 +1890,6 @@ private fun TabCard(
                 }
             }
         }
+    }
     }
 }

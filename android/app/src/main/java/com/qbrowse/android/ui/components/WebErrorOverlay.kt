@@ -243,13 +243,13 @@ fun WebErrorOverlay(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
+                                .height(42.dp)
                                 .glassCard(
                                     shape = RoundedCornerShape(999.dp),
                                     backgroundColor = accentTint.copy(alpha = 0.20f),
                                     borderColor = accentTint.copy(alpha = 0.50f),
                                 )
-                                .bounceClick { onRetry() }
-                                .padding(vertical = 11.dp),
+                                .bounceClick { onRetry() },
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -271,13 +271,15 @@ fun WebErrorOverlay(
                         if (host.isNotBlank()) {
                             Row(
                                 modifier = Modifier
+                                    .height(42.dp)
                                     .glassCard(
                                         shape = RoundedCornerShape(999.dp),
                                         backgroundColor = qColors.surfaceCard,
                                         borderColor = qColors.uniformBorder,
                                     )
                                     .bounceClick { onSearchWeb(host) }
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    .padding(horizontal = 14.dp),
+                                horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
@@ -298,20 +300,23 @@ fun WebErrorOverlay(
 
                         Row(
                             modifier = Modifier
+                                .height(42.dp)
+                                .widthIn(min = 46.dp)
                                 .glassCard(
                                     shape = RoundedCornerShape(999.dp),
                                     backgroundColor = qColors.surfaceCard,
                                     borderColor = qColors.uniformBorder,
                                 )
                                 .bounceClick { onNavigateHome() }
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 imageVector = QBrowseIcons.Home,
                                 contentDescription = "Home",
                                 tint = qColors.textPrimary,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                     }

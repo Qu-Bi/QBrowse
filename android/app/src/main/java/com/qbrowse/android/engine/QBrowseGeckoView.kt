@@ -278,13 +278,16 @@ class QBrowseGeckoView(
     fun setSession(newSession: GeckoSession) {
         if (newSession === session) return
         if (!newSession.isOpen) return
+        val hadPreviousSession = session != null
         releaseSession()
         session = newSession
-        newSession.compositorController.setClearColor(BASE_BG_COLOR)
-        newSession.compositorController.setFirstPaintCallback {
-            post {
-                if (!liveGlassRequested || glFailed || glFirstFrameShown) {
-                    uncover()
+        runCatching { newSession.compositorController.setClearColor(BASE_BG_COLOR) }
+        runCatching {
+            newSession.compositorController.setFirstPaintCallback {
+                post {
+                    if (!liveGlassRequested || glFailed || glFirstFrameShown) {
+                        uncover()
+                    }
                 }
             }
         }
@@ -296,21 +299,27 @@ class QBrowseGeckoView(
         } else {
             0.075f * dm.densityDpi
         }
-        newSession.panZoomController.setScrollFactor(scrollFactor)
-        newSession.panZoomController.setIsLongpressEnabled(true)
-
-        newSession.overscrollEdgeEffect.setTheme(context)
-        newSession.overscrollEdgeEffect.setInvalidationCallback { postInvalidateOnAnimation() }
-
-        if (newSession.textInput.view == null) {
-            newSession.textInput.setView(this)
+        runCatching {
+            newSession.panZoomController.setScrollFactor(scrollFactor)
+            newSession.panZoomController.setIsLongpressEnabled(true)
         }
-        if (newSession.accessibility.view == null) {
-            newSession.accessibility.setView(this)
+
+        runCatching {
+            newSession.overscrollEdgeEffect.setTheme(context)
+            newSession.overscrollEdgeEffect.setInvalidationCallback { postInvalidateOnAnimation() }
         }
-        selectionDelegate?.let {
-            if (newSession.selectionActionDelegate == null) {
-                newSession.selectionActionDelegate = it
+
+        runCatching {
+            if (newSession.textInput.view == null) {
+                newSession.textInput.setView(this)
+            }
+            if (newSession.accessibility.view == null) {
+                newSession.accessibility.setView(this)
+            }
+            selectionDelegate?.let {
+                if (newSession.selectionActionDelegate == null) {
+                    newSession.selectionActionDelegate = it
+                }
             }
         }
 
@@ -331,11 +340,19 @@ class QBrowseGeckoView(
             return
         }
         geckoDisplay = acquired
-        if (currentSurface != null && surfaceW > 0 && surfaceH > 0) {
+        if (hadPreviousSession && liveGlassRequested && !glFailed && glRenderer?.isReady == true) {
+            // Recreate the Gecko SurfaceTexture/Surface so the new session never races the old
+            // session's compositor disconnecting from the same ANativeWindow BufferQueue.
+            currentSurface = null
+            currentSurfaceControl = null
+            glRenderer?.recreateGeckoSurface()
+        } else if (currentSurface != null && surfaceW > 0 && surfaceH > 0) {
             pushSurfaceInfoToDisplay()
             notifyOriginAndInsets()
-            geckoDisplay?.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
-            geckoDisplay?.setVerticalClipping(lastVerticalClippingPx)
+            runCatching {
+                geckoDisplay?.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
+                geckoDisplay?.setVerticalClipping(lastVerticalClippingPx)
+            }
         }
         glRenderer?.onSessionSwitched()
         ViewCompat.requestApplyInsets(this)
@@ -343,29 +360,37 @@ class QBrowseGeckoView(
 
     fun releaseSession(): GeckoSession? {
         val old = session ?: return null
-        touchGestureSeq++
-        runCatching { old.setFocused(false) }
-        if (!com.qbrowse.android.media.MediaPlaybackController.isSessionPlaying(old)) {
-            runCatching { old.setActive(false) }
-        }
         val disp = geckoDisplay
+        session = null
         geckoDisplay = null
+        touchGestureSeq++
+        if (old.isOpen) {
+            runCatching { old.setFocused(false) }
+            if (!com.qbrowse.android.media.MediaPlaybackController.isSessionPlaying(old)) {
+                runCatching { old.setActive(false) }
+            }
+        }
         if (disp != null) {
             runCatching { disp.surfaceDestroyed() }
             runCatching { old.releaseDisplay(disp) }
         }
         runCatching { old.compositorController.setFirstPaintCallback(null) }
         runCatching { old.overscrollEdgeEffect.setInvalidationCallback(null) }
-        if (old.textInput.view === this) {
-            runCatching { old.textInput.setView(null) }
+        runCatching {
+            if (old.textInput.view === this) {
+                old.textInput.setView(null)
+            }
         }
-        if (old.accessibility.view === this) {
-            runCatching { old.accessibility.setView(null) }
+        runCatching {
+            if (old.accessibility.view === this) {
+                old.accessibility.setView(null)
+            }
         }
-        if (selectionDelegate != null && old.selectionActionDelegate === selectionDelegate) {
-            runCatching { old.selectionActionDelegate = null }
+        runCatching {
+            if (selectionDelegate != null && old.selectionActionDelegate === selectionDelegate) {
+                old.selectionActionDelegate = null
+            }
         }
-        session = null
         return old
     }
 
@@ -392,14 +417,16 @@ class QBrowseGeckoView(
         lastMaxToolbarHeightPx = safe
         lastVerticalClippingPx = 0
         geckoDisplay?.let { disp ->
-            disp.setVerticalClipping(0)
-            disp.setDynamicToolbarMaxHeight(safe)
+            runCatching {
+                disp.setVerticalClipping(0)
+                disp.setDynamicToolbarMaxHeight(safe)
+            }
         }
     }
 
     fun setVerticalClipping(clippingPx: Int) {
         lastVerticalClippingPx = clippingPx
-        geckoDisplay?.setVerticalClipping(clippingPx)
+        runCatching { geckoDisplay?.setVerticalClipping(clippingPx) }
     }
 
     fun capturePixels(): GeckoResult<Bitmap> {
@@ -452,17 +479,17 @@ class QBrowseGeckoView(
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
-        session?.setFocused(gainFocus && hasWindowFocus())
+        session?.takeIf { it.isOpen }?.let { runCatching { it.setFocused(gainFocus && hasWindowFocus()) } }
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        session?.setFocused(hasWindowFocus && isFocused)
+        session?.takeIf { it.isOpen }?.let { runCatching { it.setFocused(hasWindowFocus && isFocused) } }
     }
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        session?.overscrollEdgeEffect?.draw(canvas)
+        session?.takeIf { it.isOpen }?.let { runCatching { it.overscrollEdgeEffect.draw(canvas) } }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -470,62 +497,67 @@ class QBrowseGeckoView(
             touchGestureSeq++
             requestFocus()
         }
-        val sess = session ?: return false
+        val sess = session?.takeIf { it.isOpen } ?: return false
         val cb = onApzInputResult
         val queryDetail = cb != null && (
             event.actionMasked == MotionEvent.ACTION_DOWN ||
                 (event.actionMasked == MotionEvent.ACTION_MOVE && (shouldQueryApzDetail?.invoke() == true))
             )
-        if (queryDetail) {
-            val seq = touchGestureSeq
-            sess.panZoomController.onTouchEventForDetailResult(event).accept { detail ->
-                if (detail != null && seq == touchGestureSeq) {
-                    onApzInputResult?.invoke(
-                        detail.handledResult(),
-                        detail.scrollableDirections(),
-                        detail.overscrollDirections(),
-                    )
+        runCatching {
+            if (queryDetail) {
+                val seq = touchGestureSeq
+                sess.panZoomController.onTouchEventForDetailResult(event).accept { detail ->
+                    if (detail != null && seq == touchGestureSeq) {
+                        onApzInputResult?.invoke(
+                            detail.handledResult(),
+                            detail.scrollableDirections(),
+                            detail.overscrollDirections(),
+                        )
+                    }
                 }
+            } else {
+                sess.panZoomController.onTouchEvent(event)
             }
-        } else {
-            sess.panZoomController.onTouchEvent(event)
         }
         return true
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        val sess = session ?: return super.onGenericMotionEvent(event)
-        sess.panZoomController.onMotionEvent(event)
+        val sess = session?.takeIf { it.isOpen } ?: return super.onGenericMotionEvent(event)
+        runCatching { sess.panZoomController.onMotionEvent(event) }
         return true
     }
 
     override fun getHandler(): Handler =
-        session?.textInput?.getHandler(super.getHandler() ?: mainHandler) ?: (super.getHandler() ?: mainHandler)
+        runCatching { session?.takeIf { it.isOpen }?.textInput?.getHandler(super.getHandler() ?: mainHandler) }.getOrNull()
+            ?: (super.getHandler() ?: mainHandler)
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
-        session?.textInput?.onCreateInputConnection(outAttrs)
+        runCatching { session?.takeIf { it.isOpen }?.textInput?.onCreateInputConnection(outAttrs) }.getOrNull()
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean =
-        super.onKeyPreIme(keyCode, event) || (session?.textInput?.onKeyPreIme(keyCode, event) == true)
+        super.onKeyPreIme(keyCode, event) || (runCatching { session?.takeIf { it.isOpen }?.textInput?.onKeyPreIme(keyCode, event) }.getOrDefault(false) == true)
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        super.onKeyDown(keyCode, event) || (session?.textInput?.onKeyDown(keyCode, event) == true)
+        super.onKeyDown(keyCode, event) || (runCatching { session?.takeIf { it.isOpen }?.textInput?.onKeyDown(keyCode, event) }.getOrDefault(false) == true)
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        super.onKeyUp(keyCode, event) || (session?.textInput?.onKeyUp(keyCode, event) == true)
+        super.onKeyUp(keyCode, event) || (runCatching { session?.takeIf { it.isOpen }?.textInput?.onKeyUp(keyCode, event) }.getOrDefault(false) == true)
 
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean =
-        super.onKeyLongPress(keyCode, event) || (session?.textInput?.onKeyLongPress(keyCode, event) == true)
+        super.onKeyLongPress(keyCode, event) || (runCatching { session?.takeIf { it.isOpen }?.textInput?.onKeyLongPress(keyCode, event) }.getOrDefault(false) == true)
 
     override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean =
         super.onKeyMultiple(keyCode, repeatCount, event) ||
-            (session?.textInput?.onKeyMultiple(keyCode, repeatCount, event) == true)
+            (runCatching { session?.takeIf { it.isOpen }?.textInput?.onKeyMultiple(keyCode, repeatCount, event) }.getOrDefault(false) == true)
 
     override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
-        val sess = session ?: return
-        val af = sess.autofillSession
-        autofillSessionRef = WeakReference(af)
-        af.fillViewStructure(this, structure, flags)
+        val sess = session?.takeIf { it.isOpen } ?: return
+        runCatching {
+            val af = sess.autofillSession
+            autofillSessionRef = WeakReference(af)
+            af.fillViewStructure(this, structure, flags)
+        }
     }
 
     override fun autofill(values: SparseArray<AutofillValue>) {
@@ -612,14 +644,14 @@ class QBrowseGeckoView(
         if (scrX != lastOriginX || scrY != lastOriginY) {
             lastOriginX = scrX
             lastOriginY = scrY
-            disp.screenOriginChanged(scrX, scrY)
+            runCatching { disp.screenOriginChanged(scrX, scrY) }
         }
         val rootInsets = ViewCompat.getRootWindowInsets(this)
         if (rootInsets != null) {
             val safe = rootInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
-            disp.safeAreaInsetsChanged(safe.top, safe.right, safe.bottom, safe.left)
+            runCatching { disp.safeAreaInsetsChanged(safe.top, safe.right, safe.bottom, safe.left) }
         }
     }
 

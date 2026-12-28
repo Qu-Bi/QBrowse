@@ -107,6 +107,7 @@ private class GeckoTabHolder(
     var lastStyleSig: String = "",
     var lastEraserSent: Boolean? = null,
     var lastActiveSent: Boolean? = null,
+    @Volatile var isClosing: Boolean = false,
 )
 
 private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
@@ -260,6 +261,26 @@ fun WebViewPane(
     val pendingScrollshotResponses = remember { mutableMapOf<String, CompletableDeferred<JSONObject>>() }
     val backdropCapturer = remember { GeckoBackdropCapturer(scope) }
     val crashTimesByTab = remember { mutableMapOf<Long, MutableList<Long>>() }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    fun closeHolderSafely(holder: GeckoTabHolder) {
+        if (holder.isClosing) return
+        holder.isClosing = true
+        val port = holder.port
+        holder.port = null
+        runCatching { port?.disconnect() }
+        if (geckoViewRef?.session === holder.session) {
+            runCatching { geckoViewRef?.releaseSession() }
+        }
+        if (activeHolder === holder) {
+            activeHolder = null
+        }
+        mainHandler.postDelayed({
+            runCatching {
+                if (holder.session.isOpen) holder.session.close()
+            }
+        }, 200L)
+    }
 
     fun pushStylesToHolder(holder: GeckoTabHolder, force: Boolean = false) {
         val port = holder.port ?: return
@@ -305,20 +326,14 @@ fun WebViewPane(
     fun getOrCreateHolder(tab: BrowserTab): GeckoTabHolder {
         val targetSpaceId = tab.effectiveSpaceId
         sessionCache[tab.id]?.let { existing ->
-            if (existing.space == tab.space && existing.spaceId == targetSpaceId && existing.session.isOpen) {
+            if (!existing.isClosing && existing.space == tab.space && existing.spaceId == targetSpaceId && existing.session.isOpen) {
                 sessionLruOrder.remove(tab.id)
                 sessionLruOrder.add(tab.id)
                 return existing
             }
-            runCatching {
-                if (geckoViewRef?.session === existing.session) {
-                    geckoViewRef?.releaseSession()
-                }
-                existing.port?.disconnect()
-                if (existing.session.isOpen) existing.session.close()
-            }
             sessionLruOrder.remove(tab.id)
             sessionCache.remove(tab.id)
+            closeHolderSafely(existing)
         }
 
         val sessionSettings = GeckoSessionSettings.Builder()
@@ -355,6 +370,7 @@ fun WebViewPane(
                 perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
+                if (holder.isClosing || !session.isOpen) return
                 val cleanUrl = url.orEmpty()
                 holder.currentUrl = cleanUrl
                 latestOnNav(
@@ -428,6 +444,13 @@ fun WebViewPane(
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(reqUrl))) }
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
+                if (reqUrl.startsWith("moz-extension://", ignoreCase = true) ||
+                    reqUrl.startsWith("about:", ignoreCase = true) ||
+                    reqUrl.startsWith("blob:", ignoreCase = true) ||
+                    reqUrl.startsWith("data:", ignoreCase = true)
+                ) {
+                    return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                }
 
                 val sh = latestShieldSettings
                 val pageHost = extractHost(holder.currentUrl).lowercase()
@@ -487,6 +510,7 @@ fun WebViewPane(
 
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                if (holder.isClosing || !session.isOpen) return
                 if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
                     latestOnPageLoadError(holder.tabId, null)
                 }
@@ -505,6 +529,7 @@ fun WebViewPane(
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (holder.isClosing || !session.isOpen) return
                 holder.progress = (progress / 100f).coerceIn(0f, 1f)
                 latestOnNav(
                     holder.tabId,
@@ -518,6 +543,7 @@ fun WebViewPane(
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
+                if (holder.isClosing || !session.isOpen) return
                 holder.isLoading = false
                 holder.progress = 1f
                 latestOnNav(
@@ -628,6 +654,7 @@ fun WebViewPane(
             }
 
             override fun onFirstComposite(session: GeckoSession) {
+                if (holder.isClosing || !session.isOpen) return
                 geckoViewRef?.let { gv ->
                     if (session.isOpen && gv.session === session && gv.isAttachedToWindow && latestCaptureBackdropEnabled && !gv.isLiveGlGlassActive() && latestIsVisible && gv.visibility == View.VISIBLE && !isTouchingWebView.get()) {
                         backdropCapturer.captureFast(gv, scrollY = holder.lastScrollY, minIntervalMs = 800L, force = false) { latestOnWebBackdrop(it) }
@@ -636,6 +663,7 @@ fun WebViewPane(
             }
 
             override fun onCrash(session: GeckoSession) {
+                if (holder.isClosing) return
                 val now = android.os.SystemClock.elapsedRealtime()
                 val list = crashTimesByTab.getOrPut(holder.tabId) { mutableListOf() }
                 list.removeAll { now - it > 30_000L }
@@ -664,6 +692,7 @@ fun WebViewPane(
             }
 
             override fun onKill(session: GeckoSession) {
+                if (holder.isClosing) return
                 val now = android.os.SystemClock.elapsedRealtime()
                 val list = crashTimesByTab.getOrPut(holder.tabId) { mutableListOf() }
                 list.removeAll { now - it > 30_000L }
@@ -694,6 +723,7 @@ fun WebViewPane(
 
         session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                if (holder.isClosing || !session.isOpen) return
                 val dy = scrollY - holder.lastScrollY
                 holder.lastScrollY = scrollY
                 latestOnScroll(dy, scrollY)
@@ -1454,13 +1484,7 @@ fun WebViewPane(
             } ?: break
             sessionLruOrder.remove(evictId)
             sessionCache.remove(evictId)?.let { old ->
-                runCatching {
-                    if (geckoViewRef?.session === old.session) {
-                        geckoViewRef?.releaseSession()
-                    }
-                    old.port?.disconnect()
-                    if (old.session.isOpen) old.session.close()
-                }
+                closeHolderSafely(old)
             }
         }
         return holder
@@ -1528,17 +1552,8 @@ fun WebViewPane(
             closedIds.forEach { cid ->
                 TabThumbnailCache.remove(cid)
                 sessionLruOrder.remove(cid)
-                if (activeHolder?.tabId == cid) {
-                    activeHolder = null
-                }
                 sessionCache.remove(cid)?.let { h ->
-                    runCatching {
-                        if (geckoViewRef?.session === h.session) {
-                            geckoViewRef?.releaseSession()
-                        }
-                        h.port?.disconnect()
-                        if (h.session.isOpen) h.session.close()
-                    }
+                    closeHolderSafely(h)
                 }
             }
         }
@@ -1549,17 +1564,8 @@ fun WebViewPane(
         hibernatedTabIds.forEach { hid ->
             if (hid != activeId) {
                 sessionLruOrder.remove(hid)
-                if (activeHolder?.tabId == hid) {
-                    activeHolder = null
-                }
                 sessionCache.remove(hid)?.let { h ->
-                    runCatching {
-                        if (geckoViewRef?.session === h.session) {
-                            geckoViewRef?.releaseSession()
-                        }
-                        h.port?.disconnect()
-                        if (h.session.isOpen) h.session.close()
-                    }
+                    closeHolderSafely(h)
                 }
             }
         }
@@ -1679,13 +1685,14 @@ fun WebViewPane(
             }
             val targetHolder = sessionCache[targetId] ?: return@collect
             val sess = targetHolder.session
+            if (targetHolder.isClosing || !sess.isOpen) return@collect
 
             when (cmd) {
-                is WebViewCommand.LoadUrl -> sess.loadUri(cmd.url)
-                is WebViewCommand.GoBack -> if (targetHolder.canGoBack) sess.goBack()
-                is WebViewCommand.GoForward -> if (targetHolder.canGoForward) sess.goForward()
-                is WebViewCommand.Reload -> sess.reload()
-                is WebViewCommand.StopLoading -> sess.stop()
+                is WebViewCommand.LoadUrl -> runCatching { sess.loadUri(cmd.url) }
+                is WebViewCommand.GoBack -> if (targetHolder.canGoBack) runCatching { sess.goBack() }
+                is WebViewCommand.GoForward -> if (targetHolder.canGoForward) runCatching { sess.goForward() }
+                is WebViewCommand.Reload -> runCatching { sess.reload() }
+                is WebViewCommand.StopLoading -> runCatching { sess.stop() }
                 is WebViewCommand.ExtractReader -> {
                     targetHolder.port?.postMessage(JSONObject().put("type", "extractHtml").put("target", "reader"))
                 }
@@ -1838,7 +1845,7 @@ fun WebViewPane(
     if (hostGv != null) {
         LaunchedEffect(hostGv, isVisible, activeHolder, dynamicToolbarMaxHeightPx, bottomToolbarHiddenPx) {
             geckoViewRef = hostGv
-            val curHolder = activeHolder
+            val curHolder = activeHolder?.takeIf { !it.isClosing && it.session.isOpen }
             val shouldShow = isVisible && curHolder != null
             val targetVis = if (shouldShow) View.VISIBLE else View.INVISIBLE
             if (hostGv.visibility != targetVis) {
@@ -1848,7 +1855,7 @@ fun WebViewPane(
                 val oldSess = hostGv.session
                 val oldHolder = oldSess?.let { s -> sessionCache.values.firstOrNull { it.session === s } }
                 oldHolder?.lastActiveSent = false
-                if (oldSess != null && !MediaPlaybackController.isSessionPlaying(oldSess)) {
+                if (oldSess != null && oldSess.isOpen && !MediaPlaybackController.isSessionPlaying(oldSess)) {
                     runCatching {
                         oldSess.setActive(false)
                         oldSess.setFocused(false)
@@ -1856,19 +1863,11 @@ fun WebViewPane(
                     }
                 }
                 if (curHolder != null) {
-                    if (!curHolder.session.isOpen) {
-                        runCatching {
-                            curHolder.session.open(runtime)
-                            if (curHolder.currentUrl.isNotBlank()) {
-                                curHolder.session.loadUri(curHolder.currentUrl)
-                            }
-                        }
-                    }
-                    hostGv.releaseSession()
                     hostGv.setSession(curHolder.session)
                     lastMaxToolbarPx = -1
                     lastBottomHiddenPx = -1
                 } else {
+                    runCatching { hostGv.releaseSession() }
                     hostGv.visibility = View.INVISIBLE
                 }
             }
@@ -1883,18 +1882,17 @@ fun WebViewPane(
                 lastBottomHiddenPx = safeHiddenPx
                 hostGv.setVerticalClipping(-safeHiddenPx)
             }
-            val targetSess = curHolder?.session ?: hostGv.session
+            val targetSess = (curHolder?.session ?: hostGv.session)?.takeIf { it.isOpen }
             GeckoEngine.setActiveTabSession(context, if (shouldShow) curHolder?.session else null)
-            val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
-            if (curHolder != null) {
-                if (curHolder.lastActiveSent != wantActive) {
-                    curHolder.lastActiveSent = wantActive
-                    targetSess?.setActive(wantActive)
-                    targetSess?.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+            val wantActive = targetSess != null && (shouldShow || MediaPlaybackController.isSessionPlaying(targetSess))
+            if (targetSess != null) {
+                if (curHolder == null || curHolder.lastActiveSent != wantActive) {
+                    curHolder?.lastActiveSent = wantActive
+                    runCatching {
+                        targetSess.setActive(wantActive)
+                        targetSess.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+                    }
                 }
-            } else {
-                targetSess?.setActive(wantActive)
-                targetSess?.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
             }
         }
     } else {
@@ -1916,7 +1914,7 @@ fun WebViewPane(
             },
             update = { gv ->
                 geckoViewRef = gv
-                val curHolder = activeHolder
+                val curHolder = activeHolder?.takeIf { !it.isClosing && it.session.isOpen }
                 val shouldShow = isVisible && curHolder != null
                 val targetVis = if (shouldShow) View.VISIBLE else View.INVISIBLE
                 if (gv.visibility != targetVis) {
@@ -1926,7 +1924,7 @@ fun WebViewPane(
                     val oldSess = gv.session
                     val oldHolder = oldSess?.let { s -> sessionCache.values.firstOrNull { it.session === s } }
                     oldHolder?.lastActiveSent = false
-                    if (oldSess != null && !MediaPlaybackController.isSessionPlaying(oldSess)) {
+                    if (oldSess != null && oldSess.isOpen && !MediaPlaybackController.isSessionPlaying(oldSess)) {
                         runCatching {
                             oldSess.setActive(false)
                             oldSess.setFocused(false)
@@ -1934,19 +1932,11 @@ fun WebViewPane(
                         }
                     }
                     if (curHolder != null) {
-                        if (!curHolder.session.isOpen) {
-                            runCatching {
-                                curHolder.session.open(runtime)
-                                if (curHolder.currentUrl.isNotBlank()) {
-                                    curHolder.session.loadUri(curHolder.currentUrl)
-                                }
-                            }
-                        }
-                        gv.releaseSession()
                         gv.setSession(curHolder.session)
                         lastMaxToolbarPx = -1
                         lastBottomHiddenPx = -1
                     } else {
+                        runCatching { gv.releaseSession() }
                         gv.visibility = View.INVISIBLE
                     }
                 }
@@ -1961,18 +1951,17 @@ fun WebViewPane(
                     lastBottomHiddenPx = safeHiddenPx
                     gv.setVerticalClipping(-safeHiddenPx)
                 }
-                val targetSess = curHolder?.session ?: gv.session
+                val targetSess = (curHolder?.session ?: gv.session)?.takeIf { it.isOpen }
                 GeckoEngine.setActiveTabSession(context, if (shouldShow) curHolder?.session else null)
-                val wantActive = shouldShow || MediaPlaybackController.isSessionPlaying(targetSess)
-                if (curHolder != null) {
-                    if (curHolder.lastActiveSent != wantActive) {
-                        curHolder.lastActiveSent = wantActive
-                        targetSess?.setActive(wantActive)
-                        targetSess?.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+                val wantActive = targetSess != null && (shouldShow || MediaPlaybackController.isSessionPlaying(targetSess))
+                if (targetSess != null) {
+                    if (curHolder == null || curHolder.lastActiveSent != wantActive) {
+                        curHolder?.lastActiveSent = wantActive
+                        runCatching {
+                            targetSess.setActive(wantActive)
+                            targetSess.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+                        }
                     }
-                } else {
-                    targetSess?.setActive(wantActive)
-                    targetSess?.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
                 }
             },
             modifier = modifier,
