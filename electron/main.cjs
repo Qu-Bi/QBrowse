@@ -2860,6 +2860,11 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
             if (input.type === 'keyDown' && isTabInput && input.control && !input.meta && !input.alt) {
                 event.preventDefault();
                 if (!input.isAutoRepeat) {
+                    if (targetWin && contents !== targetWin.webContents) {
+                        try {
+                            targetWin.webContents.focus();
+                        } catch (_) {}
+                    }
                     try {
                         targetWin.webContents.send('global-shortcut', {
                             shortcut: 'cmd+tab',

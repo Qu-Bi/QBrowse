@@ -103,6 +103,7 @@ export default function Sidebar() {
     const setPinnedContextMenu = useUIStore(state => state.setPinnedContextMenu);
     const setFolderContextMenu = useUIStore(state => state.setFolderContextMenu);
     const faviconGlow = useUIStore(state => state.settings?.faviconGlow);
+    const switcherHighlightedTabId = useUIStore(state => (state.showSwitcher && !state.showSwitcherUI) ? state.switcherHighlightedTabId : null);
     const isReducedMotion = useUIStore(state => Boolean(state.settings?.a11yReducedMotion || state.isSystemReducedMotion));
     const togglePopover = useUIStore(state => state.togglePopover);
     const activePopover = useUIStore(state => state.activePopover);
@@ -741,6 +742,8 @@ export default function Sidebar() {
         };
 
         const isDropTarget = dragOverItem === tab.id && draggedItem?.tab?.id !== tab.id;
+        const isSwitcherHighlighted = Boolean(switcherHighlightedTabId && switcherHighlightedTabId === tab.id);
+        const switcherHighlightClass = isSwitcherHighlighted ? 'ring-2 ring-accent/80 shadow-[0_0_20px_var(--accent-40)] z-20' : '';
         const renderDropIndicator = () => {
             if (!isDropTarget) return null;
             const isAfter = dragOverPosition === 'after';
@@ -761,7 +764,7 @@ export default function Sidebar() {
                 <div
                     {...commonProps}
                     className={`sidebar-tab-item group relative flex items-center justify-between py-1 px-2.5 ${isSquare ? 'rounded-none rounded-none!' : isCohesive ? 'rounded-lg' : 'rounded-md'
-                        } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-150 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/35' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
+                        } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-150 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/35' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${switcherHighlightClass} ${isSelected
                             ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
                             : tab.active
                                 ? (isBright
@@ -802,7 +805,7 @@ export default function Sidebar() {
                 <div
                     {...commonProps}
                     className={`sidebar-tab-item group relative flex flex-col justify-between p-2.5 ${isSquare ? 'rounded-none rounded-none!' : isCohesive ? 'rounded-2xl' : 'rounded-xl'
-                        } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
+                        } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${switcherHighlightClass} ${isSelected
                             ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
                             : tab.active
                                 ? (isBright
@@ -864,7 +867,7 @@ export default function Sidebar() {
                 {...commonProps}
                 className={`sidebar-tab-item group relative flex items-center justify-between ${uiScale === 'compact' ? 'py-2 px-2.5' : 'p-3'
                     } ${isSquare ? 'rounded-none rounded-none!' : isCohesive ? 'rounded-xl' : (uiScale === 'compact' ? 'rounded-lg' : 'rounded-xl')
-                    } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${isSelected
+                    } border cursor-grab active:cursor-grabbing w-full select-none transition-all duration-200 ${tab.isClosing ? 'tab-closing-anim' : 'animate-pop-in'} ${isDropTarget ? 'bg-accent/[0.06] border-accent/40' : ''} ${draggedItem?.tab?.id === tab.id ? 'opacity-35 scale-[0.98]' : ''} ${switcherHighlightClass} ${isSelected
                         ? 'ring-1 ring-accent/60 bg-accent/15 border-accent/50'
                         : tab.active
                             ? (isBright

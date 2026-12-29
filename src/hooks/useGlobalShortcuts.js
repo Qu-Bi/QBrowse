@@ -1082,6 +1082,22 @@ export default function useGlobalShortcuts() {
                 return;
             }
 
+            // If switcher is open and user presses an unrelated non-modifier key, confirm and close it
+            const currentUiForSwitcher = useUIStore.getState();
+            if (
+                currentUiForSwitcher.showSwitcher &&
+                !isTabKeyInput(e) &&
+                !isCtrlOrMetaKeyInput(e) &&
+                e.key !== 'Shift' &&
+                e.key !== 'Alt' &&
+                e.key !== 'ArrowLeft' &&
+                e.key !== 'ArrowRight' &&
+                e.key !== 'Enter' &&
+                e.key !== 'Escape'
+            ) {
+                currentUiForSwitcher.confirmSwitcher();
+            }
+
             // Route modifier / function-key combos through the customizable shortcut registry
             if (cmdOrCtrl || e.altKey || /^f\d{1,2}$/i.test(e.key || '')) {
                 if (isTabKeyInput(e)) {
@@ -1260,11 +1276,21 @@ export default function useGlobalShortcuts() {
             }
         };
 
+        const handlePointerMoveSafety = (e) => {
+            if (e.ctrlKey || e.metaKey) return;
+            const ui = useUIStore.getState();
+            if (ui.showSwitcher && Date.now() - (ui.switcherStartTime || 0) > 120) {
+                isHostPhysicalCtrl = false;
+                ui.confirmSwitcher();
+            }
+        };
+
         window.addEventListener('keydown', handleKeyDown);
         window.addEventListener('keyup', handleKeyUp, true);
         window.addEventListener('wheel', handleWheel, { passive: false, capture: true });
         document.addEventListener('wheel', handleWheel, { passive: false, capture: true });
         window.addEventListener('blur', handleBlur);
+        window.addEventListener('pointermove', handlePointerMoveSafety, { passive: true });
 
         // Listen for shortcuts captured natively by Electron (e.g. when webview has focus)
         if (window.electronAPI && window.electronAPI.onGlobalShortcut) {
@@ -1360,6 +1386,7 @@ export default function useGlobalShortcuts() {
             window.removeEventListener('wheel', handleWheel, { capture: true });
             document.removeEventListener('wheel', handleWheel, { capture: true });
             window.removeEventListener('blur', handleBlur);
+            window.removeEventListener('pointermove', handlePointerMoveSafety);
             if (window.__switcherTimer) clearTimeout(window.__switcherTimer);
         };
     }, []);

@@ -83,6 +83,14 @@ export default function TabSwitcherOverlay() {
             } else if (e.key === 'Escape') {
                 e.preventDefault();
                 cancelSwitcher();
+            } else if (
+                e.key !== 'Tab' &&
+                e.key !== 'Control' &&
+                e.key !== 'Shift' &&
+                e.key !== 'Meta' &&
+                e.key !== 'Alt'
+            ) {
+                confirmSwitcher();
             }
         };
 
@@ -92,11 +100,21 @@ export default function TabSwitcherOverlay() {
             }
         };
 
+        const handlePointerMove = (e) => {
+            if (e.ctrlKey || e.metaKey) return;
+            const { switcherStartTime } = useUIStore.getState();
+            if (Date.now() - (switcherStartTime || 0) > 120) {
+                confirmSwitcher();
+            }
+        };
+
         window.addEventListener('keydown', handleKeyDown);
         window.addEventListener('keyup', handleKeyUp, true);
+        window.addEventListener('pointermove', handlePointerMove, { passive: true });
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('keyup', handleKeyUp, true);
+            window.removeEventListener('pointermove', handlePointerMove);
         };
     }, [showSwitcher, showSwitcherUI, cycleSwitcher, confirmSwitcher, cancelSwitcher]);
 
@@ -170,7 +188,7 @@ export default function TabSwitcherOverlay() {
             </div>
 
             {/* Centered Carousel Track */}
-            <div className="relative w-full h-[370px] md:h-[400px] flex items-center" onClick={e => e.stopPropagation()}>
+            <div className="relative w-full h-[370px] md:h-[400px] flex items-center">
                 <div 
                     className="absolute flex items-center top-0 bottom-0"
                     style={{
@@ -189,7 +207,8 @@ export default function TabSwitcherOverlay() {
                         return (
                             <div
                                 key={tab.id || idx}
-                                onClick={() => {
+                                onClick={(e) => {
+                                    e.stopPropagation();
                                     setSwitcherIndex(idx);
                                     confirmSwitcher();
                                 }}

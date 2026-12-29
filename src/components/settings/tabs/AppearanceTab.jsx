@@ -993,18 +993,6 @@ export default function AppearanceTab(props) {
                     >
                         <SettingToggle isChecked={!!settings.faviconGlow} onToggle={() => toggleSetting('faviconGlow')} />
                     </SettingCard>
-
-                    <SettingCard
-                        icon={Layers}
-                        title={t('cfg.appearance.visualTabSwitcherTitle', null, 'Visual Tab Switcher (Ctrl+Tab)')}
-                        description={
-                            osPlatform === 'win32'
-                                ? t('cfg.appearance.visualTabSwitcherDescWin', null, 'Show Windows-style card carousel overlay when pressing Ctrl+Tab. Disable for instant tab switching with zero overlay.')
-                                : t('cfg.appearance.visualTabSwitcherDescOther', null, 'Show desktop card carousel overlay when pressing Ctrl+Tab. Disable for instant tab switching with zero overlay.')
-                        }
-                    >
-                        <SettingToggle isChecked={settings.visualTabSwitcher !== false} onToggle={() => toggleSetting('visualTabSwitcher')} />
-                    </SettingCard>
                 </div>
             )}
         </div>

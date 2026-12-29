@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import {
     Palette, Shield, Cpu, Search, Download, X,
     Cookie, Lock, RotateCcw, Info, Layers, Sparkles,
@@ -17,7 +17,8 @@ import {
     DEFAULT_DARK_EXCLUSIONS
 } from '../../utils/darkModeWhitelist';
 import { isVideoWallpaper, isGifWallpaper, isLiveWallpaper } from '../../utils/wallpaperHelpers';
-import { DEFAULT_STOCK_WALLPAPER, PERM_FALLBACK_LABELS, SectionHeader } from '../settings/settingsShared';
+import { DEFAULT_STOCK_WALLPAPER, PERM_FALLBACK_LABELS, SectionHeader, SettingsSearchContext } from '../settings/settingsShared';
+import { searchSettingsCatalog } from '../settings/settingsSearchIndex';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import { useGitHubStore } from '../../store/useGitHubStore';
@@ -462,10 +463,13 @@ const SettingsModalContent = () => {
 
     const [allPermissions, setAllPermissions] = useState({});
     const [searchFilter, setSearchFilter] = useState('');
+    const [focusedSearchTitle, setFocusedSearchTitle] = useState('');
+    const [highlightNonce, setHighlightNonce] = useState(0);
     const [appearanceSubTab, setAppearanceSubTab] = useState('theme');
     const [layoutSubTab, setLayoutSubTab] = useState('panels');
     const [privacySubTab, setPrivacySubTab] = useState('protection');
     const searchInputRef = useRef(null);
+    const contentScrollRef = useRef(null);
     const [bangFilter, setBangFilter] = useState('');
     const [isAddingBang, setIsAddingBang] = useState(false);
     const [newBangPrefix, setNewBangPrefix] = useState('');
@@ -1210,15 +1214,24 @@ const SettingsModalContent = () => {
         }
     };
 
+    const navCategories = [
+        { id: 'personalization', label: t('settings.categories.personalization', null, 'Personalization') },
+        { id: 'browsing', label: t('settings.categories.browsing', null, 'Browsing') },
+        { id: 'privacySecurity', label: t('settings.categories.privacySecurity', null, 'Privacy & Security') },
+        { id: 'powerTools', label: t('settings.categories.powerTools', null, 'Power Tools') },
+        { id: 'system', label: t('cfg.categories.system', null, 'System') }
+    ];
+
     const navTabs = [
+        // Personalization
         {
             id: 'appearance',
             label: t('settings.tabs.appearance', null, 'Appearance & Themes'),
             englishLabel: 'Appearance & Themes',
             icon: Palette,
             color: 'text-purple-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
+            category: 'personalization',
+            categoryLabel: t('settings.categories.personalization', null, 'Personalization'),
             localizedKeywords: t('cfg.navKeywords.appearance', null, ''),
             keywords: ['theme', 'dark mode', 'smart dark', 'light', 'wallpaper', 'live wallpaper', 'gif', 'video loop', 'presets', 'preset studio', 'accent color', 'glass', 'blur', 'translucency', 'colors', 'curvature']
         },
@@ -1228,21 +1241,10 @@ const SettingsModalContent = () => {
             englishLabel: 'Layout & Interface',
             icon: Layout,
             color: 'text-amber-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
+            category: 'personalization',
+            categoryLabel: t('settings.categories.personalization', null, 'Personalization'),
             localizedKeywords: t('cfg.navKeywords.layout', null, ''),
-            keywords: ['sidebar', 'top bar', 'bottom bar', 'omnibox', 'window controls', 'close minimize maximize', 'tabs', 'tab layout', 'density', 'pills', 'cards', 'ui scale', 'compact', 'toolhub', 'touchpad', 'gesture', 'swipe', 'back', 'forward']
-        },
-        {
-            id: 'apps',
-            label: t('settings.tabs.apps', null, 'Web Apps (PWAs)'),
-            englishLabel: 'Web Apps (PWAs)',
-            icon: AppWindow,
-            color: 'text-sky-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
-            localizedKeywords: t('cfg.navKeywords.apps', null, ''),
-            keywords: ['pwa', 'apps', 'web apps', 'install', 'standalone', 'desktop shortcut', 'shortcuts', 'launch', 'uninstall']
+            keywords: ['sidebar', 'top bar', 'bottom bar', 'omnibox', 'window controls', 'close minimize maximize', 'tabs', 'tab layout', 'density', 'pills', 'cards', 'ui scale', 'compact', 'toolhub', 'touchpad', 'gesture', 'swipe', 'back', 'forward', 'ctrl+tab', 'visual tab switcher', 'switcher']
         },
         {
             id: 'typography',
@@ -1250,8 +1252,8 @@ const SettingsModalContent = () => {
             englishLabel: 'Typography & Fonts',
             icon: Type,
             color: 'text-rose-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
+            category: 'personalization',
+            categoryLabel: t('settings.categories.personalization', null, 'Personalization'),
             localizedKeywords: t('cfg.navKeywords.typography', null, ''),
             keywords: ['font', 'typography', 'custom font', 'google font', 'system font', 'font scale', 'letter spacing', 'text size', 'typeface', 'weight', 'ttf', 'otf', 'woff']
         },
@@ -1261,10 +1263,55 @@ const SettingsModalContent = () => {
             englishLabel: 'Workspaces',
             icon: Layers,
             color: 'text-indigo-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
+            category: 'personalization',
+            categoryLabel: t('settings.categories.personalization', null, 'Personalization'),
             localizedKeywords: t('cfg.navKeywords.spaces', null, ''),
             keywords: ['workspace', 'spaces', 'personal', 'work', 'swipe', 'switch', 'reorder', 'custom spaces', 'space tabs']
+        },
+        // Browsing
+        {
+            id: 'search',
+            label: t('settings.tabs.search', null, 'Search & Omnibox'),
+            englishLabel: 'Search & Omnibox',
+            icon: Search,
+            color: 'text-sky-400',
+            category: 'browsing',
+            categoryLabel: t('settings.categories.browsing', null, 'Browsing'),
+            localizedKeywords: t('cfg.navKeywords.search', null, ''),
+            keywords: ['search engine', 'google', 'duckduckgo', 'bing', 'brave', 'ecosia', 'custom search', 'bangs', 'shortcuts', 'omnibox', 'suggestions', 'autocomplete', 'weather', 'calculator']
+        },
+        {
+            id: 'shortcuts',
+            label: t('settings.tabs.shortcuts', null, 'Keyboard Shortcuts'),
+            englishLabel: 'Keyboard Shortcuts',
+            icon: Keyboard,
+            color: 'text-amber-400',
+            category: 'browsing',
+            categoryLabel: t('settings.categories.browsing', null, 'Browsing'),
+            localizedKeywords: t('cfg.navKeywords.shortcuts', null, ''),
+            keywords: ['keyboard', 'shortcuts', 'hotkeys', 'keybindings', 'keybinds', 'remap', 'customize', 'keys', 'ctrl', 'cmd']
+        },
+        {
+            id: 'downloads',
+            label: t('settings.tabs.downloads', null, 'Downloads & Media'),
+            englishLabel: 'Downloads & Media',
+            icon: Download,
+            color: 'text-blue-400',
+            category: 'browsing',
+            categoryLabel: t('settings.categories.browsing', null, 'Browsing'),
+            localizedKeywords: t('cfg.navKeywords.downloads', null, ''),
+            keywords: ['downloads', 'download folder', 'ask where to save', 'media player', 'audio', 'video', 'pdf', 'files', 'shelf']
+        },
+        {
+            id: 'apps',
+            label: t('settings.tabs.apps', null, 'Web Apps (PWAs)'),
+            englishLabel: 'Web Apps (PWAs)',
+            icon: AppWindow,
+            color: 'text-sky-400',
+            category: 'browsing',
+            categoryLabel: t('settings.categories.browsing', null, 'Browsing'),
+            localizedKeywords: t('cfg.navKeywords.apps', null, ''),
+            keywords: ['pwa', 'apps', 'web apps', 'install', 'standalone', 'desktop shortcut', 'shortcuts', 'launch', 'uninstall']
         },
         {
             id: 'language',
@@ -1272,8 +1319,8 @@ const SettingsModalContent = () => {
             englishLabel: 'Language & Region',
             icon: Languages,
             color: 'text-sky-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
+            category: 'browsing',
+            categoryLabel: t('settings.categories.browsing', null, 'Browsing'),
             localizedKeywords: t('cfg.navKeywords.language', null, ''),
             keywords: ['language', 'translation', 'locale', 'region', 'polish', 'french', 'german', 'spanish', 'portuguese', 'chinese', 'japanese', 'russian', 'italian', 'ukrainian', 'korean', 'język', 'idioma', 'sprache', 'langue', 'lingua', 'язык', '语言', '言語', '언어']
         },
@@ -1283,98 +1330,22 @@ const SettingsModalContent = () => {
             englishLabel: 'Accessibility',
             icon: Eye,
             color: 'text-teal-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
+            category: 'browsing',
+            categoryLabel: t('settings.categories.browsing', null, 'Browsing'),
             localizedKeywords: t('cfg.navKeywords.accessibility', null, ''),
             keywords: ['reduced motion', 'motion', 'animations', 'disable animations', 'system sync', 'os sync', 'windows sync', 'dyslexia font', 'high contrast', 'focus rings', 'font size', 'zoom', 'caret browsing', 'autoplay', 'captions', 'mono audio', 'vestibular']
         },
-        {
-            id: 'shortcuts',
-            label: t('settings.tabs.shortcuts', null, 'Keyboard Shortcuts'),
-            englishLabel: 'Keyboard Shortcuts',
-            icon: Keyboard,
-            color: 'text-amber-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
-            localizedKeywords: t('cfg.navKeywords.shortcuts', null, ''),
-            keywords: ['keyboard', 'shortcuts', 'hotkeys', 'keybindings', 'keybinds', 'remap', 'customize', 'keys', 'ctrl', 'cmd']
-        },
+        // Privacy & Security
         {
             id: 'privacy',
             label: t('settings.tabs.privacy', null, 'Privacy & Security'),
             englishLabel: 'Privacy & Security',
             icon: Lock,
             color: 'text-emerald-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
+            category: 'privacySecurity',
+            categoryLabel: t('settings.categories.privacySecurity', null, 'Privacy & Security'),
             localizedKeywords: t('cfg.navKeywords.privacy', null, ''),
             keywords: ['tor', 'onion', 'ghost', 'incognito', 'doh', 'dns over https', 'history', 'cache', 'clear browsing data', 'vault', 'passwords', 'autofill', 'https', 'telemetry', 'webrtc', 'leak', 'gpc', 'global privacy control', 'privacy signals', 'dnt', 'do not track']
-        },
-        {
-            id: 'cookies',
-            label: t('settings.tabs.cookies', null, 'Cookies & Permissions'),
-            englishLabel: 'Cookies & Permissions',
-            icon: Cookie,
-            color: 'text-amber-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
-            localizedKeywords: t('cfg.navKeywords.cookies', null, ''),
-            keywords: ['cookies', 'permissions', 'camera', 'microphone', 'geolocation', 'location', 'notifications', 'popups', 'storage', 'data', 'site data']
-        },
-        {
-            id: 'search',
-            label: t('settings.tabs.search', null, 'Search & Omnibox'),
-            englishLabel: 'Search & Omnibox',
-            icon: Search,
-            color: 'text-sky-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
-            localizedKeywords: t('cfg.navKeywords.search', null, ''),
-            keywords: ['search engine', 'google', 'duckduckgo', 'bing', 'brave', 'ecosia', 'custom search', 'bangs', 'shortcuts', 'omnibox', 'suggestions', 'autocomplete', 'weather', 'calculator']
-        },
-        {
-            id: 'downloads',
-            label: t('settings.tabs.downloads', null, 'Downloads & Media'),
-            englishLabel: 'Downloads & Media',
-            icon: Download,
-            color: 'text-blue-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
-            localizedKeywords: t('cfg.navKeywords.downloads', null, ''),
-            keywords: ['downloads', 'download folder', 'ask where to save', 'media player', 'audio', 'video', 'pdf', 'files', 'shelf']
-        },
-        {
-            id: 'workmode',
-            label: t('settings.tabs.workmode', null, 'Work Mode & GitHub'),
-            englishLabel: 'Work Mode & GitHub',
-            icon: GitPullRequest,
-            color: 'text-emerald-400',
-            category: 'Preferences',
-            categoryLabel: t('settings.categories.preferences', null, 'Preferences'),
-            localizedKeywords: t('cfg.navKeywords.workmode', null, ''),
-            keywords: ['github', 'pull requests', 'prs', 'issues', 'notifications', 'token', 'pat', 'git', 'work', 'developer']
-        },
-        {
-            id: 'ai',
-            label: t('settings.tabs.ai', null, 'AI & Gemma Engine'),
-            englishLabel: 'AI & llama.cpp Engine',
-            icon: Sparkles,
-            color: 'text-violet-400',
-            category: 'Advanced',
-            categoryLabel: t('settings.categories.advanced', null, 'Advanced'),
-            localizedKeywords: t('cfg.navKeywords.ai', null, ''),
-            keywords: ['ai', 'gemma', 'llama', 'model', 'local ai', 'chat', 'summarize', 'reader', 'llm', 'gpu layers', 'threads', 'context length']
-        },
-        {
-            id: 'engine',
-            label: t('settings.tabs.engine', null, 'Engine & Performance'),
-            englishLabel: 'Engine & Performance',
-            icon: Cpu,
-            color: 'text-rose-400',
-            category: 'Advanced',
-            categoryLabel: t('settings.categories.advanced', null, 'Advanced'),
-            localizedKeywords: t('cfg.navKeywords.engine', null, ''),
-            keywords: ['gpu', 'hardware acceleration', 'performance', 'eco mode', 'ultra mode', 'memory', 'ram', 'tab suspension', 'bfcache', 'instant cache', 'battery', 'cpu', 'power']
         },
         {
             id: 'adblock',
@@ -1382,10 +1353,55 @@ const SettingsModalContent = () => {
             englishLabel: 'Shields & AdBlock',
             icon: Shield,
             color: 'text-emerald-400',
-            category: 'Advanced',
-            categoryLabel: t('settings.categories.advanced', null, 'Advanced'),
+            category: 'privacySecurity',
+            categoryLabel: t('settings.categories.privacySecurity', null, 'Privacy & Security'),
             localizedKeywords: t('cfg.navKeywords.adblock', null, ''),
             keywords: ['adblock', 'shields', 'trackers', 'ads', 'blocker', 'easylist', 'ublock', 'custom blocklist', 'rules', 'whitelisted domains', 'anti-adblock', 'dnr']
+        },
+        {
+            id: 'cookies',
+            label: t('settings.tabs.cookies', null, 'Cookies & Permissions'),
+            englishLabel: 'Cookies & Permissions',
+            icon: Cookie,
+            color: 'text-amber-400',
+            category: 'privacySecurity',
+            categoryLabel: t('settings.categories.privacySecurity', null, 'Privacy & Security'),
+            localizedKeywords: t('cfg.navKeywords.cookies', null, ''),
+            keywords: ['cookies', 'permissions', 'camera', 'microphone', 'geolocation', 'location', 'notifications', 'popups', 'storage', 'data', 'site data']
+        },
+        // Power Tools
+        {
+            id: 'engine',
+            label: t('settings.tabs.engine', null, 'Engine & Performance'),
+            englishLabel: 'Engine & Performance',
+            icon: Cpu,
+            color: 'text-rose-400',
+            category: 'powerTools',
+            categoryLabel: t('settings.categories.powerTools', null, 'Power Tools'),
+            localizedKeywords: t('cfg.navKeywords.engine', null, ''),
+            keywords: ['gpu', 'hardware acceleration', 'performance', 'eco mode', 'ultra mode', 'memory', 'ram', 'tab suspension', 'bfcache', 'instant cache', 'battery', 'cpu', 'power']
+        },
+        {
+            id: 'ai',
+            label: t('settings.tabs.ai', null, 'AI & Gemma Engine'),
+            englishLabel: 'AI & llama.cpp Engine',
+            icon: Sparkles,
+            color: 'text-violet-400',
+            category: 'powerTools',
+            categoryLabel: t('settings.categories.powerTools', null, 'Power Tools'),
+            localizedKeywords: t('cfg.navKeywords.ai', null, ''),
+            keywords: ['ai', 'gemma', 'llama', 'model', 'local ai', 'chat', 'summarize', 'reader', 'llm', 'gpu layers', 'threads', 'context length']
+        },
+        {
+            id: 'workmode',
+            label: t('settings.tabs.workmode', null, 'Work Mode & GitHub'),
+            englishLabel: 'Work Mode & GitHub',
+            icon: GitPullRequest,
+            color: 'text-emerald-400',
+            category: 'powerTools',
+            categoryLabel: t('settings.categories.powerTools', null, 'Power Tools'),
+            localizedKeywords: t('cfg.navKeywords.workmode', null, ''),
+            keywords: ['github', 'pull requests', 'prs', 'issues', 'notifications', 'token', 'pat', 'git', 'work', 'developer']
         },
         {
             id: 'userscripts',
@@ -1393,17 +1409,18 @@ const SettingsModalContent = () => {
             englishLabel: 'Userscripts & Dev',
             icon: FileCode2,
             color: 'text-violet-400',
-            category: 'Advanced',
-            categoryLabel: t('settings.categories.advanced', null, 'Advanced'),
+            category: 'powerTools',
+            categoryLabel: t('settings.categories.powerTools', null, 'Power Tools'),
             keywords: ['userscripts', 'tampermonkey', 'greasyfork', 'developer mode', 'scripts', 'extensions', 'unpacked', 'violentmonkey']
         },
+        // System
         {
             id: 'about',
             label: t('settings.tabs.about', null, 'About & System Info'),
             englishLabel: 'About & System Info',
             icon: Info,
             color: 'text-cyan-400',
-            category: 'System',
+            category: 'system',
             categoryLabel: t('cfg.categories.system', null, 'System'),
             localizedKeywords: t('cfg.navKeywords.about', null, ''),
             keywords: ['version', 'update', 'check for updates', 'changelog', 'default browser', 'license', 'credits', 'system info', 'diagnostics', 'hardware profile']
@@ -1412,15 +1429,52 @@ const SettingsModalContent = () => {
 
     const trimmedQuery = (searchFilter || '').trim().toLowerCase();
 
+    const searchResult = useMemo(() => {
+        if (!trimmedQuery) return { matches: [], matchesByTab: {} };
+        return searchSettingsCatalog(trimmedQuery, t);
+    }, [trimmedQuery, t]);
+
+    const tabMatchCounts = useMemo(() => {
+        if (!trimmedQuery) return {};
+        const counts = { ...searchResult.matchesByTab };
+        for (const tab of navTabs) {
+            const directMatch =
+                tab.label.toLowerCase().includes(trimmedQuery) ||
+                (tab.englishLabel && tab.englishLabel.toLowerCase().includes(trimmedQuery)) ||
+                tab.category.toLowerCase().includes(trimmedQuery) ||
+                (tab.categoryLabel && tab.categoryLabel.toLowerCase().includes(trimmedQuery)) ||
+                (tab.localizedKeywords && tab.localizedKeywords.toLowerCase().includes(trimmedQuery)) ||
+                (ALL_TAB_SEARCH_TEXT[tab.id] && ALL_TAB_SEARCH_TEXT[tab.id].includes(trimmedQuery)) ||
+                (Array.isArray(tab.keywords) && tab.keywords.some(kw => kw.toLowerCase().includes(trimmedQuery)));
+            if (directMatch && !counts[tab.id]) {
+                counts[tab.id] = 1;
+            }
+        }
+        return counts;
+    }, [trimmedQuery, searchResult]);
+
+    const jumpToSearchResult = (item) => {
+        if (!item) return;
+        setSettingsTab(item.tabId);
+        if (item.tabId === 'appearance' && item.subTab) setAppearanceSubTab(item.subTab);
+        if (item.tabId === 'layout' && item.subTab) setLayoutSubTab(item.subTab);
+        if (item.tabId === 'privacy' && item.subTab) setPrivacySubTab(item.subTab);
+        setFocusedSearchTitle(item.title || item.fallbackTitle || '');
+        setHighlightNonce(n => n + 1);
+    };
+
     useEffect(() => {
-        if (!trimmedQuery) return;
+        if (!trimmedQuery) {
+            setFocusedSearchTitle('');
+            return;
+        }
         if (/(wallpaper|video|gif|dimming|backdrop|loop|playback)/.test(trimmedQuery)) {
             setAppearanceSubTab('wallpaper');
         } else if (/(smart dark|invert|exclusion|whitelist)/.test(trimmedQuery)) {
             setAppearanceSubTab('smartDark');
         } else if (/preset/.test(trimmedQuery)) {
             setAppearanceSubTab('presets');
-        } else if (/(blur|glass|glow|switcher|translucency|swipe anim)/.test(trimmedQuery)) {
+        } else if (/(blur|glass|glow|translucency|swipe anim)/.test(trimmedQuery)) {
             setAppearanceSubTab('effects');
         } else if (/(theme|accent|highlight)/.test(trimmedQuery)) {
             setAppearanceSubTab('theme');
@@ -1428,7 +1482,7 @@ const SettingsModalContent = () => {
 
         if (/(curvature|omnibox|window control|density|compact|pills|cards|tab presentation|sharp|cohesive)/.test(trimmedQuery)) {
             setLayoutSubTab('window');
-        } else if (/(touchpad|gesture|swipe|frameless|restore|ctrl\+w|ctrl\+tab|zen|remember open)/.test(trimmedQuery)) {
+        } else if (/(touchpad|gesture|swipe|frameless|restore|ctrl\+w|ctrl\+tab|visual tab switcher|switcher|zen|remember open)/.test(trimmedQuery)) {
             setLayoutSubTab('behavior');
         } else if (/(sidebar|top bar|bottom bar|toolhub|toolbar|extension hub)/.test(trimmedQuery)) {
             setLayoutSubTab('panels');
@@ -1446,17 +1500,40 @@ const SettingsModalContent = () => {
             setPrivacySubTab('protection');
         }
     }, [trimmedQuery]);
-    const filteredNavTabs = trimmedQuery
-        ? navTabs.filter(tab =>
-            tab.label.toLowerCase().includes(trimmedQuery) ||
-            (tab.englishLabel && tab.englishLabel.toLowerCase().includes(trimmedQuery)) ||
-            tab.category.toLowerCase().includes(trimmedQuery) ||
-            (tab.categoryLabel && tab.categoryLabel.toLowerCase().includes(trimmedQuery)) ||
-            (tab.localizedKeywords && tab.localizedKeywords.toLowerCase().includes(trimmedQuery)) ||
-            (ALL_TAB_SEARCH_TEXT[tab.id] && ALL_TAB_SEARCH_TEXT[tab.id].includes(trimmedQuery)) ||
-            (Array.isArray(tab.keywords) && tab.keywords.some(kw => kw.toLowerCase().includes(trimmedQuery)))
-        )
-        : navTabs;
+
+    // Debounced auto-navigate to top match if current tab has no match
+    useEffect(() => {
+        if (!trimmedQuery || searchResult.matches.length === 0) return;
+        const normalizedCurrentTab = settingsTab === 'performance' ? 'engine' : settingsTab;
+        if (tabMatchCounts[normalizedCurrentTab]) return;
+        const timer = setTimeout(() => {
+            jumpToSearchResult(searchResult.matches[0]);
+        }, 160);
+        return () => clearTimeout(timer);
+    }, [trimmedQuery, searchResult, tabMatchCounts, settingsTab]);
+
+    // Auto-scroll smoothly to first focused or matching SettingCard
+    useEffect(() => {
+        if (!trimmedQuery) return;
+        const timer = setTimeout(() => {
+            const container = contentScrollRef.current;
+            if (!container) return;
+            const target =
+                container.querySelector('[data-settings-search-focused="true"]') ||
+                container.querySelector('[data-settings-search-match="true"]') ||
+                container.querySelector('[data-settings-search-section-match="true"]');
+            if (target && typeof target.scrollIntoView === 'function') {
+                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }, 120);
+        return () => clearTimeout(timer);
+    }, [trimmedQuery, settingsTab, appearanceSubTab, layoutSubTab, privacySubTab, highlightNonce]);
+
+    const searchContextValue = useMemo(() => ({
+        query: trimmedQuery,
+        focusedTitle: focusedSearchTitle,
+        highlightNonce
+    }), [trimmedQuery, focusedSearchTitle, highlightNonce]);
 
     const isClosingThis = isModalClosing && useUIStore.getState().closingModal === 'settings';
     if (activeModal !== 'settings' && !isClosingThis) return null;
@@ -1516,8 +1593,20 @@ const SettingsModalContent = () => {
                                 value={searchFilter}
                                 onChange={(e) => setSearchFilter(e.target.value)}
                                 onKeyDown={(e) => {
-                                    if (e.key === 'Enter' && filteredNavTabs.length > 0) {
-                                        setSettingsTab(filteredNavTabs[0].id);
+                                    if (e.key === 'Escape' && searchFilter) {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setSearchFilter('');
+                                        setFocusedSearchTitle('');
+                                        return;
+                                    }
+                                    if (e.key === 'Enter' && trimmedQuery) {
+                                        if (searchResult.matches.length > 0) {
+                                            jumpToSearchResult(searchResult.matches[0]);
+                                        } else {
+                                            const firstMatchingTab = navTabs.find(tab => tabMatchCounts[tab.id]);
+                                            if (firstMatchingTab) setSettingsTab(firstMatchingTab.id);
+                                        }
                                     }
                                 }}
                                 placeholder={t('settings.searchPlaceholder', null, 'Search settings...')}
@@ -1545,43 +1634,60 @@ const SettingsModalContent = () => {
                         </div>
                     </div>
 
-                    <div className="flex-1 p-2 flex flex-col gap-0.5 overflow-y-auto hide-scroll">
-                        {filteredNavTabs.length === 0 ? (
-                            <div className="p-4 text-center select-none flex flex-col items-center gap-2 text-zinc-500">
-                                <span className="text-xs">{t('settings.noResults', null, 'No settings found matching')} &quot;{searchFilter}&quot;</span>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setSearchFilter('');
-                                        searchInputRef.current?.focus();
-                                    }}
-                                    className="text-[11px] font-semibold text-accent hover:underline cursor-pointer"
-                                >
-                                    {t('settings.clearSearch', null, 'Clear Search')}
-                                </button>
-                            </div>
-                        ) : (
-                            filteredNavTabs.map((tab) => {
-                                const Icon = tab.icon;
-                                const isActive = settingsTab === tab.id || (tab.id === 'engine' && settingsTab === 'performance');
-                                return (
-                                    <button
-                                        key={tab.id}
-                                        onClick={() => setSettingsTab(tab.id)}
-                                        className={`relative flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all duration-200 cursor-pointer text-left group active:scale-[0.98] ${isActive
-                                                ? (isBright ? 'bg-accent/20 text-zinc-950 font-semibold shadow-sm translate-x-1 border border-accent/40' : 'bg-accent/15 text-white font-medium shadow-sm translate-x-1 border border-accent/30')
-                                                : (isBright ? 'hover:bg-black/5 text-zinc-600 hover:text-zinc-900 border border-transparent hover:translate-x-0.5' : 'hover:bg-white/[0.04] text-zinc-400 hover:text-zinc-200 border border-transparent hover:translate-x-0.5')
-                                            }`}
-                                    >
-                                        {isActive && (
-                                            <div className="absolute left-1 top-2 bottom-2 w-1 rounded-full bg-accent animate-pop-in" />
-                                        )}
-                                        <Icon size={14} className={`transition-transform duration-200 group-hover:scale-110 ${isActive ? 'text-accent scale-105' : (isBright ? 'text-zinc-500' : (tab.color || 'text-zinc-400'))}`} />
-                                        <span className="text-xs">{tab.label}</span>
-                                    </button>
-                                );
-                            })
-                        )}
+                    <div className="flex-1 p-2 flex flex-col gap-3 overflow-y-auto hide-scroll">
+                        {navCategories.map((cat) => {
+                            const catTabs = navTabs.filter(tab => tab.category === cat.id);
+                            if (catTabs.length === 0) return null;
+                            return (
+                                <div key={cat.id} className="flex flex-col gap-0.5">
+                                    <div className={`px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider select-none ${
+                                        isBright ? 'text-zinc-400' : 'text-zinc-500'
+                                    }`}>
+                                        {cat.label}
+                                    </div>
+                                    {catTabs.map((tab) => {
+                                        const Icon = tab.icon;
+                                        const isActive = settingsTab === tab.id || (tab.id === 'engine' && settingsTab === 'performance');
+                                        const matchCount = trimmedQuery ? (tabMatchCounts[tab.id] || 0) : 0;
+                                        const isDimmed = Boolean(trimmedQuery && !matchCount && !isActive);
+                                        return (
+                                            <button
+                                                key={tab.id}
+                                                onClick={() => {
+                                                    setSettingsTab(tab.id);
+                                                    const firstInTab = searchResult.matches.find(m => m.tabId === tab.id);
+                                                    if (firstInTab) {
+                                                        jumpToSearchResult(firstInTab);
+                                                    }
+                                                }}
+                                                className={`relative flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl transition-all duration-200 cursor-pointer text-left group active:scale-[0.98] ${
+                                                    isActive
+                                                        ? (isBright ? 'bg-accent/20 text-zinc-950 font-semibold shadow-sm translate-x-1 border border-accent/40' : 'bg-accent/15 text-white font-medium shadow-sm translate-x-1 border border-accent/30')
+                                                        : (isBright ? 'hover:bg-black/5 text-zinc-600 hover:text-zinc-900 border border-transparent hover:translate-x-0.5' : 'hover:bg-white/[0.04] text-zinc-400 hover:text-zinc-200 border border-transparent hover:translate-x-0.5')
+                                                } ${isDimmed ? 'opacity-40' : 'opacity-100'}`}
+                                            >
+                                                {isActive && (
+                                                    <div className="absolute left-1 top-1.5 bottom-1.5 w-1 rounded-full bg-accent animate-pop-in" />
+                                                )}
+                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                    <Icon size={14} className={`shrink-0 transition-transform duration-200 group-hover:scale-110 ${isActive ? 'text-accent scale-105' : (isBright ? 'text-zinc-500' : (tab.color || 'text-zinc-400'))}`} />
+                                                    <span className="text-xs truncate">{tab.label}</span>
+                                                </div>
+                                                {matchCount > 0 && (
+                                                    <span className={`shrink-0 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
+                                                        isBright
+                                                            ? 'bg-accent/25 text-zinc-950 border border-accent/40'
+                                                            : 'bg-accent/25 text-accent border border-accent/35'
+                                                    }`}>
+                                                        {matchCount}
+                                                    </span>
+                                                )}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            );
+                        })}
                     </div>
 
                     <div className={`p-3 border-t ${isBright ? 'border-black/10' : 'border-white/[0.06]'}`}>
@@ -1649,8 +1755,52 @@ const SettingsModalContent = () => {
                     </button>
 
                     {/* Scrollable Content Body */}
-                    <div className="flex-1 p-6 md:p-10 lg:px-12 overflow-y-auto h-full">
+                    <div ref={contentScrollRef} className="flex-1 p-6 md:p-10 lg:px-12 overflow-y-auto h-full">
                         <div className="w-full max-w-6xl xl:max-w-7xl mx-auto pb-16">
+                            {trimmedQuery && (
+                                <div className={`mb-5 p-2.5 px-3 rounded-2xl border backdrop-blur-2xl flex flex-wrap items-center gap-2 animate-slide-down-fade ${
+                                    isBright
+                                        ? 'bg-white/75 border-black/10 shadow-sm'
+                                        : 'bg-white/[0.04] border-white/10 shadow-md'
+                                }`}>
+                                    <span className={`text-[11px] font-semibold mr-1 ${isBright ? 'text-zinc-700' : 'text-zinc-300'}`}>
+                                        {searchResult.matches.length > 0
+                                            ? t('settings.searchMatchesCount', { count: searchResult.matches.length }, `${searchResult.matches.length} matching settings`)
+                                            : `${t('settings.noResults', null, 'No settings found matching')} "${searchFilter}"`}
+                                    </span>
+                                    {searchResult.matches.slice(0, 6).map((item) => {
+                                        const isActiveChip = settingsTab === item.tabId && focusedSearchTitle === item.title;
+                                        return (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                onClick={() => jumpToSearchResult(item)}
+                                                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all cursor-pointer active:scale-95 ${
+                                                    isActiveChip
+                                                        ? 'bg-accent text-black border-accent font-semibold shadow-sm'
+                                                        : (isBright
+                                                            ? 'bg-black/[0.04] hover:bg-accent/20 text-zinc-800 border-black/10 hover:border-accent/40'
+                                                            : 'bg-white/[0.06] hover:bg-accent/20 text-zinc-200 border-white/10 hover:border-accent/40')
+                                                }`}
+                                            >
+                                                {item.title}
+                                            </button>
+                                        );
+                                    })}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSearchFilter('');
+                                            setFocusedSearchTitle('');
+                                            searchInputRef.current?.focus();
+                                        }}
+                                        className="ml-auto text-[11px] font-semibold text-accent hover:underline cursor-pointer px-1.5"
+                                    >
+                                        {t('settings.clearSearch', null, 'Clear')}
+                                    </button>
+                                </div>
+                            )}
+                            <SettingsSearchContext.Provider value={searchContextValue}>
                             {isContentReady && (() => {
                                 const tabProps = {
                                     accentColor,
@@ -1940,6 +2090,7 @@ const SettingsModalContent = () => {
                                     </Suspense>
                                 );
                             })()}
+                            </SettingsSearchContext.Provider>
                         </div>
                     </div>
                 </div>

@@ -1,10 +1,17 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import {
     Layers, Sparkles, Globe, Compass, User, Briefcase, Code, Bookmark,
     Coffee, Folder, Terminal, Shield, Heart, Rocket
 } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
+import { matchesSettingQuery, normalizeSearchText } from './settingsSearchIndex';
+
+export const SettingsSearchContext = createContext({
+    query: '',
+    focusedTitle: '',
+    highlightNonce: 0
+});
 
 export const SPACE_ICONS = [
     { id: 'User', label: 'User', icon: User },
@@ -69,12 +76,36 @@ export const SettingCard = ({ icon: Icon, title, description, badge, children })
     const theme = useUIStore(state => state.theme);
     const activeSpace = useTabStore(state => state.activeSpace);
     const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
+    const { query, focusedTitle } = useContext(SettingsSearchContext);
+
+    const titleText = typeof title === 'string' ? title : '';
+    const descText = typeof description === 'string' ? description : '';
+    const badgeText = typeof badge === 'string' ? badge : '';
+    const isSearchMatch = Boolean(query && matchesSettingQuery(query, titleText, descText, badgeText));
+    const isFocusedMatch = Boolean(
+        focusedTitle &&
+        titleText &&
+        normalizeSearchText(focusedTitle) === normalizeSearchText(titleText)
+    );
+
+    const cardHighlightClasses = isFocusedMatch
+        ? (isBright
+            ? 'ring-2 ring-accent border-accent/70 bg-accent/15 shadow-[0_0_24px_var(--accent-30)]'
+            : 'ring-2 ring-accent border-accent/70 bg-accent/15 shadow-[0_0_28px_var(--accent-40)]')
+        : isSearchMatch
+            ? (isBright
+                ? 'ring-2 ring-accent/70 border-accent/60 bg-accent/10 shadow-[0_0_18px_var(--accent-25)]'
+                : 'ring-2 ring-accent/65 border-accent/55 bg-accent/10 shadow-[0_0_20px_var(--accent-30)]')
+            : (isBright
+                ? 'bg-black/[0.02] hover:bg-black/[0.035] border border-black/[0.07] hover:border-black/[0.14] shadow-[0_2px_12px_rgba(0,0,0,0.03),0_1px_2px_rgba(0,0,0,0.02)]'
+                : 'bg-white/[0.02] hover:bg-white/[0.045] border border-white/[0.06] hover:border-white/[0.10]');
 
     return (
-        <div className={`flex items-center justify-between p-3 px-3.5 rounded-xl transition-all duration-200 group hover:-translate-y-0.5 hover:shadow-md ${isBright
-                ? 'bg-black/[0.02] hover:bg-black/[0.035] border border-black/[0.07] hover:border-black/[0.14] shadow-[0_2px_12px_rgba(0,0,0,0.03),0_1px_2px_rgba(0,0,0,0.02)]'
-                : 'bg-white/[0.02] hover:bg-white/[0.045] border border-white/[0.06] hover:border-white/[0.10]'
-            }`}>
+        <div
+            data-settings-search-match={isSearchMatch ? 'true' : undefined}
+            data-settings-search-focused={isFocusedMatch ? 'true' : undefined}
+            className={`flex items-center justify-between p-3 px-3.5 rounded-xl border transition-all duration-200 group hover:-translate-y-0.5 hover:shadow-md ${cardHighlightClasses}`}
+        >
             <div className="flex items-center gap-3 min-w-0 pr-4">
                 {Icon && (
                     <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all duration-200 group-hover:scale-110 ${isBright
@@ -149,9 +180,21 @@ export const SectionHeader = ({ icon: Icon, title, description, subtitle, badge,
     const activeSpace = useTabStore(state => state.activeSpace);
     const isBright = theme === 'light' && activeSpace !== 'ghost' && activeSpace !== 'tor';
     const descText = description || subtitle;
+    const { query } = useContext(SettingsSearchContext);
+    const isSearchMatch = Boolean(
+        query &&
+        matchesSettingQuery(
+            query,
+            typeof title === 'string' ? title : '',
+            typeof descText === 'string' ? descText : ''
+        )
+    );
 
     return (
-        <div className="flex items-center justify-between gap-3 pt-2 pb-1">
+        <div
+            data-settings-search-section-match={isSearchMatch ? 'true' : undefined}
+            className={`flex items-center justify-between gap-3 pt-2 pb-1 rounded-lg transition-all duration-200 ${isSearchMatch ? 'px-2 -mx-2 bg-accent/[0.06] border border-accent/25' : ''}`}
+        >
             <div className="flex items-center gap-2.5 min-w-0">
                 {Icon && (
                     <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${isBright ? 'bg-black/[0.04] text-accent border border-black/[0.07]' : 'bg-white/[0.03] text-accent/80 border border-white/[0.06]'

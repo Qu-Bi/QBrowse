@@ -47,6 +47,21 @@ import {
 } from '../utils/splitLayoutHelpers.js';
 import { buildSwitcherOrder } from '../utils/tabSwitcherHelpers.js';
 
+const blurActiveWebviewForSwitcher = () => {
+  if (typeof document === 'undefined') return;
+  if (document.activeElement && document.activeElement.tagName === 'WEBVIEW' && typeof document.activeElement.blur === 'function') {
+    try { document.activeElement.blur(); } catch (_) {}
+  }
+};
+
+const resolveSwitcherEntryHighlightTabId = (entry) => {
+  if (!entry) return null;
+  if (entry.isSplitGroupEntry) {
+    return entry.targetTabId || entry.splitMemberTabs?.[0]?.id || null;
+  }
+  return entry.id || null;
+};
+
 const focusSwitcherTargetWebview = (tabId, url) => {
   const hasWebviewPage = Boolean(url && url !== 'about:blank' && !url.startsWith('qbrowse://'));
   setTimeout(() => {
@@ -4506,12 +4521,17 @@ const useUIStore = create((set, get) => ({
   switcherStartTime: 0,
   switcherOriginalTab: null,
   switcherActivatedImmediate: false,
+  switcherHighlightedTabId: null,
   setShowSwitcher: (val) => {
     if (!val && typeof window !== 'undefined' && window.__switcherTimer) {
       clearTimeout(window.__switcherTimer);
       window.__switcherTimer = null;
     }
-    set({ showSwitcher: val, showSwitcherUI: val, ...(val ? {} : { switcherActivatedImmediate: false }) });
+    set({
+      showSwitcher: val,
+      showSwitcherUI: val,
+      ...(val ? {} : { switcherActivatedImmediate: false, switcherHighlightedTabId: null })
+    });
   },
   setSwitcherIndex: (idx) => set({ switcherIndex: idx }),
   setSwitcherTabs: (tabs) => set({ switcherTabs: tabs }),
@@ -4610,23 +4630,31 @@ const useUIStore = create((set, get) => ({
 
     const targetEntry = orderedTabs[initialIndex];
 
-    const activateSwitcherEntry = (entry) => {
+    const activateSwitcherEntry = (entry, { focusWebview = true } = {}) => {
       if (!entry) return;
       const ui = useUIStore.getState();
       if (entry.isSplitGroupEntry) {
         if (!ui.isSplitView || ui.activeSplitGroupId !== entry.splitGroupId) {
           ui.restoreParkedSplitGroup(entry.splitGroupId, 0, { instant: true });
         }
-        const focusId = entry.targetTabId || entry.splitMemberTabs?.[0]?.id;
-        const focusMember = (entry.splitMemberTabs || []).find(m => m && m.id === focusId) || entry.splitMemberTabs?.[0];
-        focusSwitcherTargetWebview(focusId, focusMember?.url || entry.url);
+        if (focusWebview) {
+          const focusId = entry.targetTabId || entry.splitMemberTabs?.[0]?.id;
+          const focusMember = (entry.splitMemberTabs || []).find(m => m && m.id === focusId) || entry.splitMemberTabs?.[0];
+          focusSwitcherTargetWebview(focusId, focusMember?.url || entry.url);
+        } else {
+          blurActiveWebviewForSwitcher();
+        }
       } else {
         if (ui.isSplitView) {
           ui.parkOrCloseSplitViewForTabSwitch({ instant: true });
         }
         tabStore.handleSwitchToTab(entry.id, tabStore.activeSpace);
         ui.setCurrentUrl(entry.url || '');
-        focusSwitcherTargetWebview(entry.id, entry.url);
+        if (focusWebview) {
+          focusSwitcherTargetWebview(entry.id, entry.url);
+        } else {
+          blurActiveWebviewForSwitcher();
+        }
       }
     };
 
@@ -4635,8 +4663,10 @@ const useUIStore = create((set, get) => ({
       window.__switcherTimer = null;
     }
 
+    blurActiveWebviewForSwitcher();
+
     if (!isVisual) {
-      activateSwitcherEntry(targetEntry);
+      activateSwitcherEntry(targetEntry, { focusWebview: false });
       set({
         showSwitcher: true,
         showSwitcherUI: false,
@@ -4644,7 +4674,8 @@ const useUIStore = create((set, get) => ({
         switcherTabs: orderedTabs,
         switcherIndex: initialIndex,
         switcherOriginalTab: activeEntry,
-        switcherActivatedImmediate: true
+        switcherActivatedImmediate: true,
+        switcherHighlightedTabId: resolveSwitcherEntryHighlightTabId(targetEntry)
       });
       return;
     }
@@ -4661,7 +4692,8 @@ const useUIStore = create((set, get) => ({
       switcherTabs: orderedTabs,
       switcherIndex: initialIndex,
       switcherOriginalTab: activeEntry,
-      switcherActivatedImmediate: false
+      switcherActivatedImmediate: false,
+      switcherHighlightedTabId: resolveSwitcherEntryHighlightTabId(targetEntry)
     });
   },
   cycleSwitcher: (direction = 1) => {
@@ -4677,10 +4709,10 @@ const useUIStore = create((set, get) => ({
     const len = state.switcherTabs ? state.switcherTabs.length : 0;
     if (len === 0) return;
     const nextIdx = (state.switcherIndex + direction + len) % len;
+    const targetEntry = state.switcherTabs[nextIdx];
     const isVisual = state.settings?.visualTabSwitcher !== false;
 
     if (!isVisual) {
-      const targetEntry = state.switcherTabs[nextIdx];
       const tabStore = (typeof window !== 'undefined' && window.__tabStore) ? window.__tabStore.getState() : null;
       if (targetEntry && tabStore) {
         const ui = useUIStore.getState();
@@ -4688,19 +4720,27 @@ const useUIStore = create((set, get) => ({
           if (!ui.isSplitView || ui.activeSplitGroupId !== targetEntry.splitGroupId) {
             ui.restoreParkedSplitGroup(targetEntry.splitGroupId, 0, { instant: true });
           }
-          const focusId = targetEntry.targetTabId || targetEntry.splitMemberTabs?.[0]?.id;
-          const focusMember = (targetEntry.splitMemberTabs || []).find(m => m && m.id === focusId) || targetEntry.splitMemberTabs?.[0];
-          focusSwitcherTargetWebview(focusId, focusMember?.url || targetEntry.url);
+          blurActiveWebviewForSwitcher();
         } else {
           if (ui.isSplitView) ui.parkOrCloseSplitViewForTabSwitch({ instant: true });
           tabStore.handleSwitchToTab(targetEntry.id, tabStore.activeSpace);
           ui.setCurrentUrl(targetEntry.url || '');
-          focusSwitcherTargetWebview(targetEntry.id, targetEntry.url);
+          blurActiveWebviewForSwitcher();
         }
       }
-      set({ switcherIndex: nextIdx, showSwitcherUI: false, switcherActivatedImmediate: true });
+      set({
+        switcherIndex: nextIdx,
+        showSwitcherUI: false,
+        switcherActivatedImmediate: true,
+        switcherHighlightedTabId: resolveSwitcherEntryHighlightTabId(targetEntry)
+      });
     } else {
-      set({ switcherIndex: nextIdx, showSwitcherUI: true, switcherActivatedImmediate: false });
+      set({
+        switcherIndex: nextIdx,
+        showSwitcherUI: true,
+        switcherActivatedImmediate: false,
+        switcherHighlightedTabId: resolveSwitcherEntryHighlightTabId(targetEntry)
+      });
     }
   },
   confirmSwitcher: () => {
@@ -4712,23 +4752,32 @@ const useUIStore = create((set, get) => ({
     if (!showSwitcher) return;
 
     const targetEntry = switcherTabs[switcherIndex];
-    set({ showSwitcher: false, showSwitcherUI: false, switcherStartTime: 0, switcherOriginalTab: null, switcherActivatedImmediate: false });
+    set({
+      showSwitcher: false,
+      showSwitcherUI: false,
+      switcherStartTime: 0,
+      switcherOriginalTab: null,
+      switcherActivatedImmediate: false,
+      switcherHighlightedTabId: null
+    });
 
-    if (targetEntry && !switcherActivatedImmediate) {
+    if (targetEntry) {
       const tabStore = (typeof window !== 'undefined' && window.__tabStore) ? window.__tabStore.getState() : null;
       if (tabStore) {
         const ui = useUIStore.getState();
         if (targetEntry.isSplitGroupEntry) {
-          if (!ui.isSplitView || ui.activeSplitGroupId !== targetEntry.splitGroupId) {
+          if (!switcherActivatedImmediate && (!ui.isSplitView || ui.activeSplitGroupId !== targetEntry.splitGroupId)) {
             ui.restoreParkedSplitGroup(targetEntry.splitGroupId, 0, { instant: true });
           }
           const focusId = targetEntry.targetTabId || targetEntry.splitMemberTabs?.[0]?.id;
           const focusMember = (targetEntry.splitMemberTabs || []).find(m => m && m.id === focusId) || targetEntry.splitMemberTabs?.[0];
           focusSwitcherTargetWebview(focusId, focusMember?.url || targetEntry.url);
         } else {
-          if (ui.isSplitView) ui.parkOrCloseSplitViewForTabSwitch({ instant: true });
-          tabStore.handleSwitchToTab(targetEntry.id, tabStore.activeSpace);
-          ui.setCurrentUrl(targetEntry.url || '');
+          if (!switcherActivatedImmediate) {
+            if (ui.isSplitView) ui.parkOrCloseSplitViewForTabSwitch({ instant: true });
+            tabStore.handleSwitchToTab(targetEntry.id, tabStore.activeSpace);
+            ui.setCurrentUrl(targetEntry.url || '');
+          }
           focusSwitcherTargetWebview(targetEntry.id, targetEntry.url);
         }
       }
@@ -4757,7 +4806,14 @@ const useUIStore = create((set, get) => ({
         }
       }
     }
-    set({ showSwitcher: false, showSwitcherUI: false, switcherStartTime: 0, switcherOriginalTab: null, switcherActivatedImmediate: false });
+    set({
+      showSwitcher: false,
+      showSwitcherUI: false,
+      switcherStartTime: 0,
+      switcherOriginalTab: null,
+      switcherActivatedImmediate: false,
+      switcherHighlightedTabId: null
+    });
   },
 
   // Reader Mode

@@ -86,6 +86,7 @@ export default function TopTabsBar({
     const setHoverPreview = useUIStore(state => state.setHoverPreview);
     const vaultProvider = settings?.vaultProvider || 'qvault';
     const faviconGlow = settings?.faviconGlow;
+    const switcherHighlightedTabId = useUIStore(state => (state.showSwitcher && !state.showSwitcherUI) ? state.switcherHighlightedTabId : null);
 
     const activeSpace = useTabStore(state => state.activeSpace);
     const setActiveSpace = useTabStore(state => state.setActiveSpace);
@@ -301,6 +302,10 @@ export default function TopTabsBar({
                         : 'min-w-[82px] max-w-[165px] flex-1'
                 } ${isDraggingThis ? 'opacity-40 scale-95' : ''} ${
                     isDropTarget ? 'ring-1 ring-accent border-accent/60' : ''
+                } ${
+                    switcherHighlightedTabId && switcherHighlightedTabId === tab.id
+                        ? 'ring-2 ring-accent/80 shadow-[0_0_20px_var(--accent-40)] z-20'
+                        : ''
                 } ${
                     isActive
                         ? (isBright
