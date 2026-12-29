@@ -21,6 +21,7 @@ import MainFrame from './components/layout/MainFrame';
 import Omnibox from './components/features/Omnibox';
 import BootCurtain from './components/common/BootCurtain';
 import Overlays from './components/common/Overlays';
+import PerfDebugHud from './components/common/PerfDebugHud';
 import TabSwitcherOverlay from './components/common/TabSwitcherOverlay';
 import LanguageWarpOverlay from './components/common/LanguageWarpOverlay';
 import ContextMenuProvider from './components/common/ContextMenuProvider';
@@ -1058,6 +1059,7 @@ export default function App() {
                 <SyncedPwasPromptModal />
 
                 <Overlays />
+                <PerfDebugHud />
                 <TabSwitcherOverlay />
                 <LanguageWarpOverlay />
                 <DefaultBrowserBanner />

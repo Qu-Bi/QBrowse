@@ -1,5 +1,6 @@
 node_modules
 dist_electron
+dist_electron_perf
 dist
 electron/bin
 electron/native/*.node

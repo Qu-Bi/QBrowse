@@ -651,6 +651,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Local Storage Hygiene & Auto-Cleanup
     getStorageHygieneStats: () => ipcRenderer.invoke('storage-hygiene-stats'),
     runStorageHygieneCleanup: () => ipcRenderer.invoke('storage-hygiene-clean'),
+
+    // Opt-in Performance Diagnostics Profiler
+    perfDebugGetStatus: () => ipcRenderer.invoke('perf-debug-get-status'),
+    perfDebugPushBatch: (batch) => ipcRenderer.invoke('perf-debug-push-renderer-batch', batch),
+    perfDebugMarkLag: (payload) => ipcRenderer.invoke('perf-debug-mark-lag', payload),
+    perfDebugExportReport: (opts) => ipcRenderer.invoke('perf-debug-export-report', opts),
+    perfDebugOpenLogsDir: () => ipcRenderer.invoke('perf-debug-open-logs-dir'),
     onPwaListChanged: (callback) => {
         const handler = (event, data) => callback(data);
         ipcRenderer.on('pwa-list-changed', handler);

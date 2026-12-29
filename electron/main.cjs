@@ -9,6 +9,28 @@ const tls = require('tls');
 const { pathToFileURL, fileURLToPath } = require('url');
 const performanceEngine = require('./performanceEngine.cjs');
 const rustBridge = require('./rustBridge.cjs');
+const { createPerfDebugProfiler, isPerfDebugEnabled } = require('./main/perfDebugProfiler.cjs');
+const isPerfDebugMode = isPerfDebugEnabled();
+const perfProfiler = createPerfDebugProfiler({
+    app,
+    screen,
+    powerMonitor,
+    shell,
+    performanceEngine,
+    rustBridge,
+    getSettingsSnapshot: () => {
+        try {
+            return {
+                theme: settingsStore?.theme || 'system',
+                performanceMode: performanceEngine?.getSettings?.()?.mode || 'auto',
+                strictOfflineMode: Boolean(settingsStore?.strictOfflineMode),
+            };
+        } catch (_) {
+            return null;
+        }
+    }
+});
+perfProfiler.installIpcProfiler(ipcMain);
 const githubEngine = require('./githubEngine.cjs');
 const { PermissionManager } = require('./permissionEngine.cjs');
 const extensionEngine = require('./extensionEngine.cjs');
@@ -1711,6 +1733,7 @@ function createWindow(options = {}) {
   }
 
   const win = new BrowserWindow(winConfig);
+  perfProfiler.attachWindowObservers(win);
 
   browserWindows.add(win);
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -4125,6 +4148,7 @@ function applyDnsConfiguration(options = {}) {
 }
 
 app.whenReady().then(async () => {
+  perfProfiler.markMilestone('appReady');
   // Initialize in-process Rust SQLite WAL storage + migrate site-permissions.json
   try {
       const userDataDir = app.getPath('userData');
@@ -4132,8 +4156,12 @@ app.whenReady().then(async () => {
           path.join(userDataDir, 'qbrowse.db'),
           path.join(userDataDir, 'site-permissions.json')
       );
+      perfProfiler.markMilestone('rustInit');
   } catch (e) {
       console.warn('[RustStorage] Init warning:', e.message);
+  }
+  if (isPerfDebugMode) {
+      perfProfiler.start({ userDataDir: app.getPath('userData') }).catch(() => {});
   }
 
   // Register zero-copy streaming qbrowse-local:// (Range 206) and WebP qbrowse-thumb:// protocols
@@ -4334,7 +4362,7 @@ app.whenReady().then(async () => {
       console.warn('[Protocol] Failed to register qbrowse handler:', e.message);
   }
 
-  if (app.isPackaged && !isSmokeTestMode) {
+  if (app.isPackaged && !isSmokeTestMode && !isPerfDebugMode) {
       try {
           if (process.defaultApp) {
               if (process.argv.length >= 2) {
@@ -4454,7 +4482,7 @@ app.whenReady().then(async () => {
           }
       } catch (_) {}
 
-      if (app.isPackaged && !isSmokeTestMode) {
+      if (app.isPackaged && !isSmokeTestMode && !isPerfDebugMode) {
           try {
               if (process.platform === 'win32') {
                   registerWindowsBrowser();
@@ -4675,6 +4703,41 @@ app.whenReady().then(() => {
 
 // Local Storage Hygiene & Auto-Cleanup
 const { runStorageHygiene, getStorageHygieneStats } = require('./main/storageHygiene.cjs');
+
+// Opt-in Performance Diagnostics Profiler IPC
+ipcMain.handle('perf-debug-get-status', async (event) => {
+    assertTrustedAppShell(event);
+    return perfProfiler.getStatus();
+});
+ipcMain.handle('perf-debug-push-renderer-batch', async (event, batch) => {
+    assertTrustedAppShell(event);
+    perfProfiler.ingestRendererBatch(batch);
+    return { ok: true };
+});
+ipcMain.handle('perf-debug-mark-lag', async (event, payload = {}) => {
+    assertTrustedAppShell(event);
+    return perfProfiler.markLag(payload?.note || '', payload?.rendererSnapshot || null);
+});
+ipcMain.handle('perf-debug-export-report', async (event, opts = {}) => {
+    assertTrustedAppShell(event);
+    return await perfProfiler.exportReport({
+        toDesktop: opts?.toDesktop !== false,
+        revealInExplorer: opts?.revealInExplorer !== false,
+    });
+});
+ipcMain.handle('perf-debug-open-logs-dir', async (event) => {
+    assertTrustedAppShell(event);
+    const dir = perfProfiler.getLogsDir();
+    if (dir) {
+        try { await shell.openPath(dir); return { ok: true, dir }; } catch (_) {}
+    }
+    return { ok: false, dir };
+});
+app.on('before-quit', () => {
+    if (perfProfiler.enabled) {
+        perfProfiler.stopAndFinalize();
+    }
+});
 const getStorageHygieneOptions = () => {
     const aiEngineRef = require('./aiEngine.cjs');
     return {
