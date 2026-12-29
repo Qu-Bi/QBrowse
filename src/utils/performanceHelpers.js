@@ -93,3 +93,130 @@ export function shouldSuspendTabInSpace({
     const lastActive = tab.lastActiveAt || tab.createdAt || now;
     return (now - lastActive) >= suspendTimeoutMs;
 }
+
+/**
+ * Returns the maximum number of simultaneously live (unsuspended) webviews
+ * for a given host RAM size and active performance tier, or `null` for no cap.
+ */
+export function getAdaptiveLiveWebviewLimit({ totalMemGB, activeTier = 'balanced' } = {}) {
+    const isLowMem = Number.isFinite(totalMemGB) && totalMemGB > 0 && totalMemGB <= LOW_MEMORY_HOST_THRESHOLD_GB;
+    const isMidMem = Number.isFinite(totalMemGB) && totalMemGB > LOW_MEMORY_HOST_THRESHOLD_GB && totalMemGB <= MID_MEMORY_HOST_THRESHOLD_GB;
+
+    if (activeTier === 'eco') {
+        return isLowMem ? 4 : 6;
+    }
+    if (isLowMem) {
+        return activeTier === 'ultra' ? 8 : 6;
+    }
+    if (isMidMem) {
+        return activeTier === 'ultra' ? 14 : 10;
+    }
+    return null;
+}
+
+/**
+ * Returns true if the URL spawns a webview renderer process (matches suspension rules).
+ */
+export function isWebviewBackedUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    return url !== 'about:blank' && !url.startsWith('qbrowse://');
+}
+
+/**
+ * Selects the least-recently-used suspendable tab IDs to bring live webviews
+ * back within `maxLiveWebviews`. Protected tabs (active in active space, split,
+ * audible, audio grace, pinned unless allowed, downloading) are never selected.
+ */
+export function selectTabsToSuspendForLiveLimit({
+    spaceEntries = [],
+    activeSpace,
+    splitTabIds = null,
+    maxLiveWebviews,
+    now = Date.now(),
+    audioGraceMs = DEFAULT_AUDIO_GRACE_MS,
+    allowPinnedSuspend = false
+} = {}) {
+    if (!Number.isFinite(maxLiveWebviews) || maxLiveWebviews <= 0) return [];
+    const seenIds = new Set();
+    let liveCount = 0;
+    const candidates = [];
+
+    for (const [spaceId, list] of spaceEntries) {
+        if (!Array.isArray(list)) continue;
+        for (const tab of list) {
+            if (!tab || !tab.id || seenIds.has(tab.id)) continue;
+            seenIds.add(tab.id);
+            if (tab.suspended || !isWebviewBackedUrl(tab.url)) continue;
+            liveCount += 1;
+            if (shouldSuspendTabInSpace({
+                tab,
+                spaceId,
+                activeSpace,
+                splitTabIds,
+                now,
+                suspendTimeoutMs: 0,
+                audioGraceMs,
+                allowPinnedSuspend
+            })) {
+                candidates.push(tab);
+            }
+        }
+    }
+
+    const excess = liveCount - maxLiveWebviews;
+    if (excess <= 0 || candidates.length === 0) return [];
+
+    candidates.sort((a, b) => Number(a.lastActiveAt || a.createdAt || 0) - Number(b.lastActiveAt || b.createdAt || 0));
+    return candidates.slice(0, excess).map(t => t.id);
+}
+
+/**
+ * Evaluates host RAM and QBrowse process usage to determine whether to trigger
+ * proactive memory pressure tab suspension.
+ */
+export function evaluateMemoryPressure({ totalMemMB, freeMemMB, totalQBrowseMB } = {}) {
+    if (!Number.isFinite(totalMemMB) || totalMemMB <= 0) {
+        return { shouldTrigger: false, isCritical: false, capMB: 4096, reason: null };
+    }
+
+    let capMB;
+    let lowFreeMB;
+    let criticalFreeMB;
+
+    if (totalMemMB <= 8704) {
+        capMB = Math.min(2200, Math.round(totalMemMB * 0.30));
+        lowFreeMB = 950;
+        criticalFreeMB = 600;
+    } else if (totalMemMB <= 14848) {
+        capMB = Math.min(3400, Math.round(totalMemMB * 0.35));
+        lowFreeMB = 900;
+        criticalFreeMB = 512;
+    } else {
+        capMB = Math.min(4096, Math.round(totalMemMB * 0.45));
+        lowFreeMB = 768;
+        criticalFreeMB = 512;
+    }
+
+    const isCritical = Number.isFinite(freeMemMB) && freeMemMB < criticalFreeMB;
+    const highAppUsage = Number.isFinite(totalQBrowseMB) && totalQBrowseMB > capMB;
+    const lowFree = Number.isFinite(freeMemMB) && freeMemMB < lowFreeMB;
+    const shouldTrigger = isCritical || highAppUsage || lowFree;
+
+    return {
+        shouldTrigger,
+        isCritical,
+        capMB,
+        lowFreeMB,
+        criticalFreeMB,
+        reason: isCritical ? 'critical-free-ram' : (highAppUsage ? 'app-cap' : (lowFree ? 'low-free-ram' : null))
+    };
+}
+
+/**
+ * Returns true when disabling Windows EcoQoS (`UseEcoQoSForBackgroundProcess`) is appropriate.
+ * On <= 8.5 GiB laptops or Eco mode, keeping EcoQoS enabled allows Windows 11 to schedule
+ * background tab renderers onto E-cores.
+ */
+export function shouldDisableBackgroundEcoQos({ totalMemGB, perfMode = 'auto' } = {}) {
+    return perfMode !== 'eco' && (!Number.isFinite(totalMemGB) || totalMemGB <= 0 || totalMemGB > LOW_MEMORY_HOST_THRESHOLD_GB);
+}

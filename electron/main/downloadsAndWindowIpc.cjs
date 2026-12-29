@@ -652,22 +652,34 @@ module.exports = function registerDownloadsAndWindowIpc(ctx) {
 
     ipcMain.handle('fetch-suggestions', async (event, query) => {
         try {
+            if (typeof query !== 'string' || !query.trim()) return [];
             const { net } = require('electron');
             return new Promise((resolve) => {
-                const request = net.request(`https://suggestqueries.google.com/complete/search?client=chrome&q=${encodeURIComponent(query)}`);
+                let settled = false;
+                const finish = (res) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(res);
+                };
+                const request = net.request(`https://suggestqueries.google.com/complete/search?client=chrome&q=${encodeURIComponent(query.trim())}`);
+                const timer = setTimeout(() => {
+                    try { request.abort(); } catch (_) {}
+                    finish([]);
+                }, 4000);
                 request.on('response', (response) => {
                     let data = '';
                     response.on('data', (chunk) => { data += chunk; });
                     response.on('end', () => {
                         try {
                             const parsed = JSON.parse(data);
-                            resolve(parsed && parsed[1] ? parsed[1].slice(0, 4) : []);
+                            finish(parsed && Array.isArray(parsed[1]) ? parsed[1].slice(0, 12) : []);
                         } catch (e) {
-                            resolve([]);
+                            finish([]);
                         }
                     });
                 });
-                request.on('error', () => resolve([]));
+                request.on('error', () => finish([]));
                 request.end();
             });
         } catch (e) {

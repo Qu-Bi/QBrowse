@@ -439,10 +439,33 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         } catch (_) {}
     }, [isElementEraserActive, isVisible]);
 
+    const uint8ArrayToBase64 = (bytes) => {
+        if (!bytes || !bytes.length) return '';
+        let binary = '';
+        const chunkSize = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunkSize) {
+            const sub = bytes.subarray ? bytes.subarray(i, i + chunkSize) : bytes.slice(i, i + chunkSize);
+            binary += String.fromCharCode.apply(null, sub);
+        }
+        return typeof btoa === 'function' ? btoa(binary) : '';
+    };
+
     const saveCapturedThumbnail = async (tabId, img) => {
         if (!img || (typeof img.isEmpty === 'function' && img.isEmpty())) return null;
         const resized = typeof img.resize === 'function' ? img.resize({ width: 320 }) : img;
-        const dataUrl = resized.toDataURL();
+        let dataUrl = null;
+        if (typeof resized.toJPEG === 'function') {
+            try {
+                const jpegBytes = resized.toJPEG(72);
+                if (jpegBytes && jpegBytes.length > 0) {
+                    const b64 = uint8ArrayToBase64(jpegBytes);
+                    if (b64) dataUrl = `data:image/jpeg;base64,${b64}`;
+                }
+            } catch (_) {}
+        }
+        if (!dataUrl) {
+            dataUrl = resized.toDataURL();
+        }
         if (window.electronAPI?.saveTabThumbnail) {
             try {
                 const thumbUrl = await window.electronAPI.saveTabThumbnail(tabId, dataUrl);
@@ -456,10 +479,13 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     useEffect(() => {
         if (isActive && isSpaceActive && wvRef.current && isDomReadyRef.current && !tab.isClosing && tab.url && tab.url !== 'about:blank' && !tab.url.startsWith('qbrowse://')) {
             const now = Date.now();
-            if (!showSwitcher && lastThumbCaptureRef.current.url === tab.url && now - lastThumbCaptureRef.current.at < 15000) {
+            if (!showSwitcher && useUIStore.getState().activePerformanceTier === 'eco') {
                 return undefined;
             }
-            const timer = setTimeout(() => {
+            if (!showSwitcher && lastThumbCaptureRef.current.url === tab.url && now - lastThumbCaptureRef.current.at < 60000) {
+                return undefined;
+            }
+            const runCapture = () => {
                 const wv = wvRef.current;
                 if (!wv || !isActive || tab.isClosing) return;
                 lastThumbCaptureRef.current = { url: tab.url, at: Date.now() };
@@ -472,7 +498,20 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                         }
                     }).catch(() => {});
                 } catch (_) {}
-            }, showSwitcher ? 50 : 1200);
+            };
+            if (showSwitcher) {
+                const timer = setTimeout(runCapture, 50);
+                return () => clearTimeout(timer);
+            }
+            if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+                const idleId = window.requestIdleCallback(runCapture, { timeout: 3000 });
+                return () => {
+                    if (typeof window.cancelIdleCallback === 'function') {
+                        window.cancelIdleCallback(idleId);
+                    }
+                };
+            }
+            const timer = setTimeout(runCapture, 1500);
             return () => clearTimeout(timer);
         }
     }, [showSwitcher, isActive, isSpaceActive, tab.id, tab.isClosing, tab.url]);
@@ -860,17 +899,26 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         const handleStopLoading = () => {
             if (isActive && isSpaceActive && !wv.hasCrashed && !tab.isClosing && tab.url && tab.url !== 'about:blank') {
                 const now = Date.now();
-                if (lastThumbCaptureRef.current.url !== tab.url || now - lastThumbCaptureRef.current.at >= 15000) {
-                    lastThumbCaptureRef.current = { url: tab.url, at: now };
-                    try {
-                        wv.capturePage().then(async (img) => {
-                            if (tab.isClosing) return;
-                            const thumbnail = await saveCapturedThumbnail(tab.id, img);
-                            if (thumbnail && !tab.isClosing) {
-                                useTabStore.getState().updateTabThumbnail(tab.id, thumbnail);
-                            }
-                        }).catch(()=>{});
-                    } catch(e) {}
+                const isEcoTier = useUIStore.getState().activePerformanceTier === 'eco';
+                if (!isEcoTier && (lastThumbCaptureRef.current.url !== tab.url || now - lastThumbCaptureRef.current.at >= 60000)) {
+                    const captureThumb = () => {
+                        if (!wvRef.current || !isActive || wvRef.current.hasCrashed || tab.isClosing) return;
+                        lastThumbCaptureRef.current = { url: tab.url, at: Date.now() };
+                        try {
+                            wvRef.current.capturePage().then(async (img) => {
+                                if (tab.isClosing) return;
+                                const thumbnail = await saveCapturedThumbnail(tab.id, img);
+                                if (thumbnail && !tab.isClosing) {
+                                    useTabStore.getState().updateTabThumbnail(tab.id, thumbnail);
+                                }
+                            }).catch(()=>{});
+                        } catch(e) {}
+                    };
+                    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+                        window.requestIdleCallback(captureThumb, { timeout: 3000 });
+                    } else {
+                        setTimeout(captureThumb, 1500);
+                    }
                 }
 
                 // Check Reader Mode availability for active tab
@@ -2770,12 +2818,10 @@ export default function WebViewContainer({ space }) {
           );
       })}
 
-      {/* Depth Focus Scrim Overlay kept warm on active Space only for hitch-free fade transitions */}
-      {isSpaceActive && (
+      {/* Depth Focus Scrim Overlay mounted only while an overlay is open or closing */}
+      {isSpaceActive && isOverlayOpenOrClosing && (
         <div
-          className={`absolute inset-0 z-20 pointer-events-none transition-opacity duration-200 ease-out ${
-            isOverlayOpenOrClosing ? 'will-change-[opacity]' : ''
-          } ${
+          className={`absolute inset-0 z-20 pointer-events-none transition-opacity duration-200 ease-out will-change-[opacity] ${
             isBright ? 'bg-black/[0.04]' : 'bg-black/[0.12]'
           } backdrop-blur-[1.5px] ${
             isWebviewBlurred ? 'opacity-100' : 'opacity-0'

@@ -99,18 +99,148 @@ function isRegularFile(filePath) {
     }
 }
 
-function findTorExecutable() {
+let _cachedTorExePath = undefined; // undefined = unprobed, null = not found, string = path
+let _torProbePromise = null;
+
+function invalidateTorExecutableCache() {
+    _cachedTorExePath = undefined;
+}
+
+async function isRegularFileAsync(filePath) {
+    try {
+        if (!filePath) return false;
+        const st = await fs.promises.stat(filePath);
+        return Boolean(st && st.isFile());
+    } catch (_) {
+        return false;
+    }
+}
+
+async function findTorExecutableAsync({ forceRefresh = false } = {}) {
+    if (!forceRefresh && _cachedTorExePath !== undefined) {
+        return _cachedTorExePath;
+    }
+    if (!forceRefresh && _torProbePromise) {
+        return _torProbePromise;
+    }
+    _torProbePromise = (async () => {
+        const isWin = process.platform === 'win32';
+        const torBinName = isWin ? 'tor.exe' : 'tor';
+
+        const torBinDir = getTorBinDir();
+        const localTorExe = path.join(torBinDir, torBinName);
+        if (await isRegularFileAsync(localTorExe)) {
+            _cachedTorExePath = localTorExe;
+            return localTorExe;
+        }
+
+        const subTorExe = path.join(torBinDir, 'tor', torBinName);
+        if (await isRegularFileAsync(subTorExe)) {
+            _cachedTorExePath = subTorExe;
+            return subTorExe;
+        }
+
+        const scanDirForTorAsync = async (dir, depth) => {
+            if (depth > 3) return null;
+            let entries;
+            try {
+                entries = await fs.promises.readdir(dir, { withFileTypes: true });
+            } catch (_) {
+                return null;
+            }
+            for (const entry of entries) {
+                const fullPath = path.join(dir, entry.name);
+                if (entry.name === torBinName && await isRegularFileAsync(fullPath)) {
+                    return fullPath;
+                }
+                if (entry.isDirectory()) {
+                    const found = await scanDirForTorAsync(fullPath, depth + 1);
+                    if (found) return found;
+                }
+            }
+            return null;
+        };
+        const scannedTorExe = await scanDirForTorAsync(torBinDir, 1);
+        if (scannedTorExe) {
+            _cachedTorExePath = scannedTorExe;
+            return scannedTorExe;
+        }
+
+        const platformCandidates = [];
+        if (isWin) {
+            const localAppData = process.env.LOCALAPPDATA || '';
+            platformCandidates.push(
+                path.join(process.env.USERPROFILE || '', 'Desktop', 'Tor Browser', 'Browser', 'TorBrowser', 'Tor', 'tor.exe'),
+                path.join(localAppData, 'Tor Browser', 'Browser', 'TorBrowser', 'Tor', 'tor.exe'),
+                'C:\\Program Files\\Tor Browser\\Browser\\TorBrowser\\Tor\\tor.exe',
+                'C:\\Program Files (x86)\\Tor Browser\\Browser\\TorBrowser\\Tor\\tor.exe'
+            );
+        } else if (process.platform === 'linux') {
+            const homeDir = process.env.HOME || '';
+            platformCandidates.push(
+                '/usr/bin/tor',
+                '/usr/local/bin/tor',
+                '/usr/sbin/tor',
+                '/bin/tor',
+                '/snap/bin/tor',
+                path.join(homeDir, '.local/bin/tor'),
+                path.join(homeDir, '.local/share/torbrowser/tbb/x86_64/tor-browser/Browser/TorBrowser/Tor/tor'),
+                path.join(homeDir, 'tor-browser/Browser/TorBrowser/Tor/tor')
+            );
+        } else if (process.platform === 'darwin') {
+            platformCandidates.push(
+                '/opt/homebrew/bin/tor',
+                '/usr/local/bin/tor',
+                '/Applications/Tor Browser.app/Contents/MacOS/Tor/tor.real',
+                '/Applications/Tor Browser.app/Contents/MacOS/Tor/tor'
+            );
+        }
+        for (const p of platformCandidates) {
+            if (await isRegularFileAsync(p)) {
+                _cachedTorExePath = p;
+                return p;
+            }
+        }
+
+        try {
+            const cmd = isWin ? 'where tor.exe' : (process.platform === 'linux' ? 'command -v tor || which tor' : 'which tor');
+            const out = await execPromise(cmd, 2500);
+            const first = out.split(/\r?\n/)[0];
+            if (first && await isRegularFileAsync(first)) {
+                _cachedTorExePath = first;
+                return first;
+            }
+        } catch (_) {}
+
+        _cachedTorExePath = null;
+        return null;
+    })().finally(() => {
+        _torProbePromise = null;
+    });
+    return _torProbePromise;
+}
+
+function findTorExecutable(forceRefresh = false) {
+    if (!forceRefresh && _cachedTorExePath !== undefined) {
+        return _cachedTorExePath;
+    }
     const isWin = process.platform === 'win32';
     const torBinName = isWin ? 'tor.exe' : 'tor';
 
     // 1. Check QBrowse bin/tor directory
     const torBinDir = getTorBinDir();
     const localTorExe = path.join(torBinDir, torBinName);
-    if (isRegularFile(localTorExe)) return localTorExe;
+    if (isRegularFile(localTorExe)) {
+        _cachedTorExePath = localTorExe;
+        return localTorExe;
+    }
 
     // Subdirectory extracted from bundle: bin/tor/tor/tor.exe or bin/tor/tor/tor
     const subTorExe = path.join(torBinDir, 'tor', torBinName);
-    if (isRegularFile(subTorExe)) return subTorExe;
+    if (isRegularFile(subTorExe)) {
+        _cachedTorExePath = subTorExe;
+        return subTorExe;
+    }
 
     // Bounded depth-3 recursive scan of getTorBinDir() for a regular file named torBinName
     const scanDirForTor = (dir, depth) => {
@@ -134,7 +264,10 @@ function findTorExecutable() {
         return null;
     };
     const scannedTorExe = scanDirForTor(torBinDir, 1);
-    if (scannedTorExe) return scannedTorExe;
+    if (scannedTorExe) {
+        _cachedTorExePath = scannedTorExe;
+        return scannedTorExe;
+    }
 
     // 2. Check platform-specific paths
     if (isWin) {
@@ -180,9 +313,13 @@ function findTorExecutable() {
         const cmd = isWin ? 'where tor.exe' : (process.platform === 'linux' ? 'command -v tor || which tor' : 'which tor');
         const out = execSync(cmd, { stdio: 'pipe', encoding: 'utf8', shell: process.platform === 'win32' ? undefined : '/bin/sh' }).trim();
         const first = out.split(/\r?\n/)[0];
-        if (first && isRegularFile(first)) return first;
+        if (first && isRegularFile(first)) {
+            _cachedTorExePath = first;
+            return first;
+        }
     } catch (_) {}
 
+    _cachedTorExePath = null;
     return null;
 }
 
@@ -377,7 +514,8 @@ async function downloadAndInstallTor(onProgress) {
             }
         }
 
-        const torExe = findTorExecutable();
+        invalidateTorExecutableCache();
+        const torExe = await findTorExecutableAsync({ forceRefresh: true });
         if (!torExe) {
             const torBinName = process.platform === 'win32' ? 'tor.exe' : 'tor';
             throw new Error(`${torBinName} was not found after extraction. If on Linux, you can also install it via: sudo apt install tor or sudo pacman -S tor`);
@@ -777,6 +915,9 @@ process.on('exit', () => {
 });
 
 function getStatus() {
+    if (_cachedTorExePath === undefined) {
+        findTorExecutableAsync().catch(() => {});
+    }
     return {
         status: torStatus,
         bootstrapProgress,
@@ -784,7 +925,25 @@ function getStatus() {
         controlPort: activeControlPort,
         verifiedExitIp,
         securityLevel,
-        hasLocalBinary: !!findTorExecutable(),
+        hasLocalBinary: Boolean(_cachedTorExePath),
+        lastError
+    };
+}
+
+async function getStatusAsync() {
+    if (_cachedTorExePath === undefined) {
+        try {
+            await findTorExecutableAsync();
+        } catch (_) {}
+    }
+    return {
+        status: torStatus,
+        bootstrapProgress,
+        socksPort: activeSocksPort,
+        controlPort: activeControlPort,
+        verifiedExitIp,
+        securityLevel,
+        hasLocalBinary: Boolean(_cachedTorExePath),
         lastError
     };
 }
@@ -793,6 +952,8 @@ module.exports = {
     startTor,
     stopTor,
     getStatus,
+    getStatusAsync,
+    invalidateTorExecutableCache,
     requestNewTorCircuit,
     checkTorExitIp,
     getCircuitStatus,

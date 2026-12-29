@@ -10,7 +10,7 @@ module.exports = function registerTorIpc(ctx) {
 
     // --- TOR NETWORK & HUD IPC HANDLERS ---
     ipcMain.handle('tor-get-status', async () => {
-        return torEngine.getStatus();
+        return torEngine.getStatusAsync ? await torEngine.getStatusAsync() : torEngine.getStatus();
     });
 
     ipcMain.handle('tor-start', async (event) => {

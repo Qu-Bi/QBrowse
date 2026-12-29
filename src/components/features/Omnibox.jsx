@@ -347,61 +347,29 @@ export default function Omnibox() {
             setLocalSuggestions([]);
         }
         
-        // Clean up any stray script tags from previous suggestions
-        const strayScripts = document.querySelectorAll('script[id^="googleSuggestCb_"]');
-        strayScripts.forEach(el => el.remove());
+        let cancelled = false;
 
-        let activeCallback = null;
-        let activeScript = null;
-
-        // Debounce Google Suggestions API
+        // Debounce Google Suggestions API via main-process IPC (avoids JSONP script ReferenceErrors)
         const timer = setTimeout(() => {
             const trimmedQ = searchQuery.trim();
-            if (/^(https?:\/\/|file:\/\/|qbrowse:\/\/|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/.*)?$)/i.test(trimmedQ) || trimmedQ.length > 150) {
+            if (!trimmedQ || /^(https?:\/\/|file:\/\/|qbrowse:\/\/|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/.*)?$)/i.test(trimmedQ) || trimmedQ.length > 150) {
                 setLiveSuggestions([]);
                 return;
             }
-            
-            const callbackName = 'googleSuggestCb_' + Math.round(100000 * Math.random());
-            activeCallback = callbackName;
-            window[callbackName] = (data) => {
-                try {
-                    if (data && data[1]) {
-                        setLiveSuggestions(data[1].slice(0, 12));
-                    }
-                } catch (err) {
-                    console.warn('Error processing omnibox search suggestions:', err);
-                } finally {
-                    try { delete window[callbackName]; } catch (_) {}
-                    const scriptEl = document.getElementById(callbackName);
-                    if (scriptEl && scriptEl.parentNode) scriptEl.remove();
+            if (typeof window === 'undefined' || typeof window.electronAPI?.fetchSuggestions !== 'function') {
+                return;
+            }
+            window.electronAPI.fetchSuggestions(trimmedQ).then((results) => {
+                if (cancelled) return;
+                if (Array.isArray(results)) {
+                    setLiveSuggestions(results.slice(0, 12));
                 }
-            };
-            
-            const script = document.createElement('script');
-            script.id = callbackName;
-            script.src = `https://suggestqueries.google.com/complete/search?client=firefox&q=${encodeURIComponent(searchQuery)}&jsonp=${callbackName}`;
-            script.onerror = () => {
-                try { delete window[callbackName]; } catch (_) {}
-                if (script.parentNode) script.remove();
-            };
-            activeScript = script;
-            document.body.appendChild(script);
+            }).catch(() => {});
         }, 150);
+
         return () => {
+            cancelled = true;
             clearTimeout(timer);
-            if (activeCallback) {
-                // Keep a safe no-op stub so late in-flight network responses don't throw Uncaught ReferenceError
-                window[activeCallback] = () => {
-                    try { delete window[activeCallback]; } catch (_) {}
-                };
-                setTimeout(() => {
-                    try { delete window[activeCallback]; } catch (_) {}
-                }, 10000);
-            }
-            if (activeScript && activeScript.parentNode) {
-                activeScript.remove();
-            }
         };
     }, [isOmniboxOpen, searchQuery, isBangSuggestionMode, isTor, isIncognito, liveSearch]);
 

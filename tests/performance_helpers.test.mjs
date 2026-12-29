@@ -3,7 +3,12 @@ import {
   parseLinuxPssKb,
   getAdaptiveRendererProcessLimit,
   shouldEnableBfcacheForHost,
-  shouldSuspendTabInSpace
+  shouldSuspendTabInSpace,
+  getAdaptiveLiveWebviewLimit,
+  isWebviewBackedUrl,
+  selectTabsToSuspendForLiveLimit,
+  evaluateMemoryPressure,
+  shouldDisableBackgroundEcoQos
 } from '../src/utils/performanceHelpers.js';
 
 let passed = 0;
@@ -133,6 +138,92 @@ test('shouldSuspendTabInSpace sleeps active tab inside an inactive Space while p
     shouldSuspendTabInSpace({ tab: { ...staleTab, suspended: true }, spaceId: 'personal', activeSpace: 'work', now, suspendTimeoutMs: timeout }),
     false
   );
+});
+
+test('getAdaptiveLiveWebviewLimit caps low/mid RAM hosts without capping 16+ GiB', () => {
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 4.0, activeTier: 'eco' }), 4);
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 7.7, activeTier: 'eco' }), 4);
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 7.7, activeTier: 'balanced' }), 6);
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 8.5, activeTier: 'ultra' }), 8);
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 12.0, activeTier: 'balanced' }), 10);
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 12.0, activeTier: 'ultra' }), 14);
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 16.0, activeTier: 'eco' }), 6);
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 16.0, activeTier: 'balanced' }), null);
+  assert.equal(getAdaptiveLiveWebviewLimit({ totalMemGB: 32.0, activeTier: 'ultra' }), null);
+});
+
+test('selectTabsToSuspendForLiveLimit suspends oldest unprotected tabs first', () => {
+  assert.equal(isWebviewBackedUrl('https://example.com'), true);
+  assert.equal(isWebviewBackedUrl('about:blank'), false);
+  assert.equal(isWebviewBackedUrl('qbrowse://newtab'), false);
+  assert.equal(isWebviewBackedUrl(''), false);
+
+  const now = 5_000_000;
+  const spaceEntries = [
+    ['personal', [
+      { id: 'active-p', url: 'https://a.com', active: true, lastActiveAt: now - 10_000 },
+      { id: 'old-p', url: 'https://b.com', active: false, lastActiveAt: now - 900_000 },
+      { id: 'mid-p', url: 'https://c.com', active: false, lastActiveAt: now - 300_000 },
+      { id: 'audible-p', url: 'https://d.com', active: false, isAudible: true, lastActiveAt: now - 999_000 },
+      { id: 'pinned-p', url: 'https://e.com', active: false, isPinned: true, lastActiveAt: now - 998_000 },
+      { id: 'blank-p', url: 'about:blank', active: false, lastActiveAt: now - 999_999 },
+      { id: 'already-sleep', url: 'https://f.com', active: false, suspended: true, lastActiveAt: now - 999_999 },
+    ]],
+    ['work', [
+      { id: 'oldest-w', url: 'https://g.com', active: true, lastActiveAt: now - 950_000 },
+      { id: 'newer-w', url: 'https://h.com', active: false, lastActiveAt: now - 100_000 },
+    ]]
+  ];
+
+  // Live count = 7 (active-p, old-p, mid-p, audible-p, pinned-p, oldest-w, newer-w)
+  // Cap = 5 => suspend 2 oldest unprotected tabs: oldest-w, then old-p
+  const toSuspend = selectTabsToSuspendForLiveLimit({
+    spaceEntries,
+    activeSpace: 'personal',
+    maxLiveWebviews: 5,
+    now
+  });
+  assert.deepEqual(toSuspend, ['oldest-w', 'old-p']);
+
+  // Already within cap => none suspended
+  assert.deepEqual(selectTabsToSuspendForLiveLimit({
+    spaceEntries,
+    activeSpace: 'personal',
+    maxLiveWebviews: 7,
+    now
+  }), []);
+});
+
+test('evaluateMemoryPressure triggers earlier on 8 GB hosts', () => {
+  const lowOk = evaluateMemoryPressure({ totalMemMB: 7864, freeMemMB: 1600, totalQBrowseMB: 1500 });
+  assert.equal(lowOk.shouldTrigger, false);
+  assert.equal(lowOk.capMB, 2200);
+
+  const lowFree = evaluateMemoryPressure({ totalMemMB: 7864, freeMemMB: 850, totalQBrowseMB: 1400 });
+  assert.equal(lowFree.shouldTrigger, true);
+  assert.equal(lowFree.isCritical, false);
+  assert.equal(lowFree.reason, 'low-free-ram');
+
+  const critical = evaluateMemoryPressure({ totalMemMB: 7864, freeMemMB: 450, totalQBrowseMB: 1400 });
+  assert.equal(critical.shouldTrigger, true);
+  assert.equal(critical.isCritical, true);
+  assert.equal(critical.reason, 'critical-free-ram');
+
+  const appCap = evaluateMemoryPressure({ totalMemMB: 7864, freeMemMB: 1800, totalQBrowseMB: 2400 });
+  assert.equal(appCap.shouldTrigger, true);
+  assert.equal(appCap.reason, 'app-cap');
+
+  const desktopOk = evaluateMemoryPressure({ totalMemMB: 32768, freeMemMB: 12000, totalQBrowseMB: 2800 });
+  assert.equal(desktopOk.shouldTrigger, false);
+  assert.equal(desktopOk.capMB, 4096);
+});
+
+test('shouldDisableBackgroundEcoQos keeps EcoQoS on <= 8.5 GiB laptops and Eco mode', () => {
+  assert.equal(shouldDisableBackgroundEcoQos({ totalMemGB: 7.7, perfMode: 'balanced' }), false);
+  assert.equal(shouldDisableBackgroundEcoQos({ totalMemGB: 8.5, perfMode: 'auto' }), false);
+  assert.equal(shouldDisableBackgroundEcoQos({ totalMemGB: 16.0, perfMode: 'eco' }), false);
+  assert.equal(shouldDisableBackgroundEcoQos({ totalMemGB: 16.0, perfMode: 'balanced' }), true);
+  assert.equal(shouldDisableBackgroundEcoQos({ totalMemGB: 32.0, perfMode: 'ultra' }), true);
 });
 
 console.log(`All ${passed} performance helper tests passed.`);

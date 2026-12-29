@@ -38,7 +38,12 @@ import SignOutWipeConfirmModal from './components/modals/SignOutWipeConfirmModal
 import useTorrentStore from './store/useTorrentStore';
 import useUserscriptStore from './store/useUserscriptStore';
 import { isLikelyDownloadUrl } from './utils/downloadHelpers';
-import { shouldSuspendTabInSpace, DEFAULT_AUDIO_GRACE_MS } from './utils/performanceHelpers';
+import {
+    shouldSuspendTabInSpace,
+    DEFAULT_AUDIO_GRACE_MS,
+    getAdaptiveLiveWebviewLimit,
+    selectTabsToSuspendForLiveLimit
+} from './utils/performanceHelpers';
 
 const TabMap = React.lazy(() => import('./components/features/TabMap'));
 const ToolHub = React.lazy(() => import('./components/features/ToolHub'));
@@ -773,6 +778,36 @@ export default function App() {
 
             if (suspendedCount > 0 && window.__qbrowseDebugLogs) {
                 console.log(`[MemorySaver] Suspended ${suspendedCount} inactive tabs to free RAM (timeout: ${effectiveTimeoutMinutes}m).`);
+            }
+
+            // Adaptive live webview LRU cap for low/mid RAM hosts
+            const maxLiveWebviews = getAdaptiveLiveWebviewLimit({
+                totalMemGB: uiStore.hardwareProfile?.totalMemGB,
+                activeTier: uiStore.activePerformanceTier || 'balanced'
+            });
+            if (maxLiveWebviews) {
+                const freshTabStore = useTabStore.getState();
+                const freshSpaceEntries = [
+                    ['personal', freshTabStore.privateTabs || []],
+                    ['work', freshTabStore.workTabs || []],
+                    ['ghost', freshTabStore.ghostTabs || []],
+                    ['tor', freshTabStore.torTabs || []],
+                    ...Object.entries(freshTabStore.customSpaceTabs || {})
+                ];
+                const lruIds = selectTabsToSuspendForLiveLimit({
+                    spaceEntries: freshSpaceEntries,
+                    activeSpace: freshTabStore.activeSpace,
+                    splitTabIds: splitTabIdsSet,
+                    maxLiveWebviews,
+                    now,
+                    audioGraceMs: DEFAULT_AUDIO_GRACE_MS
+                });
+                if (lruIds.length > 0) {
+                    lruIds.forEach(id => freshTabStore.suspendTab(id, true));
+                    if (window.__qbrowseDebugLogs) {
+                        console.log(`[MemorySaver] Suspended ${lruIds.length} LRU tabs to enforce live webview limit (${maxLiveWebviews}).`);
+                    }
+                }
             }
         }, 10000);
 

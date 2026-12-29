@@ -134,27 +134,51 @@ try {
 
 let _cachedOsDarkMode = null;
 let _lastOsDarkModeCheck = 0;
+let _osDarkModeProbeInFlight = false;
+
+function refreshWindowsDarkModeAsync() {
+    if (process.platform !== 'win32' || _osDarkModeProbeInFlight) return;
+    _osDarkModeProbeInFlight = true;
+    try {
+        const { execFile } = require('child_process');
+        execFile(
+            'reg.exe',
+            ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'AppsUseLightTheme'],
+            { encoding: 'utf8', timeout: 1000, windowsHide: true },
+            (err, stdout) => {
+                _osDarkModeProbeInFlight = false;
+                _lastOsDarkModeCheck = Date.now();
+                if (!err && typeof stdout === 'string') {
+                    const match = stdout.match(/AppsUseLightTheme\s+REG_DWORD\s+0x([0-9a-fA-F]+)/i);
+                    if (match) {
+                        _cachedOsDarkMode = parseInt(match[1], 16) === 0;
+                    }
+                }
+            }
+        );
+    } catch (_) {
+        _osDarkModeProbeInFlight = false;
+    }
+}
+
+try {
+    nativeTheme.on('updated', () => {
+        if (process.platform === 'win32') {
+            refreshWindowsDarkModeAsync();
+        }
+    });
+} catch (_) {}
 
 function isOsDarkModeEnabled() {
     if (process.platform === 'win32') {
         const now = Date.now();
-        if (_cachedOsDarkMode !== null && now - _lastOsDarkModeCheck < 5000) {
+        if (_cachedOsDarkMode !== null) {
+            if (now - _lastOsDarkModeCheck > 30000) {
+                refreshWindowsDarkModeAsync();
+            }
             return _cachedOsDarkMode;
         }
-        try {
-            const { execFileSync } = require('child_process');
-            const out = execFileSync(
-                'reg.exe',
-                ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'AppsUseLightTheme'],
-                { encoding: 'utf8', timeout: 1000, windowsHide: true }
-            );
-            const match = out.match(/AppsUseLightTheme\s+REG_DWORD\s+0x([0-9a-fA-F]+)/i);
-            if (match) {
-                _cachedOsDarkMode = parseInt(match[1], 16) === 0;
-                _lastOsDarkModeCheck = now;
-                return _cachedOsDarkMode;
-            }
-        } catch (_) {}
+        refreshWindowsDarkModeAsync();
     }
     try {
         return Boolean(nativeTheme.shouldUseDarkColors);
@@ -316,13 +340,19 @@ function isTrueOAuthUrl(targetUrl, frameName) {
     return false;
 }
 
-function getSettingsStore() {
+let settingsStoreLoaded = false;
+
+function getSettingsStore(forceReload = false) {
+    if (settingsStoreLoaded && !forceReload) {
+        return settingsStore || {};
+    }
     try {
         const p = path.join(app.getPath('userData'), 'settings.json');
         if (fsSync.existsSync(p)) {
             settingsStore = JSON.parse(fsSync.readFileSync(p, 'utf8')) || {};
         }
     } catch (_) {}
+    settingsStoreLoaded = true;
     return settingsStore || {};
 }
 
@@ -1307,13 +1337,23 @@ app.commandLine.appendSwitch('enable-blink-features', 'MiddleClickAutoscroll');
 app.commandLine.appendSwitch('enable-picture-in-picture');
 app.commandLine.appendSwitch('enable-fast-unload');
 app.commandLine.appendSwitch('enable-tcp-fastopen');
+// Load performance mode & host RAM before composing Chromium disable-features
+let perfMode = 'auto';
+try {
+    const perfPath = path.join(app.getPath('userData'), 'performance_settings.json');
+    if (fsSync.existsSync(perfPath)) {
+        const perfData = JSON.parse(fsSync.readFileSync(perfPath, 'utf8'));
+        perfMode = perfData?.mode || 'auto';
+    }
+} catch (_) {}
+const hostTotalMemGB = os.totalmem() / (1024 * 1024 * 1024);
+
 // Prevent Windows 10/11 EcoQoS downclocking and occlusion throttling on child renderers
-// (fixes choppy/lagging background video playback when borderless-fullscreen games take focus)
+// (on <= 8.5 GiB laptops or Eco mode, keep EcoQoS enabled so background tabs schedule onto E-cores)
 const disabledChromiumFeatures = new Set([
     'BlockInsecurePrivateNetworkRequests',
     'HardwareMediaKeyHandling',
     'CalculateNativeWinOcclusion',
-    'UseEcoQoSForBackgroundProcess',
     // Strictly disable FedCM: Google Identity Services (GSI) checks "IdentityCredential" in window.
     // In desktop Electron, FedCM has no native account-chooser UI dialog and fails with NetworkError.
     // Disabling FedCM forces GSI on Pinterest and other OAuth sites to fall back to standard popup window.open!
@@ -1323,6 +1363,9 @@ const disabledChromiumFeatures = new Set([
     'FedCmAutoSelectedFlag',
     'FedCmIdPRegistration'
 ]);
+if (perfMode !== 'eco' && hostTotalMemGB > 8.5) {
+    disabledChromiumFeatures.add('UseEcoQoSForBackgroundProcess');
+}
 app.commandLine.appendSwitch('disable-features', Array.from(disabledChromiumFeatures).join(','));
 
 // Hardware parallel raster threads tuned to host CPU topology (capped to avoid excess GPU tile pool RAM)
@@ -1367,16 +1410,6 @@ const isFlagOn = (id, defaultVal = false) => {
     if (userFlags[id] === 'disabled') return false;
     return defaultVal;
 };
-let perfMode = 'auto';
-try {
-    const perfPath = path.join(app.getPath('userData'), 'performance_settings.json');
-    if (fsSync.existsSync(perfPath)) {
-        const perfData = JSON.parse(fsSync.readFileSync(perfPath, 'utf8'));
-        perfMode = perfData?.mode || 'auto';
-    }
-} catch (_) {}
-
-const hostTotalMemGB = os.totalmem() / (1024 * 1024 * 1024);
 const shouldEnableBfcache = userFlags['back-forward-cache'] === 'enabled'
     ? true
     : (userFlags['back-forward-cache'] === 'disabled'
@@ -1492,6 +1525,7 @@ try {
         settingsStore = JSON.parse(fsSync.readFileSync(settingsPath, 'utf8')) || {};
     }
 } catch (_) {}
+settingsStoreLoaded = true;
 livePasskeyState.passkeyProviderMode = settingsStore.passkeyProviderMode === 'hardware' ? 'hardware' : 'qvault';
 livePasskeyState.passkeyHardwareFallback = settingsStore.passkeyHardwareFallback !== false;
 livePasskeyState.vaultProvider = normalizeVaultProvider(settingsStore.vaultProvider);
@@ -1506,6 +1540,7 @@ let masterKey = null;
 let activeMasterPassword = null;
 const {
     ensureVault, readVaultSync, writeVaultSync,
+    getDecryptedVaultItemsCached, getLockedVaultSummaryCached,
     deriveKey, deriveLegacyKey, deriveLegacyKey2026,
     isEncryptedPayload, encrypt, safeDecrypt, decrypt,
     extractVaultItemMeta, healAndDecryptVaultItems
@@ -4536,7 +4571,30 @@ app.whenReady().then(async () => {
       const memoryWatchdogTimer = setInterval(() => {
           try {
               const now = Date.now();
-              if (now - lastMemoryPressureAt < 120000) return;
+              const totalMemMB = Math.round(os.totalmem() / (1024 * 1024));
+              const freeMemMB = Math.round(os.freemem() / (1024 * 1024));
+
+              let capMB;
+              let lowFreeMB;
+              let criticalFreeMB;
+              if (totalMemMB <= 8704) {
+                  capMB = Math.min(2200, Math.round(totalMemMB * 0.30));
+                  lowFreeMB = 950;
+                  criticalFreeMB = 600;
+              } else if (totalMemMB <= 14848) {
+                  capMB = Math.min(3400, Math.round(totalMemMB * 0.35));
+                  lowFreeMB = 900;
+                  criticalFreeMB = 512;
+              } else {
+                  capMB = Math.min(4096, Math.round(totalMemMB * 0.45));
+                  lowFreeMB = 768;
+                  criticalFreeMB = 512;
+              }
+
+              const isCritical = freeMemMB < criticalFreeMB;
+              const cooldownMs = isCritical ? 15000 : 30000;
+              if (now - lastMemoryPressureAt < cooldownMs) return;
+
               const metrics = typeof app.getAppMetrics === 'function' ? app.getAppMetrics() : [];
               let totalQBrowseKB = 0;
               for (const m of metrics) {
@@ -4548,12 +4606,9 @@ app.whenReady().then(async () => {
                   }
               }
               const totalQBrowseMB = Math.round(totalQBrowseKB / 1024);
-              const totalMemMB = Math.round(os.totalmem() / (1024 * 1024));
-              const freeMemMB = Math.round(os.freemem() / (1024 * 1024));
-              const capMB = Math.min(4096, Math.round(totalMemMB * 0.45));
               const highAppUsage = totalQBrowseMB > capMB;
-              const criticallyLowFree = freeMemMB < 512 && (totalMemMB > 0 && freeMemMB / totalMemMB < 0.08);
-              if (highAppUsage || criticallyLowFree) {
+              const lowFree = freeMemMB < lowFreeMB;
+              if (isCritical || highAppUsage || lowFree) {
                   lastMemoryPressureAt = now;
                   for (const win of browserWindows) {
                       if (win && !win.isDestroyed()) {
@@ -4564,7 +4619,7 @@ app.whenReady().then(async () => {
                   }
               }
           } catch (_) {}
-      }, 60000);
+      }, 15000);
       if (memoryWatchdogTimer && typeof memoryWatchdogTimer.unref === 'function') {
           memoryWatchdogTimer.unref();
       }
@@ -4620,7 +4675,7 @@ const mainIpcCtx = {
     VALID_VAULT_PROVIDER_RE, resolvePasskeyConfig, CHROME_USER_AGENT, getSettingsStore,
     resolveSmartDarkConfig, broadcastSmartDarkToOAuthWindows, notifyAppProtocolLaunched,
     spawn, adblockEngine, torEngine, appDataPath, vaultPath, permissionManager,
-    ensureVault, readVaultSync, writeVaultSync, deriveKey, deriveLegacyKey, deriveLegacyKey2026,
+    ensureVault, readVaultSync, writeVaultSync, getDecryptedVaultItemsCached, getLockedVaultSummaryCached, deriveKey, deriveLegacyKey, deriveLegacyKey2026,
     isEncryptedPayload, encrypt, safeDecrypt, extractVaultItemMeta, healAndDecryptVaultItems,
     browserWindows, checkWindowsReducedMotion, toggleMaximizeSmooth, getWindowFocusState,
     createWindow, rawUserscriptDownloadBypass, verifyAndChecksumFile, activeDownloadItems,

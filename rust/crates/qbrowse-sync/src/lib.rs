@@ -8,8 +8,9 @@ use pbkdf2::pbkdf2_hmac;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Sha256;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
+use std::sync::{Mutex, OnceLock};
 
 pub const PBKDF2_ITERATIONS: u32 = 100_000;
 pub const SALT_LEN: usize = 16;
@@ -17,6 +18,23 @@ pub const IV_LEN: usize = 12;
 pub const BROTLI_V2_PREFIX: &str = "br1:";
 pub const BROTLI_QUALITY: u32 = 5;
 pub const BROTLI_LGWIN: u32 = 22;
+
+const KEY_CACHE_CAPACITY: usize = 64;
+type KeyCacheEntry = ([u8; 32], Vec<u8>, [u8; 32]); // (blake3(passphrase), salt, derived_key)
+static PBKDF2_KEY_CACHE: OnceLock<Mutex<VecDeque<KeyCacheEntry>>> = OnceLock::new();
+
+fn key_cache() -> &'static Mutex<VecDeque<KeyCacheEntry>> {
+    PBKDF2_KEY_CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(KEY_CACHE_CAPACITY)))
+}
+
+/// Clears the bounded in-memory PBKDF2 derived-key cache.
+pub fn clear_key_cache() {
+    if let Some(lock) = PBKDF2_KEY_CACHE.get() {
+        if let Ok(mut guard) = lock.lock() {
+            guard.clear();
+        }
+    }
+}
 
 pub fn ping() -> &'static str {
     "qbrowse-sync"
@@ -30,7 +48,8 @@ pub struct EncryptedEnvelope {
     pub cipher: String,
 }
 
-/// Derives a 256-bit AES key from a passphrase and salt using PBKDF2-HMAC-SHA256 (100,000 iterations).
+/// Derives a 256-bit AES key from a passphrase and salt using PBKDF2-HMAC-SHA256 (100,000 iterations),
+/// backed by a bounded thread-safe LRU cache keyed by `(blake3(passphrase), salt)`.
 pub fn derive_key(passphrase: &str, salt: &[u8]) -> Result<[u8; 32]> {
     if passphrase.is_empty() {
         bail!("Passphrase must not be empty");
@@ -38,8 +57,35 @@ pub fn derive_key(passphrase: &str, salt: &[u8]) -> Result<[u8; 32]> {
     if salt.is_empty() {
         bail!("Malformed encrypted payload structure: empty salt");
     }
+
+    let pass_hash: [u8; 32] = *blake3::hash(passphrase.as_bytes()).as_bytes();
+    if let Ok(mut guard) = key_cache().lock() {
+        if let Some(pos) = guard
+            .iter()
+            .position(|(h, s, _)| *h == pass_hash && s.as_slice() == salt)
+        {
+            let entry = guard.remove(pos).unwrap();
+            let cached_key = entry.2;
+            guard.push_back(entry);
+            return Ok(cached_key);
+        }
+    }
+
     let mut key = [0u8; 32];
     pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), salt, PBKDF2_ITERATIONS, &mut key);
+
+    if let Ok(mut guard) = key_cache().lock() {
+        if let Some(pos) = guard
+            .iter()
+            .position(|(h, s, _)| *h == pass_hash && s.as_slice() == salt)
+        {
+            guard.remove(pos);
+        } else if guard.len() >= KEY_CACHE_CAPACITY {
+            guard.pop_front();
+        }
+        guard.push_back((pass_hash, salt.to_vec(), key));
+    }
+
     Ok(key)
 }
 
@@ -420,5 +466,25 @@ mod tests {
         assert_eq!(h1, h2);
         assert_eq!(h1.len(), 64);
         assert_ne!(h1, h3);
+    }
+
+    #[test]
+    fn test_derive_key_cache_hit_miss_and_clear() {
+        clear_key_cache();
+        let salt_a = b"0123456789abcdef";
+        let salt_b = b"fedcba9876543210";
+
+        let k1 = derive_key("cache-pass-1", salt_a).unwrap();
+        let k2 = derive_key("cache-pass-1", salt_a).unwrap();
+        let k3 = derive_key("cache-pass-1", salt_b).unwrap();
+        let k4 = derive_key("cache-pass-2", salt_a).unwrap();
+
+        assert_eq!(k1, k2);
+        assert_ne!(k1, k3);
+        assert_ne!(k1, k4);
+
+        clear_key_cache();
+        let k5 = derive_key("cache-pass-1", salt_a).unwrap();
+        assert_eq!(k1, k5);
     }
 }

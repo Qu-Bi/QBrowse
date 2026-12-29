@@ -100,7 +100,8 @@ function detectHardwareProfile(gpuInfo = null, isOnBattery = false) {
     // Recommended sleep timeout based on active tier
     let defaultSleepTimeout = 15;
     if (activeTier === 'eco') defaultSleepTimeout = 5;
-    if (activeTier === 'ultra') defaultSleepTimeout = 30;
+    else if (activeTier === 'balanced' && totalMemGB <= 8.5) defaultSleepTimeout = 7;
+    else if (activeTier === 'ultra') defaultSleepTimeout = 30;
 
     const finalSleepTimeout = (currentSettings.tabSleepTimeoutMinutes !== undefined && currentSettings.tabSleepTimeoutMinutes !== null)
         ? currentSettings.tabSleepTimeoutMinutes

@@ -28,6 +28,11 @@ const getActiveProfileId = (explicitProfileId) => {
     return useProfileStore.getState?.().activeProfileId || 'default';
 };
 
+let _extSyncTabsTimer = null;
+let _lastSyncedExtTabSig = '';
+let _pendingExtSyncPayload = [];
+let _pendingExtSyncSig = '';
+
 const isCwsExtensionEntry = (ext, fallbackId) => {
     if (ext?.source === 'cws') return true;
     const candidate = ext?.id || fallbackId;
@@ -605,6 +610,20 @@ const useExtensionStore = create((set, get) => ({
         try {
             const api = typeof window !== 'undefined' ? window.electronAPI : null;
             if (!api?.extSyncTabs) return;
+
+            const exts = get().extensions;
+            if (!Array.isArray(exts) || exts.length === 0) {
+                if (_extSyncTabsTimer) {
+                    clearTimeout(_extSyncTabsTimer);
+                    _extSyncTabsTimer = null;
+                }
+                if (_lastSyncedExtTabSig !== '') {
+                    _lastSyncedExtTabSig = '';
+                    api.extSyncTabs(null, []);
+                }
+                return;
+            }
+
             const payload = Array.isArray(tabs)
                 ? tabs.map((t, index) => {
                     let wcId = typeof t.webContentsId === 'number' ? t.webContentsId : null;
@@ -628,7 +647,27 @@ const useExtensionStore = create((set, get) => ({
                     };
                 })
                 : [];
-            api.extSyncTabs(null, payload);
+
+            const sig = payload
+                .map(p => `${p.id}|${p.qbrowseTabId}|${p.url}|${p.title}|${p.active ? 1 : 0}|${p.pinned ? 1 : 0}`)
+                .join('\n');
+            if (sig === _lastSyncedExtTabSig) return;
+
+            _pendingExtSyncPayload = payload;
+            _pendingExtSyncSig = sig;
+            if (_extSyncTabsTimer) clearTimeout(_extSyncTabsTimer);
+            _extSyncTabsTimer = setTimeout(() => {
+                _extSyncTabsTimer = null;
+                const liveExts = get().extensions;
+                if (!Array.isArray(liveExts) || liveExts.length === 0) {
+                    _lastSyncedExtTabSig = '';
+                    return;
+                }
+                if (_pendingExtSyncSig !== _lastSyncedExtTabSig) {
+                    _lastSyncedExtTabSig = _pendingExtSyncSig;
+                    api.extSyncTabs(null, _pendingExtSyncPayload);
+                }
+            }, 200);
         } catch (_) {}
     }
 }));

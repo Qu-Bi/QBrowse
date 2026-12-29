@@ -600,12 +600,7 @@ module.exports = function registerStorageSessionIpc(ctx) {
             ctx.liveSmartDarkState.darkExcludeMedia = darkExcludeMedia;
             ctx.settingsStore['darkExcludeMedia'] = darkExcludeMedia;
         }
-        if (!ctx.settingsPath) {
-            ctx.settingsPath = path.join(app.getPath('userData'), 'settings.json');
-        }
-        try {
-            fsSync.writeFileSync(ctx.settingsPath, JSON.stringify(ctx.settingsStore, null, 2), 'utf8');
-        } catch (_) {}
+        ctx.scheduleSettingsDiskFlush();
         broadcastSmartDarkToOAuthWindows();
     });
 

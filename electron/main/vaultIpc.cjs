@@ -13,6 +13,8 @@ module.exports = function registerVaultIpc(ctx) {
         encrypt,
         ensureVault,
         extractVaultItemMeta,
+        getDecryptedVaultItemsCached,
+        getLockedVaultSummaryCached,
         healAndDecryptVaultItems,
         ipcMain,
         isEncryptedPayload,
@@ -1288,8 +1290,6 @@ module.exports = function registerVaultIpc(ctx) {
 
     ipcMain.handle('vault-get-matching', async (event, query) => {
         await ensureVault();
-        const vault = readVaultSync();
-        if (!vault.passwords || !Array.isArray(vault.passwords)) return [];
 
         let targetHost = '';
         let targetRpId = '';
@@ -1308,39 +1308,48 @@ module.exports = function registerVaultIpc(ctx) {
         try {
             let items = [];
             if (ctx.masterKey) {
-                items = healAndDecryptVaultItems(
-                    vault,
-                    ctx.masterKey,
-                    ctx.activeMasterPassword ? [ctx.activeMasterPassword] : []
-                ).map(item => ({ ...item, locked: false }));
+                const decrypted = typeof getDecryptedVaultItemsCached === 'function'
+                    ? getDecryptedVaultItemsCached(ctx.masterKey, ctx.activeMasterPassword ? [ctx.activeMasterPassword] : [])
+                    : healAndDecryptVaultItems(
+                        readVaultSync(),
+                        ctx.masterKey,
+                        ctx.activeMasterPassword ? [ctx.activeMasterPassword] : []
+                    );
+                items = decrypted.map(item => ({ ...item, locked: false }));
             } else {
                 if (targetRpId) {
                     console.log(`[Passkey:Vault] vault-get-matching locked (no masterKey) rpId=${targetRpId} host=${targetHost}`);
                 }
-                items = vault.passwords.map(p => {
-                    if (!p || typeof p !== 'object') return null;
-                    const meta = extractVaultItemMeta(p);
-                    let itemUrl = p.url || '';
-                    let itemUser = p.username || '';
-                    if (/^https?:\/\//i.test(itemUser) && !/^https?:\/\//i.test(itemUrl) && !/^[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/.test(itemUrl)) {
-                        itemUrl = p.username;
-                        itemUser = '';
-                    }
-                    return {
-                        id: p.id,
-                        title: meta.cleanTitle,
-                        url: itemUrl,
-                        username: itemUser,
-                        password: '', // Never expose password while locked
-                        itemType: meta.itemType,
-                        passkeyData: meta.passkeyData,
-                        cardData: meta.cardData,
-                        addressData: meta.addressData,
-                        notes: meta.notes,
-                        updatedAt: p.updatedAt || 0,
-                        locked: true
-                    };
-                }).filter(Boolean);
+                if (typeof getLockedVaultSummaryCached === 'function') {
+                    items = getLockedVaultSummaryCached();
+                } else {
+                    const vault = readVaultSync();
+                    if (!vault.passwords || !Array.isArray(vault.passwords)) return [];
+                    items = vault.passwords.map(p => {
+                        if (!p || typeof p !== 'object') return null;
+                        const meta = extractVaultItemMeta(p);
+                        let itemUrl = p.url || '';
+                        let itemUser = p.username || '';
+                        if (/^https?:\/\//i.test(itemUser) && !/^https?:\/\//i.test(itemUrl) && !/^[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/.test(itemUrl)) {
+                            itemUrl = p.username;
+                            itemUser = '';
+                        }
+                        return {
+                            id: p.id,
+                            title: meta.cleanTitle,
+                            url: itemUrl,
+                            username: itemUser,
+                            password: '', // Never expose password while locked
+                            itemType: meta.itemType,
+                            passkeyData: meta.passkeyData,
+                            cardData: meta.cardData,
+                            addressData: meta.addressData,
+                            notes: meta.notes,
+                            updatedAt: p.updatedAt || 0,
+                            locked: true
+                        };
+                    }).filter(Boolean);
+                }
             }
 
             return items.filter(p => {

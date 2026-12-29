@@ -337,6 +337,46 @@ async function deleteIndexedDBBackup(backupId) {
     } catch (_) {}
 }
 
+const MAX_DECRYPT_CACHE = 48;
+const _decryptJsonCache = new Map();
+
+function hashPassphraseForCache(str) {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+        h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0;
+    }
+    return `${str.length}:${h1.toString(16)}:${h2.toString(16)}`;
+}
+
+function computeDecryptCacheKey(salt, iv, cipher, passphrase) {
+    const cStr = typeof cipher === 'string' ? cipher : String(cipher || '');
+    const sStr = typeof salt === 'string' ? salt : String(salt || '');
+    const iStr = typeof iv === 'string' ? iv : String(iv || '');
+    return `${hashPassphraseForCache(String(passphrase || ''))}|${sStr}|${iStr}|${cStr.length}|${cStr.slice(0, 24)}|${cStr.slice(-24)}`;
+}
+
+export function clearSyncDecryptCache() {
+    _decryptJsonCache.clear();
+}
+
+function cacheDecryptedValue(cacheKey, decoded) {
+    if (!cacheKey || decoded === undefined) return;
+    try {
+        const jsonStr = JSON.stringify(decoded);
+        if (typeof jsonStr !== 'string') return;
+        if (_decryptJsonCache.has(cacheKey)) {
+            _decryptJsonCache.delete(cacheKey);
+        } else if (_decryptJsonCache.size >= MAX_DECRYPT_CACHE) {
+            const oldestKey = _decryptJsonCache.keys().next().value;
+            if (oldestKey !== undefined) _decryptJsonCache.delete(oldestKey);
+        }
+        _decryptJsonCache.set(cacheKey, jsonStr);
+    } catch (_) {}
+}
+
 async function decryptData(encryptedObj, passphrase) {
     try {
         if (!encryptedObj || !passphrase) {
@@ -361,6 +401,14 @@ async function decryptData(encryptedObj, passphrase) {
             throw err;
         }
 
+        const cacheKey = computeDecryptCacheKey(salt, iv, cipher, passphrase);
+        const cachedJson = _decryptJsonCache.get(cacheKey);
+        if (cachedJson !== undefined) {
+            _decryptJsonCache.delete(cacheKey);
+            _decryptJsonCache.set(cacheKey, cachedJson);
+            return JSON.parse(cachedJson);
+        }
+
         if (typeof window !== 'undefined' && typeof window.electronAPI?.rustDecryptSync === 'function') {
             try {
                 const rustJson = await window.electronAPI.rustDecryptSync({ salt, iv, cipher }, passphrase);
@@ -369,6 +417,7 @@ async function decryptData(encryptedObj, passphrase) {
                     if (typeof decoded === 'string') {
                         try { decoded = JSON.parse(decoded); } catch (_) {}
                     }
+                    cacheDecryptedValue(cacheKey, decoded);
                     return decoded;
                 }
             } catch (_) {}
@@ -397,6 +446,7 @@ async function decryptData(encryptedObj, passphrase) {
                 decoded = JSON.parse(decoded);
             } catch (_) {}
         }
+        cacheDecryptedValue(cacheKey, decoded);
         return decoded;
     } catch(e) {
         console.warn("[Decryption Error] Passphrase mismatch or corrupted payload", e);
@@ -2336,6 +2386,9 @@ const useSyncStore = create((set, get) => ({
     },
 
     setMasterPassword: (passphrase) => {
+        if (get().masterPassword !== passphrase) {
+            clearSyncDecryptCache();
+        }
         set({ masterPassword: passphrase, syncKeyError: false });
         if (passphrase && get().user) {
             get().listenToCloudSync();
@@ -3039,6 +3092,7 @@ const useSyncStore = create((set, get) => ({
         }
         get().stopListening();
         get().stopAutoSync();
+        clearSyncDecryptCache();
         lastSyncedSignatures = { settings: '', vault: '', tabs: '', pinnedTabs: '', history: '', presets: '', extensions: '', userscripts: '', annotations: '', profile: '', pwas: '' };
         lastLocalWriteIso = '';
         hasSyncedThisSession = false;
