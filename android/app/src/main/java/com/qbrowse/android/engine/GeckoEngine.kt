@@ -56,7 +56,7 @@ object GeckoEngine {
     private val extensionActions = ConcurrentHashMap<String, WebExtension.Action>()
     private val sessionActions = ConcurrentHashMap<String, WebExtension.Action>()
     private val userExtensions = java.util.concurrent.CopyOnWriteArrayList<WebExtension>()
-    private val registeredExtObjects = ConcurrentHashMap<String, WebExtension>()
+    private val registeredExtIds = ConcurrentHashMap.newKeySet<String>()
     @Volatile
     private var activeTabSession: GeckoSession? = null
     @Volatile
@@ -166,7 +166,7 @@ object GeckoEngine {
                 }
 
                 override fun onDisabled(extension: WebExtension) {
-                    registeredExtObjects.remove(extension.id)
+                    registeredExtIds.remove(extension.id)
                     extensionActions.remove(extension.id)
                     sessionActions.keys.removeAll { it.endsWith(":${extension.id}") }
                     mainHandler.post { onExtensionActionsChanged?.invoke() }
@@ -174,7 +174,7 @@ object GeckoEngine {
 
                 override fun onUninstalled(extension: WebExtension) {
                     userExtensions.removeAll { it.id == extension.id }
-                    registeredExtObjects.remove(extension.id)
+                    registeredExtIds.remove(extension.id)
                     extensionActions.remove(extension.id)
                     sessionActions.keys.removeAll { it.endsWith(":${extension.id}") }
                     mainHandler.post { onExtensionActionsChanged?.invoke() }
@@ -468,11 +468,22 @@ object GeckoEngine {
         }
     }
 
-    private fun registerUserExtensionDelegates(context: Context, ext: WebExtension) {
+    private fun actionChanged(prev: WebExtension.Action?, next: WebExtension.Action): Boolean {
+        return prev == null ||
+            prev.badgeText != next.badgeText ||
+            prev.title != next.title ||
+            prev.enabled != next.enabled
+    }
+
+    private fun registerUserExtensionDelegates(
+        context: Context,
+        ext: WebExtension,
+        forceReattach: Boolean = false,
+    ) {
         userExtensions.removeAll { it.id == ext.id }
         userExtensions.add(ext)
-        if (registeredExtObjects[ext.id] === ext && extensionActions.containsKey(ext.id)) return
-        registeredExtObjects[ext.id] = ext
+        if (!forceReattach && !registeredExtIds.add(ext.id)) return
+        registeredExtIds.add(ext.id)
         val appCtx = context.applicationContext
         val mainHandler = Handler(Looper.getMainLooper())
         val displayName = ext.metaData.name?.takeIf { it.isNotBlank() } ?: ext.id
@@ -483,8 +494,10 @@ object GeckoEngine {
                     session: GeckoSession?,
                     action: WebExtension.Action,
                 ) {
-                    extensionActions[extension.id] = action
-                    mainHandler.post { onExtensionActionsChanged?.invoke() }
+                    val prev = extensionActions.put(extension.id, action)
+                    if (actionChanged(prev, action)) {
+                        mainHandler.post { onExtensionActionsChanged?.invoke() }
+                    }
                 }
 
                 override fun onPageAction(
@@ -492,8 +505,10 @@ object GeckoEngine {
                     session: GeckoSession?,
                     action: WebExtension.Action,
                 ) {
-                    extensionActions[extension.id] = action
-                    mainHandler.post { onExtensionActionsChanged?.invoke() }
+                    val prev = extensionActions.put(extension.id, action)
+                    if (actionChanged(prev, action)) {
+                        mainHandler.post { onExtensionActionsChanged?.invoke() }
+                    }
                 }
 
                 override fun onTogglePopup(
@@ -552,8 +567,10 @@ object GeckoEngine {
                         action: WebExtension.Action,
                     ) {
                         sessionActions["$sessionKeyPrefix${extension.id}"] = action
-                        extensionActions[extension.id] = action
-                        mainHandler.post { onExtensionActionsChanged?.invoke() }
+                        val prev = extensionActions.put(extension.id, action)
+                        if (actionChanged(prev, action)) {
+                            mainHandler.post { onExtensionActionsChanged?.invoke() }
+                        }
                     }
 
                     override fun onPageAction(
@@ -562,8 +579,10 @@ object GeckoEngine {
                         action: WebExtension.Action,
                     ) {
                         sessionActions["$sessionKeyPrefix${extension.id}"] = action
-                        extensionActions[extension.id] = action
-                        mainHandler.post { onExtensionActionsChanged?.invoke() }
+                        val prev = extensionActions.put(extension.id, action)
+                        if (actionChanged(prev, action)) {
+                            mainHandler.post { onExtensionActionsChanged?.invoke() }
+                        }
                     }
 
                     override fun onTogglePopup(
@@ -598,13 +617,14 @@ object GeckoEngine {
         onStatusMessage: (String) -> Unit = {},
     ): Boolean {
         val mainHandler = Handler(Looper.getMainLooper())
-        registerUserExtensionDelegates(context, addon.extension)
         val (tabSession, newlyCreatedAnchor) = ensureActiveTabForExtension(context)
         val optionsUrl = addon.optionsPageUrl.takeIf { it.isNotBlank() }
             ?: addon.extension.metaData.optionsPageUrl.orEmpty()
 
         fun currentAction(): WebExtension.Action? =
             sessionActions["${tabSession.hashCode()}:${addon.id}"] ?: extensionActions[addon.id]
+
+        registerUserExtensionDelegates(context, addon.extension, forceReattach = currentAction() == null)
 
         fun triggerClick(act: WebExtension.Action) {
             val token = actionClickSeq.incrementAndGet()
@@ -638,6 +658,29 @@ object GeckoEngine {
             }
         }, 280L)
         return true
+    }
+
+    fun getCachedUserExtensions(): List<InstalledAddonInfo> {
+        val active = activeTabSession
+        return userExtensions
+            .filter { !it.isBuiltIn && it.id != EXT_ID }
+            .map { ext ->
+                val meta = ext.metaData
+                val act = active?.let { sessionActions["${it.hashCode()}:${ext.id}"] }
+                    ?: extensionActions[ext.id]
+                InstalledAddonInfo(
+                    id = ext.id,
+                    name = meta.name?.takeIf { it.isNotBlank() } ?: ext.id,
+                    version = meta.version.orEmpty(),
+                    description = meta.description.orEmpty(),
+                    enabled = meta.enabled,
+                    allowedInPrivate = meta.allowedInPrivateBrowsing,
+                    optionsPageUrl = meta.optionsPageUrl.orEmpty(),
+                    hasAction = act != null,
+                    badgeText = act?.badgeText.orEmpty(),
+                    extension = ext,
+                )
+            }
     }
 
     fun listUserExtensions(context: Context, onResult: (List<InstalledAddonInfo>) -> Unit) {

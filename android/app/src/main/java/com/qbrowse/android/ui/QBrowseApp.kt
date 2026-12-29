@@ -354,7 +354,7 @@ fun QBrowseApp(
             viewModel.newTab(url = url)
         }
         com.qbrowse.android.engine.GeckoEngine.onExtensionActionsChanged = {
-            com.qbrowse.android.engine.GeckoEngine.listUserExtensions(context) { installedAddons = it }
+            installedAddons = com.qbrowse.android.engine.GeckoEngine.getCachedUserExtensions()
         }
         com.qbrowse.android.engine.GeckoEngine.listUserExtensions(context) { installedAddons = it }
         onDispose {
