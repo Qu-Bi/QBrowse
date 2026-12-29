@@ -295,6 +295,7 @@ fun WebViewPane(
         }
         val sh = latestShieldSettings
         val shieldPaused = host.isNotBlank() && latestPausedDomains.any { it.equals(host, ignoreCase = true) }
+        runCatching { holder.session.settings.useTrackingProtection = sh.enabled && !shieldPaused }
         val cosmetic = sh.enabled && !shieldPaused && sh.cosmeticHiding
         val annoyances = sh.enabled && !shieldPaused && sh.blockAnnoyances
         val ytAds = sh.enabled && !shieldPaused && sh.blockYoutubeAds
@@ -373,6 +374,9 @@ fun WebViewPane(
                 if (holder.isClosing || !session.isOpen) return
                 val cleanUrl = url.orEmpty()
                 holder.currentUrl = cleanUrl
+                val locHost = extractHost(cleanUrl).lowercase()
+                val locPaused = locHost.isNotBlank() && latestPausedDomains.any { it.equals(locHost, ignoreCase = true) }
+                runCatching { session.settings.useTrackingProtection = latestShieldSettings.enabled && !locPaused }
                 latestOnNav(
                     holder.tabId,
                     cleanUrl,
@@ -466,6 +470,20 @@ fun WebViewPane(
 
                 if (sh.enabled && !shieldPaused) {
                     val reqHost = extractHost(reqUrl).lowercase()
+                    val isCaptchaHost = reqHost == "challenges.cloudflare.com" ||
+                        reqHost.endsWith(".challenges.cloudflare.com") ||
+                        reqHost == "hcaptcha.com" ||
+                        reqHost.endsWith(".hcaptcha.com") ||
+                        reqHost == "recaptcha.net" ||
+                        reqHost.endsWith(".recaptcha.net") ||
+                        reqHost == "arkoselabs.com" ||
+                        reqHost.endsWith(".arkoselabs.com") ||
+                        reqHost == "funcaptcha.com" ||
+                        reqHost.endsWith(".funcaptcha.com") ||
+                        ((reqHost.endsWith("google.com") || reqHost.endsWith("gstatic.com")) && reqUrl.contains("/recaptcha", ignoreCase = true))
+                    if (isCaptchaHost) {
+                        return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                    }
                     val isCustomBlocked = sh.customBlockedDomains.any { d -> reqHost == d.lowercase() || reqHost.endsWith(".${d.lowercase()}") }
                     val isCategoryBlocked = (sh.blockTelemetry && isTelemetryHost(reqHost)) ||
                         (sh.blockMalware && isMalwareHost(reqHost)) ||
@@ -1576,7 +1594,14 @@ fun WebViewPane(
         GeckoEngine.setOnAdsBlockedListener { count ->
             latestOnAdBlocked(count)
         }
-        GeckoEngine.setBlockThirdPartyCookies(shieldSettings.enabled && shieldSettings.blockThirdPartyCookies)
+        GeckoEngine.syncContentBlocking(shieldSettings)
+        sessionCache.values.forEach { h ->
+            if (!h.isClosing && h.session.isOpen) {
+                val hHost = extractHost(h.currentUrl).lowercase()
+                val hPaused = hHost.isNotBlank() && pausedShieldDomains.any { it.equals(hHost, ignoreCase = true) }
+                runCatching { h.session.settings.useTrackingProtection = shieldSettings.enabled && !hPaused }
+            }
+        }
         GeckoEngine.setShieldConfig(
             JSONObject()
                 .put("type", "setShieldConfig")

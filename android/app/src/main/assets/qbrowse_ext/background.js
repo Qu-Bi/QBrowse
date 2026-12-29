@@ -57,6 +57,23 @@ const MALWARE_HOSTS = new Set([
   "minero.cc", "webminepool.com", "jsecoin.com",
 ]);
 
+const CAPTCHA_ALLOWLIST_HOSTS = new Set([
+  "challenges.cloudflare.com",
+  "hcaptcha.com",
+  "recaptcha.net",
+  "arkoselabs.com",
+  "funcaptcha.com",
+]);
+
+function isCaptchaRequest(reqHost, reqUrl) {
+  if (!reqHost) return false;
+  if (hostMatchesSet(reqHost, CAPTCHA_ALLOWLIST_HOSTS)) return true;
+  if ((reqHost.endsWith("google.com") || reqHost.endsWith("gstatic.com")) && String(reqUrl || "").includes("/recaptcha")) {
+    return true;
+  }
+  return false;
+}
+
 const TRACKING_PARAMS = new Set([
   "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
   "fbclid", "gclid", "dclid", "msclkid", "yclid", "mc_eid",
@@ -192,6 +209,7 @@ if (browser.webRequest && browser.webRequest.onBeforeRequest) {
       const reqUrl = details.url;
       const reqHost = extractHost(reqUrl);
       if (!reqHost) return {};
+      if (isCaptchaRequest(reqHost, reqUrl)) return {};
 
       if (hostMatchesList(reqHost, shieldConfig.customBlockedDomains)) {
         recordBlocked();

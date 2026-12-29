@@ -39,7 +39,24 @@
     "vercel.com",
     "dribbble.com",
     "unsplash.com",
+    "challenges.cloudflare.com",
+    "hcaptcha.com",
+    "recaptcha.net",
+    "arkoselabs.com",
+    "funcaptcha.com",
   ];
+
+  function isCaptchaVerificationHost(hostname) {
+    const clean = (hostname || "").toLowerCase().replace(/^www\./, "");
+    if (!clean) return false;
+    return [
+      "challenges.cloudflare.com",
+      "hcaptcha.com",
+      "recaptcha.net",
+      "arkoselabs.com",
+      "funcaptcha.com",
+    ].some((d) => clean === d || clean.endsWith("." + d));
+  }
 
   let darkReaderWaitTimer = null;
   function clearDarkReaderWait() {
@@ -77,7 +94,10 @@
   }
 
   const waToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  if (location.protocol === "https:" || location.protocol === "http:") {
+  if (
+    (location.protocol === "https:" || location.protocol === "http:") &&
+    !isCaptchaVerificationHost(location.hostname)
+  ) {
     try {
       window.addEventListener("qb_wa_req_" + waToken, (ev) => {
         const detail = ev && ev.detail;

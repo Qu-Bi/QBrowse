@@ -89,10 +89,10 @@ object GeckoEngine {
             .glMsaaLevel(0)
             .contentBlocking(
                 ContentBlocking.Settings.Builder()
-                    .antiTracking(ContentBlocking.AntiTracking.STRICT)
+                    .antiTracking(ContentBlocking.AntiTracking.DEFAULT)
                     .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
                     .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
-                    .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
+                    .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.DEFAULT)
                     .build(),
             )
             .build()
@@ -276,6 +276,35 @@ object GeckoEngine {
                 if (block) ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
                 else ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS,
             )
+        }
+    }
+
+    fun syncContentBlocking(shieldSettings: com.qbrowse.android.model.ShieldSettings) {
+        val cb = runtime?.settings?.contentBlocking ?: return
+        runCatching {
+            when {
+                !shieldSettings.enabled -> {
+                    cb.setEnhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.NONE)
+                    cb.setAntiTracking(ContentBlocking.AntiTracking.NONE)
+                    cb.setCookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_ALL)
+                }
+                shieldSettings.level == com.qbrowse.android.model.ShieldLevel.STRICT -> {
+                    cb.setEnhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
+                    cb.setAntiTracking(ContentBlocking.AntiTracking.STRICT)
+                    cb.setCookieBehavior(
+                        if (shieldSettings.blockThirdPartyCookies) ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
+                        else ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS,
+                    )
+                }
+                else -> {
+                    cb.setEnhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.DEFAULT)
+                    cb.setAntiTracking(ContentBlocking.AntiTracking.DEFAULT)
+                    cb.setCookieBehavior(
+                        if (shieldSettings.blockThirdPartyCookies) ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
+                        else ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS,
+                    )
+                }
+            }
         }
     }
 
