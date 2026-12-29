@@ -61,7 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qbrowse.android.theme.LocalBackdropBlurAvailable
 import com.qbrowse.android.theme.LocalHazeState
+import com.qbrowse.android.theme.LocalLiveGlGlassActive
 import com.qbrowse.android.theme.LocalQBrowseColors
+import com.qbrowse.android.theme.LocalWebBackdropState
 import com.qbrowse.android.theme.QBrowseMotion
 import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.glassCard
@@ -338,7 +340,8 @@ fun GlassModalDialog(
     ) {
         val dialogShape = RoundedCornerShape(26.dp)
         val canHazeBlur = LocalBackdropBlurAvailable.current
-        val dialogUseLiveWebBackdrop = hazeState == null && qColors.isLiquidGlass && !canHazeBlur
+        val hasLiveWebSource = LocalLiveGlGlassActive.current || LocalWebBackdropState.current.value != null
+        val dialogUseLiveWebBackdrop = hazeState == null && qColors.isLiquidGlass && !canHazeBlur && hasLiveWebSource
 
         val renderCard: @Composable () -> Unit = {
             Box(

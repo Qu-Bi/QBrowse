@@ -586,6 +586,10 @@ fun QBrowseApp(
                 state.isOmniboxOpen ||
                 state.webContextMenu != null ||
                 state.pendingSaveCredential != null ||
+                state.pendingDownload != null ||
+                (state.appUpdateState.showModal && state.appUpdateState.availableUpdate != null) ||
+                activeWebPrompt != null ||
+                activeExtensionPopup != null ||
                 pendingPasskeyPrompt != null ||
                 pendingInstallPwaManifest != null ||
                 activeSitePermissionPrompt != null
@@ -1704,6 +1708,10 @@ fun QBrowseApp(
                     )
                 }
 
+                val sheetModalHazeState = rememberHazeState()
+                val activeModalHaze = if (state.activeSheet != ActiveSheet.NONE) sheetModalHazeState else null
+
+                Box(modifier = Modifier.fillMaxSize().hazeSource(state = sheetModalHazeState)) {
                 // Fixed full-screen dimmed backdrop scrim (fades independently of sheet slide)
                 AnimatedVisibility(
                     visible = state.activeSheet != ActiveSheet.NONE,
@@ -2176,6 +2184,7 @@ fun QBrowseApp(
                         ActiveSheet.NONE -> Unit
                     }
                 }
+                }
 
                 // GeckoView Web Prompts (<select>, alert, confirm, prompt, date/time, HTTP Basic Auth)
                 activeWebPrompt?.let { prompt ->
@@ -2446,6 +2455,7 @@ fun QBrowseApp(
                         confirmLabel = ctaLabel,
                         showConfirmButton = !updState.isDownloading,
                         dismissLabel = if (updState.isDownloading) "Cancel" else "Later",
+                        hazeState = activeModalHaze,
                         onDismiss = {
                             if (updState.isDownloading) {
                                 viewModel.cancelAppUpdateDownload()
@@ -2782,6 +2792,7 @@ fun QBrowseApp(
                     )
                     GlassModalDialog(
                         title = strings.downloadConfirmTitle,
+                        hazeState = activeModalHaze,
                         onDismiss = { viewModel.dismissPendingDownload() },
                         confirmLabel = strings.downloadAction,
                         dismissLabel = strings.cancel,
@@ -3146,6 +3157,7 @@ fun QBrowseApp(
                 pendingInstallPwaManifest?.let { manifest ->
                     InstallPwaDialog(
                         manifest = manifest,
+                        hazeState = activeModalHaze,
                         onInstall = { chosenName ->
                             viewModel.installPwa(manifest, chosenName)
                             pendingInstallPwaManifest = null
@@ -3161,6 +3173,7 @@ fun QBrowseApp(
 @Composable
 private fun InstallPwaDialog(
     manifest: WebAppManifestInfo,
+    hazeState: dev.chrisbanes.haze.HazeState? = null,
     onInstall: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -3178,6 +3191,7 @@ private fun InstallPwaDialog(
 
     GlassModalDialog(
         title = if (manifest.isInstallablePwa) "Install App" else "Add to Home Screen",
+        hazeState = hazeState,
         onDismiss = onDismiss,
         confirmLabel = if (manifest.isInstallablePwa) "Install" else "Add",
         confirmEnabled = appName.isNotBlank(),
