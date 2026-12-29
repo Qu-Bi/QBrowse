@@ -78,6 +78,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
+        com.qbrowse.android.data.CrashReportStore.install(applicationContext)
         super.onCreate(savedInstanceState)
         if (isCustomTabIntent(intent)) {
             launchCustomTab(intent)

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -281,6 +282,9 @@ fun SettingsSheet(
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var showClearAllConfirm by remember { mutableStateOf(false) }
     var spacePendingDelete by remember { mutableStateOf<com.qbrowse.android.model.CustomSpace?>(null) }
+    val ctx = LocalContext.current
+    var showCrashLogDialog by remember { mutableStateOf(false) }
+    var lastCrashReport by remember { mutableStateOf(com.qbrowse.android.data.CrashReportStore.readLastReport(ctx)) }
     val dialogHazeState = dev.chrisbanes.haze.rememberHazeState()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -837,6 +841,48 @@ fun SettingsSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     heightDp = 34,
                                 )
+                            }
+                            GroupedGlassDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        lastCrashReport = com.qbrowse.android.data.CrashReportStore.readLastReport(ctx)
+                                        showCrashLogDialog = true
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Diagnostics & Crash Log",
+                                        color = qColors.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        text = if (lastCrashReport != null) "1 local report stored (never uploaded)" else "No crashes recorded • 100% local",
+                                        color = qColors.textSecondary,
+                                        fontSize = 10.5.sp,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .glassCard(
+                                            shape = RoundedCornerShape(999.dp),
+                                            backgroundColor = qColors.surfaceCard,
+                                            borderColor = qColors.uniformBorder,
+                                        )
+                                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = "View",
+                                        color = qColors.spaceAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -2275,6 +2321,105 @@ fun SettingsSheet(
                 color = qColors.textSecondary,
                 fontSize = 13.sp,
             )
+        }
+    }
+
+    if (showCrashLogDialog) {
+        val report = lastCrashReport
+        GlassModalDialog(
+            title = "Crash Diagnostics",
+            onDismiss = { showCrashLogDialog = false },
+            hazeState = dialogHazeState,
+            confirmLabel = "Copy Report",
+            dismissLabel = "Close",
+            showConfirmButton = report != null,
+            onConfirm = {
+                if (report != null) {
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("QBrowse Crash Report", report))
+                }
+                showCrashLogDialog = false
+            },
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (report == null) {
+                    Text(
+                        text = "No crashes recorded on this device. Reports stay 100% local and never include browsing URLs, cookies, or credentials.",
+                        color = qColors.textSecondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .glassCard(
+                                shape = RoundedCornerShape(12.dp),
+                                backgroundColor = qColors.surfaceCard,
+                                borderColor = qColors.uniformBorder,
+                            )
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            text = report,
+                            color = qColors.textPrimary,
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .glassCard(
+                                    shape = RoundedCornerShape(12.dp),
+                                    backgroundColor = qColors.spaceAccent.copy(alpha = 0.16f),
+                                    borderColor = qColors.spaceAccent.copy(alpha = 0.45f),
+                                )
+                                .bounceClick {
+                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_SUBJECT, "QBrowse Android Crash Report")
+                                        putExtra(android.content.Intent.EXTRA_TEXT, report)
+                                    }
+                                    runCatching {
+                                        ctx.startActivity(android.content.Intent.createChooser(send, "Share Crash Report"))
+                                    }
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Share", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .glassCard(
+                                    shape = RoundedCornerShape(12.dp),
+                                    backgroundColor = qColors.dangerRed.copy(alpha = 0.14f),
+                                    borderColor = qColors.dangerRed.copy(alpha = 0.42f),
+                                )
+                                .bounceClick {
+                                    com.qbrowse.android.data.CrashReportStore.clearReport(ctx)
+                                    lastCrashReport = null
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Clear", color = qColors.dangerRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
         }
     }
     }

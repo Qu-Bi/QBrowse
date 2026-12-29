@@ -35,7 +35,7 @@ android {
     minSdk = 26
     targetSdk = 36
     val ciVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull() ?: 1
-    val ciVersionName = project.findProperty("appVersionName")?.toString()?.takeIf { it.isNotBlank() } ?: "1.6.0"
+    val ciVersionName = project.findProperty("appVersionName")?.toString()?.takeIf { it.isNotBlank() } ?: "1.6.7"
     versionCode = ciVersionCode
     versionName = ciVersionName
     resourceConfigurations += listOf("en", "pl", "fr", "de", "es", "pt", "zh", "ja", "ru", "it", "uk", "ko")
@@ -112,9 +112,10 @@ android {
     }
   }
 
+  val enableAbiSplits = project.findProperty("enableApkSplits")?.toString()?.toBooleanStrictOrNull() ?: true
   splits {
     abi {
-      isEnable = true
+      isEnable = enableAbiSplits
       reset()
       val requestedAbi = project.findProperty("targetAbi")?.toString()?.trim()
       if (!requestedAbi.isNullOrEmpty()) {

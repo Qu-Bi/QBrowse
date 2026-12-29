@@ -386,6 +386,13 @@ class QBrowseTorrentService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        TorrentForegroundController.isRunning = false
+        releaseLocks()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         TorrentForegroundController.isRunning = false
         releaseLocks()

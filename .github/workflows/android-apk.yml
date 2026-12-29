@@ -8,6 +8,12 @@ on:
       - "rust/crates/qbrowse-mobile-ffi/**"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
+    inputs:
+      build_aab:
+        description: "Also build Play-ready Android App Bundle (.aab)"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -133,7 +139,7 @@ jobs:
             -PtargetAbi=arm64-v8a \
             $RELEASE_ARGS \
             -PappVersionCode=$((100 + ${{ github.run_number }})) \
-            -PappVersionName="1.6.0-test.${{ github.run_number }}" \
+            -PappVersionName="1.6.7-test.${{ github.run_number }}" \
             --no-daemon
         env:
           VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
@@ -142,6 +148,37 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - name: Build Android App Bundle (.aab) when requested
+        if: ${{ inputs.build_aab == true }}
+        shell: bash
+        run: |
+          RELEASE_ARGS=""
+          if [ -n "$ANDROID_RELEASE_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            RELEASE_ARGS="-PreleaseKeystorePath=$HOME/.android/release.keystore -PreleaseKeystorePassword=$ANDROID_KEYSTORE_PASSWORD -PreleaseKeyAlias=$ANDROID_KEY_ALIAS -PreleaseKeyPassword=$ANDROID_KEY_PASSWORD"
+          else
+            RELEASE_ARGS="-PtestingKeystorePath=$HOME/.android/debug.keystore"
+          fi
+          ./android/gradlew -p android bundleRelease \
+            -PenableApkSplits=false \
+            $RELEASE_ARGS \
+            -PappVersionCode=$((100 + ${{ github.run_number }})) \
+            -PappVersionName="1.6.7-test.${{ github.run_number }}" \
+            --no-daemon
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY || secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID || secrets.VITE_FIREBASE_PROJECT_ID }}
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - name: Upload AAB Artifact
+        if: ${{ inputs.build_aab == true }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: qbrowse-android-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
 
       - name: Stage APK & SHA-256 Checksum
         shell: bash
@@ -179,6 +216,6 @@ jobs:
             dist-android/QBrowse-Android-arm64-v8a.apk
             dist-android/SHA256SUMS.txt
           body: |
-            Automated R8-minified `arm64-v8a` release APK **v1.6.0-test.${{ github.run_number }}** built from commit `${{ github.sha }}` for remote phone testing.
+            Automated R8-minified `arm64-v8a` release APK **v1.6.7-test.${{ github.run_number }}** built from commit `${{ github.sha }}` for remote phone testing.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
