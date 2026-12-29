@@ -88,6 +88,96 @@ function syncPhysicalCtrlToWindowWebviews(targetWin, isPressed) {
         }
     } catch (_) {}
 }
+
+function stopSwitcherCtrlReleaseWatchdog(targetWin) {
+    if (!targetWin) return;
+    if (targetWin.__qbrowseSwitcherWatchdogTimer) {
+        clearInterval(targetWin.__qbrowseSwitcherWatchdogTimer);
+        targetWin.__qbrowseSwitcherWatchdogTimer = null;
+    }
+}
+
+function emitCtrlReleasedForWindow(targetWin, { key = 'Control', code = 'ControlLeft' } = {}) {
+    if (!targetWin || targetWin.isDestroyed()) return;
+    targetWin.__qbrowsePhysicalCtrlDown = false;
+    stopSwitcherCtrlReleaseWatchdog(targetWin);
+    syncPhysicalCtrlToWindowWebviews(targetWin, false);
+    try {
+        if (targetWin.webContents && !targetWin.webContents.isDestroyed()) {
+            targetWin.webContents.send('global-keyup', {
+                key,
+                code,
+                control: false,
+                meta: false
+            });
+        }
+    } catch (_) {}
+}
+
+function startSwitcherCtrlReleaseWatchdog(targetWin) {
+    if (process.platform !== 'win32' || !targetWin || targetWin.isDestroyed()) return;
+    let checkFn = null;
+    try {
+        if (typeof rustBridge?.sysIsCtrlOrMetaPressed === 'function') {
+            checkFn = rustBridge.sysIsCtrlOrMetaPressed;
+        }
+    } catch (_) {}
+    if (!checkFn) return;
+
+    stopSwitcherCtrlReleaseWatchdog(targetWin);
+    const startedAt = Date.now();
+    targetWin.__qbrowseSwitcherWatchdogTimer = setInterval(() => {
+        if (!targetWin || targetWin.isDestroyed() || Date.now() - startedAt > 20000) {
+            stopSwitcherCtrlReleaseWatchdog(targetWin);
+            return;
+        }
+        let stillDown = true;
+        try {
+            stillDown = Boolean(checkFn());
+        } catch (_) {
+            stopSwitcherCtrlReleaseWatchdog(targetWin);
+            return;
+        }
+        if (!stillDown) {
+            emitCtrlReleasedForWindow(targetWin);
+        }
+    }, 30);
+}
+
+function attachWindowsCtrlReleaseHook(targetWin) {
+    if (
+        process.platform !== 'win32' ||
+        !targetWin ||
+        targetWin.isDestroyed() ||
+        typeof targetWin.hookWindowMessage !== 'function' ||
+        targetWin.__qbrowseWinCtrlHookAttached
+    ) {
+        return;
+    }
+    targetWin.__qbrowseWinCtrlHookAttached = true;
+    const handleWinKeyUp = (wParam) => {
+        try {
+            if (!wParam || wParam.length < 4 || targetWin.isDestroyed()) return;
+            const vk = wParam.readUInt32LE(0) & 0xFFFF;
+            if (vk === 0x11 || vk === 0xA2 || vk === 0xA3 || vk === 0x5B || vk === 0x5C) {
+                const key = (vk === 0x5B || vk === 0x5C) ? 'Meta' : 'Control';
+                const code = vk === 0xA3
+                    ? 'ControlRight'
+                    : vk === 0x5B
+                        ? 'MetaLeft'
+                        : vk === 0x5C
+                            ? 'MetaRight'
+                            : 'ControlLeft';
+                emitCtrlReleasedForWindow(targetWin, { key, code });
+            }
+        } catch (_) {}
+    };
+    try {
+        targetWin.hookWindowMessage(0x0101, handleWinKeyUp); // WM_KEYUP
+        targetWin.hookWindowMessage(0x0105, handleWinKeyUp); // WM_SYSKEYUP
+    } catch (_) {}
+}
+
 const DEBUG_LOGS = process.env.QBROWSE_DEBUG_LOGS === '1';
 const debugLog = (...args) => { if (DEBUG_LOGS) console.log(...args); };
 
@@ -1779,6 +1869,7 @@ function createWindow(options = {}) {
   perfProfiler.attachWindowObservers(win);
 
   browserWindows.add(win);
+  attachWindowsCtrlReleaseHook(win);
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = win;
   }
@@ -1805,6 +1896,8 @@ function createWindow(options = {}) {
   };
 
   win.on('blur', () => {
+    win.__qbrowsePhysicalCtrlDown = false;
+    stopSwitcherCtrlReleaseWatchdog(win);
     syncPhysicalCtrlToWindowWebviews(win, false);
     emitWindowFocusState(win, { isFocused: false });
     try {
@@ -1856,6 +1949,8 @@ function createWindow(options = {}) {
   });
 
   win.on('closed', () => {
+    win.__qbrowsePhysicalCtrlDown = false;
+    stopSwitcherCtrlReleaseWatchdog(win);
     browserWindows.delete(win);
     if (mainWindow === win) {
       mainWindow = browserWindows.values().next().value || null;
@@ -2837,14 +2932,20 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
             const isTabInput = ctrlCodeLower === 'tab' || ctrlKeyLower === 'tab' || ctrlKeyLower === 'iso_left_tab' || ctrlKeyLower === 'backtab';
             if (isCtrlOrMetaInput) {
                 if (input.type === 'keyUp') {
+                    targetWin.__qbrowsePhysicalCtrlDown = false;
+                    stopSwitcherCtrlReleaseWatchdog(targetWin);
                     syncPhysicalCtrlToWindowWebviews(targetWin, false);
                 } else if (input.type === 'keyDown' && !input.isAutoRepeat) {
+                    targetWin.__qbrowsePhysicalCtrlDown = true;
                     syncPhysicalCtrlToWindowWebviews(targetWin, true);
                 }
             }
 
             if (input.type === 'keyUp') {
-                if (isCtrlOrMetaInput || (isTabInput && !input.control && !input.meta)) {
+                if (isCtrlOrMetaInput || (!input.control && !input.meta && (isTabInput || targetWin.__qbrowsePhysicalCtrlDown))) {
+                    targetWin.__qbrowsePhysicalCtrlDown = false;
+                    stopSwitcherCtrlReleaseWatchdog(targetWin);
+                    syncPhysicalCtrlToWindowWebviews(targetWin, false);
                     try {
                         targetWin.webContents.send('global-keyup', {
                             key: input.key,
@@ -2859,6 +2960,7 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
 
             if (input.type === 'keyDown' && isTabInput && input.control && !input.meta && !input.alt) {
                 event.preventDefault();
+                targetWin.__qbrowsePhysicalCtrlDown = true;
                 if (!input.isAutoRepeat) {
                     if (targetWin && contents !== targetWin.webContents) {
                         try {
@@ -2872,8 +2974,13 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
                             alt: false
                         });
                     } catch (e) {}
+                    startSwitcherCtrlReleaseWatchdog(targetWin);
                 }
                 return;
+            }
+
+            if (input.type === 'keyDown' && targetWin.__qbrowsePhysicalCtrlDown && !input.control && !input.meta) {
+                emitCtrlReleasedForWindow(targetWin);
             }
 
             // If event originates from mainWindow itself, mainWindow's React DOM listeners handle it.
@@ -3026,15 +3133,17 @@ async function tryInterceptUserscriptInstall(targetUrl, sourceWc) {
 app.on('browser-window-created', (event, win) => {
     if (!browserWindows.has(win)) {
         try {
+            attachWindowsCtrlReleaseHook(win);
             win.setMenuBarVisibility(false);
             win.setIcon(resolveAppIconPath());
             win.on('blur', () => {
                 if (!win.isDestroyed()) {
-                    syncPhysicalCtrlToWindowWebviews(win, false);
-                    try {
-                        win.webContents.send('global-keyup', { key: 'Control', code: 'ControlLeft' });
-                    } catch(e) {}
+                    emitCtrlReleasedForWindow(win);
                 }
+            });
+            win.on('closed', () => {
+                win.__qbrowsePhysicalCtrlDown = false;
+                stopSwitcherCtrlReleaseWatchdog(win);
             });
         } catch(e) {}
     }
@@ -3059,6 +3168,15 @@ const {
 });
 app.setName('QBrowse');
 app.setAppUserModelId('com.qbrowse.app');
+
+ipcMain.on('switcher-closed', (event) => {
+    try {
+        const win = BrowserWindow.fromWebContents(event.sender);
+        if (win && !win.isDestroyed()) {
+            stopSwitcherCtrlReleaseWatchdog(win);
+        }
+    } catch (_) {}
+});
 
 // IPC handler to safely recover guest webview input focus after host overlays/menus close
 ipcMain.on('webview-recover-focus', (event, webContentsId) => {

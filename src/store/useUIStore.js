@@ -4523,9 +4523,12 @@ const useUIStore = create((set, get) => ({
   switcherActivatedImmediate: false,
   switcherHighlightedTabId: null,
   setShowSwitcher: (val) => {
-    if (!val && typeof window !== 'undefined' && window.__switcherTimer) {
-      clearTimeout(window.__switcherTimer);
-      window.__switcherTimer = null;
+    if (!val) {
+      if (typeof window !== 'undefined' && window.__switcherTimer) {
+        clearTimeout(window.__switcherTimer);
+        window.__switcherTimer = null;
+      }
+      window.electronAPI?.notifySwitcherClosed?.();
     }
     set({
       showSwitcher: val,
@@ -4752,6 +4755,7 @@ const useUIStore = create((set, get) => ({
     if (!showSwitcher) return;
 
     const targetEntry = switcherTabs[switcherIndex];
+    window.electronAPI?.notifySwitcherClosed?.();
     set({
       showSwitcher: false,
       showSwitcherUI: false,
@@ -4806,6 +4810,7 @@ const useUIStore = create((set, get) => ({
         }
       }
     }
+    window.electronAPI?.notifySwitcherClosed?.();
     set({
       showSwitcher: false,
       showSwitcherUI: false,

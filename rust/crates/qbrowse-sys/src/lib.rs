@@ -18,8 +18,9 @@ pub use webauthn_win::{
     WebAuthnPubKeyCredParam, WebAuthnRpEntity, WebAuthnUserEntity,
 };
 pub use windows_sys::{
-    check_default_browser, is_reduced_motion_enabled, normalize_corner_preference,
-    register_default_browser_hkcu, set_window_rounded_corners, DefaultBrowserStatus,
+    check_default_browser, is_ctrl_or_meta_pressed, is_reduced_motion_enabled,
+    normalize_corner_preference, register_default_browser_hkcu, set_window_rounded_corners,
+    DefaultBrowserStatus,
 };
 
 pub fn ping() -> &'static str {

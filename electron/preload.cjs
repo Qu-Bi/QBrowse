@@ -215,6 +215,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.removeAllListeners('qbrowse-physical-ctrl');
         ipcRenderer.on('qbrowse-physical-ctrl', (event, pressed) => callback(Boolean(pressed)));
     },
+    notifySwitcherClosed: () => ipcRenderer.send('switcher-closed'),
 
     // Adblocker
     setAdblock: (active) => ipcRenderer.send('set-adblock', active),

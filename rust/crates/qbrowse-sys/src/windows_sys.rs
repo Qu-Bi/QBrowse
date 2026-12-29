@@ -67,6 +67,24 @@ mod platform {
         }
     }
 
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetAsyncKeyState(v_key: i32) -> i16;
+    }
+
+    pub fn is_ctrl_or_meta_pressed() -> bool {
+        const VK_CONTROL: i32 = 0x11;
+        const VK_LCONTROL: i32 = 0xA2;
+        const VK_RCONTROL: i32 = 0xA3;
+        const VK_LWIN: i32 = 0x5B;
+        const VK_RWIN: i32 = 0x5C;
+        unsafe {
+            let keys = [VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_LWIN, VK_RWIN];
+            keys.iter()
+                .any(|&vk| ((GetAsyncKeyState(vk) as u16) & 0x8000) != 0)
+        }
+    }
+
     fn read_prog_id(subkey: &str) -> Option<String> {
         CURRENT_USER
             .open(subkey)
@@ -202,6 +220,10 @@ mod platform {
         false
     }
 
+    pub fn is_ctrl_or_meta_pressed() -> bool {
+        false
+    }
+
     pub fn check_default_browser() -> DefaultBrowserStatus {
         DefaultBrowserStatus {
             is_default: false,
@@ -236,6 +258,11 @@ pub fn set_window_rounded_corners(hwnd_isize: isize, preference: u32) -> Result<
 /// Query Windows `SPI_GETCLIENTAREAANIMATION` for reduced motion preference.
 pub fn is_reduced_motion_enabled() -> bool {
     platform::is_reduced_motion_enabled()
+}
+
+/// Query OS hardware keyboard state for Ctrl / Meta (Windows `GetAsyncKeyState`).
+pub fn is_ctrl_or_meta_pressed() -> bool {
+    platform::is_ctrl_or_meta_pressed()
 }
 
 /// Check HKCU `UserChoice` `ProgId` for `http` and `https`.

@@ -825,6 +825,11 @@ pub fn sys_is_reduced_motion_enabled() -> bool {
 }
 
 #[napi]
+pub fn sys_is_ctrl_or_meta_pressed() -> bool {
+    qbrowse_sys::is_ctrl_or_meta_pressed()
+}
+
+#[napi]
 pub fn sys_check_default_browser() -> Result<Value> {
     let st = qbrowse_sys::check_default_browser();
     serde_json::to_value(st).map_err(to_napi_err)
