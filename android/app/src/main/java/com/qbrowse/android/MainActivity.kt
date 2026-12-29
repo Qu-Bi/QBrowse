@@ -345,6 +345,12 @@ class MainActivity : FragmentActivity() {
             com.qbrowse.android.data.DownloadNotificationHelper.ACTION_OPEN_DOWNLOADS_SHEET -> {
                 viewModel.openSheet(com.qbrowse.android.model.ActiveSheet.DOWNLOADS)
             }
+            com.qbrowse.android.data.TorrentForegroundController.ACTION_OPEN_TORRENTS_SHEET -> {
+                viewModel.openSheet(com.qbrowse.android.model.ActiveSheet.DOWNLOADS, com.qbrowse.android.model.DownloadsTab.TORRENTS)
+            }
+            com.qbrowse.android.data.TorrentForegroundController.ACTION_PAUSE_ALL_TORRENTS -> {
+                viewModel.pauseAllTorrents()
+            }
             com.qbrowse.android.data.DownloadNotificationHelper.ACTION_OPEN_DOWNLOAD -> {
                 val downloadId = intent.getLongExtra(com.qbrowse.android.data.DownloadNotificationHelper.EXTRA_DOWNLOAD_ID, -1L)
                 if (downloadId >= 0L &&
@@ -356,7 +362,13 @@ class MainActivity : FragmentActivity() {
                 viewModel.openSheet(com.qbrowse.android.model.ActiveSheet.DOWNLOADS)
             }
             Intent.ACTION_VIEW -> {
+                val uri = intent.data
                 val data = intent.dataString ?: return
+                val mime = intent.type?.lowercase().orEmpty()
+                if (uri != null && (mime.contains("bittorrent") || data.substringBefore('?').endsWith(".torrent", ignoreCase = true))) {
+                    viewModel.openTorrentFileSetup(uri)
+                    return
+                }
                 if (data.startsWith("magnet:?", ignoreCase = true) ||
                     data.startsWith("http://", ignoreCase = true) ||
                     data.startsWith("https://", ignoreCase = true)

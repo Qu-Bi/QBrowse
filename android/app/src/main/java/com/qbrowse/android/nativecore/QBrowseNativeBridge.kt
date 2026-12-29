@@ -36,8 +36,17 @@ data class NativeTorrentItem(
     val eta_seconds: Long? = null,
     val peers_live: Int = 0,
     val peers_seen: Int = 0,
+    val total_pieces: Int = 0,
+    val downloaded_pieces: Long = 0L,
     val error: String? = null,
     val files: List<NativeTorrentFile> = emptyList(),
+)
+
+@Serializable
+data class InspectTorrentResponse(
+    val ok: Boolean = false,
+    val item: NativeTorrentItem? = null,
+    val error: String? = null,
 )
 
 @Serializable
@@ -95,6 +104,23 @@ object QBrowseNativeBridge {
     private external fun nativeExtractReaderArticle(html: String, baseUrl: String): String
     private external fun nativeTorrentInit(outputDir: String, persistenceDir: String): Boolean
     private external fun nativeTorrentAddMagnet(magnet: String, outputDir: String): String
+    private external fun nativeTorrentInspectMagnet(magnet: String): String
+    private external fun nativeTorrentInspectFile(filePath: String): String
+    private external fun nativeTorrentAddMagnetWithOptions(
+        magnet: String,
+        outputDir: String,
+        subFolder: String,
+        onlyFilesJson: String,
+        paused: Boolean,
+    ): String
+    private external fun nativeTorrentAddFileWithOptions(
+        filePath: String,
+        outputDir: String,
+        subFolder: String,
+        onlyFilesJson: String,
+        paused: Boolean,
+    ): String
+    private external fun nativeTorrentUpdateOnlyFiles(id: Int, onlyFilesJson: String): Boolean
     private external fun nativeTorrentListJson(): String
     private external fun nativeTorrentPause(id: Int): Boolean
     private external fun nativeTorrentResume(id: Int): Boolean
@@ -161,6 +187,68 @@ object QBrowseNativeBridge {
             val raw = nativeTorrentAddMagnet(magnet, outputDir)
             json.decodeFromString<AddTorrentResponse>(raw)
         }.getOrElse { AddTorrentResponse(ok = false, error = it.message ?: "Failed") }
+    }
+
+    fun inspectMagnet(magnet: String): InspectTorrentResponse {
+        if (!isLoaded) {
+            return InspectTorrentResponse(ok = false, error = "Rust core not loaded")
+        }
+        return runCatching {
+            val raw = nativeTorrentInspectMagnet(magnet)
+            json.decodeFromString<InspectTorrentResponse>(raw)
+        }.getOrElse { InspectTorrentResponse(ok = false, error = it.message ?: "Metadata lookup failed") }
+    }
+
+    fun inspectTorrentFile(filePath: String): InspectTorrentResponse {
+        if (!isLoaded) {
+            return InspectTorrentResponse(ok = false, error = "Rust core not loaded")
+        }
+        return runCatching {
+            val raw = nativeTorrentInspectFile(filePath)
+            json.decodeFromString<InspectTorrentResponse>(raw)
+        }.getOrElse { InspectTorrentResponse(ok = false, error = it.message ?: "Failed to read .torrent file") }
+    }
+
+    fun addMagnetWithOptions(
+        magnet: String,
+        outputDir: String,
+        subFolder: String = "",
+        onlyFiles: List<Int>? = null,
+        paused: Boolean = false,
+    ): AddTorrentResponse {
+        if (!isLoaded) {
+            return AddTorrentResponse(ok = false, error = "Rust core not loaded")
+        }
+        return runCatching {
+            val filesJson = if (onlyFiles.isNullOrEmpty()) "" else json.encodeToString(onlyFiles)
+            val raw = nativeTorrentAddMagnetWithOptions(magnet, outputDir, subFolder, filesJson, paused)
+            json.decodeFromString<AddTorrentResponse>(raw)
+        }.getOrElse { AddTorrentResponse(ok = false, error = it.message ?: "Failed to add magnet link") }
+    }
+
+    fun addTorrentFileWithOptions(
+        filePath: String,
+        outputDir: String,
+        subFolder: String = "",
+        onlyFiles: List<Int>? = null,
+        paused: Boolean = false,
+    ): AddTorrentResponse {
+        if (!isLoaded) {
+            return AddTorrentResponse(ok = false, error = "Rust core not loaded")
+        }
+        return runCatching {
+            val filesJson = if (onlyFiles.isNullOrEmpty()) "" else json.encodeToString(onlyFiles)
+            val raw = nativeTorrentAddFileWithOptions(filePath, outputDir, subFolder, filesJson, paused)
+            json.decodeFromString<AddTorrentResponse>(raw)
+        }.getOrElse { AddTorrentResponse(ok = false, error = it.message ?: "Failed to add .torrent file") }
+    }
+
+    fun updateTorrentOnlyFiles(id: Int, onlyFiles: List<Int>): Boolean {
+        if (!isLoaded || onlyFiles.isEmpty()) return false
+        return runCatching {
+            val filesJson = json.encodeToString(onlyFiles)
+            nativeTorrentUpdateOnlyFiles(id, filesJson)
+        }.getOrDefault(false)
     }
 
     fun listTorrents(): List<NativeTorrentItem> {

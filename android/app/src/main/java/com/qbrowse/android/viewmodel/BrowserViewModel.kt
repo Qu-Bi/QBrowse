@@ -23,6 +23,7 @@ import com.qbrowse.android.data.FcmTokenRegistrar
 import com.qbrowse.android.data.QSyncNotificationWorker
 import com.qbrowse.android.data.QSyncSession
 import com.qbrowse.android.data.TorManager
+import com.qbrowse.android.data.TorrentForegroundController
 import com.qbrowse.android.data.VaultPinHelper
 import com.qbrowse.android.model.ActiveSheet
 import com.qbrowse.android.model.AddressBarPosition
@@ -43,6 +44,7 @@ import com.qbrowse.android.model.HistoryEntry
 import com.qbrowse.android.model.InstalledPwa
 import com.qbrowse.android.model.LocalAiTier
 import com.qbrowse.android.model.PendingSaveCredential
+import com.qbrowse.android.model.PendingTorrentSetup
 import com.qbrowse.android.model.PillState
 import com.qbrowse.android.model.PinnedSite
 import com.qbrowse.android.model.PushedTabItem
@@ -69,6 +71,7 @@ import com.qbrowse.android.model.SurfaceMode
 import com.qbrowse.android.model.TabSwitcherLayout
 import com.qbrowse.android.model.TorConnectionState
 import com.qbrowse.android.model.TorExitCountry
+import com.qbrowse.android.model.TorrentFileUiItem
 import com.qbrowse.android.model.TorrentSearchEngine
 import com.qbrowse.android.model.TorrentUiItem
 import com.qbrowse.android.model.VaultCredentialItem
@@ -93,6 +96,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URLEncoder
@@ -161,7 +166,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _webCommands = MutableSharedFlow<WebViewCommand>(extraBufferCapacity = 32)
     val webCommands: SharedFlow<WebViewCommand> = _webCommands.asSharedFlow()
 
+    @Volatile
     private var torrentEngineInitialized = false
+    private val torrentInitMutex = Mutex()
+    private val notifiedCompletedTorrents = mutableSetOf<String>()
+    private val exportedTorrents = mutableSetOf<String>()
     private var torrentPollJob: Job? = null
     private var downloadPollJob: Job? = null
     private var suggestJob: Job? = null
@@ -1791,6 +1800,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun requestStandardDownload(fileName: String, url: String, userAgent: String, mimeType: String) {
         val safeName = fileName.trim().ifBlank { "download.bin" }
+        val cleanMime = mimeType.trim().lowercase()
+        val isTorrentFile = safeName.endsWith(".torrent", ignoreCase = true) ||
+            cleanMime.contains("bittorrent") ||
+            url.substringBefore('?').endsWith(".torrent", ignoreCase = true)
+        if (isTorrentFile) {
+            openTorrentUrlSetup(url, safeName, userAgent)
+            return
+        }
         _uiState.update {
             it.copy(
                 pendingDownload = com.qbrowse.android.model.PendingDownloadRequest(
@@ -1964,12 +1981,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun ensureTorrentEngineStarted() {
-        if (torrentEngineInitialized) {
-            startTorrentPollingIfNeeded()
-            return
-        }
-        viewModelScope.launch(Dispatchers.IO) {
+    private suspend fun ensureTorrentEngineReady(): Boolean {
+        if (torrentEngineInitialized) return true
+        return torrentInitMutex.withLock {
+            if (torrentEngineInitialized) return@withLock true
             val ctx = getApplication<Application>().applicationContext
             val outDir = File(
                 ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: ctx.filesDir,
@@ -1978,47 +1993,384 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val persistDir = File(ctx.filesDir, "torrent_state").apply { mkdirs() }
             val ok = QBrowseNativeBridge.initTorrentEngine(outDir.absolutePath, persistDir.absolutePath)
             torrentEngineInitialized = ok
-            if (ok) {
+            ok
+        }
+    }
+
+    fun ensureTorrentEngineStarted() {
+        if (torrentEngineInitialized) {
+            startTorrentPollingIfNeeded()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (ensureTorrentEngineReady()) {
                 refreshTorrentsOnce()
                 startTorrentPollingIfNeeded()
             }
         }
     }
 
-    fun addMagnetTorrent(magnetUri: String) {
+    private fun validateCanStartTorrent(): String? {
         val state = _uiState.value
         if (state.isTorActive) {
-            _uiState.update {
-                it.copy(torrentError = "Torrents are blocked while Tor Onion Route is active to protect your IP.")
+            return "Torrents are blocked while Tor Onion Route is active to protect your IP."
+        }
+        if (state.wifiOnlyTorrents && !isOnWifiOrUnmetered()) {
+            return "Wi-Fi Only mode is enabled for Torrents (change in Settings to allow cellular)."
+        }
+        return null
+    }
+
+    fun addMagnetTorrent(magnetUri: String) {
+        openMagnetTorrentSetup(magnetUri)
+    }
+
+    fun openMagnetTorrentSetup(magnetUri: String) {
+        val trimmed = magnetUri.trim()
+        if (!trimmed.startsWith("magnet:", ignoreCase = true)) {
+            _uiState.update { it.copy(torrentError = "Invalid magnet link.") }
+            return
+        }
+        validateCanStartTorrent()?.let { err ->
+            _uiState.update { it.copy(torrentError = err) }
+            showToast(err)
+            return
+        }
+        val displayName = runCatching {
+            val dn = Uri.parse(trimmed).getQueryParameter("dn")
+            if (!dn.isNullOrBlank()) dn else trimmed.take(64)
+        }.getOrDefault(trimmed.take(64))
+
+        _uiState.update {
+            it.copy(
+                torrentError = null,
+                pendingTorrentSetup = PendingTorrentSetup(
+                    magnetUri = trimmed,
+                    displaySource = trimmed,
+                    isLoadingMetadata = true,
+                    torrentName = displayName,
+                ),
+            )
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!ensureTorrentEngineReady()) {
+                _uiState.update { s ->
+                    val cur = s.pendingTorrentSetup
+                    if (cur?.magnetUri == trimmed) {
+                        s.copy(pendingTorrentSetup = cur.copy(isLoadingMetadata = false, error = "Failed to start Rust torrent engine."))
+                    } else s
+                }
+                return@launch
+            }
+            val resp = QBrowseNativeBridge.inspectMagnet(trimmed)
+            _uiState.update { s ->
+                val cur = s.pendingTorrentSetup ?: return@update s
+                if (cur.magnetUri != trimmed) return@update s
+                if (!resp.ok || resp.item == null) {
+                    s.copy(
+                        pendingTorrentSetup = cur.copy(
+                            isLoadingMetadata = false,
+                            error = resp.error ?: "Could not fetch torrent metadata. You can still start downloading all files.",
+                        ),
+                    )
+                } else {
+                    val native = resp.item
+                    val files = native.files.map { f ->
+                        TorrentFileUiItem(
+                            index = f.index,
+                            name = f.name,
+                            length = f.length,
+                            progressBytes = f.progress_bytes,
+                            included = true,
+                        )
+                    }
+                    val tName = native.name.ifBlank { displayName }
+                    s.copy(
+                        pendingTorrentSetup = cur.copy(
+                            isLoadingMetadata = false,
+                            torrentName = tName,
+                            infoHash = native.info_hash,
+                            files = files,
+                            selectedIndices = files.map { it.index }.toSet(),
+                            subFolder = TorrentForegroundController.sanitizeFolderName(tName),
+                            error = null,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun openTorrentFileSetup(uri: Uri) {
+        validateCanStartTorrent()?.let { err ->
+            _uiState.update { it.copy(torrentError = err) }
+            showToast(err)
+            return
+        }
+        val ctx = getApplication<Application>().applicationContext
+        _uiState.update {
+            it.copy(
+                torrentError = null,
+                pendingTorrentSetup = PendingTorrentSetup(
+                    displaySource = uri.lastPathSegment ?: "Local .torrent",
+                    isLoadingMetadata = true,
+                    torrentName = "Reading .torrent file…",
+                ),
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val tmpFile = runCatching {
+                val dir = File(ctx.cacheDir, "torrents").apply { mkdirs() }
+                val dest = File(dir, "import_${System.currentTimeMillis()}.torrent")
+                ctx.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { out -> input.copyTo(out) }
+                } ?: throw IllegalStateException("Cannot open selected .torrent file")
+                dest
+            }.getOrElse { err ->
+                _uiState.update { s ->
+                    s.copy(
+                        pendingTorrentSetup = s.pendingTorrentSetup?.copy(
+                            isLoadingMetadata = false,
+                            error = err.message ?: "Failed to read .torrent file",
+                        ),
+                    )
+                }
+                return@launch
+            }
+            inspectLocalTorrentFile(tmpFile)
+        }
+    }
+
+    fun openTorrentUrlSetup(url: String, fileName: String, userAgent: String) {
+        validateCanStartTorrent()?.let { err ->
+            _uiState.update { it.copy(torrentError = err) }
+            showToast(err)
+            return
+        }
+        val ctx = getApplication<Application>().applicationContext
+        _uiState.update {
+            it.copy(
+                torrentError = null,
+                pendingTorrentSetup = PendingTorrentSetup(
+                    displaySource = fileName.ifBlank { url },
+                    isLoadingMetadata = true,
+                    torrentName = fileName.removeSuffix(".torrent").ifBlank { "Fetching .torrent…" },
+                ),
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val tmpFile = runCatching {
+                val dir = File(ctx.cacheDir, "torrents").apply { mkdirs() }
+                val dest = File(dir, "web_${System.currentTimeMillis()}.torrent")
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    instanceFollowRedirects = true
+                    if (userAgent.isNotBlank()) setRequestProperty("User-Agent", userAgent)
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) throw IllegalStateException("HTTP $code downloading .torrent")
+                    val maxBytes = 10L * 1024L * 1024L
+                    conn.inputStream.use { input ->
+                        dest.outputStream().use { out ->
+                            val buf = ByteArray(8192)
+                            var total = 0L
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                total += r
+                                if (total > maxBytes) throw IllegalStateException(".torrent file exceeds 10 MB limit")
+                                out.write(buf, 0, r)
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+                dest
+            }.getOrElse { err ->
+                _uiState.update { s ->
+                    s.copy(
+                        pendingTorrentSetup = s.pendingTorrentSetup?.copy(
+                            isLoadingMetadata = false,
+                            error = err.message ?: "Failed to fetch .torrent metadata",
+                        ),
+                    )
+                }
+                return@launch
+            }
+            inspectLocalTorrentFile(tmpFile)
+        }
+    }
+
+    private suspend fun inspectLocalTorrentFile(file: File) {
+        if (!ensureTorrentEngineReady()) {
+            _uiState.update { s ->
+                s.copy(
+                    pendingTorrentSetup = s.pendingTorrentSetup?.copy(
+                        torrentFilePath = file.absolutePath,
+                        isLoadingMetadata = false,
+                        error = "Failed to start Rust torrent engine.",
+                    ),
+                )
             }
             return
         }
-        if (state.wifiOnlyTorrents && !isOnWifiOrUnmetered()) {
-            _uiState.update {
-                it.copy(torrentError = "Wi-Fi Only mode is enabled for Torrents (change in Settings to allow cellular).")
+        val resp = QBrowseNativeBridge.inspectTorrentFile(file.absolutePath)
+        _uiState.update { s ->
+            val cur = s.pendingTorrentSetup ?: return@update s
+            if (!resp.ok || resp.item == null) {
+                s.copy(
+                    pendingTorrentSetup = cur.copy(
+                        torrentFilePath = file.absolutePath,
+                        isLoadingMetadata = false,
+                        error = resp.error ?: "Invalid .torrent file.",
+                    ),
+                )
+            } else {
+                val native = resp.item
+                val files = native.files.map { f ->
+                    TorrentFileUiItem(
+                        index = f.index,
+                        name = f.name,
+                        length = f.length,
+                        progressBytes = f.progress_bytes,
+                        included = true,
+                    )
+                }
+                val tName = native.name.ifBlank { file.nameWithoutExtension }
+                s.copy(
+                    pendingTorrentSetup = cur.copy(
+                        torrentFilePath = file.absolutePath,
+                        isLoadingMetadata = false,
+                        torrentName = tName,
+                        infoHash = native.info_hash,
+                        files = files,
+                        selectedIndices = files.map { it.index }.toSet(),
+                        subFolder = TorrentForegroundController.sanitizeFolderName(tName),
+                        error = null,
+                    ),
+                )
             }
+        }
+    }
+
+    fun dismissPendingTorrentSetup() {
+        _uiState.update { it.copy(pendingTorrentSetup = null) }
+    }
+
+    fun togglePendingTorrentFile(index: Int) {
+        _uiState.update { s ->
+            val cur = s.pendingTorrentSetup ?: return@update s
+            val next = cur.selectedIndices.toMutableSet()
+            if (!next.add(index)) next.remove(index)
+            s.copy(pendingTorrentSetup = cur.copy(selectedIndices = next))
+        }
+    }
+
+    fun setPendingTorrentSelectedFiles(indices: Set<Int>) {
+        _uiState.update { s ->
+            val cur = s.pendingTorrentSetup ?: return@update s
+            s.copy(pendingTorrentSetup = cur.copy(selectedIndices = indices))
+        }
+    }
+
+    fun setPendingTorrentSubFolder(subFolder: String) {
+        _uiState.update { s ->
+            val cur = s.pendingTorrentSetup ?: return@update s
+            s.copy(pendingTorrentSetup = cur.copy(subFolder = subFolder))
+        }
+    }
+
+    fun setPendingTorrentStartPaused(paused: Boolean) {
+        _uiState.update { s ->
+            val cur = s.pendingTorrentSetup ?: return@update s
+            s.copy(pendingTorrentSetup = cur.copy(startPaused = paused))
+        }
+    }
+
+    fun confirmPendingTorrentSetup(downloadAllFallback: Boolean = false) {
+        val setup = _uiState.value.pendingTorrentSetup ?: return
+        val onlyFiles: List<Int>? = if (downloadAllFallback || setup.files.isEmpty()) {
+            null
+        } else if (setup.selectedIndices.size == setup.files.size) {
+            null
+        } else if (setup.selectedIndices.isEmpty()) {
+            showToast("Select at least one file to download")
+            return
+        } else {
+            setup.selectedIndices.sorted()
+        }
+        val cleanSub = setup.subFolder.trim().takeIf { it.isNotBlank() }?.let {
+            TorrentForegroundController.sanitizeFolderName(it)
+        }.orEmpty()
+        _uiState.update { it.copy(pendingTorrentSetup = null, torrentError = null) }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!ensureTorrentEngineReady()) {
+                _uiState.update { it.copy(torrentError = "Failed to start Rust torrent engine.") }
+                return@launch
+            }
+            val resp = when {
+                !setup.torrentFilePath.isNullOrBlank() -> QBrowseNativeBridge.addTorrentFileWithOptions(
+                    filePath = setup.torrentFilePath,
+                    outputDir = "",
+                    subFolder = cleanSub,
+                    onlyFiles = onlyFiles,
+                    paused = setup.startPaused,
+                )
+                !setup.magnetUri.isNullOrBlank() -> QBrowseNativeBridge.addMagnetWithOptions(
+                    magnet = setup.magnetUri,
+                    outputDir = "",
+                    subFolder = cleanSub,
+                    onlyFiles = onlyFiles,
+                    paused = setup.startPaused,
+                )
+                else -> return@launch
+            }
+            if (!resp.ok) {
+                _uiState.update { it.copy(torrentError = resp.error ?: "Failed to add torrent") }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        torrentError = null,
+                        activeSheet = ActiveSheet.DOWNLOADS,
+                        downloadsTab = DownloadsTab.TORRENTS,
+                    )
+                }
+                refreshTorrentsOnce()
+                startTorrentPollingIfNeeded()
+            }
+        }
+    }
+
+    fun updateTorrentOnlyFiles(id: Int, selectedIndices: Set<Int>) {
+        if (selectedIndices.isEmpty()) {
+            showToast("Select at least one file")
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            if (!torrentEngineInitialized) {
-                val ctx = getApplication<Application>().applicationContext
-                val outDir = File(
-                    ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: ctx.filesDir,
-                    "Torrents",
-                ).apply { mkdirs() }
-                val persistDir = File(ctx.filesDir, "torrent_state").apply { mkdirs() }
-                torrentEngineInitialized = QBrowseNativeBridge.initTorrentEngine(
-                    outDir.absolutePath,
-                    persistDir.absolutePath,
-                )
-            }
-            val resp = QBrowseNativeBridge.addMagnet(magnetUri.trim(), "")
-            if (!resp.ok) {
-                _uiState.update { it.copy(torrentError = resp.error ?: "Failed to add magnet link") }
-            } else {
-                _uiState.update { it.copy(torrentError = null) }
+            val ok = QBrowseNativeBridge.updateTorrentOnlyFiles(id, selectedIndices.sorted())
+            if (ok) {
+                showToast("Updated selected files")
                 refreshTorrentsOnce()
                 startTorrentPollingIfNeeded()
+            } else {
+                showToast("Failed to update torrent file selection")
+            }
+        }
+    }
+
+    fun exportTorrentToPublicDownloads(torrent: TorrentUiItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>().applicationContext
+            val count = TorrentForegroundController.exportTorrentFilesToPublicDownloads(ctx, torrent)
+            if (count > 0) {
+                showToast("Exported $count file${if (count == 1) "" else "s"} to Downloads/QBrowse")
+            } else {
+                showToast("No completed files ready to export")
             }
         }
     }
@@ -2030,17 +2382,32 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun pauseAllTorrents() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.value.torrents.filter { !it.paused }.forEach { t ->
+                QBrowseNativeBridge.pauseTorrent(t.id)
+            }
+            refreshTorrentsOnce()
+        }
+    }
+
     fun resumeTorrent(id: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             QBrowseNativeBridge.resumeTorrent(id)
             refreshTorrentsOnce()
+            startTorrentPollingIfNeeded()
         }
     }
 
     fun deleteTorrent(id: Int, deleteFiles: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
+            val existing = _uiState.value.torrents.firstOrNull { it.id == id }
             QBrowseNativeBridge.deleteTorrent(id, deleteFiles)
             torrentSpeedHistory.remove(id)
+            existing?.infoHash?.takeIf { it.isNotBlank() }?.let {
+                notifiedCompletedTorrents.remove(it)
+                exportedTorrents.remove(it)
+            }
             refreshTorrentsOnce()
         }
     }
@@ -2058,33 +2425,80 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun refreshTorrentsOnce(): List<TorrentUiItem> {
+        val ctx = getApplication<Application>().applicationContext
         val nativeItems = QBrowseNativeBridge.listTorrents()
         val stopSeeding = _uiState.value.stopSeedingOnComplete
+        val newlyCompleted = mutableListOf<TorrentUiItem>()
         val mapped = nativeItems.map { item ->
+            var isPaused = item.paused
+            var itemState = item.state
             if (stopSeeding && item.finished && !item.paused) {
                 QBrowseNativeBridge.pauseTorrent(item.id)
+                isPaused = true
+                itemState = "completed"
+            } else if (item.finished && isPaused) {
+                itemState = "completed"
             }
             val hist = torrentSpeedHistory.getOrPut(item.id) { mutableListOf() }
-            hist.add(item.download_speed_bps)
+            hist.add(if (isPaused) 0L else item.download_speed_bps)
             if (hist.size > 40) hist.removeAt(0)
-            TorrentUiItem(
+
+            val uiFiles = item.files.map { f ->
+                TorrentFileUiItem(
+                    index = f.index,
+                    name = f.name,
+                    length = f.length,
+                    progressBytes = f.progress_bytes,
+                    included = f.included,
+                )
+            }
+            val uiItem = TorrentUiItem(
                 id = item.id,
                 infoHash = item.info_hash,
                 name = item.name.ifBlank { "Fetching metadata…" },
-                state = item.state,
-                paused = item.paused,
+                state = itemState,
+                paused = isPaused,
                 finished = item.finished,
                 progressBytes = item.progress_bytes,
                 totalBytes = item.total_bytes,
-                downloadSpeedBps = item.download_speed_bps,
-                uploadSpeedBps = item.upload_speed_bps,
-                etaSeconds = item.eta_seconds,
+                downloadSpeedBps = if (isPaused) 0L else item.download_speed_bps,
+                uploadSpeedBps = if (isPaused) 0L else item.upload_speed_bps,
+                etaSeconds = if (isPaused || item.finished) null else item.eta_seconds,
                 peersLive = item.peers_live,
-                fileCount = item.files.size,
+                fileCount = uiFiles.size,
                 speedHistory = hist.toList(),
+                outputFolder = item.output_folder,
+                uploadedBytes = item.uploaded_bytes,
+                peersSeen = item.peers_seen,
+                totalPieces = item.total_pieces,
+                downloadedPieces = item.downloaded_pieces,
+                error = item.error,
+                files = uiFiles,
+                includedFileCount = uiFiles.count { it.included },
             )
+            if (item.finished && item.total_bytes > 0L && item.info_hash.isNotBlank() && notifiedCompletedTorrents.add(item.info_hash)) {
+                newlyCompleted.add(uiItem)
+            }
+            uiItem
         }
         _uiState.update { it.copy(torrents = mapped) }
+        TorrentForegroundController.updateState(ctx, mapped)
+
+        if (newlyCompleted.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                for (done in newlyCompleted) {
+                    val exportedCount = if (exportedTorrents.add(done.infoHash)) {
+                        TorrentForegroundController.exportTorrentFilesToPublicDownloads(ctx, done)
+                    } else 0
+                    TorrentForegroundController.postTorrentCompleteNotification(
+                        context = ctx,
+                        torrentId = done.id,
+                        title = done.name,
+                        exportedCount = exportedCount,
+                    )
+                }
+            }
+        }
         return mapped
     }
 

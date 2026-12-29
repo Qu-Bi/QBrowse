@@ -646,6 +646,18 @@ data class DownloadFileItem(
 )
 
 @Immutable
+data class TorrentFileUiItem(
+    val index: Int,
+    val name: String,
+    val length: Long,
+    val progressBytes: Long = 0L,
+    val included: Boolean = true,
+) {
+    val isComplete: Boolean get() = length > 0L && progressBytes >= length
+    val progressFraction: Float get() = if (length > 0L) (progressBytes.toFloat() / length.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+@Immutable
 data class TorrentUiItem(
     val id: Int,
     val infoHash: String,
@@ -661,7 +673,33 @@ data class TorrentUiItem(
     val peersLive: Int,
     val fileCount: Int,
     val speedHistory: List<Long> = emptyList(),
+    val outputFolder: String = "",
+    val uploadedBytes: Long = 0L,
+    val peersSeen: Int = 0,
+    val totalPieces: Int = 0,
+    val downloadedPieces: Long = 0L,
+    val error: String? = null,
+    val files: List<TorrentFileUiItem> = emptyList(),
+    val includedFileCount: Int = 0,
 )
+
+@Immutable
+data class PendingTorrentSetup(
+    val magnetUri: String? = null,
+    val torrentFilePath: String? = null,
+    val displaySource: String = "",
+    val isLoadingMetadata: Boolean = true,
+    val torrentName: String = "",
+    val infoHash: String = "",
+    val files: List<TorrentFileUiItem> = emptyList(),
+    val selectedIndices: Set<Int> = emptySet(),
+    val subFolder: String = "",
+    val startPaused: Boolean = false,
+    val error: String? = null,
+) {
+    val selectedBytes: Long get() = files.filter { it.index in selectedIndices }.sumOf { it.length }
+    val totalBytes: Long get() = files.sumOf { it.length }
+}
 
 @Immutable
 data class SyncedDeviceInfo(
@@ -958,6 +996,7 @@ data class BrowserUiState(
     val downloads: List<DownloadFileItem> = emptyList(),
     val torrents: List<TorrentUiItem> = emptyList(),
     val torrentError: String? = null,
+    val pendingTorrentSetup: PendingTorrentSetup? = null,
     val readerContent: ReaderContent? = null,
     val isReaderOpen: Boolean = false,
     val aiResponseText: String = "",

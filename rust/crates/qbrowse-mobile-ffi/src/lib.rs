@@ -8,18 +8,29 @@ use parking_lot::Mutex;
 use qbrowse_reader::extract_reader_article;
 use qbrowse_shield::ShieldEngine;
 use qbrowse_sync::{decrypt_v1_or_v2, encrypt_v2};
-use qbrowse_torrent::TorrentEngine;
+use qbrowse_torrent::{AddTorrentExtraOpts, TorrentEngine, TorrentEngineConfig, TorrentItemView};
 use qbrowse_vault::{generate_totp, VaultFile, VaultSession};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::runtime::Runtime;
+
+const MOBILE_DEFAULT_TRACKERS: &[&str] = &[
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://tracker.bittor.pw:1337/announce",
+    "http://tracker.opentrackr.org:1337/announce",
+    "https://tracker.tamersunion.org:443/announce",
+];
 
 static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .worker_threads(2)
+        .worker_threads(4)
         .build()
         .expect("tokio runtime")
 });
@@ -47,6 +58,47 @@ struct AddTorrentResp {
     ok: bool,
     id: Option<u32>,
     error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InspectTorrentResp {
+    ok: bool,
+    item: Option<TorrentItemView>,
+    error: Option<String>,
+}
+
+fn opt_non_empty(s: String) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+fn parse_only_files_json(raw: &str) -> Option<Vec<usize>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Vec<usize>>(trimmed)
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+fn mobile_torrent_config(ipv4_only: bool, enable_utp: bool) -> TorrentEngineConfig {
+    TorrentEngineConfig {
+        enable_dht: Some(true),
+        enable_lsd: Some(true),
+        enable_upnp: Some(false),
+        enable_utp: Some(enable_utp),
+        ipv4_only: Some(ipv4_only),
+        peer_limit: Some(128),
+        concurrent_init_limit: Some(4),
+        default_trackers: Some(MOBILE_DEFAULT_TRACKERS.iter().map(|s| s.to_string()).collect()),
+        fastresume: Some(true),
+        ..Default::default()
+    }
 }
 
 #[derive(Serialize)]
@@ -148,18 +200,28 @@ pub extern "system" fn Java_com_qbrowse_android_nativecore_QBrowseNativeBridge_n
     if TORRENT_ENGINE.lock().is_some() {
         return JNI_TRUE;
     }
-    let res = RUNTIME.block_on(TorrentEngine::new(
-        PathBuf::from(out_s),
-        PathBuf::from(persist_s),
-        None,
-    ));
-    match res {
-        Ok(engine) => {
+    let out_path = PathBuf::from(out_s);
+    let persist_path = PathBuf::from(persist_s);
+
+    // Try dual-stack + uTP -> IPv4 + uTP -> IPv4 + TCP-only for restricted Android kernels.
+    let attempts = [
+        (false, true),
+        (true, true),
+        (true, false),
+    ];
+    for (ipv4_only, enable_utp) in attempts {
+        let cfg = mobile_torrent_config(ipv4_only, enable_utp);
+        let res = RUNTIME.block_on(TorrentEngine::new(
+            out_path.clone(),
+            persist_path.clone(),
+            Some(cfg),
+        ));
+        if let Ok(engine) = res {
             *TORRENT_ENGINE.lock() = Some(Arc::new(engine));
-            JNI_TRUE
+            return JNI_TRUE;
         }
-        Err(_) => JNI_FALSE,
     }
+    JNI_FALSE
 }
 
 #[no_mangle]
@@ -181,11 +243,7 @@ pub extern "system" fn Java_com_qbrowse_android_nativecore_QBrowseNativeBridge_n
         .unwrap_or_default();
         return to_jstring(&mut env, &resp);
     };
-    let out_opt = if out_s.is_empty() {
-        None
-    } else {
-        Some(out_s)
-    };
+    let out_opt = opt_non_empty(out_s);
     let resp = match RUNTIME.block_on(engine.add_magnet(&magnet_s, out_opt, None, false)) {
         Ok(item) => AddTorrentResp {
             ok: true,
@@ -200,6 +258,222 @@ pub extern "system" fn Java_com_qbrowse_android_nativecore_QBrowseNativeBridge_n
     };
     let json = serde_json::to_string(&resp).unwrap_or_default();
     to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_qbrowse_android_nativecore_QBrowseNativeBridge_nativeTorrentInspectMagnet(
+    mut env: JNIEnv,
+    _class: JClass,
+    magnet: JString,
+) -> jstring {
+    let magnet_s = jstr_to_string(&mut env, magnet);
+    let engine = TORRENT_ENGINE.lock().clone();
+    let Some(engine) = engine else {
+        let resp = serde_json::to_string(&InspectTorrentResp {
+            ok: false,
+            item: None,
+            error: Some("Torrent engine not initialized".to_string()),
+        })
+        .unwrap_or_default();
+        return to_jstring(&mut env, &resp);
+    };
+    let extra = AddTorrentExtraOpts {
+        list_only: true,
+        ..Default::default()
+    };
+    let resp = match RUNTIME.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(35),
+            engine.add_magnet_with_opts(&magnet_s, None, None, false, Some(extra)),
+        )
+        .await
+    }) {
+        Ok(Ok(item)) => InspectTorrentResp {
+            ok: true,
+            item: Some(item),
+            error: None,
+        },
+        Ok(Err(e)) => InspectTorrentResp {
+            ok: false,
+            item: None,
+            error: Some(e.to_string()),
+        },
+        Err(_) => InspectTorrentResp {
+            ok: false,
+            item: None,
+            error: Some("Metadata lookup timed out after 35s. You can still download all files directly.".to_string()),
+        },
+    };
+    let json = serde_json::to_string(&resp).unwrap_or_default();
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_qbrowse_android_nativecore_QBrowseNativeBridge_nativeTorrentInspectFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_path: JString,
+) -> jstring {
+    let path_s = jstr_to_string(&mut env, file_path);
+    let engine = TORRENT_ENGINE.lock().clone();
+    let Some(engine) = engine else {
+        let resp = serde_json::to_string(&InspectTorrentResp {
+            ok: false,
+            item: None,
+            error: Some("Torrent engine not initialized".to_string()),
+        })
+        .unwrap_or_default();
+        return to_jstring(&mut env, &resp);
+    };
+    let extra = AddTorrentExtraOpts {
+        list_only: true,
+        ..Default::default()
+    };
+    let resp = match RUNTIME.block_on(engine.add_torrent_file_with_opts(
+        Path::new(&path_s),
+        None,
+        None,
+        false,
+        Some(extra),
+    )) {
+        Ok(item) => InspectTorrentResp {
+            ok: true,
+            item: Some(item),
+            error: None,
+        },
+        Err(e) => InspectTorrentResp {
+            ok: false,
+            item: None,
+            error: Some(e.to_string()),
+        },
+    };
+    let json = serde_json::to_string(&resp).unwrap_or_default();
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_qbrowse_android_nativecore_QBrowseNativeBridge_nativeTorrentAddMagnetWithOptions(
+    mut env: JNIEnv,
+    _class: JClass,
+    magnet: JString,
+    output_dir: JString,
+    sub_folder: JString,
+    only_files_json: JString,
+    paused: jboolean,
+) -> jstring {
+    let magnet_s = jstr_to_string(&mut env, magnet);
+    let out_s = jstr_to_string(&mut env, output_dir);
+    let sub_s = jstr_to_string(&mut env, sub_folder);
+    let only_s = jstr_to_string(&mut env, only_files_json);
+    let engine = TORRENT_ENGINE.lock().clone();
+    let Some(engine) = engine else {
+        let resp = serde_json::to_string(&AddTorrentResp {
+            ok: false,
+            id: None,
+            error: Some("Torrent engine not initialized".to_string()),
+        })
+        .unwrap_or_default();
+        return to_jstring(&mut env, &resp);
+    };
+    let out_opt = opt_non_empty(out_s);
+    let only_files = parse_only_files_json(&only_s);
+    let extra = AddTorrentExtraOpts {
+        sub_folder: opt_non_empty(sub_s),
+        ..Default::default()
+    };
+    let resp = match RUNTIME.block_on(engine.add_magnet_with_opts(
+        &magnet_s,
+        out_opt,
+        only_files,
+        paused != JNI_FALSE,
+        Some(extra),
+    )) {
+        Ok(item) => AddTorrentResp {
+            ok: true,
+            id: Some(item.id),
+            error: None,
+        },
+        Err(e) => AddTorrentResp {
+            ok: false,
+            id: None,
+            error: Some(e.to_string()),
+        },
+    };
+    let json = serde_json::to_string(&resp).unwrap_or_default();
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_qbrowse_android_nativecore_QBrowseNativeBridge_nativeTorrentAddFileWithOptions(
+    mut env: JNIEnv,
+    _class: JClass,
+    file_path: JString,
+    output_dir: JString,
+    sub_folder: JString,
+    only_files_json: JString,
+    paused: jboolean,
+) -> jstring {
+    let path_s = jstr_to_string(&mut env, file_path);
+    let out_s = jstr_to_string(&mut env, output_dir);
+    let sub_s = jstr_to_string(&mut env, sub_folder);
+    let only_s = jstr_to_string(&mut env, only_files_json);
+    let engine = TORRENT_ENGINE.lock().clone();
+    let Some(engine) = engine else {
+        let resp = serde_json::to_string(&AddTorrentResp {
+            ok: false,
+            id: None,
+            error: Some("Torrent engine not initialized".to_string()),
+        })
+        .unwrap_or_default();
+        return to_jstring(&mut env, &resp);
+    };
+    let out_opt = opt_non_empty(out_s);
+    let only_files = parse_only_files_json(&only_s);
+    let extra = AddTorrentExtraOpts {
+        sub_folder: opt_non_empty(sub_s),
+        ..Default::default()
+    };
+    let resp = match RUNTIME.block_on(engine.add_torrent_file_with_opts(
+        Path::new(&path_s),
+        out_opt,
+        only_files,
+        paused != JNI_FALSE,
+        Some(extra),
+    )) {
+        Ok(item) => AddTorrentResp {
+            ok: true,
+            id: Some(item.id),
+            error: None,
+        },
+        Err(e) => AddTorrentResp {
+            ok: false,
+            id: None,
+            error: Some(e.to_string()),
+        },
+    };
+    let json = serde_json::to_string(&resp).unwrap_or_default();
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_qbrowse_android_nativecore_QBrowseNativeBridge_nativeTorrentUpdateOnlyFiles(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: jint,
+    only_files_json: JString,
+) -> jboolean {
+    let only_s = jstr_to_string(&mut env, only_files_json);
+    let Some(files) = parse_only_files_json(&only_s) else {
+        return JNI_FALSE;
+    };
+    let engine = TORRENT_ENGINE.lock().clone();
+    let Some(engine) = engine else {
+        return JNI_FALSE;
+    };
+    match RUNTIME.block_on(engine.update_only_files(id as usize, files)) {
+        Ok(_) => JNI_TRUE,
+        Err(_) => JNI_FALSE,
+    }
 }
 
 #[no_mangle]

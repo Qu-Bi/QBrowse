@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -75,9 +76,11 @@ fun DownloadsSheet(
     onSelectTab: (DownloadsTab) -> Unit,
     onSearchTorrent: (String) -> Unit = {},
     onAddMagnet: (String) -> Unit,
+    onPickTorrentFile: () -> Unit = {},
+    onInspectTorrent: (TorrentUiItem) -> Unit = {},
     onPauseTorrent: (Int) -> Unit,
     onResumeTorrent: (Int) -> Unit,
-    onDeleteTorrent: (Int) -> Unit,
+    onDeleteTorrent: (TorrentUiItem) -> Unit,
     onOpenDownloadedFile: (DownloadFileItem) -> Unit = {},
     onCancelDownload: (Long) -> Unit = {},
     onRetryDownload: (DownloadFileItem) -> Unit = {},
@@ -386,6 +389,20 @@ fun DownloadsSheet(
                                 .size(32.dp)
                                 .glassCard(
                                     shape = CircleShape,
+                                    backgroundColor = qColors.surfaceCard,
+                                    borderColor = qColors.uniformBorder,
+                                )
+                                .bounceClick { onPickTorrentFile() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = "Import .torrent file", tint = qColors.textPrimary, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .glassCard(
+                                    shape = CircleShape,
                                     backgroundColor = qColors.spaceAccent.copy(alpha = 0.20f),
                                     borderColor = qColors.spaceAccent.copy(alpha = 0.52f),
                                 )
@@ -422,7 +439,14 @@ fun DownloadsSheet(
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(torrents, key = { it.id }) { t ->
-                                val pct = if (t.totalBytes > 0L) (t.progressBytes.toFloat() / t.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                                val pct = if (t.finished) 1f else if (t.totalBytes > 0L) (t.progressBytes.toFloat() / t.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                                val statusLabel = torrentDisplayStatus(t)
+                                val statusColor = when (statusLabel) {
+                                    "Error" -> qColors.dangerRed
+                                    "Completed", "Seeding" -> qColors.shieldGreen
+                                    "Paused" -> qColors.textSecondary
+                                    else -> qColors.spaceAccent
+                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -431,6 +455,7 @@ fun DownloadsSheet(
                                             backgroundColor = qColors.surfaceCard,
                                             borderColor = qColors.uniformBorder,
                                         )
+                                        .bounceClick { onInspectTorrent(t) }
                                         .padding(12.dp),
                                 ) {
                                     Row(
@@ -448,15 +473,53 @@ fun DownloadsSheet(
                                             modifier = Modifier.weight(1f),
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text("${(pct * 100).toInt()}%", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (t.finished) "Done" else "${(pct * 100).toInt()}%",
+                                            color = statusColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(5.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .glassCard(
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    backgroundColor = statusColor.copy(alpha = 0.14f),
+                                                    borderColor = statusColor.copy(alpha = 0.42f),
+                                                )
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(statusLabel, color = statusColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        if (t.fileCount > 0) {
+                                            val incLabel = if (t.includedFileCount in 1 until t.fileCount) "${t.includedFileCount}/${t.fileCount}" else "${t.fileCount}"
+                                            StatusPillBadge("Files ($incLabel)")
+                                        }
+                                    }
+                                    if (!t.error.isNullOrBlank()) {
+                                        Spacer(Modifier.height(5.dp))
+                                        Text(
+                                            text = t.error,
+                                            color = qColors.dangerRed,
+                                            fontSize = 11.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                     Spacer(Modifier.height(6.dp))
-                                    DownloadSpeedGraph(samples = t.speedHistory, accentColor = qColors.spaceAccent)
-                                    Spacer(Modifier.height(6.dp))
+                                    if (!t.finished && !t.paused && t.speedHistory.isNotEmpty()) {
+                                        DownloadSpeedGraph(samples = t.speedHistory, accentColor = statusColor)
+                                        Spacer(Modifier.height(6.dp))
+                                    }
                                     LinearProgressIndicator(
                                         progress = { pct },
                                         modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
-                                        color = qColors.spaceAccent,
+                                        color = statusColor,
                                         trackColor = Color.White.copy(alpha = 0.08f),
                                     )
                                     Spacer(Modifier.height(6.dp))
@@ -465,8 +528,10 @@ fun DownloadsSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
+                                        val peersText = if (t.peersLive > 0) "${t.peersLive} peers" else "${t.peersLive}/${t.peersSeen} peers"
+                                        val etaText = if (!t.finished && !t.paused) formatTorrentEta(t.etaSeconds).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty() else ""
                                         Text(
-                                            text = "${formatBytes(t.progressBytes)} / ${formatBytes(t.totalBytes)} • ↓ ${formatSpeed(t.downloadSpeedBps)} • ${t.peersLive} peers",
+                                            text = "${formatBytes(t.progressBytes)} / ${formatBytes(t.totalBytes)} • ↓ ${formatSpeed(t.downloadSpeedBps)} • $peersText$etaText",
                                             color = qColors.textSecondary,
                                             fontSize = 11.sp,
                                             maxLines = 1,
@@ -485,7 +550,7 @@ fun DownloadsSheet(
                                                     modifier = Modifier.size(16.dp),
                                                 )
                                             }
-                                            IconButton(onClick = { onDeleteTorrent(t.id) }, modifier = Modifier.size(28.dp)) {
+                                            IconButton(onClick = { onDeleteTorrent(t) }, modifier = Modifier.size(28.dp)) {
                                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = qColors.dangerRed, modifier = Modifier.size(16.dp))
                                             }
                                         }

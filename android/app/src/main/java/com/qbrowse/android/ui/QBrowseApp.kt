@@ -475,6 +475,15 @@ fun QBrowseApp(
         if (uri != null) viewModel.importQSyncAvatarUri(uri)
     }
 
+    val torrentFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.openTorrentFileSetup(uri)
+    }
+
+    var inspectingTorrentId by remember { mutableStateOf<Int?>(null) }
+    var deletingTorrent by remember { mutableStateOf<com.qbrowse.android.model.TorrentUiItem?>(null) }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -587,6 +596,9 @@ fun QBrowseApp(
                 state.webContextMenu != null ||
                 state.pendingSaveCredential != null ||
                 state.pendingDownload != null ||
+                state.pendingTorrentSetup != null ||
+                inspectingTorrentId != null ||
+                deletingTorrent != null ||
                 (state.appUpdateState.showModal && state.appUpdateState.availableUpdate != null) ||
                 activeWebPrompt != null ||
                 activeExtensionPopup != null ||
@@ -1848,9 +1860,13 @@ fun QBrowseApp(
                                 viewModel.navigateActiveTab("!t $q")
                             },
                             onAddMagnet = { viewModel.addMagnetTorrent(it) },
+                            onPickTorrentFile = {
+                                torrentFilePickerLauncher.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
+                            },
+                            onInspectTorrent = { inspectingTorrentId = it.id },
                             onPauseTorrent = { viewModel.pauseTorrent(it) },
                             onResumeTorrent = { viewModel.resumeTorrent(it) },
-                            onDeleteTorrent = { viewModel.deleteTorrent(it) },
+                            onDeleteTorrent = { deletingTorrent = it },
                             onOpenDownloadedFile = { item -> openDownloadedFile(item.id, item.fileName) },
                             onCancelDownload = { viewModel.cancelStandardDownload(it) },
                             onRetryDownload = { viewModel.retryStandardDownload(it) },
@@ -2872,6 +2888,55 @@ fun QBrowseApp(
                             )
                         }
                     }
+                }
+
+                // Torrent Setup / File Selection Dialog
+                state.pendingTorrentSetup?.let { setup ->
+                    com.qbrowse.android.ui.sheets.TorrentSetupDialog(
+                        setup = setup,
+                        hazeState = activeModalHaze,
+                        onToggleFile = { viewModel.togglePendingTorrentFile(it) },
+                        onSetSelectedFiles = { viewModel.setPendingTorrentSelectedFiles(it) },
+                        onSubFolderChanged = { viewModel.setPendingTorrentSubFolder(it) },
+                        onToggleStartPaused = { viewModel.setPendingTorrentStartPaused(it) },
+                        onConfirm = { fallback -> viewModel.confirmPendingTorrentSetup(downloadAllFallback = fallback) },
+                        onDismiss = { viewModel.dismissPendingTorrentSetup() },
+                    )
+                }
+
+                // Torrent Files Inspector & Mid-Download File Selector
+                inspectingTorrentId?.let { tid ->
+                    val torrent = state.torrents.firstOrNull { it.id == tid }
+                    if (torrent == null) {
+                        inspectingTorrentId = null
+                    } else {
+                        com.qbrowse.android.ui.sheets.TorrentFilesDialog(
+                            torrent = torrent,
+                            hazeState = activeModalHaze,
+                            onSaveOnlyFiles = { indices -> viewModel.updateTorrentOnlyFiles(torrent.id, indices) },
+                            onOpenFile = { tf ->
+                                val ok = com.qbrowse.android.data.TorrentForegroundController.openTorrentFile(
+                                    context,
+                                    torrent.outputFolder,
+                                    tf.name,
+                                )
+                                if (!ok) viewModel.showToast("Could not open file")
+                            },
+                            onExportToDownloads = { viewModel.exportTorrentToPublicDownloads(torrent) },
+                            onDismiss = { inspectingTorrentId = null },
+                        )
+                    }
+                }
+
+                // Torrent Delete Confirmation Dialog (Keep Files vs Delete Files)
+                deletingTorrent?.let { torrent ->
+                    com.qbrowse.android.ui.sheets.TorrentDeleteDialog(
+                        torrent = torrent,
+                        hazeState = activeModalHaze,
+                        onRemoveOnly = { viewModel.deleteTorrent(torrent.id, deleteFiles = false) },
+                        onDeleteWithFiles = { viewModel.deleteTorrent(torrent.id, deleteFiles = true) },
+                        onDismiss = { deletingTorrent = null },
+                    )
                 }
 
                 // Burn Site Animated Ember Wipe Overlay
