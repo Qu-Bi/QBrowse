@@ -1368,9 +1368,12 @@ if (perfMode !== 'eco' && hostTotalMemGB > 8.5) {
 }
 app.commandLine.appendSwitch('disable-features', Array.from(disabledChromiumFeatures).join(','));
 
-// Hardware parallel raster threads tuned to host CPU topology (capped to avoid excess GPU tile pool RAM)
+// Hardware parallel raster threads tuned to host CPU topology & RAM (capped at 2 on <= 8.5 GiB / Eco to reduce UMA tile-pool RAM)
 const cpuCount = Array.isArray(os.cpus()) && os.cpus().length ? os.cpus().length : 4;
-app.commandLine.appendSwitch('num-raster-threads', String(Math.max(2, Math.min(4, Math.floor(cpuCount / 2)))));
+const rasterThreads = (perfMode === 'eco' || hostTotalMemGB <= 8.5)
+    ? 2
+    : Math.max(2, Math.min(4, Math.floor(cpuCount / 2)));
+app.commandLine.appendSwitch('num-raster-threads', String(rasterThreads));
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'default_public_interface_only');
 
@@ -1452,13 +1455,18 @@ if (isFlagOn('strict-origin-isolation', false)) app.commandLine.appendSwitch('si
 if (isFlagOn('disable-hyperlink-auditing', true)) app.commandLine.appendSwitch('no-pings');
 
 // Discrete High-Performance GPU & bounded GPU tile cache (Windows only — Linux Mesa/NVIDIA & macOS Metal manage VRAM natively)
-if (process.platform === 'win32' && perfMode !== 'eco' && isFlagOn('prefer-high-performance-gpu', true)) {
+if (
+    process.platform === 'win32' &&
+    perfMode !== 'eco' &&
+    (userFlags['prefer-high-performance-gpu'] === 'enabled' || (hostTotalMemGB > 8.5 && isFlagOn('prefer-high-performance-gpu', true)))
+) {
     app.commandLine.appendSwitch('force_high_performance_gpu');
 }
 
 if (process.platform === 'win32' && perfMode !== 'ultra') {
     app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384');
-    app.commandLine.appendSwitch('force-gpu-mem-available-mb', perfMode === 'eco' ? '128' : '256');
+    const gpuMemLimitMB = perfMode === 'eco' ? '128' : (hostTotalMemGB <= 8.5 ? '160' : '256');
+    app.commandLine.appendSwitch('force-gpu-mem-available-mb', gpuMemLimitMB);
 }
 
 // Allow Chromium background throttling for occluded/hidden background tabs (mainWindow stays unthrottled)
@@ -4053,11 +4061,6 @@ function setupSessionDeviceHandlers(sess) {
 
 // Hardware-Aware Chromium Performance Flags
 try {
-    const cpuCores = os.cpus()?.length || 4;
-
-    // Multithreaded rasterization based on available physical/logical CPU cores
-    app.commandLine.appendSwitch('num-raster-threads', String(Math.min(4, Math.max(1, Math.floor(cpuCores / 2)))));
-
     // Chromium Back-Forward Cache (bfcache) flag (disabled on <= 8.5 GiB hosts and eco mode unless explicitly enabled)
     if (shouldEnableBfcache) {
         app.commandLine.appendSwitch('back-forward-cache', 'enabled');

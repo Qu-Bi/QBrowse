@@ -15,8 +15,24 @@ function getAppConfigSnapshot() {
         const ui = useUIStore.getState();
         const tabsState = useTabStore.getState();
         const extState = useExtensionStore?.getState?.();
-        const allTabs = Object.values(tabsState?.tabsBySpace || {}).flat();
-        const sleepingTabs = allTabs.filter((t) => t?.isSleeping).length;
+        const tabLists = [
+            tabsState?.privateTabs || [],
+            tabsState?.workTabs || [],
+            tabsState?.ghostTabs || [],
+            tabsState?.torTabs || [],
+            ...Object.values(tabsState?.customSpaceTabs || {})
+        ];
+        const seenIds = new Set();
+        const allTabs = [];
+        for (const list of tabLists) {
+            if (!Array.isArray(list)) continue;
+            for (const tab of list) {
+                if (!tab || (tab.id && seenIds.has(tab.id))) continue;
+                if (tab.id) seenIds.add(tab.id);
+                allTabs.push(tab);
+            }
+        }
+        const sleepingTabs = allTabs.filter((t) => Boolean(t?.suspended)).length;
         const s = ui?.settings || {};
         return {
             performanceMode: ui?.performanceMode || s.performanceMode || 'auto',
@@ -25,10 +41,12 @@ function getAppConfigSnapshot() {
             glassEnabled: s.glassEnabled !== false,
             wallpaperType: s.wallpaperType || 'preset',
             wallpaperBlur: s.wallpaperBlur ?? 0,
+            blurWallpaper: Boolean(s.blurWallpaper),
             tabLayout: s.tabLayout || 'sidebar',
             sidebarStyle: s.sidebarStyle || 'classic',
             tabCount: allTabs.length,
             sleepingTabCount: sleepingTabs,
+            liveWebviewCount: typeof document !== 'undefined' ? document.getElementsByTagName('webview').length : 0,
             extensionsCount: Array.isArray(extState?.extensions) ? extState.extensions.length : 0,
             adblockEnabled: s.adblockEnabled !== false,
             torEnabled: Boolean(s.torEnabled),
@@ -126,14 +144,22 @@ export function startRendererPerfCollector({ onLiveUpdate } = {}) {
 
     const hasLoaf = registerObserver('long-animation-frame', {}, (list) => {
         for (const entry of list.getEntries()) {
-            const firstScript = Array.isArray(entry.scripts) && entry.scripts.length > 0 ? entry.scripts[0] : null;
+            const scripts = Array.isArray(entry.scripts) ? entry.scripts : [];
+            const firstScript = scripts.length > 0 ? scripts[0] : null;
+            const scriptCount = scripts.length;
+            const scriptMs = scripts.reduce((sum, sc) => sum + (Number(sc?.duration) || 0), 0);
+            const dur = Number(entry.duration) || 0;
+            const renderMs = entry.renderStart ? Math.max(0, (entry.startTime + dur) - entry.renderStart) : 0;
             loafs.push({
                 ts: Date.now(),
                 type: 'loaf',
-                durationMs: entry.duration || 0,
+                durationMs: dur,
                 blockingMs: entry.blockingDuration || 0,
-                file: sanitizeChunkFile(firstScript?.sourceURL || ''),
-                fn: firstScript?.sourceFunctionName || 'anonymous',
+                renderMs,
+                scriptMs,
+                scriptCount,
+                file: scriptCount === 0 ? 'compositor-or-render' : sanitizeChunkFile(firstScript?.sourceURL || ''),
+                fn: scriptCount === 0 ? 'render/paint/gpu' : (firstScript?.sourceFunctionName || 'anonymous'),
                 invoker: firstScript?.invoker || '',
             });
             if (loafs.length > 80) loafs.shift();
@@ -222,8 +248,13 @@ export function startRendererPerfCollector({ onLiveUpdate } = {}) {
             : 0;
 
         let activeAnimations = 0;
+        let runningAnimations = 0;
         try {
-            activeAnimations = typeof document.getAnimations === 'function' ? document.getAnimations().length : 0;
+            const anims = typeof document.getAnimations === 'function' ? document.getAnimations() : [];
+            activeAnimations = anims.length;
+            for (let i = 0; i < anims.length; i++) {
+                if (anims[i]?.playState === 'running') runningAnimations += 1;
+            }
         } catch (_) {}
 
         const batch = {
@@ -236,6 +267,7 @@ export function startRendererPerfCollector({ onLiveUpdate } = {}) {
             errors,
             domNodes: document.getElementsByTagName('*').length,
             activeAnimations,
+            runningAnimations,
             webviewCount: document.getElementsByTagName('webview').length,
             jsHeapMB,
             storeUpdatesPerSec: storeUpdateCounter / elapsedSec,

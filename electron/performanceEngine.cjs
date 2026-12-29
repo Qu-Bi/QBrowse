@@ -119,6 +119,7 @@ function detectHardwareProfile(gpuInfo = null, isOnBattery = false) {
         activeTier,
         isOnBattery,
         isSoftwareGpu,
+        isDedicatedGpu,
         mode: currentSettings.mode,
         tabSleepTimeoutMinutes: finalSleepTimeout,
         reduceVisualsOnEco,

@@ -8,7 +8,10 @@ import {
   isWebviewBackedUrl,
   selectTabsToSuspendForLiveLimit,
   evaluateMemoryPressure,
-  shouldDisableBackgroundEcoQos
+  shouldDisableBackgroundEcoQos,
+  isLowRamIgpuHost,
+  getAdaptiveRasterThreads,
+  getAdaptiveGpuMemLimitMB
 } from '../src/utils/performanceHelpers.js';
 
 let passed = 0;
@@ -224,6 +227,28 @@ test('shouldDisableBackgroundEcoQos keeps EcoQoS on <= 8.5 GiB laptops and Eco m
   assert.equal(shouldDisableBackgroundEcoQos({ totalMemGB: 16.0, perfMode: 'eco' }), false);
   assert.equal(shouldDisableBackgroundEcoQos({ totalMemGB: 16.0, perfMode: 'balanced' }), true);
   assert.equal(shouldDisableBackgroundEcoQos({ totalMemGB: 32.0, perfMode: 'ultra' }), true);
+});
+
+test('isLowRamIgpuHost matches only <= 8.5 GiB hosts without a dedicated GPU', () => {
+  assert.equal(isLowRamIgpuHost({ totalMemGB: 7.7, isDedicatedGpu: false }), true);
+  assert.equal(isLowRamIgpuHost({ totalMemGB: 8.5, isDedicatedGpu: false }), true);
+  assert.equal(isLowRamIgpuHost({ totalMemGB: 7.7, isDedicatedGpu: true }), false);
+  assert.equal(isLowRamIgpuHost({ totalMemGB: 16.0, isDedicatedGpu: false }), false);
+  assert.equal(isLowRamIgpuHost({ totalMemGB: 32.0, isDedicatedGpu: true }), false);
+  assert.equal(isLowRamIgpuHost(null), false);
+  assert.equal(isLowRamIgpuHost({}), false);
+});
+
+test('getAdaptiveRasterThreads and getAdaptiveGpuMemLimitMB scale cleanly', () => {
+  assert.equal(getAdaptiveRasterThreads({ cpuCores: 8, totalMemGB: 7.7, perfMode: 'balanced' }), 2);
+  assert.equal(getAdaptiveRasterThreads({ cpuCores: 12, totalMemGB: 16.0, perfMode: 'eco' }), 2);
+  assert.equal(getAdaptiveRasterThreads({ cpuCores: 8, totalMemGB: 16.0, perfMode: 'balanced' }), 4);
+  assert.equal(getAdaptiveRasterThreads({ cpuCores: 4, totalMemGB: 16.0, perfMode: 'balanced' }), 2);
+
+  assert.equal(getAdaptiveGpuMemLimitMB({ totalMemGB: 7.7, perfMode: 'balanced' }), 160);
+  assert.equal(getAdaptiveGpuMemLimitMB({ totalMemGB: 7.7, perfMode: 'eco' }), 128);
+  assert.equal(getAdaptiveGpuMemLimitMB({ totalMemGB: 16.0, perfMode: 'balanced' }), 256);
+  assert.equal(getAdaptiveGpuMemLimitMB({ totalMemGB: 16.0, perfMode: 'ultra' }), null);
 });
 
 console.log(`All ${passed} performance helper tests passed.`);

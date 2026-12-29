@@ -220,3 +220,38 @@ export function evaluateMemoryPressure({ totalMemMB, freeMemMB, totalQBrowseMB }
 export function shouldDisableBackgroundEcoQos({ totalMemGB, perfMode = 'auto' } = {}) {
     return perfMode !== 'eco' && (!Number.isFinite(totalMemGB) || totalMemGB <= 0 || totalMemGB > LOW_MEMORY_HOST_THRESHOLD_GB);
 }
+
+/**
+ * Returns true for low-RAM hosts (<= 8.5 GiB) without a dedicated GPU (integrated GPU / UMA).
+ * Used to gently calm idle 60Hz pulse/ping loops inside persistent glass chrome without
+ * touching animations or Liquid Glass on capable machines.
+ */
+export function isLowRamIgpuHost(hardwareProfile) {
+    if (!hardwareProfile || typeof hardwareProfile !== 'object') return false;
+    const totalMemGB = Number(hardwareProfile.totalMemGB);
+    return Number.isFinite(totalMemGB) && totalMemGB > 0 && totalMemGB <= LOW_MEMORY_HOST_THRESHOLD_GB && !hardwareProfile.isDedicatedGpu;
+}
+
+/**
+ * Returns the bounded Chromium raster thread count for the host topology.
+ * Caps at 2 threads on <= 8.5 GiB or Eco mode to reduce UMA tile-pool RAM overhead.
+ */
+export function getAdaptiveRasterThreads({ cpuCores, totalMemGB, perfMode = 'auto' } = {}) {
+    const cores = Number.isFinite(cpuCores) && cpuCores > 0 ? cpuCores : 4;
+    if (perfMode === 'eco' || (Number.isFinite(totalMemGB) && totalMemGB > 0 && totalMemGB <= LOW_MEMORY_HOST_THRESHOLD_GB)) {
+        return 2;
+    }
+    return Math.max(2, Math.min(4, Math.floor(cores / 2)));
+}
+
+/**
+ * Returns the GPU memory cap (MB) for Windows Chromium switches, or `null` when uncapped (Ultra).
+ */
+export function getAdaptiveGpuMemLimitMB({ totalMemGB, perfMode = 'auto' } = {}) {
+    if (perfMode === 'ultra') return null;
+    if (perfMode === 'eco') return 128;
+    if (Number.isFinite(totalMemGB) && totalMemGB > 0 && totalMemGB <= LOW_MEMORY_HOST_THRESHOLD_GB) {
+        return 160;
+    }
+    return 256;
+}

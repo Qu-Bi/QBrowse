@@ -269,7 +269,7 @@ export default function HomepageOmnibox({
                 }}
                 className={`group relative w-full rounded-[2rem] p-5 flex items-center gap-4 transition-all duration-300 ${!isTypingOrActive && !isDropdownVisible ? 'hover:scale-[1.015]' : ''} border antialiased ${
                     isTor
-                        ? 'bg-purple-950/40 border-purple-500/30 hover:border-purple-400/60 backdrop-blur-3xl text-white'
+                        ? 'bg-purple-950/55 border-purple-500/35 hover:border-purple-400/60 text-white'
                         : isDark
                             ? 'liquid-pill-dark hover:border-accent/60 text-white'
                             : 'liquid-pill-bright hover:border-accent/60 text-zinc-900'

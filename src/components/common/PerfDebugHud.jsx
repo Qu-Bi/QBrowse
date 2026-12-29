@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Activity, ChevronDown, ChevronUp, Download, Flag } from 'lucide-react';
 import useUIStore from '../../store/useUIStore';
@@ -55,7 +55,7 @@ export default function PerfDebugHud() {
         };
     }, []);
 
-    const handleMarkLag = async () => {
+    const handleMarkLag = useCallback(async () => {
         if (!collectorRef.current) return;
         try {
             const res = await collectorRef.current.triggerLagMark('User marked stutter');
@@ -66,9 +66,9 @@ export default function PerfDebugHud() {
                 useUIStore.getState().showToast?.(`Lag spike #${res.lagMarkCount} recorded`);
             }
         } catch (_) {}
-    };
+    }, []);
 
-    const handleExport = async () => {
+    const handleExport = useCallback(async () => {
         if (isExporting || !window.electronAPI?.perfDebugExportReport) return;
         setIsExporting(true);
         try {
@@ -86,7 +86,7 @@ export default function PerfDebugHud() {
         } finally {
             setIsExporting(false);
         }
-    };
+    }, [isExporting]);
 
     useEffect(() => {
         if (!status?.enabled) return;
@@ -101,7 +101,7 @@ export default function PerfDebugHud() {
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    });
+    }, [status?.enabled, handleMarkLag, handleExport]);
 
     if (!status?.enabled || typeof document === 'undefined') {
         return null;
@@ -121,7 +121,7 @@ export default function PerfDebugHud() {
             className={`fixed bottom-4 right-4 z-[99995] rounded-2xl px-2.5 py-1.5 flex items-center gap-2 text-[11px] font-medium select-none animate-fade-in ${getLiquidGlassSurfaceClasses(isBright)}`}
             style={getLiquidGlassInlineStyle(isBright)}
         >
-            <span className={`w-2 h-2 rounded-full shrink-0 animate-pulse ${dotColor}`} />
+            <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
             <span className="font-mono tabular-nums flex items-center gap-1.5">
                 <Activity size={12} className="text-accent shrink-0" />
                 <span>{liveFps > 0 ? `${liveFps} FPS` : 'REC'}</span>

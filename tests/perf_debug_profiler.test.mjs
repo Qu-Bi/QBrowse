@@ -175,12 +175,36 @@ test('exportReport writes valid JSON report and prunes old log files', async () 
     try {
         const p = createPerfDebugProfiler({ app: fakeApp, enabledOverride: true });
         await p.start({ userDataDir: tmp });
+        p.ingestRendererBatch({
+            fps: 55,
+            low1Fps: 30,
+            activeAnimations: 24,
+            runningAnimations: 3,
+            loafs: [
+                {
+                    ts: Date.now(),
+                    type: 'loaf',
+                    durationMs: 140,
+                    blockingMs: 0,
+                    renderMs: 128.5,
+                    scriptMs: 0,
+                    scriptCount: 0,
+                    file: 'compositor-or-render',
+                    fn: 'render/paint/gpu',
+                },
+            ],
+        });
         const afterPrune = (await fs.readdir(logsDir)).filter((n) => n.endsWith('.jsonl'));
         assert.equal(afterPrune.length <= 1, true);
 
         const exp = await p.exportReport({ toDesktop: true, revealInExplorer: false });
         assert.equal(exp.ok, true);
         assert.equal(fsSync.existsSync(exp.path), true);
+        const exported = JSON.parse(await fs.readFile(exp.path, 'utf8'));
+        assert.equal(exported.loafs[0].renderMs, 128.5);
+        assert.equal(exported.loafs[0].scriptMs, 0);
+        assert.equal(exported.loafs[0].scriptCount, 0);
+        assert.equal(exported.loafs[0].file, 'compositor-or-render');
         p.stopAndFinalize();
     } finally {
         await fs.rm(tmp, { recursive: true, force: true });

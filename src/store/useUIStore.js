@@ -19,6 +19,7 @@ import {
 } from '../utils/experiencePresets.js';
 import { getNextZoomStep, MIN_ZOOM, MAX_ZOOM, DEFAULT_ZOOM } from '../utils/zoomSteps.js';
 import { normalizeZoomHost, resolveZoomForUrl } from '../utils/zoomHelpers.js';
+import { isLowRamIgpuHost } from '../utils/performanceHelpers.js';
 import { applyAppFont } from '../utils/appFontManager.js';
 import { applyTextHighlightToDocument } from '../utils/textHighlight.js';
 import {
@@ -76,13 +77,16 @@ let unsubscribePerformanceProfile = null;
 export const shouldOptimizeEcoVisuals = (tier, reduceVisualsOnEco) =>
     tier === 'eco' && reduceVisualsOnEco !== false;
 
-const applyPerformanceDom = (tier, reduceVisualsOnEco, uiGlassBlur) => {
+const applyPerformanceDom = (tier, reduceVisualsOnEco, uiGlassBlur, hardwareProfile = null) => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     const resolvedTier = tier || 'balanced';
     const optimizeVisuals = shouldOptimizeEcoVisuals(resolvedTier, reduceVisualsOnEco);
     root.dataset.performanceTier = resolvedTier;
     root.dataset.ecoVisuals = optimizeVisuals ? 'true' : 'false';
+    if (hardwareProfile && typeof hardwareProfile === 'object') {
+        root.classList.toggle('low-ram-gpu', isLowRamIgpuHost(hardwareProfile));
+    }
 
     if (optimizeVisuals) {
         root.classList.add('eco-mode');
@@ -4855,7 +4859,7 @@ const useUIStore = create((set, get) => ({
           reduceVisualsOnEco: reducePref,
           bfcacheEnabled: profile.bfcacheEnabled !== false
         });
-        applyPerformanceDom(activeTier, reducePref, get().settings?.uiGlassBlur);
+        applyPerformanceDom(activeTier, reducePref, get().settings?.uiGlassBlur, profile);
       };
 
       const profile = await window.electronAPI.getHardwareProfile();
@@ -4897,7 +4901,7 @@ const useUIStore = create((set, get) => ({
         hardwareProfile: updatedProfile || get().hardwareProfile
       });
 
-      applyPerformanceDom(activeTier, reduceVisualsOnEco, get().settings?.uiGlassBlur);
+      applyPerformanceDom(activeTier, reduceVisualsOnEco, get().settings?.uiGlassBlur, updatedProfile || get().hardwareProfile);
       return activeTier;
     } catch (e) {
       console.warn('[PerformanceProfile] Mode change error:', e);
@@ -4953,7 +4957,7 @@ const useUIStore = create((set, get) => ({
     const nextEnabled = Boolean(enabled);
     // Apply optimistically so toggling visuals responds instantaneously
     set({ reduceVisualsOnEco: nextEnabled });
-    applyPerformanceDom(get().activePerformanceTier, nextEnabled, get().settings?.uiGlassBlur);
+    applyPerformanceDom(get().activePerformanceTier, nextEnabled, get().settings?.uiGlassBlur, get().hardwareProfile);
     try {
       if (window.electronAPI?.setPerformanceSettings) {
         const updated = await window.electronAPI.setPerformanceSettings({ reduceVisualsOnEco: nextEnabled });
@@ -4964,7 +4968,7 @@ const useUIStore = create((set, get) => ({
           activePerformanceTier: resolvedTier,
           hardwareProfile: updated || get().hardwareProfile
         });
-        applyPerformanceDom(resolvedTier, resolvedPref, get().settings?.uiGlassBlur);
+        applyPerformanceDom(resolvedTier, resolvedPref, get().settings?.uiGlassBlur, updated || get().hardwareProfile);
       }
     } catch (e) {
       console.warn('[PerformanceProfile] Visual setting error:', e);

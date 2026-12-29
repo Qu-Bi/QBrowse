@@ -10,13 +10,13 @@
 }
 
 @theme {
-  --animate-pop-in: popIn 0.4s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+  --animate-pop-in: popIn 0.4s cubic-bezier(0.32, 0.72, 0, 1) backwards;
   --animate-pop-out: popOut 0.3s cubic-bezier(0.32, 0.72, 0, 1) forwards;
-  --animate-fade-in: fadeIn 0.2s ease-out forwards;
+  --animate-fade-in: fadeIn 0.2s ease-out backwards;
   --animate-fade-out: fadeOut 0.2s ease-in forwards;
-  --animate-slide-down-fade: slideDownFade 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  --animate-slide-down-fade: slideDownFade 0.3s cubic-bezier(0.16, 1, 0.3, 1) backwards;
   --animate-slide-up-fade-out: slideUpFadeOut 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  --animate-modal-spring: modalSpring 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+  --animate-modal-spring: modalSpring 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275) backwards;
   --animate-modal-spring-out: modalSpringOut 0.25s cubic-bezier(0.6, -0.28, 0.735, 0.045) forwards;
 
   @keyframes popIn {
@@ -242,7 +242,7 @@ h1.text-\[8rem\].font-black.tracking-tighter {
 }
 
 .animate-pop-in, .animate-slide-down-fade {
-  animation: popInSpring 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: popInSpring 0.22s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .animate-pop-out, .animate-slide-up-fade-out {
@@ -473,8 +473,7 @@ html.is-window-resizing #qbrowse-extensions-hub {
 }
 
 .animate-tab-fade {
-  animation: tabFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity;
+  animation: tabFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 @keyframes qbrowsePaneFadeIn {
@@ -1039,7 +1038,6 @@ aside#qbrowse-sidebar.is-hidden {
               color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
               transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
               opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1) !important;
-  will-change: transform, background-color, border-color, box-shadow, max-height, opacity;
 }
 
 .sidebar-tab-item:hover {
@@ -1063,7 +1061,7 @@ aside#qbrowse-sidebar.is-hidden {
 }
 
 .animate-pin-in {
-  animation: pinInSpring 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: pinInSpring 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes splitPanePopIn {
@@ -1078,7 +1076,7 @@ aside#qbrowse-sidebar.is-hidden {
 }
 
 .animate-split-pane-in {
-  animation: splitPanePopIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: splitPanePopIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes splitGroupMerge {
@@ -1093,7 +1091,7 @@ aside#qbrowse-sidebar.is-hidden {
 }
 
 .animate-split-group {
-  animation: splitGroupMerge 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: splitGroupMerge 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes splitRowRise {
@@ -1108,7 +1106,7 @@ aside#qbrowse-sidebar.is-hidden {
 }
 
 .animate-split-row {
-  animation: splitRowRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: splitRowRise 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Desktop Sidebar Tab Folder Spring & Accordion Motion */
@@ -1248,8 +1246,7 @@ aside#qbrowse-sidebar.is-hidden {
 }
 
 .animate-wallpaper-fade {
-  animation: wallpaperCrossfade 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: opacity, transform;
+  animation: wallpaperCrossfade 0.65s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 /* =========================================================
@@ -1823,6 +1820,20 @@ html.eco-mode:not(.a11y-reduced-motion) [class*="animate-"] {
 html.eco-mode:not(.a11y-reduced-motion) .animate-dissolve-out {
   animation-duration: 0.10s !important;
   filter: none !important;
+}
+
+/* Calm continuous 60Hz idle pulse/ping loops inside persistent Liquid Glass chrome
+   on Eco mode and <= 8.5 GiB iGPU hosts (leaves full glass blur, hover/modal springs,
+   and active spin loaders completely intact; untouched on > 8.5 GiB or dGPU hosts). */
+html.eco-mode aside#qbrowse-sidebar .animate-pulse,
+html.eco-mode aside#qbrowse-sidebar .animate-ping,
+html.eco-mode header .animate-pulse,
+html.eco-mode header .animate-ping,
+html.low-ram-gpu aside#qbrowse-sidebar .animate-pulse,
+html.low-ram-gpu aside#qbrowse-sidebar .animate-ping,
+html.low-ram-gpu header .animate-pulse,
+html.low-ram-gpu header .animate-ping {
+  animation: none !important;
 }
 
 /* Ultra Mode: Maximum GPU visual fidelity & deep liquid refraction */

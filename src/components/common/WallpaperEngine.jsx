@@ -4,7 +4,17 @@ import useTabStore from '../../store/useTabStore';
 import { isVideoWallpaper, isGifWallpaper, isLiveWallpaper } from '../../utils/wallpaperHelpers';
 import { loadGifData, computeGifTransitionTimings, startGifLoopTransitions } from '../../utils/gifParser';
 
-const DEFAULT_STOCK_WALLPAPER = 'https://images.unsplash.com/photo-1604871000636-074fa5117945?q=80&w=2564&auto=format&fit=crop';
+function getDefaultStockWallpaperUrl() {
+    if (typeof window !== 'undefined') {
+        const physicalWidth = (window.screen?.width || 1920) * (window.devicePixelRatio || 1);
+        if (physicalWidth <= 1920) {
+            return 'https://images.unsplash.com/photo-1604871000636-074fa5117945?q=80&w=1920&auto=format&fit=crop';
+        }
+    }
+    return 'https://images.unsplash.com/photo-1604871000636-074fa5117945?q=80&w=2564&auto=format&fit=crop';
+}
+
+const DEFAULT_STOCK_WALLPAPER = getDefaultStockWallpaperUrl();
 
 /**
  * WallpaperEngine handles rendering, crossfading, pausing, and hardware optimization
@@ -58,6 +68,8 @@ function WallpaperEngine() {
 
     const [currentUrl, setCurrentUrl] = useState(activeWallpaper);
     const [exitingUrl, setExitingUrl] = useState(null);
+    const [preblurredUrl, setPreblurredUrl] = useState(null);
+    const preblurredBlobUrlRef = useRef(null);
 
     // Pausing states for live media (Videos & GIFs)
     // Authoritative OS window focus/minimize/visibility comes from useUIStore (driven by Electron BrowserWindow events)
@@ -597,6 +609,99 @@ function WallpaperEngine() {
         : baseVisualFilter;
     const visualTransform = (blurWallpaper && wallpaperBlur > 0) ? 'scale(1.05)' : 'scale(1)';
 
+    // Pre-blur static wallpapers once to an offscreen canvas so the GPU does not
+    // recompute a fullscreen Gaussian blur under backdrop-filter on every frame.
+    // Falls back silently to CSS `visualFilter` on any CORS / canvas failure.
+    useEffect(() => {
+        const revokePrev = () => {
+            if (preblurredBlobUrlRef.current) {
+                try { URL.revokeObjectURL(preblurredBlobUrlRef.current); } catch (_) {}
+                preblurredBlobUrlRef.current = null;
+            }
+        };
+
+        if (isCurrentVideo || isCurrentGif || !blurWallpaper || !(wallpaperBlur > 0) || !currentUrl) {
+            revokePrev();
+            setPreblurredUrl(null);
+            return undefined;
+        }
+
+        let cancelled = false;
+        let resizeTimer = null;
+
+        const buildPreblurred = () => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+                if (cancelled) return;
+                try {
+                    const cw = Math.max(320, Math.min(960, Math.round(window.innerWidth * 0.5)));
+                    const ch = Math.max(180, Math.min(540, Math.round(window.innerHeight * 0.5)));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = cw;
+                    canvas.height = ch;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx || typeof ctx.filter !== 'string') return;
+
+                    const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+                    const canvasRatio = cw / Math.max(1, ch);
+                    let dw, dh, dx, dy;
+                    const bleed = 1.05;
+                    if (imgRatio > canvasRatio) {
+                        dh = ch * bleed;
+                        dw = dh * imgRatio;
+                    } else {
+                        dw = cw * bleed;
+                        dh = dw / imgRatio;
+                    }
+                    dx = (cw - dw) / 2;
+                    dy = (ch - dh) / 2;
+
+                    const scaledBlur = Math.max(1, Math.round(wallpaperBlur * 0.5 * 10) / 10);
+                    ctx.filter = `${baseVisualFilter} blur(${scaledBlur}px)`;
+                    ctx.drawImage(img, dx, dy, dw, dh);
+
+                    canvas.toBlob((blob) => {
+                        if (cancelled || !blob) return;
+                        const nextUrl = URL.createObjectURL(blob);
+                        revokePrev();
+                        preblurredBlobUrlRef.current = nextUrl;
+                        setPreblurredUrl(nextUrl);
+                    }, 'image/jpeg', 0.88);
+                } catch (_) {
+                    if (!cancelled) {
+                        revokePrev();
+                        setPreblurredUrl(null);
+                    }
+                }
+            };
+            img.onerror = () => {
+                if (!cancelled) {
+                    revokePrev();
+                    setPreblurredUrl(null);
+                }
+            };
+            img.src = currentUrl;
+        };
+
+        buildPreblurred();
+
+        const handleResize = () => {
+            if (resizeTimer) clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(() => {
+                if (!cancelled) buildPreblurred();
+            }, 250);
+        };
+        window.addEventListener('resize', handleResize);
+
+        return () => {
+            cancelled = true;
+            if (resizeTimer) clearTimeout(resizeTimer);
+            window.removeEventListener('resize', handleResize);
+            revokePrev();
+        };
+    }, [currentUrl, isCurrentVideo, isCurrentGif, blurWallpaper, wallpaperBlur, baseVisualFilter]);
+
     return (
         <div className="absolute inset-0 pointer-events-none overflow-hidden z-0 select-none">
             {/* Exiting Wallpaper Layer (only present momentarily during static image crossfades) */}
@@ -806,9 +911,9 @@ function WallpaperEngine() {
                         isReducedMotion ? '' : 'animate-wallpaper-fade'
                     }`}
                     style={{
-                        backgroundImage: `url('${currentUrl}')`,
-                        filter: visualFilter,
-                        transform: visualTransform,
+                        backgroundImage: `url('${preblurredUrl || currentUrl}')`,
+                        filter: preblurredUrl ? 'none' : visualFilter,
+                        transform: preblurredUrl ? 'scale(1)' : visualTransform,
                         transition: isReducedMotion ? 'none' : 'filter 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
                     }}
                 />
