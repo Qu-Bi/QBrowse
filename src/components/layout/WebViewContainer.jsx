@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useShallow } from 'zustand/react/shallow';
 import useTabStore from '../../store/useTabStore';
 import useUIStore from '../../store/useUIStore';
 import useHistoryStore from '../../store/useHistoryStore';
@@ -114,6 +115,16 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
     const prevHostRef = useRef('');
     const lastThumbCaptureRef = useRef({ url: '', at: 0 });
     const lastInjectedCssUrlRef = useRef('');
+    const readerCheckTimersRef = useRef([]);
+    const lastReaderResultRef = useRef({ url: '', isArticle: false });
+    const lastSentColorSchemeRef = useRef({ wcId: null, scheme: null });
+
+    const clearReaderCheckTimers = () => {
+        if (readerCheckTimersRef.current.length > 0) {
+            readerCheckTimersRef.current.forEach((id) => clearTimeout(id));
+            readerCheckTimersRef.current = [];
+        }
+    };
 
     // HTML5 Video Fullscreen state
     const [isHtmlFullscreen, setIsHtmlFullscreen] = useState(false);
@@ -122,6 +133,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
 
     useEffect(() => {
         return () => {
+            clearReaderCheckTimers();
             if (swipeClearTimerRef.current) {
                 clearTimeout(swipeClearTimerRef.current);
             }
@@ -759,15 +771,25 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
             } catch (_) {}
 
             if (!currentUrl || currentUrl === '' || currentUrl === 'about:blank' || currentUrl.startsWith('qbrowse://')) {
+                lastReaderResultRef.current = { url: '', isArticle: false };
                 useUIStore.getState().setIsReaderAvailable(false);
+                return;
+            }
+
+            if (lastReaderResultRef.current.url === currentUrl && lastReaderResultRef.current.isArticle) {
                 return;
             }
 
             try {
                 if (isDomReadyRef.current && typeof wv.executeJavaScript === 'function') {
                     wv.executeJavaScript(CHECK_ARTICLE_DOM_SCRIPT).then(isArticle => {
+                        const detected = Boolean(isArticle);
+                        lastReaderResultRef.current = { url: currentUrl, isArticle: detected };
+                        if (detected) {
+                            clearReaderCheckTimers();
+                        }
                         if (isActive && isSpaceActive) {
-                            useUIStore.getState().setIsReaderAvailable(!!isArticle);
+                            useUIStore.getState().setIsReaderAvailable(detected);
                         }
                     }).catch(() => {
                         if (isActive && isSpaceActive) {
@@ -779,14 +801,16 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         };
 
         const scheduleReaderChecks = () => {
+            clearReaderCheckTimers();
+            lastReaderResultRef.current = { url: '', isArticle: false };
             if (!isActive || !isSpaceActive) return;
-            [150, 600, 1500, 3000].forEach(delay => {
+            readerCheckTimersRef.current = [350, 1600].map((delay) =>
                 setTimeout(() => {
                     if (isActive && isSpaceActive) {
                         checkReaderAvailability();
                     }
-                }, delay);
-            });
+                }, delay)
+            );
         };
 
         const sendAnnotationsToWebview = () => {
@@ -922,6 +946,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 }
 
                 // Check Reader Mode availability for active tab
+                clearReaderCheckTimers();
                 checkReaderAvailability();
 
                 sendAnnotationsToWebview();
@@ -1732,6 +1757,7 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
         wv.addEventListener('focus', focusThisSplitPane);
 
         return () => {
+            clearReaderCheckTimers();
             wv.removeEventListener('focus', focusThisSplitPane);
             wv.removeEventListener('did-attach', registerWcId);
             wv.removeEventListener('did-start-navigation', handleDidStartNavigation);
@@ -2099,7 +2125,10 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
                 try {
                     const wId = wv.getWebContentsId();
                     if (wId && window.electronAPI && typeof window.electronAPI.setWebviewColorScheme === 'function') {
-                        window.electronAPI.setWebviewColorScheme(wId, targetColorScheme);
+                        if (lastSentColorSchemeRef.current.wcId !== wId || lastSentColorSchemeRef.current.scheme !== targetColorScheme) {
+                            lastSentColorSchemeRef.current = { wcId: wId, scheme: targetColorScheme };
+                            window.electronAPI.setWebviewColorScheme(wId, targetColorScheme);
+                        }
                     }
                 } catch (_) {}
             }
@@ -2128,7 +2157,17 @@ const WebViewItem = React.memo(({ tab, space, activeProfileId, isVisible, isActi
 
     // Sync Accessibility Settings to webview (OS reduced motion is already exposed natively by Chromium;
     // never force-strip CSS transitions on websites unless the user explicitly enables a11yReducedMotion)
-    const a11ySettings = useUIStore(state => state.settings);
+    const a11ySettings = useUIStore(useShallow((state) => ({
+        a11yHighContrast: state.settings?.a11yHighContrast,
+        a11yDyslexiaFont: state.settings?.a11yDyslexiaFont,
+        a11yMinFontSize: state.settings?.a11yMinFontSize,
+        a11yReducedMotion: Boolean(state.settings?.a11yReducedMotion),
+        a11ySuppressAutoplay: state.settings?.a11ySuppressAutoplay,
+        a11yCaretBrowsing: state.settings?.a11yCaretBrowsing,
+        a11yFocusRings: state.settings?.a11yFocusRings,
+        a11yVideoCaptions: state.settings?.a11yVideoCaptions,
+        a11yMonoAudio: state.settings?.a11yMonoAudio
+    })));
     useEffect(() => {
         const wv = wvRef.current;
         if (!wv || !isDomReadyRef.current) return;

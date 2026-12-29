@@ -29,14 +29,10 @@ import DefaultBrowserBanner from './components/common/DefaultBrowserBanner';
 import ToolHubEdgeHandle from './components/features/ToolHubEdgeHandle';
 import { resolveActiveLanguage } from './i18n/index';
 import WallpaperEngine from './components/common/WallpaperEngine';
-import ExtensionPopoutModal from './components/modals/ExtensionPopoutModal';
-import InstallUserscriptModal from './components/modals/InstallUserscriptModal';
-import InstallPwaModal from './components/modals/InstallPwaModal';
-import SyncedPwasPromptModal from './components/modals/SyncedPwasPromptModal';
 import usePwaStore from './store/usePwaStore';
-import SignOutWipeConfirmModal from './components/modals/SignOutWipeConfirmModal';
 import useTorrentStore from './store/useTorrentStore';
 import useUserscriptStore from './store/useUserscriptStore';
+import useExtensionStore from './store/useExtensionStore';
 import { isLikelyDownloadUrl } from './utils/downloadHelpers';
 import {
     shouldSuspendTabInSpace,
@@ -57,6 +53,11 @@ const LivingTour = React.lazy(() => import('./components/modals/LivingTour'));
 const AddPinModal = React.lazy(() => import('./components/modals/AddPinModal'));
 const PasskeyVerificationModal = React.lazy(() => import('./components/modals/PasskeyVerificationModal'));
 const UserProfilePopover = React.lazy(() => import('./components/popovers/UserProfilePopover'));
+const ExtensionPopoutModal = React.lazy(() => import('./components/modals/ExtensionPopoutModal'));
+const InstallUserscriptModal = React.lazy(() => import('./components/modals/InstallUserscriptModal'));
+const InstallPwaModal = React.lazy(() => import('./components/modals/InstallPwaModal'));
+const SyncedPwasPromptModal = React.lazy(() => import('./components/modals/SyncedPwasPromptModal'));
+const SignOutWipeConfirmModal = React.lazy(() => import('./components/modals/SignOutWipeConfirmModal'));
 
 function LazyGate({ when, keepMounted = false, children }) {
     const [mounted, setMounted] = useState(Boolean(when));
@@ -102,6 +103,11 @@ export default function App() {
     const closingModal = useUIStore(state => state.closingModal);
     const isTabMapOpen = useUIStore(state => state.isTabMapOpen);
     const passkeyPrompt = useUIStore(state => state.passkeyPrompt);
+    const hasExtensionPopout = useExtensionStore(state => Boolean(state.activePopout));
+    const hasUserscriptInstall = useUserscriptStore(state => Boolean(state.pendingInstallPrompt));
+    const hasPwaInstallDraft = usePwaStore(state => Boolean(state.installModalDraft));
+    const hasPendingSyncedPwas = usePwaStore(state => Array.isArray(state.pendingSyncedPwas) && state.pendingSyncedPwas.length > 0);
+    const hasPendingSignOutConfirm = useSyncStore(state => Boolean(state.pendingSignOutConfirm));
     const a11yHighContrast = useUIStore(state => state.settings?.a11yHighContrast);
     const a11yDyslexiaFont = useUIStore(state => state.settings?.a11yDyslexiaFont);
     const a11yReducedMotion = useUIStore(state => state.settings?.a11yReducedMotion);
@@ -1088,17 +1094,27 @@ export default function App() {
                 <LazyGate when={Boolean(passkeyPrompt)}>
                     <PasskeyVerificationModal />
                 </LazyGate>
-                <ExtensionPopoutModal />
-                <InstallUserscriptModal />
-                <InstallPwaModal />
-                <SyncedPwasPromptModal />
+                <LazyGate when={hasExtensionPopout} keepMounted>
+                    <ExtensionPopoutModal />
+                </LazyGate>
+                <LazyGate when={hasUserscriptInstall}>
+                    <InstallUserscriptModal />
+                </LazyGate>
+                <LazyGate when={hasPwaInstallDraft}>
+                    <InstallPwaModal />
+                </LazyGate>
+                <LazyGate when={hasPendingSyncedPwas}>
+                    <SyncedPwasPromptModal />
+                </LazyGate>
 
                 <Overlays />
                 <PerfDebugHud />
                 <TabSwitcherOverlay />
                 <LanguageWarpOverlay />
                 <DefaultBrowserBanner />
-                <SignOutWipeConfirmModal />
+                <LazyGate when={hasPendingSignOutConfirm}>
+                    <SignOutWipeConfirmModal />
+                </LazyGate>
 
                 {/* USER PROFILE & CLOUD SYNC POPOVER */}
                 {((activePopover === 'user' || activePopover === 'userProfile') || (isPopoverClosing && (activePopover === 'user' || activePopover === 'userProfile'))) && (

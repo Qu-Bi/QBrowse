@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getIntelligentTitle, getHistoryDedupeKey, isJunkHistoryUrl } from '../utils/historyExtractors';
+import { getIntelligentTitle, getHistoryDedupeKey, isJunkHistoryUrl } from '../utils/historyExtractors.js';
 
 const getActiveHistoryKey = () => {
     try {
@@ -10,11 +10,51 @@ const getActiveHistoryKey = () => {
     }
 };
 
+const HISTORY_PERSIST_DEBOUNCE_MS = 600;
+let _historyPersistTimer = null;
+let _pendingHistoryPersist = null; // { key, items }
+
+function cancelPendingHistoryPersist() {
+    if (_historyPersistTimer) {
+        clearTimeout(_historyPersistTimer);
+        _historyPersistTimer = null;
+    }
+    _pendingHistoryPersist = null;
+}
+
+export function flushPendingHistoryPersist() {
+    if (_historyPersistTimer) {
+        clearTimeout(_historyPersistTimer);
+        _historyPersistTimer = null;
+    }
+    if (!_pendingHistoryPersist) return;
+    const { key, items } = _pendingHistoryPersist;
+    _pendingHistoryPersist = null;
+    try {
+        localStorage.setItem(key, JSON.stringify(items));
+    } catch (_) {}
+}
+
+function scheduleHistoryPersist(key, items) {
+    if (_pendingHistoryPersist && _pendingHistoryPersist.key !== key) {
+        flushPendingHistoryPersist();
+    }
+    _pendingHistoryPersist = { key, items };
+    if (_historyPersistTimer) clearTimeout(_historyPersistTimer);
+    _historyPersistTimer = setTimeout(flushPendingHistoryPersist, HISTORY_PERSIST_DEBOUNCE_MS);
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', flushPendingHistoryPersist);
+    window.addEventListener('pagehide', flushPendingHistoryPersist);
+}
+
 // Persistent history store
 const useHistoryStore = create((set, get) => ({
     history: [],
 
     loadHistory: () => {
+        cancelPendingHistoryPersist();
         try {
             const key = getActiveHistoryKey();
             const data = localStorage.getItem(key);
@@ -36,6 +76,7 @@ const useHistoryStore = create((set, get) => ({
     },
 
     serializeCurrentProfileHistory: (profileId) => {
+        flushPendingHistoryPersist();
         try {
             const key = (!profileId || profileId === 'default') ? 'qbrowse_history' : `qbrowse_history_${profileId}`;
             const cleanHistory = (get().history || []).filter(item => item && item.url && !item.url.includes('.onion') && item.space !== 'ghost' && item.space !== 'tor' && !isJunkHistoryUrl(item.url));
@@ -46,6 +87,7 @@ const useHistoryStore = create((set, get) => ({
     },
 
     loadProfileHistory: (profileId) => {
+        flushPendingHistoryPersist();
         try {
             const key = (!profileId || profileId === 'default') ? 'qbrowse_history' : `qbrowse_history_${profileId}`;
             const data = localStorage.getItem(key);
@@ -111,9 +153,7 @@ const useHistoryStore = create((set, get) => ({
             }
 
             const slicedHistory = newHistory.slice(0, 1000);
-            try {
-                localStorage.setItem(getActiveHistoryKey(), JSON.stringify(slicedHistory));
-            } catch (e) {}
+            scheduleHistoryPersist(getActiveHistoryKey(), slicedHistory);
 
             return { history: slicedHistory };
         });
@@ -142,9 +182,7 @@ const useHistoryStore = create((set, get) => ({
                 return item;
             });
             if (updated) {
-                try {
-                    localStorage.setItem(getActiveHistoryKey(), JSON.stringify(newHistory));
-                } catch (e) {}
+                scheduleHistoryPersist(getActiveHistoryKey(), newHistory);
                 return { history: newHistory };
             }
             return state;
@@ -188,6 +226,7 @@ const useHistoryStore = create((set, get) => ({
                 .sort((a, b) => (b.lastVisit || 0) - (a.lastVisit || 0))
                 .slice(0, 1000);
 
+            cancelPendingHistoryPersist();
             try {
                 localStorage.setItem(getActiveHistoryKey(), JSON.stringify(merged));
             } catch (e) {}
@@ -200,6 +239,7 @@ const useHistoryStore = create((set, get) => ({
         if (!url) return;
         set(state => {
             const filtered = state.history.filter(item => item && item.url !== url);
+            cancelPendingHistoryPersist();
             try {
                 localStorage.setItem(getActiveHistoryKey(), JSON.stringify(filtered));
             } catch (e) {}
@@ -216,6 +256,7 @@ const useHistoryStore = create((set, get) => ({
     },
 
     clearHistory: () => {
+        cancelPendingHistoryPersist();
         set({ history: [] });
         try {
             // Remove all profile history entries from localStorage to guarantee total clean wipe
