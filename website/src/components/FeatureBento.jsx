@@ -61,12 +61,24 @@ export default function FeatureBento({ t }) {
                 </p>
               </div>
 
-              <ShowcaseFrame
-                file={card.file}
-                alt={card.title}
-                fadeBottom={idx === 5}
-                fallback={<FallbackComp />}
-              />
+              {idx === 5 ? (
+                <div className="mx-auto w-full max-w-[220px] sm:max-w-[240px] rounded-[2rem] border border-[var(--border-strong)] bg-[#090a10] p-1.5 shadow-[0_24px_60px_rgba(0,0,0,0.52),inset_0_1px_0_rgba(255,255,255,0.18)]">
+                  <ShowcaseFrame
+                    file={card.file}
+                    alt={card.title}
+                    fadeBottom={false}
+                    className="rounded-[1.6rem]"
+                    fallback={<FallbackComp />}
+                  />
+                </div>
+              ) : (
+                <ShowcaseFrame
+                  file={card.file}
+                  alt={card.title}
+                  fadeBottom={false}
+                  fallback={<FallbackComp />}
+                />
+              )}
             </motion.article>
           );
         })}

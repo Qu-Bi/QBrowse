@@ -135,7 +135,7 @@ export const TRANSLATIONS = {
           badge: 'ANDROID COMPANION',
           title: 'Your Spaces, in your pocket',
           desc: 'Native Kotlin & Jetpack Compose browser sharing the exact same Rust core via JNI and end-to-end encrypted QSync.',
-          file: 'android-companion.png'
+          file: 'android-companion.jpg'
         }
       ]
     },
@@ -406,7 +406,7 @@ export const TRANSLATIONS = {
           badge: 'ANDROID COMPANION',
           title: 'Twoje Spaces w kieszeni',
           desc: 'Natywna aplikacja Kotlin & Jetpack Compose dzieląca ten sam rdzeń Rust przez JNI oraz szyfrowany QSync.',
-          file: 'android-companion.png'
+          file: 'android-companion.jpg'
         }
       ]
     },
