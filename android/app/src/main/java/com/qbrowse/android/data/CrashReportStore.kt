@@ -156,7 +156,7 @@ object CrashReportStore {
                     val out = ByteArrayOutputStream()
                     val buf = ByteArray(4096)
                     var total = 0
-                    val cap = 256 * 1024
+                    val cap = 1024 * 1024
                     while (total < cap) {
                         val r = input.read(buf, 0, minOf(buf.size, cap - total))
                         if (r <= 0) break
@@ -240,35 +240,283 @@ object CrashReportStore {
     }
 
     /**
-     * Extracts readable lines from either plain UTF-8 ANR/stack traces or Android 12+
-     * binary protobuf tombstones by scanning printable ASCII/UTF-8 runs.
+     * Extracts readable crash diagnostics from either plain UTF-8 ANR/stack traces or
+     * Android 12+ binary `tombstone.proto` files. For protobuf tombstones, extracts the
+     * crashing thread (`tid`), signal/fault address, abort message, causes, and clean
+     * symbolized backtrace frames.
      */
     internal fun extractReadableTrace(bytes: ByteArray, maxChars: Int = MAX_REPORT_CHARS): String {
         if (bytes.isEmpty() || maxChars <= 0) return ""
-        val zeroCount = bytes.count { it == 0.toByte() }
-        val looksBinary = zeroCount > bytes.size / 16
+        val looksBinary = isLikelyBinaryTrace(bytes)
         val text = if (!looksBinary) {
             bytes.toString(Charsets.UTF_8).trim()
         } else {
-            val sb = StringBuilder()
-            val cur = StringBuilder()
-            for (b in bytes) {
-                val c = b.toInt() and 0xFF
-                if (c in 32..126 || c == '\t'.code) {
-                    cur.append(c.toChar())
-                } else {
-                    if (cur.length >= 4) {
-                        sb.append(cur).append('\n')
-                        if (sb.length >= maxChars) break
-                    }
-                    cur.setLength(0)
-                }
-            }
-            if (cur.length >= 4 && sb.length < maxChars) {
-                sb.append(cur)
-            }
-            sb.toString().trim()
+            parseTombstoneProto(bytes, maxChars)
+                ?.takeIf { it.isNotBlank() }
+                ?: extractPrintableRuns(bytes, maxChars)
         }
         return if (text.length <= maxChars) text else text.take(maxChars - 14) + "\n… [truncated]"
+    }
+
+    private fun isLikelyBinaryTrace(bytes: ByteArray): Boolean {
+        val sampleLen = minOf(bytes.size, 2048)
+        var nonText = 0
+        for (i in 0 until sampleLen) {
+            val c = bytes[i].toInt() and 0xFF
+            if (c == 0 || c in 1..8 || c in 14..31 || c == 127) {
+                nonText++
+            }
+        }
+        return nonText > 2
+    }
+
+    private fun extractPrintableRuns(bytes: ByteArray, maxChars: Int): String {
+        val sb = StringBuilder()
+        val cur = StringBuilder()
+        for (b in bytes) {
+            val c = b.toInt() and 0xFF
+            if (c in 32..126 || c == '\t'.code) {
+                cur.append(c.toChar())
+            } else {
+                if (cur.length >= 4) {
+                    sb.append(cur).append('\n')
+                    if (sb.length >= maxChars) break
+                }
+                cur.setLength(0)
+            }
+        }
+        if (cur.length >= 4 && sb.length < maxChars) {
+            sb.append(cur)
+        }
+        return sb.toString().trim()
+    }
+
+    private data class ProtoFrame(
+        val relPc: Long = 0L,
+        val pc: Long = 0L,
+        val functionName: String = "",
+        val functionOffset: Long = 0L,
+        val fileName: String = "",
+        val buildId: String = "",
+    )
+
+    private data class ProtoThread(
+        val id: Int = 0,
+        val name: String = "",
+        val frames: List<ProtoFrame> = emptyList(),
+    )
+
+    private class ProtoReader(private val data: ByteArray, private val end: Int = data.size) {
+        var pos: Int = 0
+            private set
+
+        fun hasRemaining(): Boolean = pos < end
+
+        fun readVarint(): Long {
+            var result = 0L
+            var shift = 0
+            while (pos < end && shift < 64) {
+                val b = data[pos++].toInt() and 0xFF
+                result = result or ((b and 0x7F).toLong() shl shift)
+                if ((b and 0x80) == 0) return result
+                shift += 7
+            }
+            return result
+        }
+
+        fun readBytesSlice(): ByteArray? {
+            val len = readVarint().toInt()
+            if (len < 0 || pos + len > end) return null
+            val slice = data.copyOfRange(pos, pos + len)
+            pos += len
+            return slice
+        }
+
+        fun skipField(wireType: Int): Boolean {
+            when (wireType) {
+                0 -> readVarint()
+                1 -> {
+                    if (pos + 8 > end) return false
+                    pos += 8
+                }
+                2 -> {
+                    val len = readVarint().toInt()
+                    if (len < 0 || pos + len > end) return false
+                    pos += len
+                }
+                5 -> {
+                    if (pos + 4 > end) return false
+                    pos += 4
+                }
+                else -> return false
+            }
+            return true
+        }
+    }
+
+    private fun parseTombstoneProto(bytes: ByteArray, maxChars: Int): String? {
+        return runCatching {
+            val reader = ProtoReader(bytes)
+            var fingerprint = ""
+            var timestamp = ""
+            var pid = 0
+            var tid = 0
+            var sigName = ""
+            var sigCode = ""
+            var hasFaultAddr = false
+            var faultAddr = 0L
+            var abortMessage = ""
+            val causes = mutableListOf<String>()
+            var crashingThread: ProtoThread? = null
+            var firstThreadWithFrames: ProtoThread? = null
+
+            while (reader.hasRemaining()) {
+                val tag = reader.readVarint()
+                val field = (tag ushr 3).toInt()
+                val wire = (tag and 0x07).toInt()
+                if (field <= 0) break
+                when (field) {
+                    1 -> if (wire == 2) fingerprint = reader.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!reader.skipField(wire)) break
+                    4 -> if (wire == 0) pid = reader.readVarint().toInt() else if (!reader.skipField(wire)) break
+                    5 -> if (wire == 0) tid = reader.readVarint().toInt() else if (!reader.skipField(wire)) break
+                    6 -> if (wire == 2) timestamp = reader.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!reader.skipField(wire)) break
+                    10 -> if (wire == 2) {
+                        val sub = reader.readBytesSlice() ?: break
+                        val sr = ProtoReader(sub)
+                        while (sr.hasRemaining()) {
+                            val st = sr.readVarint()
+                            val sf = (st ushr 3).toInt()
+                            val sw = (st and 0x07).toInt()
+                            when (sf) {
+                                2 -> if (sw == 2) sigName = sr.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!sr.skipField(sw)) break
+                                4 -> if (sw == 2) sigCode = sr.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!sr.skipField(sw)) break
+                                5 -> if (sw == 0) hasFaultAddr = sr.readVarint() != 0L else if (!sr.skipField(sw)) break
+                                6 -> if (sw == 0) faultAddr = sr.readVarint() else if (!sr.skipField(sw)) break
+                                else -> if (!sr.skipField(sw)) break
+                            }
+                        }
+                    } else if (!reader.skipField(wire)) break
+                    14 -> if (wire == 2) abortMessage = reader.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!reader.skipField(wire)) break
+                    15 -> if (wire == 2) {
+                        val sub = reader.readBytesSlice() ?: break
+                        val cr = ProtoReader(sub)
+                        while (cr.hasRemaining()) {
+                            val ct = cr.readVarint()
+                            val cf = (ct ushr 3).toInt()
+                            val cw = (ct and 0x07).toInt()
+                            if (cf == 1 && cw == 2) {
+                                val hr = cr.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty()
+                                if (hr.isNotBlank()) causes.add(hr)
+                            } else if (!cr.skipField(cw)) break
+                        }
+                    } else if (!reader.skipField(wire)) break
+                    16 -> if (wire == 2) {
+                        val entry = reader.readBytesSlice() ?: break
+                        val er = ProtoReader(entry)
+                        var entryKey = 0
+                        var threadBytes: ByteArray? = null
+                        while (er.hasRemaining()) {
+                            val et = er.readVarint()
+                            val ef = (et ushr 3).toInt()
+                            val ew = (et and 0x07).toInt()
+                            when (ef) {
+                                1 -> if (ew == 0) entryKey = er.readVarint().toInt() else if (!er.skipField(ew)) break
+                                2 -> if (ew == 2) threadBytes = er.readBytesSlice() else if (!er.skipField(ew)) break
+                                else -> if (!er.skipField(ew)) break
+                            }
+                        }
+                        if (threadBytes != null) {
+                            val parsedThread = parseProtoThread(entryKey, threadBytes)
+                            if (tid != 0 && (entryKey == tid || parsedThread.id == tid)) {
+                                crashingThread = parsedThread
+                            }
+                            if (firstThreadWithFrames == null && parsedThread.frames.isNotEmpty()) {
+                                firstThreadWithFrames = parsedThread
+                            }
+                        }
+                    } else if (!reader.skipField(wire)) break
+                    else -> if (!reader.skipField(wire)) break
+                }
+            }
+
+            if (sigName.isBlank() && crashingThread == null && causes.isEmpty() && abortMessage.isBlank()) {
+                return@runCatching null
+            }
+
+            val out = buildString {
+                if (fingerprint.isNotBlank()) appendLine("Build: $fingerprint")
+                if (timestamp.isNotBlank()) appendLine("Tombstone time: $timestamp")
+                if (pid != 0 || tid != 0) appendLine("pid: $pid, tid: $tid")
+                if (sigName.isNotBlank()) {
+                    val fault = if (hasFaultAddr) " fault addr 0x${faultAddr.toULong().toString(16)}" else ""
+                    appendLine("signal: $sigName ($sigCode)$fault")
+                }
+                if (abortMessage.isNotBlank()) appendLine("Abort message: $abortMessage")
+                causes.forEach { appendLine("Cause: $it") }
+
+                val target = crashingThread ?: firstThreadWithFrames
+                if (target != null) {
+                    appendLine()
+                    val header = if (crashingThread != null) "Crashing thread" else "Thread"
+                    appendLine("$header: ${target.name.ifBlank { "unknown" }} (tid ${target.id})")
+                    target.frames.take(48).forEachIndexed { idx, f ->
+                        val pcVal = if (f.relPc != 0L) f.relPc else f.pc
+                        val pcHex = pcVal.toULong().toString(16).padStart(16, '0')
+                        val shortFile = f.fileName.substringAfterLast('!').ifBlank { f.fileName }
+                        val fnPart = if (f.functionName.isNotBlank()) {
+                            if (f.functionOffset > 0L) " (${f.functionName}+${f.functionOffset})" else " (${f.functionName})"
+                        } else {
+                            ""
+                        }
+                        appendLine("#${idx.toString().padStart(2, '0')} pc $pcHex  $shortFile$fnPart")
+                    }
+                }
+            }.trim()
+
+            if (out.length <= maxChars) out else out.take(maxChars - 14) + "\n… [truncated]"
+        }.getOrNull()
+    }
+
+    private fun parseProtoThread(fallbackId: Int, bytes: ByteArray): ProtoThread {
+        val tr = ProtoReader(bytes)
+        var id = fallbackId
+        var name = ""
+        val frames = mutableListOf<ProtoFrame>()
+        while (tr.hasRemaining()) {
+            val tt = tr.readVarint()
+            val tf = (tt ushr 3).toInt()
+            val tw = (tt and 0x07).toInt()
+            when (tf) {
+                1 -> if (tw == 0) id = tr.readVarint().toInt() else if (!tr.skipField(tw)) break
+                2 -> if (tw == 2) name = tr.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!tr.skipField(tw)) break
+                4 -> if (tw == 2) {
+                    val fb = tr.readBytesSlice() ?: break
+                    val fr = ProtoReader(fb)
+                    var relPc = 0L
+                    var pc = 0L
+                    var fn = ""
+                    var fnOff = 0L
+                    var file = ""
+                    var buildId = ""
+                    while (fr.hasRemaining()) {
+                        val ft = fr.readVarint()
+                        val ff = (ft ushr 3).toInt()
+                        val fw = (ft and 0x07).toInt()
+                        when (ff) {
+                            1 -> if (fw == 0) relPc = fr.readVarint() else if (!fr.skipField(fw)) break
+                            2 -> if (fw == 0) pc = fr.readVarint() else if (!fr.skipField(fw)) break
+                            4 -> if (fw == 2) fn = fr.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!fr.skipField(fw)) break
+                            5 -> if (fw == 0) fnOff = fr.readVarint() else if (!fr.skipField(fw)) break
+                            6 -> if (fw == 2) file = fr.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!fr.skipField(fw)) break
+                            8 -> if (fw == 2) buildId = fr.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!fr.skipField(fw)) break
+                            else -> if (!fr.skipField(fw)) break
+                        }
+                    }
+                    frames.add(ProtoFrame(relPc = relPc, pc = pc, functionName = fn, functionOffset = fnOff, fileName = file, buildId = buildId))
+                } else if (!tr.skipField(tw)) break
+                else -> if (!tr.skipField(tw)) break
+            }
+        }
+        return ProtoThread(id = id, name = name, frames = frames)
     }
 }

@@ -58,4 +58,48 @@ class CrashReportStoreTest {
         assertTrue(extracted.contains("libxul.so"))
         assertTrue(extracted.contains("MOZ_CRASH(Compositor)"))
     }
+
+    @Test
+    fun parsesTombstoneProtoAndSelectsCrashingThread() {
+        fun varint(v: Int): ByteArray {
+            var x = v
+            val out = mutableListOf<Byte>()
+            while (true) {
+                if ((x and 0x7F.inv()) == 0) {
+                    out.add(x.toByte())
+                    return out.toByteArray()
+                }
+                out.add(((x and 0x7F) or 0x80).toByte())
+                x = x ushr 7
+            }
+        }
+        fun fieldVarint(field: Int, v: Int): ByteArray = varint(field shl 3) + varint(v)
+        fun fieldStr(field: Int, s: String): ByteArray {
+            val b = s.toByteArray(Charsets.UTF_8)
+            return varint((field shl 3) or 2) + varint(b.size) + b
+        }
+        fun fieldMsg(field: Int, payload: ByteArray): ByteArray =
+            varint((field shl 3) or 2) + varint(payload.size) + payload
+
+        val sigMsg = fieldStr(2, "SIGSEGV") + fieldStr(4, "SEGV_MAPERR") + fieldVarint(5, 1) + fieldVarint(6, 0x10)
+        val causeMsg = fieldStr(1, "null pointer dereference")
+        val idleFrame = fieldVarint(1, 0x1234) + fieldStr(4, "syscall") + fieldStr(6, "/apex/libc.so")
+        val idleThread = fieldVarint(1, 100) + fieldStr(2, "AudioIPC") + fieldMsg(4, idleFrame)
+        val crashFrame = fieldVarint(1, 0xABCD) + fieldStr(4, "GeckoCompositorCrash") + fieldStr(6, "/data/base.apk!libxul.so")
+        val crashThread = fieldVarint(1, 200) + fieldStr(2, "Compositor") + fieldMsg(4, crashFrame)
+
+        val proto = fieldVarint(4, 100) +
+            fieldVarint(5, 200) +
+            fieldMsg(10, sigMsg) +
+            fieldMsg(15, causeMsg) +
+            fieldMsg(16, fieldVarint(1, 100) + fieldMsg(2, idleThread)) +
+            fieldMsg(16, fieldVarint(1, 200) + fieldMsg(2, crashThread))
+
+        val out = CrashReportStore.extractReadableTrace(proto, maxChars = 4000)
+        assertTrue(out.contains("SIGSEGV (SEGV_MAPERR)"))
+        assertTrue(out.contains("null pointer dereference"))
+        assertTrue(out.contains("Crashing thread: Compositor (tid 200)"))
+        assertTrue(out.contains("libxul.so (GeckoCompositorCrash)"))
+        assertTrue(!out.contains("AudioIPC"))
+    }
 }
