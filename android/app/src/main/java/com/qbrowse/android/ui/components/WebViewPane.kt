@@ -266,9 +266,18 @@ fun WebViewPane(
     fun closeHolderSafely(holder: GeckoTabHolder) {
         if (holder.isClosing) return
         holder.isClosing = true
+        holder.lastActiveSent = false
         val port = holder.port
         holder.port = null
         runCatching { port?.disconnect() }
+        runCatching {
+            if (holder.session.isOpen) {
+                holder.session.setActive(false)
+                holder.session.setFocused(false)
+                holder.session.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
+            }
+        }
+        GeckoEngine.clearSessionIfActive(context, holder.session)
         if (geckoViewRef?.session === holder.session) {
             runCatching { geckoViewRef?.releaseSession() }
         }
@@ -279,7 +288,7 @@ fun WebViewPane(
             runCatching {
                 if (holder.session.isOpen) holder.session.close()
             }
-        }, 200L)
+        }, 450L)
     }
 
     fun pushStylesToHolder(holder: GeckoTabHolder, force: Boolean = false) {
@@ -389,6 +398,7 @@ fun WebViewPane(
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                if (holder.isClosing || !session.isOpen) return
                 holder.canGoBack = canGoBack
                 latestOnNav(
                     holder.tabId,
@@ -402,6 +412,7 @@ fun WebViewPane(
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                if (holder.isClosing || !session.isOpen) return
                 holder.canGoForward = canGoForward
                 latestOnNav(
                     holder.tabId,
@@ -418,6 +429,7 @@ fun WebViewPane(
                 session: GeckoSession,
                 request: GeckoSession.NavigationDelegate.LoadRequest,
             ): GeckoResult<AllowOrDeny> {
+                if (holder.isClosing || !session.isOpen) return GeckoResult.fromValue(AllowOrDeny.DENY)
                 val reqUrl = request.uri
                 if (reqUrl.startsWith("magnet:?", ignoreCase = true)) {
                     latestOnMagnet(reqUrl)
@@ -1868,8 +1880,16 @@ fun WebViewPane(
     }
 
     if (hostGv != null) {
-        LaunchedEffect(hostGv, isVisible, activeHolder, dynamicToolbarMaxHeightPx, bottomToolbarHiddenPx) {
+        val targetTabId = activeTab?.takeIf { !it.isNewTab }?.id
+        LaunchedEffect(hostGv, isVisible, activeTab?.id, activeHolder, dynamicToolbarMaxHeightPx, bottomToolbarHiddenPx) {
             geckoViewRef = hostGv
+            if (targetTabId != null && activeHolder?.tabId != targetTabId) {
+                // Wait 1 frame for activeHolder to switch to targetTabId instead of waking up the stale session.
+                if (hostGv.visibility != View.INVISIBLE) {
+                    hostGv.visibility = View.INVISIBLE
+                }
+                return@LaunchedEffect
+            }
             val curHolder = activeHolder?.takeIf { !it.isClosing && it.session.isOpen }
             val shouldShow = isVisible && curHolder != null
             val targetVis = if (shouldShow) View.VISIBLE else View.INVISIBLE
@@ -1939,6 +1959,13 @@ fun WebViewPane(
             },
             update = { gv ->
                 geckoViewRef = gv
+                val targetTabId = activeTab?.takeIf { !it.isNewTab }?.id
+                if (targetTabId != null && activeHolder?.tabId != targetTabId) {
+                    if (gv.visibility != View.INVISIBLE) {
+                        gv.visibility = View.INVISIBLE
+                    }
+                    return@AndroidView
+                }
                 val curHolder = activeHolder?.takeIf { !it.isClosing && it.session.isOpen }
                 val shouldShow = isVisible && curHolder != null
                 val targetVis = if (shouldShow) View.VISIBLE else View.INVISIBLE

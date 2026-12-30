@@ -497,6 +497,14 @@ object GeckoEngine {
         }
     }
 
+    fun clearSessionIfActive(context: Context, session: GeckoSession) {
+        if (activeTabSession === session) {
+            setActiveTabSession(context, null)
+        } else if (session.isOpen) {
+            runtime?.let { rt -> runCatching { rt.webExtensionController.setTabActive(session, false) } }
+        }
+    }
+
     private fun actionChanged(prev: WebExtension.Action?, next: WebExtension.Action): Boolean {
         return prev == null ||
             prev.badgeText != next.badgeText ||

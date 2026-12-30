@@ -95,6 +95,11 @@ class QBrowseGeckoView(
 
     private var currentSurface: Surface? = null
     private var currentSurfaceControl: SurfaceControl? = null
+    private var currentSurfaceGen: Long = 0L
+    private var boundDisplaySurface: Surface? = null
+    private var boundDisplayW: Int = 0
+    private var boundDisplayH: Int = 0
+    private var surfaceUsedByPreviousSession: Boolean = false
     private var surfaceW = 0
     private var surfaceH = 0
     private var windowSurfaceValid = false
@@ -178,9 +183,12 @@ class QBrowseGeckoView(
             } else {
                 currentSurface = null
                 currentSurfaceControl = null
+                boundDisplaySurface = null
+                boundDisplayW = 0
+                boundDisplayH = 0
                 surfaceW = 0
                 surfaceH = 0
-                geckoDisplay?.surfaceDestroyed()
+                runCatching { geckoDisplay?.surfaceDestroyed() }
             }
         }
     }
@@ -255,9 +263,12 @@ class QBrowseGeckoView(
             } else {
                 currentSurface = null
                 currentSurfaceControl = null
+                boundDisplaySurface = null
+                boundDisplayW = 0
+                boundDisplayH = 0
                 surfaceW = 0
                 surfaceH = 0
-                geckoDisplay?.surfaceDestroyed()
+                runCatching { geckoDisplay?.surfaceDestroyed() }
             }
         }
         notifyLiveGlState()
@@ -340,8 +351,11 @@ class QBrowseGeckoView(
             return
         }
         geckoDisplay = acquired
-        if (hadPreviousSession && liveGlassRequested && !glFailed && glRenderer?.isReady == true) {
-            // Recreate the Gecko SurfaceTexture/Surface so the new session never races the old
+        boundDisplaySurface = null
+        boundDisplayW = 0
+        boundDisplayH = 0
+        if ((hadPreviousSession || surfaceUsedByPreviousSession) && liveGlassRequested && !glFailed && glRenderer?.isReady == true) {
+            // Recreate the Gecko SurfaceTexture/Surface/OES texture so the new session never races the old
             // session's compositor disconnecting from the same ANativeWindow BufferQueue.
             currentSurface = null
             currentSurfaceControl = null
@@ -363,6 +377,12 @@ class QBrowseGeckoView(
         val disp = geckoDisplay
         session = null
         geckoDisplay = null
+        boundDisplaySurface = null
+        boundDisplayW = 0
+        boundDisplayH = 0
+        if (disp != null) {
+            surfaceUsedByPreviousSession = true
+        }
         touchGestureSeq++
         if (old.isOpen) {
             runCatching { old.setFocused(false) }
@@ -576,10 +596,13 @@ class QBrowseGeckoView(
         glRenderer?.let { return it }
         val renderer = DualKawaseGlRenderer(
             registry = liveGlassRegistry,
-            onGeckoSurfaceReady = { geckoSurf, w, h ->
-                if (!liveGlassRequested || glFailed) return@DualKawaseGlRenderer
+            onGeckoSurfaceReady = { geckoSurf, w, h, gen ->
+                if (!liveGlassRequested || glFailed || !geckoSurf.isValid || gen < currentSurfaceGen) {
+                    return@DualKawaseGlRenderer
+                }
                 currentSurface = geckoSurf
                 currentSurfaceControl = null
+                currentSurfaceGen = gen
                 surfaceW = w
                 surfaceH = h
                 pushSurfaceInfoToDisplay()
@@ -618,15 +641,28 @@ class QBrowseGeckoView(
     }
 
     private fun pushSurfaceInfoToDisplay() {
+        val sess = session
+        if (sess == null || !sess.isOpen) return
         val disp = geckoDisplay ?: return
         val surf = currentSurface ?: return
         if (!surf.isValid || surfaceW <= 0 || surfaceH <= 0) return
+        if (boundDisplaySurface === surf && boundDisplayW == surfaceW && boundDisplayH == surfaceH) {
+            runCatching {
+                disp.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
+                disp.setVerticalClipping(lastVerticalClippingPx)
+            }
+            return
+        }
         val builder = GeckoDisplay.SurfaceInfo.Builder(surf)
             .newSurfaceProvider(this)
             .size(surfaceW, surfaceH)
         currentSurfaceControl?.let { builder.surfaceControl(it) }
         runCatching {
             disp.surfaceChanged(builder.build())
+            boundDisplaySurface = surf
+            boundDisplayW = surfaceW
+            boundDisplayH = surfaceH
+            surfaceUsedByPreviousSession = true
             disp.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
             disp.setVerticalClipping(lastVerticalClippingPx)
         }

@@ -23,6 +23,7 @@ import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Dedicated on-demand GLES 2.0/3.0 renderer driving a [android.view.SurfaceView] with
@@ -31,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class DualKawaseGlRenderer(
     private val registry: LiveGlassRegistry,
-    private val onGeckoSurfaceReady: (surface: Surface, width: Int, height: Int) -> Unit,
+    private val onGeckoSurfaceReady: (surface: Surface, width: Int, height: Int, generation: Long) -> Unit,
     private val onFirstGeckoFrame: () -> Unit,
     private val onGlError: () -> Unit,
 ) {
@@ -268,6 +269,15 @@ class DualKawaseGlRenderer(
     private var oesTexId = 0
     private var geckoSurfaceTexture: SurfaceTexture? = null
     private var geckoSurface: Surface? = null
+    private val surfaceGeneration = AtomicLong(0L)
+    private data class RetiredGeckoSurface(
+        val surface: Surface?,
+        val surfaceTexture: SurfaceTexture?,
+        val oesTexId: Int,
+    )
+    private val retiredSurfaces = mutableListOf<RetiredGeckoSurface>()
+
+    fun currentSurfaceGeneration(): Long = surfaceGeneration.get()
 
     private var fboHalf = 0
     private var texHalf = 0
@@ -348,7 +358,7 @@ class DualKawaseGlRenderer(
         if (released.get() || width <= 0 || height <= 0) return
         start()
         glHandler.post {
-            if (released.get()) return@post
+            if (released.get() || !surface.isValid) return@post
             surfaceOriginX = originX.toFloat()
             surfaceOriginY = originY.toFloat()
             viewportW = width
@@ -362,6 +372,7 @@ class DualKawaseGlRenderer(
                 EGL14.eglDestroySurface(eglDisplay, windowSurface)
                 windowSurface = EGL14.EGL_NO_SURFACE
             }
+            if (!surface.isValid) return@post
             val cfg = eglConfig ?: return@post
             val ws = EGL14.eglCreateWindowSurface(eglDisplay, cfg, surface, intArrayOf(EGL14.EGL_NONE), 0)
             if (ws == null || ws == EGL14.EGL_NO_SURFACE) {
@@ -378,10 +389,11 @@ class DualKawaseGlRenderer(
             blurDirty.set(true)
             overlayDirty.set(true)
             val gs = geckoSurface
-            if (gs != null) {
+            val gen = surfaceGeneration.get()
+            if (gs != null && gs.isValid) {
                 mainHandler.post {
                     if (!released.get()) {
-                        onGeckoSurfaceReady(gs, width, height)
+                        onGeckoSurfaceReady(gs, width, height, gen)
                     }
                 }
             }
@@ -440,6 +452,54 @@ class DualKawaseGlRenderer(
         scheduleFrame()
     }
 
+    private fun createFreshOesTexture(): Int {
+        val texIds = IntArray(1)
+        GLES20.glGenTextures(1, texIds, 0)
+        val id = texIds[0]
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, id)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        return id
+    }
+
+    private fun releaseRetiredEntry(entry: RetiredGeckoSurface) {
+        runCatching { entry.surfaceTexture?.setOnFrameAvailableListener(null) }
+        runCatching { entry.surface?.release() }
+        runCatching { entry.surfaceTexture?.release() }
+        if (entry.oesTexId != 0 && eglDisplay != EGL14.EGL_NO_DISPLAY && eglContext != EGL14.EGL_NO_CONTEXT) {
+            runCatching {
+                val surf = if (windowSurface != EGL14.EGL_NO_SURFACE) windowSurface else pbufferSurface
+                if (surf != EGL14.EGL_NO_SURFACE) {
+                    EGL14.eglMakeCurrent(eglDisplay, surf, surf, eglContext)
+                }
+                GLES20.glDeleteTextures(1, intArrayOf(entry.oesTexId), 0)
+            }
+        }
+    }
+
+    private fun scheduleRetireGeckoSurface(
+        oldSurface: Surface?,
+        oldSt: SurfaceTexture?,
+        oldTexId: Int,
+        delayMs: Long = 450L,
+    ) {
+        if (oldSurface == null && oldSt == null && oldTexId == 0) return
+        runCatching { oldSt?.setOnFrameAvailableListener(null) }
+        val entry = RetiredGeckoSurface(oldSurface, oldSt, oldTexId)
+        retiredSurfaces.add(entry)
+        glHandler.postDelayed(
+            {
+                if (released.get()) return@postDelayed
+                if (retiredSurfaces.remove(entry)) {
+                    releaseRetiredEntry(entry)
+                }
+            },
+            delayMs,
+        )
+    }
+
     fun recreateGeckoSurface() {
         if (released.get() || !started.get()) return
         glHandler.post {
@@ -450,33 +510,41 @@ class DualKawaseGlRenderer(
                     EGL14.eglMakeCurrent(eglDisplay, targetSurf, targetSurf, eglContext)
                 }
             }
-            runCatching { geckoSurface?.release() }
+            val oldSurface = geckoSurface
+            val oldSt = geckoSurfaceTexture
+            val oldTexId = oesTexId
             geckoSurface = null
-            runCatching { geckoSurfaceTexture?.setOnFrameAvailableListener(null) }
-            runCatching { geckoSurfaceTexture?.release() }
             geckoSurfaceTexture = null
+            oesTexId = 0
+            scheduleRetireGeckoSurface(oldSurface, oldSt, oldTexId)
+
             hasGeckoFrame = false
             blurTexValid = false
             blurDirty.set(true)
             overlayDirty.set(true)
-            if (oesTexId != 0 && viewportW > 0 && viewportH > 0) {
-                val st = SurfaceTexture(oesTexId)
+            if (viewportW > 0 && viewportH > 0) {
+                val newTexId = createFreshOesTexture()
+                val st = SurfaceTexture(newTexId)
                 st.setDefaultBufferSize(viewportW, viewportH)
+                val gen = surfaceGeneration.incrementAndGet()
                 st.setOnFrameAvailableListener(
                     {
-                        geckoFramePending.set(true)
-                        scheduleFrame()
+                        if (!released.get() && surfaceGeneration.get() == gen) {
+                            geckoFramePending.set(true)
+                            scheduleFrame()
+                        }
                     },
                     glHandler,
                 )
                 val newSurf = Surface(st)
+                oesTexId = newTexId
                 geckoSurfaceTexture = st
                 geckoSurface = newSurf
                 val w = viewportW
                 val h = viewportH
                 mainHandler.post {
-                    if (!released.get()) {
-                        onGeckoSurfaceReady(newSurf, w, h)
+                    if (!released.get() && newSurf.isValid) {
+                        onGeckoSurfaceReady(newSurf, w, h, gen)
                     }
                 }
             }
@@ -629,20 +697,16 @@ class DualKawaseGlRenderer(
             }
             compTintLoc = GLES20.glGetUniformLocation(compositeProgram, "uTintOpacity")
 
-            val texIds = IntArray(1)
-            GLES20.glGenTextures(1, texIds, 0)
-            oesTexId = texIds[0]
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexId)
-            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            oesTexId = createFreshOesTexture()
 
             val st = SurfaceTexture(oesTexId)
+            val gen = surfaceGeneration.incrementAndGet()
             st.setOnFrameAvailableListener(
                 {
-                    geckoFramePending.set(true)
-                    scheduleFrame()
+                    if (!released.get() && surfaceGeneration.get() == gen) {
+                        geckoFramePending.set(true)
+                        scheduleFrame()
+                    }
                 },
                 glHandler,
             )
@@ -662,8 +726,13 @@ class DualKawaseGlRenderer(
     }
 
     private fun renderFrame() {
-        if (!isReady || windowSurface == EGL14.EGL_NO_SURFACE || viewportW <= 0 || viewportH <= 0) return
+        if (released.get() || !isReady || windowSurface == EGL14.EGL_NO_SURFACE || viewportW <= 0 || viewportH <= 0) return
         if (!EGL14.eglMakeCurrent(eglDisplay, windowSurface, windowSurface, eglContext)) {
+            return
+        }
+        val activeTexId = oesTexId
+        val activeSt = geckoSurfaceTexture
+        if (activeTexId == 0 || activeSt == null) {
             return
         }
 
@@ -794,7 +863,7 @@ class DualKawaseGlRenderer(
         GLES20.glUniform1f(compTintLoc, registry.tintOpacity.coerceIn(0.22f, 0.85f))
         drawQuad(compPosLoc, compUvLoc)
 
-        EGL14.eglSwapBuffers(eglDisplay, windowSurface)
+        runCatching { EGL14.eglSwapBuffers(eglDisplay, windowSurface) }
 
         if (geckoFramePending.get() || overlayDirty.get() || blurDirty.get()) {
             scheduleFrame()
@@ -960,6 +1029,9 @@ class DualKawaseGlRenderer(
                 if (oesTexId != 0) GLES20.glDeleteTextures(1, intArrayOf(oesTexId), 0)
             }
         }
+        val pendingRetired = retiredSurfaces.toList()
+        retiredSurfaces.clear()
+        pendingRetired.forEach { releaseRetiredEntry(it) }
         oesDownProgram = 0
         kawaseDownProgram = 0
         kawaseUpProgram = 0
