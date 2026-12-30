@@ -1,0 +1,372 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --accent: #d4bc94;
+  --accent-rgb: 212, 188, 148;
+  --accent-ink: #d4bc94;
+  --bg: #07080d;
+  --bg-elevated: rgba(16, 18, 28, 0.44);
+  --bg-card: rgba(18, 20, 32, 0.36);
+  --bg-card-strong: rgba(16, 18, 28, 0.48);
+  --ink: #f5f3ee;
+  --ink-muted: rgba(245, 243, 238, 0.68);
+  --ink-subtle: rgba(245, 243, 238, 0.46);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.20);
+  --pill-bg: rgba(18, 20, 32, 0.46);
+  --switcher-track: rgba(0, 0, 0, 0.34);
+  --switcher-pill-bg: rgba(var(--accent-rgb), 0.18);
+  --switcher-pill-border: rgba(var(--accent-rgb), 0.48);
+  --arc-fill: #07080d;
+  --cta-bg: #f5f3ee;
+  --cta-ink: #0b0c10;
+  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+:root[data-theme="light"] {
+  color-scheme: light;
+  --accent-ink: #8a6829;
+  --bg: #f5f2eb;
+  --bg-elevated: rgba(255, 255, 255, 0.50);
+  --bg-card: rgba(255, 255, 255, 0.44);
+  --bg-card-strong: rgba(255, 255, 255, 0.56);
+  --ink: #141312;
+  --ink-muted: rgba(20, 19, 18, 0.68);
+  --ink-subtle: rgba(20, 19, 18, 0.48);
+  --border: rgba(20, 19, 18, 0.10);
+  --border-strong: rgba(20, 19, 18, 0.16);
+  --pill-bg: rgba(255, 255, 255, 0.56);
+  --switcher-track: rgba(20, 19, 18, 0.06);
+  --switcher-pill-bg: rgba(255, 255, 255, 0.92);
+  --switcher-pill-border: rgba(20, 19, 18, 0.10);
+  --arc-fill: #f5f2eb;
+  --cta-bg: #141312;
+  --cta-ink: #faf9f5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--bg);
+  color: var(--ink);
+  overflow-x: clip;
+  transition: background-color 0.35s ease, color 0.35s ease;
+}
+
+.font-serif-display {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+
+.font-mono-meta {
+  font-family: var(--font-mono);
+}
+
+.text-accent {
+  color: var(--accent-ink);
+}
+
+.bg-accent {
+  background-color: var(--accent);
+}
+
+.border-accent {
+  border-color: rgba(var(--accent-rgb), 0.48);
+}
+
+/* Authentic Liquid Glass surfaces (unprefixed backdrop-filter ONLY so Lightning CSS never strips it) */
+.glass-pill {
+  background: var(--pill-bg);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(28px) saturate(185%);
+  box-shadow:
+    0 14px 40px -10px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.glass-card {
+  position: relative;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(26px) saturate(175%);
+  box-shadow:
+    0 20px 55px -24px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition:
+    border-color 0.28s ease,
+    background-color 0.28s ease,
+    box-shadow 0.3s ease;
+}
+
+.glass-card:hover {
+  border-color: rgba(var(--accent-rgb), 0.38);
+  box-shadow:
+    0 26px 70px -24px rgba(0, 0, 0, 0.44),
+    0 0 0 1px rgba(var(--accent-rgb), 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.glass-frame {
+  position: relative;
+  background: var(--bg-card-strong);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(32px) saturate(190%);
+  box-shadow:
+    0 36px 100px -24px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.glass-drawer {
+  background: rgba(14, 16, 26, 0.80);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(40px) saturate(200%);
+  box-shadow:
+    0 28px 80px -16px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme="light"] .glass-drawer {
+  background: rgba(255, 255, 255, 0.86);
+}
+
+.cta-primary {
+  background: var(--cta-bg);
+  color: var(--cta-ink);
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s ease;
+}
+
+.cta-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 36px rgba(var(--accent-rgb), 0.28);
+}
+
+.cta-primary:active {
+  transform: scale(0.97);
+}
+
+/* Dia-inspired bottom fade mask for browser screenshots */
+.showcase-fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+}
+
+/* Ambient slow drift blobs (refraction source for Liquid Glass) */
+@keyframes qbrowse-orb-a {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(6vw, 4vh, 0) scale(1.08); }
+}
+
+@keyframes qbrowse-orb-b {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-5vw, -6vh, 0) scale(1.06); }
+}
+
+.ambient-orb-a {
+  will-change: transform;
+}
+
+.ambient-orb-b {
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ambient-orb-a {
+    animation: qbrowse-orb-a 22s ease-in-out infinite;
+  }
+  .ambient-orb-b {
+    animation: qbrowse-orb-b 26s ease-in-out infinite;
+  }
+}
+
+/* Privacy marquee */
+@keyframes qbrowse-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+.privacy-marquee-track {
+  display: flex;
+  width: max-content;
+  gap: 0.75rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .privacy-marquee-track {
+    animation: qbrowse-marquee 32s linear infinite;
+  }
+}
+
+.privacy-marquee-track.is-paused {
+  animation-play-state: paused;
+}
+
+/* Native <details> FAQ animated accordion */
+.faq-item {
+  border-bottom: 1px solid var(--border);
+}
+
+.faq-item summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.3rem 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-chevron {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease;
+  flex-shrink: 0;
+  color: var(--ink-subtle);
+}
+
+.faq-item[open] .faq-chevron {
+  transform: rotate(45deg);
+  color: var(--accent-ink);
+}
+
+.faq-item::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.faq-item:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .faq-item::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.32s;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    transition-behavior: allow-discrete;
+  }
+}
+
+/* Tor packet dot traveling along circuit */
+@keyframes qbrowse-packet {
+  0% { transform: translateX(0); opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+
+.packet-runner {
+  position: relative;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .packet-runner::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(var(--accent-rgb), 0.9), transparent);
+    width: 45%;
+    animation: qbrowse-packet 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+}
+
+/* Soft pulse */
+@keyframes qbrowse-soft-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.22); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .soft-pulse {
+    animation: qbrowse-soft-pulse 2.2s ease-in-out infinite;
+  }
+}
+
+/* Sound wave bars for Read Aloud preview */
+@keyframes qbrowse-wave {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+.wave-bar {
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wave-bar {
+    animation: qbrowse-wave 1.1s ease-in-out infinite;
+  }
+}
+
+/* Range slider styling for Liquid Glass controls */
+.glass-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(var(--accent-rgb), 0.25);
+  outline: none;
+}
+
+.glass-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid #090a0f;
+  box-shadow: 0 2px 10px rgba(var(--accent-rgb), 0.5);
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(var(--accent-rgb), 0.25);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(var(--accent-rgb), 0.48);
+}

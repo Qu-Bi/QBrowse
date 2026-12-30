@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <script>
+      try {
+        const stored = localStorage.getItem('qbrowse_site_theme');
+        const scheme = stored === 'light' || stored === 'dark' ? stored : 'dark';
+        document.querySelector('meta[name="color-scheme"]').content = scheme;
+        document.documentElement.dataset.theme = scheme;
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    </script>
+    <title>QBrowse — More than a browser. Built for your flow.</title>
+    <meta
+      name="description"
+      content="QBrowse is a Chromium desktop browser powered by an in-process Rust native core, Liquid Glass UI, isolated Spaces, built-in Tor, Local AI, QVault, QSync, and a native Android companion."
+    />
+    <meta property="og:title" content="QBrowse — More than a browser." />
+    <meta
+      property="og:description"
+      content="Isolated Spaces, Liquid Glass UI, Rust Shield, built-in Tor, Local AI, QVault & QSync E2EE, and native BitTorrent."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/showcase/default-wallpaper.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

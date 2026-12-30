@@ -9,6 +9,7 @@
   [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
   <p>
+    <a href="#preview">Preview</a> ·
     <a href="#feature-overview">Features</a> ·
     <a href="#architecture-and-workspace-layout">Architecture</a> ·
     <a href="#key-shortcuts">Shortcuts</a> ·
@@ -16,6 +17,14 @@
     <a href="#building-from-source-and-tests">Build & Tests</a>
   </p>
 </div>
+
+---
+
+## Preview
+
+<p align="center">
+  <img src="docs/screenshots/hero-desktop.png" alt="QBrowse Desktop — Liquid Glass Workspace" width="100%" />
+</p>
 
 ---
 
