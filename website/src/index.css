@@ -21,7 +21,7 @@
   --arc-fill: #07080d;
   --cta-bg: #f5f3ee;
   --cta-ink: #0b0c10;
-  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-serif: "Bodoni Moda", Georgia, "Times New Roman", serif;
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -78,7 +78,8 @@ body {
 .font-serif-display {
   font-family: var(--font-serif);
   font-weight: 400;
-  letter-spacing: -0.02em;
+  font-optical-sizing: auto;
+  letter-spacing: -0.025em;
 }
 
 .font-mono-meta {
