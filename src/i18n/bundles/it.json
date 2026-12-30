@@ -4164,7 +4164,9 @@
       "toastBlocklistEmpty": "La lista di blocco è vuota",
       "toastCopiedBlocklist": "Copiati {count} domini negli appunti",
       "cnameUncloakingTitle": "Abilita smascheramento DNS CNAME",
-      "cnameUncloakingDesc": "Risolvi i sottodomini di tracciamento proprietari tramite record DNS CNAME in background per bloccare i tracker mascherati."
+      "cnameUncloakingDesc": "Risolvi i sottodomini di tracciamento proprietari tramite record DNS CNAME in background per bloccare i tracker mascherati.",
+      "browserNagsTitle": "Popup di browser e accesso",
+      "browserNagsDesc": "Nascondi gli avvisi «Prova DuckDuckGo», «Passa a Chrome», «Usa Edge» e i banner di installazione app."
     },
     "about": {
       "helpLegalTitle": "Guida e note legali",

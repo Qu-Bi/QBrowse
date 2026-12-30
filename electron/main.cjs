@@ -1320,9 +1320,13 @@ if (process.platform === 'win32') {
 
 // Single Instance Lock for Default Browser link routing
 const isSmokeTestMode = process.env.QBROWSE_SMOKE_TEST === '1';
+const isShowcaseCaptureMode = process.env.QBROWSE_SHOWCASE_CAPTURE === '1';
 const smokeTestErrors = [];
 if (isSmokeTestMode && process.env.QBROWSE_SMOKE_USER_DATA) {
     try { app.setPath('userData', process.env.QBROWSE_SMOKE_USER_DATA); } catch (_) {}
+}
+if (isShowcaseCaptureMode && process.env.QBROWSE_SHOWCASE_USER_DATA) {
+    try { app.setPath('userData', process.env.QBROWSE_SHOWCASE_USER_DATA); } catch (_) {}
 }
 if (isSmokeTestMode) {
     app.on('render-process-gone', (_event, wc, details) => {
@@ -1331,7 +1335,7 @@ if (isSmokeTestMode) {
         }
     });
 }
-const gotTheLock = isSmokeTestMode ? true : app.requestSingleInstanceLock();
+const gotTheLock = (isSmokeTestMode || isShowcaseCaptureMode) ? true : app.requestSingleInstanceLock();
 let initialUrlToOpen = null;
 
 const extractUrlFromArgs = (argv, workingDirectory = null) => {
@@ -4523,7 +4527,7 @@ app.whenReady().then(async () => {
       console.warn('[Protocol] Failed to register qbrowse handler:', e.message);
   }
 
-  if (app.isPackaged && !isSmokeTestMode && !isPerfDebugMode) {
+  if (app.isPackaged && !isSmokeTestMode && !isPerfDebugMode && !isShowcaseCaptureMode) {
       try {
           if (process.defaultApp) {
               if (process.argv.length >= 2) {
@@ -4643,7 +4647,7 @@ app.whenReady().then(async () => {
           }
       } catch (_) {}
 
-      if (app.isPackaged && !isSmokeTestMode && !isPerfDebugMode) {
+      if (app.isPackaged && !isSmokeTestMode && !isPerfDebugMode && !isShowcaseCaptureMode) {
           try {
               if (process.platform === 'win32') {
                   registerWindowsBrowser();
@@ -4939,7 +4943,7 @@ ipcMain.handle('storage-hygiene-clean', async (event) => {
     return await runStorageHygiene(getStorageHygieneOptions());
 });
 app.whenReady().then(() => {
-    if (isSmokeTestMode) return;
+    if (isSmokeTestMode || isShowcaseCaptureMode) return;
     setTimeout(() => {
         runStorageHygiene(getStorageHygieneOptions())
             .then((res) => {
@@ -5063,6 +5067,11 @@ if (isSmokeTestMode) {
             app.quit();
         }
     });
+}
+
+if (isShowcaseCaptureMode) {
+    const { runShowcaseCapture } = require('./main/showcaseCapture.cjs');
+    app.whenReady().then(() => runShowcaseCapture({ app, BrowserWindow, getMainWindow: () => mainWindow }));
 }
 
 

@@ -3,18 +3,9 @@ import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import { isVideoWallpaper, isGifWallpaper, isLiveWallpaper } from '../../utils/wallpaperHelpers';
 import { loadGifData, computeGifTransitionTimings, startGifLoopTransitions } from '../../utils/gifParser';
+import defaultStockWallpaperUrl from '../../assets/default-wallpaper.jpg';
 
-function getDefaultStockWallpaperUrl() {
-    if (typeof window !== 'undefined') {
-        const physicalWidth = (window.screen?.width || 1920) * (window.devicePixelRatio || 1);
-        if (physicalWidth <= 1920) {
-            return 'https://images.unsplash.com/photo-1604871000636-074fa5117945?q=80&w=1920&auto=format&fit=crop';
-        }
-    }
-    return 'https://images.unsplash.com/photo-1604871000636-074fa5117945?q=80&w=2564&auto=format&fit=crop';
-}
-
-const DEFAULT_STOCK_WALLPAPER = getDefaultStockWallpaperUrl();
+const DEFAULT_STOCK_WALLPAPER = defaultStockWallpaperUrl;
 
 /**
  * WallpaperEngine handles rendering, crossfading, pausing, and hardware optimization

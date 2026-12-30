@@ -2320,8 +2320,8 @@ html.a11y-focus-rings *:focus-visible {
 
 /* Root overlay backdrop & clean frosted veil over shared wallpaper */
 .tabmap-overlay-dark {
-  background: rgba(12, 13, 18, 0.75) !important;
-  backdrop-filter: blur(28px);
+  background: rgba(8, 10, 16, 0.56) !important;
+  backdrop-filter: blur(30px) saturate(1.4);
 }
 
 .tabmap-overlay-bright {
@@ -2331,10 +2331,12 @@ html.a11y-focus-rings *:focus-visible {
 
 /* Floating top/bottom HUD bars outside scaled canvas */
 .tabmap-hud-glass-dark {
-  background: rgba(24, 25, 32, 0.88) !important;
-  backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4) !important;
+  background: rgba(16, 18, 28, 0.72) !important;
+  backdrop-filter: blur(24px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
 }
 
 .tabmap-hud-glass-bright {
@@ -2346,9 +2348,11 @@ html.a11y-focus-rings *:focus-visible {
 
 /* Space Macro-Zones on the canvas */
 .tabmap-zone-glass-dark {
-  background: rgba(18, 19, 26, 0.82) !important;
-  border: 1px solid rgba(255, 255, 255, 0.07) !important;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4) !important;
+  background: rgba(14, 16, 24, 0.64) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
 }
 
 .tabmap-zone-glass-bright {
@@ -2359,9 +2363,11 @@ html.a11y-focus-rings *:focus-visible {
 
 /* Subzone / Folder Containers on the canvas */
 .tabmap-subzone-glass-dark {
-  background: rgba(25, 27, 36, 0.75) !important;
-  border: 1px solid rgba(255, 255, 255, 0.06) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25) !important;
+  background: rgba(20, 22, 34, 0.62) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 
 .tabmap-subzone-glass-bright {
@@ -2372,14 +2378,14 @@ html.a11y-focus-rings *:focus-visible {
 
 /* Interactive "+ New Tab / Drop Here" Ghost Slot inside 1-tab Space Zones */
 .tabmap-slot-ghost-dark {
-  background: rgba(255, 255, 255, 0.02) !important;
-  border: 1px dashed rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.025) !important;
+  border: 1px dashed rgba(255, 255, 255, 0.14) !important;
   transition: all 0.2s ease;
 }
 
 .tabmap-slot-ghost-dark:hover {
-  background: rgba(255, 255, 255, 0.04) !important;
-  border-color: rgba(255, 255, 255, 0.22) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border-color: rgba(255, 255, 255, 0.26) !important;
 }
 
 .tabmap-slot-ghost-bright {
@@ -2395,15 +2401,19 @@ html.a11y-focus-rings *:focus-visible {
 
 /* Tab Cards on the canvas */
 .tabmap-card-glass-dark {
-  background: #18191f !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35) !important;
+  background: rgba(20, 22, 32, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
 .tabmap-card-glass-dark:hover {
-  border-color: rgba(255, 255, 255, 0.18) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
 }
 
 .tabmap-card-glass-bright {

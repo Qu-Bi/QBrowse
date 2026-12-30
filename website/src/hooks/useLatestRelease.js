@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 const REPO = 'Qu-Bi/QBrowse';
-const FALLBACK_VERSION = 'v1.6.7';
+const FALLBACK_VERSION = 'v1.7.0';
 const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
 const CACHE_KEY = 'qbrowse_latest_release_cache_v1';
 const CACHE_TTL_MS = 15 * 60 * 1000;

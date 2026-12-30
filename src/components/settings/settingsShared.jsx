@@ -6,6 +6,7 @@ import {
 import useUIStore from '../../store/useUIStore';
 import useTabStore from '../../store/useTabStore';
 import { matchesSettingQuery, normalizeSearchText } from './settingsSearchIndex';
+import defaultStockWallpaperUrl from '../../assets/default-wallpaper.jpg';
 
 export const SettingsSearchContext = createContext({
     query: '',
@@ -35,8 +36,8 @@ export const getSpaceIconComponent = (iconName) => {
     return found ? found.icon : Layers;
 };
 
-export const DEFAULT_STOCK_WALLPAPER = 'https://images.unsplash.com/photo-1604871000636-074fa5117945?q=80&w=2564&auto=format&fit=crop';
-export const DEFAULT_STOCK_THUMBNAIL = 'https://images.unsplash.com/photo-1604871000636-074fa5117945?q=70&w=640&auto=format&fit=crop';
+export const DEFAULT_STOCK_WALLPAPER = defaultStockWallpaperUrl;
+export const DEFAULT_STOCK_THUMBNAIL = defaultStockWallpaperUrl;
 
 export const PERM_FALLBACK_LABELS = {
     camera: 'Camera',

@@ -57,7 +57,7 @@ export default function AdblockTab(props) {
         ];
 
         const currentAdblockLevel = settings?.adblockLevel || (
-            (settings?.cosmetic !== false && settings?.adblockAnnoyances !== false && settings?.social !== false && settings?.adblockMalware !== false && settings?.adblockYoutubeAds !== false)
+            (settings?.cosmetic !== false && settings?.adblockAnnoyances !== false && settings?.adblockBrowserNags !== false && settings?.social !== false && settings?.adblockMalware !== false && settings?.adblockYoutubeAds !== false)
                 ? (settings?.adblockTelemetry ? 'strict' : 'standard')
                 : 'custom'
         );
@@ -67,6 +67,7 @@ export default function AdblockTab(props) {
                 setSettingValue('adblockLevel', 'standard');
                 setSettingValue('cosmetic', true);
                 setSettingValue('adblockAnnoyances', true);
+                setSettingValue('adblockBrowserNags', true);
                 setSettingValue('social', true);
                 setSettingValue('adblockTelemetry', false);
                 setSettingValue('adblockMalware', true);
@@ -76,6 +77,7 @@ export default function AdblockTab(props) {
                 setSettingValue('adblockLevel', 'strict');
                 setSettingValue('cosmetic', true);
                 setSettingValue('adblockAnnoyances', true);
+                setSettingValue('adblockBrowserNags', true);
                 setSettingValue('social', true);
                 setSettingValue('adblockTelemetry', true);
                 setSettingValue('adblockMalware', true);
@@ -230,6 +232,21 @@ export default function AdblockTab(props) {
                                 setSettingValue('adblockLevel', 'custom');
                                 const cur = settings.adblockAnnoyances !== false;
                                 setSettingValue('adblockAnnoyances', !cur);
+                            }}
+                        />
+                    </SettingCard>
+
+                    <SettingCard
+                        icon={Globe}
+                        title={t('cfg.adblock.browserNagsTitle', null, 'Browser & Sign-In Nags')}
+                        description={t('cfg.adblock.browserNagsDesc', null, 'Hide "Try DuckDuckGo Browser", "Switch to Chrome", "Use Edge", and app-install popups.')}
+                    >
+                        <SettingToggle
+                            isChecked={settings.adblockBrowserNags !== false}
+                            onToggle={() => {
+                                setSettingValue('adblockLevel', 'custom');
+                                const cur = settings.adblockBrowserNags !== false;
+                                setSettingValue('adblockBrowserNags', !cur);
                             }}
                         />
                     </SettingCard>

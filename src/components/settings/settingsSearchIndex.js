@@ -275,6 +275,14 @@ export const SETTINGS_CATALOG = [
         keywords: ['adblock', 'shields', 'tarcze', 'reklamy', 'ads', 'trackers', 'easylist', 'ublock', 'blocklist', 'allowlist', 'whitelist', 'dnr']
     },
     {
+        id: 'adblock.browserNags',
+        tabId: 'adblock',
+        subTab: null,
+        titleKey: 'cfg.adblock.browserNagsTitle',
+        fallbackTitle: 'Browser & Sign-In Nags',
+        keywords: ['duckduckgo', 'chrome', 'edge', 'browser nag', 'nags', 'annoyances', 'popup', 'popupy', 'sign in with google', 'upsell', 'app banner']
+    },
+    {
         id: 'cookies.perms',
         tabId: 'cookies',
         subTab: null,

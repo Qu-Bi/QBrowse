@@ -16,6 +16,12 @@ const http = require('http');
 const extensionDnrEngine = require('./extensionDnrEngine.cjs');
 const dns = require('dns');
 const rustBridge = require('./rustBridge.cjs');
+const {
+    BROWSER_NAG_FILTER_SOURCES,
+    isBlockedBrowserNagRequest,
+    getBrowserNagCosmeticCss,
+    getEffectiveFilterSources
+} = require('./main/browserNagRules.cjs');
 
 const DEBUG_LOGS = process.env.QBROWSE_DEBUG_LOGS === '1';
 const debugLog = (...args) => { if (DEBUG_LOGS) console.log(...args); };
@@ -657,7 +663,7 @@ class AdblockEngine {
         debugLog('[AdblockEngine] Downloading & compiling filter lists via Rust Shield...');
 
         try {
-            const urls = FILTER_SOURCES.map(s => s.url);
+            const urls = getEffectiveFilterSources(settingsStoreRef, FILTER_SOURCES).map(s => s.url);
             const res = await rustBridge.shieldUpdateFilterLists(urls);
             if (res && res.success) {
                 let saveMs = 0;
@@ -754,10 +760,9 @@ class AdblockEngine {
             u.includes('/auth') ||
             u.includes('/login') ||
             u.includes('/signin') ||
-            u.includes('challenges.cloudflare.com') ||
-            u.includes('/cdn-cgi/challenge-platform') ||
-            u.includes('hcaptcha.com') ||
-            u.includes('recaptcha')
+            isCaptchaChallengeUrl(url) ||
+            isCaptchaChallengeUrl(details.referrer) ||
+            isCaptchaChallengeUrl(details.initiator)
         ) {
             return false;
         }
@@ -787,6 +792,12 @@ class AdblockEngine {
                 notifyBlocked(url);
                 return true;
             }
+        }
+
+        // Browser & Sign-In Nags (DuckDuckGo, Google callout, Bing/Edge promo widgets)
+        if (isBlockedBrowserNagRequest(url, reqHost, refHost, currentSettings)) {
+            notifyBlocked(url);
+            return true;
         }
 
         // 5. Native Rust Shield Engine (network + custom + CNAME uncloaking in one pass)
@@ -838,8 +849,8 @@ class AdblockEngine {
             return { css: '', injectedScript: '' };
         }
 
-        // Never inject cosmetic rules or scriptlets on YouTube pages (prevents anti-adblock bait/tamper stalls)
-        if (isYouTubeDomain(host)) {
+        // Never inject cosmetic rules or scriptlets on CAPTCHA challenge pages
+        if (isCaptchaChallengeUrl(pageUrl)) {
             return { css: '', injectedScript: '' };
         }
 
@@ -848,9 +859,9 @@ class AdblockEngine {
             return { css: '', injectedScript: '' };
         }
 
-        // Check Google / Gmail
-        if (host === 'mail.google.com' || host === 'gmail.com' || host === 'google.com' || host.endsWith('.google.com')) {
-            return { css: '', injectedScript: '' };
+        // On YouTube & Google domains, ONLY apply surgical browser-nag/upsell CSS (never generic ad rules)
+        if (isYouTubeDomain(host) || host === 'mail.google.com' || host === 'gmail.com' || host === 'google.com' || host.endsWith('.google.com')) {
+            return { css: getBrowserNagCosmeticCss(host, settingsStore), injectedScript: '' };
         }
 
         // Skip generic aggressive cosmetic CSS on Librus so legitimate UI banners/buttons are never hidden
@@ -938,6 +949,9 @@ class AdblockEngine {
             `;
         }
 
+        // 3b. Browser & Sign-In Nags
+        const browserNagsCSS = getBrowserNagCosmeticCss(host, settingsStore);
+
         // 4. Site-specific rules from adblock-rs
         let siteCSS = '';
         if (siteSelectors.length > 0) {
@@ -964,7 +978,7 @@ class AdblockEngine {
             }
         }
 
-        const combinedCSS = `${baseCollapseRules}\n${wpWallpaperCSS}\n${siteCSS}\n${annoyancesCSS}`;
+        const combinedCSS = `${baseCollapseRules}\n${wpWallpaperCSS}\n${siteCSS}\n${annoyancesCSS}\n${browserNagsCSS}`;
         return { css: combinedCSS, injectedScript };
     }
 
@@ -1058,5 +1072,25 @@ class AdblockEngine {
     }
 }
 
+function isCaptchaChallengeUrl(rawUrl) {
+    if (!rawUrl) return false;
+    const u = String(rawUrl).toLowerCase();
+    return (
+        u.includes('challenges.cloudflare.com') ||
+        u.includes('/cdn-cgi/challenge-platform') ||
+        u.includes('/cdn-cgi/turnstile') ||
+        u.includes('cloudflareinsights.com') ||
+        u.includes('hcaptcha.com') ||
+        u.includes('recaptcha.net') ||
+        ((u.includes('google.com') || u.includes('gstatic.com')) && u.includes('/recaptcha')) ||
+        u.includes('arkoselabs.com') ||
+        u.includes('funcaptcha.com') ||
+        u.includes('geetest.com') ||
+        u.includes('mtcaptcha.com') ||
+        u.includes('captcha-delivery.com') ||
+        u.includes('datadome.co')
+    );
+}
+
 const adblockEngine = new AdblockEngine();
-module.exports = { adblockEngine, shouldResolveCnameHost, createCnameResolver };
+module.exports = { adblockEngine, shouldResolveCnameHost, createCnameResolver, isCaptchaChallengeUrl };

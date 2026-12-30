@@ -311,6 +311,7 @@ const defaultSettings = {
     social: true,
     adblockLevel: 'standard',
     adblockAnnoyances: true,
+    adblockBrowserNags: true,
     adblockTelemetry: true,
     adblockMalware: true,
     adblockYoutubeAds: true,

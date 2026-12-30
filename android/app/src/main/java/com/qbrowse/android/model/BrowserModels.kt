@@ -120,10 +120,10 @@ enum class WallpaperPreset(
     QBROWSE_GOLD(
         "qbrowse_gold",
         "QBrowse Gold",
-        0xFF17120D,
-        0xFF241B12,
-        0xFF090A0F,
-        "https://images.unsplash.com/photo-1604871000636-074fa5117945?q=80&w=1440&auto=format&fit=crop",
+        0xFF101420,
+        0xFF1A1F2E,
+        0xFF090B12,
+        "android.resource://com.qbrowse.android/drawable/default_wallpaper",
     ),
     MIDNIGHT_AURORA(
         "midnight_aurora",

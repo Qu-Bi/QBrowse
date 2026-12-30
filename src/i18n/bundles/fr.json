@@ -4164,7 +4164,9 @@
       "toastBlocklistEmpty": "La liste de blocage est vide",
       "toastCopiedBlocklist": "{count} domaines copiés dans le presse-papiers",
       "cnameUncloakingTitle": "Activer le démasquage DNS CNAME",
-      "cnameUncloakingDesc": "Résoudre les sous-domaines de suivi propriétaires via les enregistrements DNS CNAME en arrière-plan pour bloquer les traqueurs déguisés."
+      "cnameUncloakingDesc": "Résoudre les sous-domaines de suivi propriétaires via les enregistrements DNS CNAME en arrière-plan pour bloquer les traqueurs déguisés.",
+      "browserNagsTitle": "Bannières navigateur et connexion",
+      "browserNagsDesc": "Masquer les popups « Essayer DuckDuckGo », « Passer à Chrome », « Utiliser Edge » et les bannières d’installation."
     },
     "about": {
       "helpLegalTitle": "Aide et mentions légales",

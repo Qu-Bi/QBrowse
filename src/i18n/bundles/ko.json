@@ -4164,7 +4164,9 @@
       "toastBlocklistEmpty": "차단 목록이 비어 있습니다",
       "toastCopiedBlocklist": "클립보드에 {count}개 도메인 복사됨",
       "cnameUncloakingTitle": "DNS CNAME 언클로킹 활성화",
-      "cnameUncloakingDesc": "백그라운드에서 DNS CNAME 레코드를 통해 자사 추적 하위 도메인을 확인하여 위장된 타사 추적기를 차단합니다."
+      "cnameUncloakingDesc": "백그라운드에서 DNS CNAME 레코드를 통해 자사 추적 하위 도메인을 확인하여 위장된 타사 추적기를 차단합니다.",
+      "browserNagsTitle": "브라우저 및 로그인 유도 팝업",
+      "browserNagsDesc": "“DuckDuckGo 브라우저 체험”, “Chrome으로 전환”, “Edge 사용” 및 앱 설치 배너를 숨깁니다."
     },
     "about": {
       "helpLegalTitle": "도움말 및 법적 고지",

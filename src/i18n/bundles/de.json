@@ -4164,7 +4164,9 @@
       "toastBlocklistEmpty": "Blockliste ist leer",
       "toastCopiedBlocklist": "{count} Domains in die Zwischenablage kopiert",
       "cnameUncloakingTitle": "DNS-CNAME-Uncloaking aktivieren",
-      "cnameUncloakingDesc": "Erstanbieter-Tracking-Subdomains im Hintergrund über DNS-CNAME-Einträge auflösen, um getarnte Drittanbieter-Tracker zu blockieren."
+      "cnameUncloakingDesc": "Erstanbieter-Tracking-Subdomains im Hintergrund über DNS-CNAME-Einträge auflösen, um getarnte Drittanbieter-Tracker zu blockieren.",
+      "browserNagsTitle": "Browser- & Anmelde-Hinweise",
+      "browserNagsDesc": "„DuckDuckGo testen“, „Zu Chrome wechseln“, „Edge nutzen“ und App-Installations-Popups ausblenden."
     },
     "about": {
       "helpLegalTitle": "Hilfe & Rechtliches",

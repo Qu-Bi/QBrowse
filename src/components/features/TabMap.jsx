@@ -10,8 +10,9 @@ import { isVideoWallpaper } from '../../utils/wallpaperHelpers';
 import { useTranslation } from '../../i18n/index';
 import { selectPluralForm, formatTabCount } from '../../i18n/helpers.js';
 import { getSafeFaviconUrl } from '../../utils/networkPrivacy';
+import defaultStockWallpaperUrl from '../../assets/default-wallpaper.jpg';
 
-const DEFAULT_STOCK_WALLPAPER = 'https://images.unsplash.com/photo-1604871000636-074fa5117945?q=80&w=2564&auto=format&fit=crop';
+const DEFAULT_STOCK_WALLPAPER = defaultStockWallpaperUrl;
 
 // Exact Onion SVG matching Sidebar.jsx
 function OnionIcon({ size = 15, className = "", style = {} }) {
@@ -2025,9 +2026,20 @@ export default function TabMap() {
                                                 className="w-full h-full object-cover object-top opacity-90 group-hover/card:opacity-100 transition-opacity duration-200" 
                                             />
                                         ) : (
-                                            <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center bg-zinc-900/30">
+                                            <div
+                                                className="w-full h-full flex flex-col items-center justify-center p-3 text-center relative overflow-hidden"
+                                                style={{
+                                                    background: (() => {
+                                                        const cfg = SPACE_CONFIGS.find(s => s.id === node.spaceId);
+                                                        const c = cfg?.color || '#d4bc94';
+                                                        return isBright
+                                                            ? `radial-gradient(circle at 25% 20%, ${c}28, transparent 62%), linear-gradient(145deg, rgba(248,249,252,0.95), rgba(235,238,245,0.9))`
+                                                            : `radial-gradient(circle at 25% 18%, ${c}2e, transparent 60%), radial-gradient(circle at 82% 85%, rgba(255,255,255,0.06), transparent 55%), linear-gradient(145deg, rgba(16,18,28,0.96), rgba(10,12,19,0.98))`;
+                                                    })()
+                                                }}
+                                            >
                                                 {getSafeFaviconUrl(node.domain, settings, 64) ? (
-                                                    <div className="w-9 h-9 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center mb-2">
+                                                    <div className="w-10 h-10 rounded-xl bg-white/[0.08] border border-white/15 shadow-lg flex items-center justify-center mb-2 backdrop-blur-md">
                                                         <img 
                                                             src={getSafeFaviconUrl(node.domain, settings, 64)}
                                                             alt=""
@@ -2036,18 +2048,22 @@ export default function TabMap() {
                                                         />
                                                     </div>
                                                 ) : (
-                                                    <div className="w-9 h-9 rounded-lg bg-white/[0.06] border border-white/10 flex items-center justify-center mb-2">
+                                                    <div className="w-10 h-10 rounded-xl bg-white/[0.08] border border-white/15 shadow-lg flex items-center justify-center mb-2 backdrop-blur-md">
                                                         {node.spaceId === 'ghost' ? (
-                                                            <Ghost size={16} className="text-purple-400" />
+                                                            <Ghost size={17} className="text-purple-300" />
                                                         ) : node.spaceId === 'tor' ? (
-                                                            <OnionIcon size={16} className="text-purple-300" />
+                                                            <OnionIcon size={17} className="text-purple-300" />
                                                         ) : (
-                                                            <Globe size={16} className="text-white/60" />
+                                                            <Globe size={17} className="text-white/75" />
                                                         )}
                                                     </div>
                                                 )}
-                                                <span className="text-[11px] font-medium text-white/50 max-w-[210px] truncate">
-                                                    {tab.title || (node.spaceId === 'ghost' ? t('chrome.ghostSession', null, 'Ghost Session') : (node.spaceId === 'tor' ? t('chrome.torSession', null, 'Tor Session') : t('chrome.zenDashboard', null, 'Zen Dashboard')))}
+                                                <span className={`text-[11px] font-medium max-w-[210px] truncate px-2.5 py-0.5 rounded-full border ${
+                                                    isBright
+                                                        ? 'text-zinc-700 bg-white/70 border-zinc-200/80'
+                                                        : 'text-white/70 bg-white/[0.05] border-white/10'
+                                                }`}>
+                                                    {node.domain || tab.title || (node.spaceId === 'ghost' ? t('chrome.ghostSession', null, 'Ghost Session') : (node.spaceId === 'tor' ? t('chrome.torSession', null, 'Tor Session') : t('chrome.zenDashboard', null, 'Zen Dashboard')))}
                                                 </span>
                                             </div>
                                         )}

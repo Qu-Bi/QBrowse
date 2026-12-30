@@ -4164,7 +4164,9 @@
       "toastBlocklistEmpty": "ブロックリストは空です",
       "toastCopiedBlocklist": "{count} 件のドメインをクリップボードにコピーしました",
       "cnameUncloakingTitle": "DNS CNAME アンクローキングを有効化",
-      "cnameUncloakingDesc": "ファーストパーティの追跡サブドメインをバックグラウンドで DNS CNAME レコード経由で解決し、偽装されたサードパーティトラッカーをブロックします。"
+      "cnameUncloakingDesc": "ファーストパーティの追跡サブドメインをバックグラウンドで DNS CNAME レコード経由で解決し、偽装されたサードパーティトラッカーをブロックします。",
+      "browserNagsTitle": "ブラウザ・ログイン促進ポップアップ",
+      "browserNagsDesc": "「DuckDuckGo を試す」「Chrome に切り替える」「Edge を使う」やアプリインストールバナーを非表示にします。"
     },
     "about": {
       "helpLegalTitle": "ヘルプと法的情報",

@@ -9,7 +9,7 @@
   },
   "private": false,
   "license": "MIT",
-  "version": "1.6.7",
+  "version": "1.7.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -29,9 +29,10 @@
     "build:mac": "npm run build && electron-builder build --mac --arm64 --publish never",
     "build:all": "npm run build && electron-builder build -w -l --x64 --publish never",
     "build:perf-debug:win": "node scripts/build-perf-debug-exe.cjs",
+    "capture:showcase": "node scripts/capture-website-showcase.cjs",
     "build:installer": "node scripts/build-installer.cjs",
     "lint": "eslint src electron scripts",
-    "test:unit": "node tests/sync_lww.test.mjs && node tests/zoom_pinch.test.mjs && node tests/tab_switcher.test.mjs && node tests/performance_helpers.test.mjs && node tests/vault_perf_cache.test.mjs && node tests/history_persist_debounce.test.mjs && node tests/electron_update.test.mjs && node tests/privacy_signals.test.mjs && node tests/storage_hygiene.test.mjs && node tests/i18n_coverage.test.mjs && node tests/perf_debug_profiler.test.mjs && node tests/settings_search.test.mjs",
+    "test:unit": "node tests/sync_lww.test.mjs && node tests/zoom_pinch.test.mjs && node tests/tab_switcher.test.mjs && node tests/performance_helpers.test.mjs && node tests/vault_perf_cache.test.mjs && node tests/history_persist_debounce.test.mjs && node tests/electron_update.test.mjs && node tests/privacy_signals.test.mjs && node tests/storage_hygiene.test.mjs && node tests/i18n_coverage.test.mjs && node tests/perf_debug_profiler.test.mjs && node tests/settings_search.test.mjs && node tests/browser_nag_rules.test.mjs",
     "test:smoke": "node scripts/run-smoke-test.cjs"
   },
   "dependencies": {

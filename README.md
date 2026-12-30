@@ -3,7 +3,7 @@
   <h1>QBrowse</h1>
   <p>Chromium/Electron desktop browser with an in-process Rust (<code>napi-rs</code>) native core, plus an Android companion app sharing Rust crates via JNI.</p>
 
-  [![Release](https://img.shields.io/badge/Release-v1.6.7-blue.svg)](https://github.com/Qu-Bi/QBrowse/releases/tag/v1.6.7)
+  [![Release](https://img.shields.io/badge/Release-v1.7.0-blue.svg)](https://github.com/Qu-Bi/QBrowse/releases/tag/v1.7.0)
   [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](#downloads)
   [![WinGet](https://img.shields.io/badge/WinGet-QuBI.QBrowse-0078D4.svg)](#windows)
   [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)

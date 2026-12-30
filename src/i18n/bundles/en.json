@@ -4164,7 +4164,9 @@
       "confirmClearBlocklist": "Are you sure you want to clear all {count} custom blocked domains?",
       "toastClearedBlocklist": "Cleared custom blocklist",
       "toastBlocklistEmpty": "Blocklist is empty",
-      "toastCopiedBlocklist": "Copied {count} domains to clipboard"
+      "toastCopiedBlocklist": "Copied {count} domains to clipboard",
+      "browserNagsTitle": "Browser & Sign-In Nags",
+      "browserNagsDesc": "Hide \"Try DuckDuckGo Browser\", \"Switch to Chrome\", \"Use Edge\", and app-install popups."
     },
     "shortcuts": {
       "title": "Keyboard Shortcuts",

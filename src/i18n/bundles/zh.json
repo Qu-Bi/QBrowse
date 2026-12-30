@@ -4164,7 +4164,9 @@
       "toastBlocklistEmpty": "拦截列表为空",
       "toastCopiedBlocklist": "已复制 {count} 个域名到剪贴板",
       "cnameUncloakingTitle": "启用 DNS CNAME 反伪装",
-      "cnameUncloakingDesc": "在后台通过 DNS CNAME 记录解析第一方追踪子域名，以拦截伪装的第三方追踪器。"
+      "cnameUncloakingDesc": "在后台通过 DNS CNAME 记录解析第一方追踪子域名，以拦截伪装的第三方追踪器。",
+      "browserNagsTitle": "浏览器与登录提示弹窗",
+      "browserNagsDesc": "隐藏“试用 DuckDuckGo 浏览器”、“切换至 Chrome”、“使用 Edge”及应用安装提示弹窗。"
     },
     "about": {
       "helpLegalTitle": "帮助与法律信息",

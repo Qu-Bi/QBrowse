@@ -4164,7 +4164,9 @@
       "toastBlocklistEmpty": "A lista de bloqueio está vazia",
       "toastCopiedBlocklist": "{count} domínios copiados para a área de transferência",
       "cnameUncloakingTitle": "Ativar revelação de CNAME DNS",
-      "cnameUncloakingDesc": "Resolver subdomínios de rastreamento primários via registros DNS CNAME em segundo plano para bloquear rastreadores disfarçados."
+      "cnameUncloakingDesc": "Resolver subdomínios de rastreamento primários via registros DNS CNAME em segundo plano para bloquear rastreadores disfarçados.",
+      "browserNagsTitle": "Avisos de navegador e início de sessão",
+      "browserNagsDesc": "Ocultar popups «Experimentar DuckDuckGo», «Mudar para Chrome», «Usar Edge» e banners de instalação."
     },
     "about": {
       "helpLegalTitle": "Ajuda e informações legais",

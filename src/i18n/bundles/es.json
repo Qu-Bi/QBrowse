@@ -4164,7 +4164,9 @@
       "toastBlocklistEmpty": "La lista de bloqueo está vacía",
       "toastCopiedBlocklist": "Copiados {count} dominios al portapapeles",
       "cnameUncloakingTitle": "Activar desenmascarado DNS CNAME",
-      "cnameUncloakingDesc": "Resolver subdominios de rastreo propios mediante registros DNS CNAME en segundo plano para bloquear rastreadores ocultos."
+      "cnameUncloakingDesc": "Resolver subdominios de rastreo propios mediante registros DNS CNAME en segundo plano para bloquear rastreadores ocultos.",
+      "browserNagsTitle": "Avisos de navegador e inicio de sesión",
+      "browserNagsDesc": "Ocultar popups de «Prueba DuckDuckGo», «Cambia a Chrome», «Usa Edge» y banners de instalación de apps."
     },
     "about": {
       "helpLegalTitle": "Ayuda e información legal",
