@@ -16,7 +16,15 @@ import { useLatestRelease } from './hooks/useLatestRelease.js';
 
 function isAccountRoute() {
   if (typeof window === 'undefined') return false;
-  return /^\/account\/?$/i.test(window.location.pathname) || /^#\/account\/?$/i.test(window.location.hash);
+  const p = window.location.pathname;
+  const h = window.location.hash;
+  const q = new URLSearchParams(window.location.search);
+  return (
+    /^\/account\/?$/i.test(p) ||
+    /^\/auth\/action\/?$/i.test(p) ||
+    /^#\/account\/?$/i.test(h) ||
+    (q.has('mode') && q.has('oobCode'))
+  );
 }
 
 export default function App() {

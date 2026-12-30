@@ -4,7 +4,7 @@ import {
   ArrowLeft, ShieldCheck, Trash2, LogOut, AlertTriangle, Mail, Lock,
   Smartphone, Monitor, CheckCircle2, Loader2, Database, User, KeyRound,
   Copy, Check, RefreshCw, Download, Layers, HardDrive, Send, UserPlus,
-  LogIn, RotateCcw, Info
+  LogIn, RotateCcw, Info, Eye, EyeOff
 } from 'lucide-react';
 import {
   onAuthStateChanged,
@@ -14,6 +14,7 @@ import {
   sendEmailVerification,
   verifyBeforeUpdateEmail,
   applyActionCode,
+  checkActionCode,
   verifyPasswordResetCode,
   confirmPasswordReset,
   updateProfile,
@@ -95,6 +96,11 @@ const COPY = {
     resetActionBtn: 'Save new password',
     resetActionSuccess: 'Your password has been reset. You can now sign in with your new password.',
     resetActionInvalid: 'This password reset link is invalid or has expired. Please request a new one.',
+    recoverComplete: 'Your previous email address has been restored!',
+    recoverInvalid: 'This email recovery link is invalid or has expired.',
+    actionProcessing: 'Verifying your secure link…',
+    actionContinue: 'Continue to QBrowse Account',
+    actionErrorTitle: 'Link expired or invalid',
     saveProfile: 'Save name',
     profileSaved: 'Display name updated.',
     accountCreated: 'Account created',
@@ -204,6 +210,11 @@ const COPY = {
     resetActionBtn: 'Zapisz nowe hasło',
     resetActionSuccess: 'Hasło zostało zresetowane. Możesz teraz zalogować się nowym hasłem.',
     resetActionInvalid: 'Ten link do resetu hasła jest nieprawidłowy lub wygasł. Wygeneruj nowy.',
+    recoverComplete: 'Twój poprzedni adres e-mail został przywrócony!',
+    recoverInvalid: 'Ten link odzyskiwania e-maila jest nieprawidłowy lub wygasł.',
+    actionProcessing: 'Weryfikowanie bezpiecznego linku…',
+    actionContinue: 'Przejdź do konta QBrowse',
+    actionErrorTitle: 'Link wygasł lub jest nieprawidłowy',
     saveProfile: 'Zapisz nazwę',
     profileSaved: 'Nazwa wyświetlana została zaktualizowana.',
     accountCreated: 'Data utworzenia',
@@ -318,10 +329,12 @@ export default function AccountPage({ lang = 'en', onBack }) {
   const [confirmPass, setConfirmPass] = useState('');
 
   // Incoming Firebase email link action state (?mode=...&oobCode=...)
-  const [resetOobCode, setResetOobCode] = useState('');
-  const [resetEmailLabel, setResetEmailLabel] = useState('');
+  // actionState: null | { view: 'loading' | 'resetForm' | 'success' | 'error', title?, message?, email?, oobCode? }
+  const [actionState, setActionState] = useState(null);
   const [resetNewPass, setResetNewPass] = useState('');
   const [resetConfirmPass, setResetConfirmPass] = useState('');
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
 
   // Profile fields
   const [displayNameInput, setDisplayNameInput] = useState('');
@@ -375,7 +388,7 @@ export default function AccountPage({ lang = 'en', onBack }) {
     }
   }, []);
 
-  // Handle incoming Firebase email action links directly on /account
+  // Handle incoming Firebase email action links directly on /account (and /auth/action)
   useEffect(() => {
     if (!isFirebaseConfigured || !auth || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -384,8 +397,10 @@ export default function AccountPage({ lang = 'en', onBack }) {
     if (!mode || !oobCode) return;
 
     const cleanUrl = () => {
-      window.history.replaceState({}, '', window.location.pathname);
+      window.history.replaceState({}, '', '/account');
     };
+
+    setActionState({ view: 'loading' });
 
     if (mode === 'verifyEmail' || mode === 'verifyAndChangeEmail') {
       applyActionCode(auth, oobCode)
@@ -395,22 +410,63 @@ export default function AccountPage({ lang = 'en', onBack }) {
             await auth.currentUser.reload().catch(() => {});
             setUser({ ...auth.currentUser });
           }
-          setNotice(mode === 'verifyAndChangeEmail' ? c.changeEmailComplete : c.verifyComplete);
+          setActionState({
+            view: 'success',
+            title: mode === 'verifyAndChangeEmail' ? c.changeEmailTitle : c.verified,
+            message: mode === 'verifyAndChangeEmail' ? c.changeEmailComplete : c.verifyComplete
+          });
         })
         .catch(() => {
           cleanUrl();
-          setError(c.verifyInvalid);
+          setActionState({
+            view: 'error',
+            title: c.actionErrorTitle,
+            message: c.verifyInvalid
+          });
         });
     } else if (mode === 'resetPassword') {
       verifyPasswordResetCode(auth, oobCode)
         .then((resolvedEmail) => {
-          setResetOobCode(oobCode);
-          setResetEmailLabel(resolvedEmail || '');
+          setActionState({
+            view: 'resetForm',
+            email: resolvedEmail || '',
+            oobCode
+          });
         })
         .catch(() => {
           cleanUrl();
-          setError(c.resetActionInvalid);
+          setActionState({
+            view: 'error',
+            title: c.actionErrorTitle,
+            message: c.resetActionInvalid
+          });
         });
+    } else if (mode === 'recoverEmail') {
+      checkActionCode(auth, oobCode)
+        .then(async (info) => {
+          await applyActionCode(auth, oobCode);
+          cleanUrl();
+          if (auth.currentUser) {
+            await auth.currentUser.reload().catch(() => {});
+            setUser({ ...auth.currentUser });
+          }
+          setActionState({
+            view: 'success',
+            title: c.changeEmailTitle,
+            message: c.recoverComplete,
+            email: info?.data?.email || ''
+          });
+        })
+        .catch(() => {
+          cleanUrl();
+          setActionState({
+            view: 'error',
+            title: c.actionErrorTitle,
+            message: c.recoverInvalid
+          });
+        });
+    } else {
+      setActionState(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -482,7 +538,7 @@ export default function AccountPage({ lang = 'en', onBack }) {
   // Confirm incoming password reset link
   const handleConfirmResetAction = async (e) => {
     e.preventDefault();
-    if (!auth || !resetOobCode) return;
+    if (!auth || !actionState?.oobCode) return;
     clearMessages();
     if (resetNewPass.length < 6) {
       setError(c.passwordTooShort);
@@ -494,14 +550,19 @@ export default function AccountPage({ lang = 'en', onBack }) {
     }
     setBusy(true);
     try {
-      await confirmPasswordReset(auth, resetOobCode, resetNewPass);
-      window.history.replaceState({}, '', window.location.pathname);
-      setResetOobCode('');
-      setResetEmailLabel('');
+      await confirmPasswordReset(auth, actionState.oobCode, resetNewPass);
+      window.history.replaceState({}, '', '/account');
       setResetNewPass('');
       setResetConfirmPass('');
+      setShowNewPass(false);
+      setShowConfirmPass(false);
       setAuthMode('signin');
-      setNotice(c.resetActionSuccess);
+      setActionState({
+        view: 'success',
+        title: c.resetActionTitle,
+        message: c.resetActionSuccess,
+        email: actionState.email || ''
+      });
     } catch (err) {
       setError(err?.message || c.resetActionInvalid);
     } finally {
@@ -814,6 +875,208 @@ export default function AccountPage({ lang = 'en', onBack }) {
     { id: 'danger', label: c.tabs.danger, icon: Trash2, color: '#fb7185' }
   ];
 
+  // Focused centered Liquid Glass card for incoming Firebase email action links
+  if (actionState) {
+    const passesMatch = resetNewPass.length > 0 && resetConfirmPass.length > 0 && resetNewPass === resetConfirmPass;
+    return (
+      <main className="relative z-10 min-h-[82vh] max-w-md mx-auto px-4 sm:px-6 pt-28 pb-20 flex flex-col justify-center">
+        <motion.section
+          initial={{ opacity: 0, y: 18, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+          className="glass-frame rounded-[1.85rem] p-6 sm:p-8 space-y-6"
+        >
+          <div className="flex items-center gap-3">
+            <img
+              src="/favicon-32x32.png?v=2"
+              alt="QBrowse"
+              className="w-9 h-9 rounded-xl border border-[var(--border-strong)] shadow-lg"
+            />
+            <div>
+              <div className="text-sm font-semibold tracking-tight">QBrowse</div>
+              <div className="text-[10px] font-mono-meta uppercase tracking-[0.18em] text-accent">
+                QSync Auth
+              </div>
+            </div>
+          </div>
+
+          {actionState.view === 'loading' && (
+            <div className="py-10 flex flex-col items-center gap-3 text-center">
+              <Loader2 size={24} className="animate-spin text-accent" />
+              <p className="text-sm text-[var(--ink-muted)]">{c.actionProcessing}</p>
+            </div>
+          )}
+
+          {actionState.view === 'resetForm' && (
+            <form onSubmit={handleConfirmResetAction} className="space-y-4">
+              <div>
+                <h1 className="font-serif-display text-3xl sm:text-4xl leading-tight">
+                  {c.resetActionTitle}
+                </h1>
+                <p className="text-xs sm:text-sm text-[var(--ink-muted)] mt-1.5 leading-relaxed">
+                  {c.resetActionDesc}{' '}
+                  {actionState.email && (
+                    <span className="font-mono-meta text-accent break-all">{actionState.email}</span>
+                  )}
+                </p>
+              </div>
+
+              <AnimatePresence>
+                {error && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300 flex items-center gap-2"
+                  >
+                    <AlertTriangle size={14} className="shrink-0" />
+                    <span>{error}</span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-mono-meta text-[var(--ink-subtle)] flex items-center gap-1.5">
+                  <Lock size={11} /> {c.newPassword}
+                </span>
+                <div className="relative">
+                  <input
+                    type={showNewPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={resetNewPass}
+                    onChange={(e) => setResetNewPass(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] pl-3.5 pr-10 py-2.5 text-sm outline-none focus:border-accent transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPass((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-subtle)] hover:text-accent cursor-pointer p-1"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showNewPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </label>
+
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-mono-meta text-[var(--ink-subtle)] flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <KeyRound size={11} /> {c.confirmPassword}
+                  </span>
+                  {resetConfirmPass.length > 0 && (
+                    <span className={passesMatch ? 'text-emerald-300' : 'text-rose-300'}>
+                      {passesMatch ? '✓' : '✕'}
+                    </span>
+                  )}
+                </span>
+                <div className="relative">
+                  <input
+                    type={showConfirmPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={resetConfirmPass}
+                    onChange={(e) => setResetConfirmPass(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] pl-3.5 pr-10 py-2.5 text-sm outline-none focus:border-accent transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPass((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-subtle)] hover:text-accent cursor-pointer p-1"
+                    aria-label="Toggle confirm password visibility"
+                  >
+                    {showConfirmPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+              </label>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="cta-primary flex-1 rounded-full py-3 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {busy && <Loader2 size={14} className="animate-spin" />}
+                  <span>{c.resetActionBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.history.replaceState({}, '', '/account');
+                    setActionState(null);
+                  }}
+                  className="glass-pill rounded-full px-4 py-3 text-xs cursor-pointer"
+                >
+                  {c.cancel}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {actionState.view === 'success' && (
+            <div className="space-y-5 text-center py-2">
+              <motion.div
+                initial={{ scale: 0.7, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 20 }}
+                className="w-14 h-14 mx-auto rounded-2xl border border-emerald-500/40 bg-emerald-500/12 flex items-center justify-center text-emerald-300"
+              >
+                <CheckCircle2 size={28} />
+              </motion.div>
+              <div className="space-y-1.5">
+                <h1 className="font-serif-display text-3xl leading-tight">{actionState.title}</h1>
+                <p className="text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed">
+                  {actionState.message}
+                </p>
+                {actionState.email && (
+                  <p className="text-xs font-mono-meta text-accent pt-1">{actionState.email}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  window.history.replaceState({}, '', '/account');
+                  setActionState(null);
+                }}
+                className="cta-primary w-full rounded-full py-3 text-sm font-semibold cursor-pointer"
+              >
+                {c.actionContinue}
+              </button>
+            </div>
+          )}
+
+          {actionState.view === 'error' && (
+            <div className="space-y-5 text-center py-2">
+              <div className="w-14 h-14 mx-auto rounded-2xl border border-rose-500/40 bg-rose-500/12 flex items-center justify-center text-rose-300">
+                <AlertTriangle size={26} />
+              </div>
+              <div className="space-y-1.5">
+                <h1 className="font-serif-display text-3xl leading-tight">{actionState.title}</h1>
+                <p className="text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed">
+                  {actionState.message}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  window.history.replaceState({}, '', '/account');
+                  setActionState(null);
+                }}
+                className="cta-primary w-full rounded-full py-3 text-sm font-semibold cursor-pointer"
+              >
+                {c.actionContinue}
+              </button>
+            </div>
+          )}
+        </motion.section>
+      </main>
+    );
+  }
+
   return (
     <main className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 pt-28 pb-24">
       <button
@@ -905,55 +1168,6 @@ export default function AccountPage({ lang = 'en', onBack }) {
                 </div>
               </div>
             </div>
-          ) : resetOobCode ? (
-            <form onSubmit={handleConfirmResetAction} className="max-w-md mx-auto space-y-4">
-              <div>
-                <h2 className="font-serif-display text-3xl">{c.resetActionTitle}</h2>
-                <p className="text-xs text-[var(--ink-muted)] mt-1">
-                  {c.resetActionDesc} {resetEmailLabel && <span className="font-mono-meta text-accent">{resetEmailLabel}</span>}
-                </p>
-              </div>
-              <input
-                type="password"
-                required
-                minLength={6}
-                autoComplete="new-password"
-                value={resetNewPass}
-                onChange={(e) => setResetNewPass(e.target.value)}
-                placeholder={c.newPassword}
-                className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none focus:border-accent"
-              />
-              <input
-                type="password"
-                required
-                minLength={6}
-                autoComplete="new-password"
-                value={resetConfirmPass}
-                onChange={(e) => setResetConfirmPass(e.target.value)}
-                placeholder={c.confirmPassword}
-                className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm outline-none focus:border-accent"
-              />
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="cta-primary flex-1 rounded-full py-3 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  {busy && <Loader2 size={14} className="animate-spin" />}
-                  <span>{c.resetActionBtn}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    window.history.replaceState({}, '', window.location.pathname);
-                    setResetOobCode('');
-                  }}
-                  className="glass-pill rounded-full px-4 py-3 text-xs cursor-pointer"
-                >
-                  {c.cancel}
-                </button>
-              </div>
-            </form>
           ) : loadingAuth ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-[var(--ink-muted)]">
               <Loader2 size={16} className="animate-spin text-accent" />
