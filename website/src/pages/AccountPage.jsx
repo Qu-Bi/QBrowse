@@ -12,6 +12,7 @@ import {
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   sendEmailVerification,
+  verifyBeforeUpdateEmail,
   applyActionCode,
   verifyPasswordResetCode,
   confirmPasswordReset,
@@ -121,6 +122,13 @@ const COPY = {
     exportDone: 'Encrypted backup downloaded.',
     securityTitle: 'Change Account Password',
     securityDesc: 'Update the email sign-in password for your QBrowse account. This does not change your client-side QSync Master Password.',
+    changeEmailTitle: 'Change Account Email',
+    changeEmailDesc: 'Move your account (keeping the exact same UID and all encrypted QSync data) to a new email address. We send a verification link ONLY to the new email — your old address does not need to work.',
+    newEmailPlaceholder: 'new@example.com',
+    changeEmailBtn: 'Send Change Email Link',
+    changeEmailSent: 'Verification link sent to your new email address! Open it to complete the switch, then sign in with the new email (same password & Master Password).',
+    changeEmailComplete: 'Your account email has been updated and verified! All QSync data remains attached to your account.',
+    changeEmailSame: 'Enter a different email address than your current one.',
     updatePasswordBtn: 'Update Password',
     passwordUpdated: 'Account password updated successfully.',
     sendResetAltTitle: 'Password Reset Email',
@@ -223,6 +231,13 @@ const COPY = {
     exportDone: 'Zaszyfrowana kopia została pobrana.',
     securityTitle: 'Zmiana hasła do konta',
     securityDesc: 'Zaktualizuj hasło logowania e-mail do konta QBrowse. Nie zmienia to lokalnego hasła głównego QSync.',
+    changeEmailTitle: 'Zmiana adresu e-mail',
+    changeEmailDesc: 'Przenieś konto (zachowując dokładnie ten sam UID i wszystkie zaszyfrowane dane QSync) na nowy adres e-mail. Link potwierdzający leci WYŁĄCZNIE na nowy adres — stary mail nie musi działać.',
+    newEmailPlaceholder: 'nowy@example.com',
+    changeEmailBtn: 'Wyślij link zmiany e-maila',
+    changeEmailSent: 'Link potwierdzający został wysłany na nowy adres e-mail! Kliknij go, aby zakończyć przeniesienie, a potem zaloguj się nowym e-mailem (to samo hasło i Master Password).',
+    changeEmailComplete: 'Adres e-mail konta został zmieniony i zweryfikowany! Wszystkie dane QSync zostały zachowane.',
+    changeEmailSame: 'Wpisz adres e-mail inny niż obecny.',
     updatePasswordBtn: 'Zaktualizuj hasło',
     passwordUpdated: 'Hasło do konta zostało zaktualizowane.',
     sendResetAltTitle: 'Link do resetu hasła',
@@ -313,6 +328,8 @@ export default function AccountPage({ lang = 'en', onBack }) {
   const [copiedUid, setCopiedUid] = useState(false);
 
   // Security fields
+  const [newEmailForChange, setNewEmailForChange] = useState('');
+  const [curPassForEmailChange, setCurPassForEmailChange] = useState('');
   const [curPassForChange, setCurPassForChange] = useState('');
   const [newPassForChange, setNewPassForChange] = useState('');
   const [confirmNewPass, setConfirmNewPass] = useState('');
@@ -370,7 +387,7 @@ export default function AccountPage({ lang = 'en', onBack }) {
       window.history.replaceState({}, '', window.location.pathname);
     };
 
-    if (mode === 'verifyEmail') {
+    if (mode === 'verifyEmail' || mode === 'verifyAndChangeEmail') {
       applyActionCode(auth, oobCode)
         .then(async () => {
           cleanUrl();
@@ -378,7 +395,7 @@ export default function AccountPage({ lang = 'en', onBack }) {
             await auth.currentUser.reload().catch(() => {});
             setUser({ ...auth.currentUser });
           }
-          setNotice(c.verifyComplete);
+          setNotice(mode === 'verifyAndChangeEmail' ? c.changeEmailComplete : c.verifyComplete);
         })
         .catch(() => {
           cleanUrl();
@@ -654,6 +671,30 @@ export default function AccountPage({ lang = 'en', onBack }) {
   };
 
   // Security handlers
+  const handleChangeEmail = async (e) => {
+    e.preventDefault();
+    if (!auth?.currentUser?.email) return;
+    clearMessages();
+    const targetEmail = newEmailForChange.trim();
+    if (!targetEmail || targetEmail.toLowerCase() === auth.currentUser.email.toLowerCase()) {
+      setError(c.changeEmailSame);
+      return;
+    }
+    setBusy(true);
+    try {
+      const cred = EmailAuthProvider.credential(auth.currentUser.email, curPassForEmailChange);
+      await reauthenticateWithCredential(auth.currentUser, cred);
+      await sendWithFallback(verifyBeforeUpdateEmail, auth.currentUser, targetEmail);
+      setNewEmailForChange('');
+      setCurPassForEmailChange('');
+      setNotice(c.changeEmailSent);
+    } catch (err) {
+      setError(err?.message || 'Failed to send email change link.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleChangePassword = async (e) => {
     e.preventDefault();
     if (!auth?.currentUser?.email) return;
@@ -1390,6 +1431,44 @@ export default function AccountPage({ lang = 'en', onBack }) {
                     transition={{ duration: 0.22 }}
                     className="space-y-5"
                   >
+                    <form onSubmit={handleChangeEmail} className="glass-card rounded-2xl p-5 space-y-4">
+                      <div>
+                        <h2 className="text-sm font-semibold flex items-center gap-2">
+                          <Mail size={14} className="text-accent" />
+                          <span>{c.changeEmailTitle}</span>
+                        </h2>
+                        <p className="text-xs text-[var(--ink-muted)] mt-1 leading-relaxed">{c.changeEmailDesc}</p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="email"
+                          required
+                          autoComplete="email"
+                          value={newEmailForChange}
+                          onChange={(e) => setNewEmailForChange(e.target.value)}
+                          placeholder={c.newEmailPlaceholder}
+                          className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs outline-none focus:border-accent"
+                        />
+                        <input
+                          type="password"
+                          required
+                          autoComplete="current-password"
+                          value={curPassForEmailChange}
+                          onChange={(e) => setCurPassForEmailChange(e.target.value)}
+                          placeholder={c.currentPassword}
+                          className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs outline-none focus:border-accent"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="cta-primary rounded-full px-5 py-2.5 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                      >
+                        {busy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                        <span>{c.changeEmailBtn}</span>
+                      </button>
+                    </form>
+
                     <form onSubmit={handleChangePassword} className="glass-card rounded-2xl p-5 space-y-4">
                       <div>
                         <h2 className="text-sm font-semibold">{c.securityTitle}</h2>
