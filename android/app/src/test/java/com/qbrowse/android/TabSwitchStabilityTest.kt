@@ -65,4 +65,29 @@ class TabSwitchStabilityTest {
         assertTrue(shouldActivateNow(desiredActive = true, displaySurfaceAttached = false, mediaPlaying = true))
         assertFalse(shouldActivateNow(desiredActive = false, displaySurfaceAttached = true, mediaPlaying = true))
     }
+
+    @Test
+    fun gatesPanZoomInputUntilSurfaceAttached() {
+        fun shouldForwardPanZoomInput(
+            sessionOpen: Boolean,
+            displaySurfaceAttached: Boolean,
+        ): Boolean = sessionOpen && displaySurfaceAttached
+
+        assertFalse(shouldForwardPanZoomInput(sessionOpen = true, displaySurfaceAttached = false))
+        assertFalse(shouldForwardPanZoomInput(sessionOpen = false, displaySurfaceAttached = true))
+        assertTrue(shouldForwardPanZoomInput(sessionOpen = true, displaySurfaceAttached = true))
+
+        val gvFile = java.io.File("src/main/java/com/qbrowse/android/engine/QBrowseGeckoView.kt")
+        assertTrue("Expected QBrowseGeckoView.kt at ${gvFile.absolutePath}", gvFile.exists())
+        val codeOnly = gvFile.readLines().filterNot { it.trimStart().startsWith("//") }.joinToString("\n")
+        assertFalse(
+            "Must not call setIsLongpressEnabled(true) inside QBrowseGeckoView",
+            codeOnly.contains("setIsLongpressEnabled("),
+        )
+        assertTrue(
+            "Expected displaySurfaceAttached guard in onTouchEvent/onGenericMotionEvent",
+            codeOnly.contains("if (!displaySurfaceAttached) return false") &&
+                codeOnly.contains("if (!displaySurfaceAttached) return super.onGenericMotionEvent(event)"),
+        )
+    }
 }

@@ -370,8 +370,10 @@ class QBrowseGeckoView(
             newSession.overscrollEdgeEffect.setInvalidationCallback { postInvalidateOnAnimation() }
         }
         runCatching {
+            // Longpress is enabled by default in GeckoView; official GeckoView.setSession() never
+            // calls setIsLongpressEnabled(true), which can SIGSEGV in libxul.so when reattaching a
+            // warm session whose compositor is paused while mAttached is still true.
             newSession.panZoomController.setScrollFactor(scrollFactor)
-            newSession.panZoomController.setIsLongpressEnabled(true)
         }
         runCatching {
             if (newSession.textInput.view == null) {
@@ -577,6 +579,7 @@ class QBrowseGeckoView(
             requestFocus()
         }
         val sess = session?.takeIf { it.isOpen } ?: return false
+        if (!displaySurfaceAttached) return false
         val cb = onApzInputResult
         val queryDetail = cb != null && (
             event.actionMasked == MotionEvent.ACTION_DOWN ||
@@ -603,6 +606,7 @@ class QBrowseGeckoView(
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         val sess = session?.takeIf { it.isOpen } ?: return super.onGenericMotionEvent(event)
+        if (!displaySurfaceAttached) return super.onGenericMotionEvent(event)
         runCatching { sess.panZoomController.onMotionEvent(event) }
         return true
     }
