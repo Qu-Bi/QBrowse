@@ -1,7 +1,8 @@
 'use strict';
 
 module.exports = function initSmartDarkEngine(ctx) {
-    const { ipcRenderer, isExtensionPage } = ctx;
+    const { ipcRenderer, isExtensionPage, isChallengeFrame } = ctx;
+    if (isExtensionPage || isChallengeFrame) return;
 
     // --- SMART DARK MODE ---
     let smartDarkObserver = null;

@@ -61,8 +61,46 @@ function isGoogleAuthTarget(urlOrHost) {
     }
 }
 
+function isCaptchaChallengeTarget(hostname, pathname, href) {
+    try {
+        const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
+        const p = String(pathname || '').toLowerCase();
+        const u = String(href || '').toLowerCase();
+        if (
+            p.includes('/cdn-cgi/challenge-platform') ||
+            p.includes('/cdn-cgi/turnstile') ||
+            u.includes('/cdn-cgi/challenge-platform') ||
+            u.includes('/cdn-cgi/turnstile')
+        ) {
+            return true;
+        }
+        const hostMatches = (target) => h === target || h.endsWith('.' + target);
+        if (
+            hostMatches('challenges.cloudflare.com') ||
+            hostMatches('hcaptcha.com') ||
+            hostMatches('recaptcha.net') ||
+            hostMatches('arkoselabs.com') ||
+            hostMatches('funcaptcha.com') ||
+            hostMatches('geetest.com') ||
+            hostMatches('mtcaptcha.com') ||
+            hostMatches('captcha-delivery.com') ||
+            hostMatches('datadome.co')
+        ) {
+            return true;
+        }
+        if ((hostMatches('google.com') || hostMatches('gstatic.com')) && (p.includes('/recaptcha') || u.includes('/recaptcha'))) {
+            return true;
+        }
+        return false;
+    } catch (_) {
+        return false;
+    }
+}
+
 const currentHostname = typeof window !== 'undefined' && window.location ? (window.location.hostname || '') : '';
+const currentPathname = typeof window !== 'undefined' && window.location ? (window.location.pathname || '') : '';
 const currentHref = typeof window !== 'undefined' && window.location ? (window.location.href || '') : '';
+const isChallengeFrame = isCaptchaChallengeTarget(currentHostname, currentPathname, currentHref);
 const isGoogleAuth = isGoogleAuthTarget(currentHostname) || isGoogleAuthTarget(currentHref);
 
 // Authentic Google Chrome desktop stealth hardening: preserve native prototypes & align Client Hints
@@ -348,10 +386,6 @@ try {
             } catch (_) {}
         })();
     `;
-    const isChallengeFrame = typeof window !== 'undefined' && (
-        window.location.hostname.includes('challenges.cloudflare.com') ||
-        window.location.pathname.includes('/cdn-cgi/challenge-platform')
-    );
     if (!__qbrowseStealthDispatched && !isExtensionPage && !isChallengeFrame && typeof webFrame !== 'undefined' && webFrame.executeJavaScript) {
         __qbrowseStealthDispatched = true;
         webFrame.executeJavaScript(stealthChromeScript).catch(() => {});
@@ -438,6 +472,23 @@ if (!isExtensionPage && !isOAuthPopup && !isGoogleAuth) {
                 patchTargetWindow(window);
 
                 // Safely scan and patch all dynamic and static iframes without touching prototypes
+                const isCaptchaIframeSrc = (src) => {
+                    if (!src) return false;
+                    const s = String(src).toLowerCase();
+                    return (
+                        s.includes('challenges.cloudflare.com') ||
+                        s.includes('/cdn-cgi/challenge-platform') ||
+                        s.includes('/cdn-cgi/turnstile') ||
+                        s.includes('hcaptcha.com') ||
+                        s.includes('recaptcha') ||
+                        s.includes('arkoselabs.com') ||
+                        s.includes('funcaptcha.com') ||
+                        s.includes('geetest.com') ||
+                        s.includes('mtcaptcha.com') ||
+                        s.includes('captcha-delivery.com') ||
+                        s.includes('datadome.co')
+                    );
+                };
                 const scanIframes = () => {
                     try {
                         patchTargetWindow(window);
@@ -445,12 +496,26 @@ if (!isExtensionPage && !isOAuthPopup && !isGoogleAuth) {
                         for (let i = 0; i < iframes.length; i++) {
                             try {
                                 const ifr = iframes[i];
+                                const rawSrc = (typeof ifr.getAttribute === 'function' ? ifr.getAttribute('src') : '') || ifr.src || '';
+                                if (isCaptchaIframeSrc(rawSrc)) continue;
+                                if (rawSrc && /^https?:\/\//i.test(rawSrc)) {
+                                    try {
+                                        if (new URL(rawSrc).origin !== window.location.origin) continue;
+                                    } catch (_) {
+                                        continue;
+                                    }
+                                }
                                 if (ifr.contentWindow) {
                                     patchTargetWindow(ifr.contentWindow);
                                     if (!ifr.__qbrowseHooked) {
                                         ifr.__qbrowseHooked = true;
                                         ifr.addEventListener('load', () => {
-                                            try { if (ifr.contentWindow) patchTargetWindow(ifr.contentWindow); } catch (_) {}
+                                            try {
+                                                const loadSrc = (typeof ifr.getAttribute === 'function' ? ifr.getAttribute('src') : '') || ifr.src || '';
+                                                if (!isCaptchaIframeSrc(loadSrc) && ifr.contentWindow) {
+                                                    patchTargetWindow(ifr.contentWindow);
+                                                }
+                                            } catch (_) {}
                                         });
                                     }
                                 }
@@ -491,10 +556,6 @@ if (!isExtensionPage && !isOAuthPopup && !isGoogleAuth) {
             })();
         `;
 
-        const isChallengeFrame = typeof window !== 'undefined' && (
-            window.location.hostname.includes('challenges.cloudflare.com') ||
-            window.location.pathname.includes('/cdn-cgi/challenge-platform')
-        );
         if (!isChallengeFrame && typeof webFrame !== 'undefined' && webFrame.executeJavaScript) {
             webFrame.executeJavaScript(dialogBridgeScript).catch(() => {});
         }
@@ -1476,6 +1537,7 @@ ipcRenderer.on('webview-visual-zoom', (event, payload) => {
 
 
 // Monitor DRM / Encrypted Media Extensions (EME) for unsupported hardware VMP requests
+if (!isChallengeFrame) {
 try {
     if (typeof navigator !== 'undefined' && navigator.requestMediaKeySystemAccess) {
         const origRequestMediaKeySystemAccess = navigator.requestMediaKeySystemAccess.bind(navigator);
@@ -1492,6 +1554,7 @@ try {
         };
     }
 } catch (_) {}
+}
 
 let qbrowseTtPolicy = null;
 function setSafeHTML(element, html) {
@@ -1551,6 +1614,7 @@ const preloadCtx = {
     DEBUG_LOGS,
     debugLog,
     isExtensionPage,
+    isChallengeFrame,
     isGoogleAuthTarget,
     isGoogleAuth,
     get isOAuthPopup() { return isOAuthPopup; },
@@ -1562,19 +1626,22 @@ const preloadCtx = {
     set checkSmartDark(fn) { checkSmartDarkRef = fn; }
 };
 
-initReaderDetector(preloadCtx);
-initPasskeyBridge(preloadCtx);
-initMediaMonitor(preloadCtx);
-initSmartDarkEngine(preloadCtx);
-initAccessibilityEngine(preloadCtx);
-initHighlighterNotes(preloadCtx);
-initVaultAutofill(preloadCtx);
-initOAuthAndAdMitigation(preloadCtx);
-initElementEraser(preloadCtx);
-initSiteRecolorEngine(preloadCtx);
-initPwaDetector(preloadCtx);
+if (!isChallengeFrame) {
+    initReaderDetector(preloadCtx);
+    initPasskeyBridge(preloadCtx);
+    initMediaMonitor(preloadCtx);
+    initSmartDarkEngine(preloadCtx);
+    initAccessibilityEngine(preloadCtx);
+    initHighlighterNotes(preloadCtx);
+    initVaultAutofill(preloadCtx);
+    initOAuthAndAdMitigation(preloadCtx);
+    initElementEraser(preloadCtx);
+    initSiteRecolorEngine(preloadCtx);
+    initPwaDetector(preloadCtx);
+}
 
 // Bridge GM_* actions and GM_xmlhttpRequest from QBrowse Userscripts to main process
+if (!isChallengeFrame) {
 try {
     if (typeof window !== 'undefined' && !window.__qbrowseUsBridgeInstalled) {
         window.__qbrowseUsBridgeInstalled = true;
@@ -1614,3 +1681,4 @@ try {
         });
     }
 } catch (_) {}
+}

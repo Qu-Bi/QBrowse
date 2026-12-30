@@ -173,6 +173,26 @@ pub fn is_youtube_origin(url_or_host: &str) -> bool {
         || host.ends_with(".youtube-nocookie.com")
 }
 
+fn is_captcha_challenge_url(raw_url: &str) -> bool {
+    let u = raw_url.to_lowercase();
+    u.contains("challenges.cloudflare.com")
+        || u.contains("/cdn-cgi/challenge-platform")
+        || u.contains("/cdn-cgi/turnstile")
+        || u.contains("cloudflare.com")
+        || u.contains("hcaptcha.com")
+        || u.contains("recaptcha.net")
+        || ((u.contains("google.com") || u.contains("gstatic.com")) && u.contains("/recaptcha"))
+        || u.contains("arkoselabs.com")
+        || u.contains("funcaptcha.com")
+        || u.contains("geetest.com")
+        || u.contains("mtcaptcha.com")
+        || u.contains("captcha-delivery.com")
+        || u.contains("datadome.co")
+        || u.contains("kasada.io")
+        || u.contains("perimeterx.net")
+        || u.contains("px-cdn.net")
+}
+
 fn is_critical_auth_or_platform_host(req_host: &str) -> bool {
     const ALLOWED: &[&str] = &[
         "google.com",
@@ -203,6 +223,15 @@ fn is_critical_auth_or_platform_host(req_host: &str) -> bool {
         "hcaptcha.com",
         "recaptcha.net",
         "turnstile",
+        "arkoselabs.com",
+        "funcaptcha.com",
+        "geetest.com",
+        "mtcaptcha.com",
+        "captcha-delivery.com",
+        "datadome.co",
+        "kasada.io",
+        "perimeterx.net",
+        "px-cdn.net",
     ];
     ALLOWED.iter().any(|d| req_host.contains(d))
 }
@@ -220,6 +249,12 @@ pub fn should_strip_third_party_cookies(
         return false;
     }
     if resource_type == "mainFrame" || resource_type == "main_frame" {
+        return false;
+    }
+    if is_captcha_challenge_url(request_url)
+        || is_captcha_challenge_url(referrer_url)
+        || is_captcha_challenge_url(initiator_url)
+    {
         return false;
     }
     if is_google_auth_url(request_url)
@@ -476,11 +511,11 @@ pub fn evaluate_response_headers_inner(
         || resource_type == "subFrame"
         || resource_type == "sub_frame";
     let is_html = is_html_content_type(&headers);
-    let is_cloudflare = url.contains("cloudflare.com") || url.contains("challenges.cloudflare.com");
+    let is_challenge = is_captcha_challenge_url(url);
     let is_google_auth = is_google_auth_url(url) || is_google_auth_url(top_url);
 
     if let Some(port) = dialog_port.filter(|&p| p > 0) {
-        if is_doc_frame && is_html && !is_google_auth && !is_cloudflare {
+        if is_doc_frame && is_html && !is_google_auth && !is_challenge {
             let keys: Vec<String> = headers.keys().cloned().collect();
             for key in keys {
                 let lower = key.to_lowercase();

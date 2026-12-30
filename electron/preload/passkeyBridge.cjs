@@ -1,7 +1,8 @@
 'use strict';
 
 module.exports = function initPasskeyBridge(ctx) {
-    const { ipcRenderer, contextBridge, webFrame, DEBUG_LOGS, debugLog, isExtensionPage } = ctx;
+    const { ipcRenderer, contextBridge, webFrame, DEBUG_LOGS, debugLog, isExtensionPage, isChallengeFrame } = ctx;
+    if (isExtensionPage || isChallengeFrame) return;
 
     // --- QVAULT PASSKEY INTEGRATION (MAIN WORLD INJECTION) ---
     try {

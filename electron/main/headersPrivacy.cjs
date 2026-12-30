@@ -71,9 +71,39 @@ function isAuthOrSsoFlowUrl(targetUrl) {
     );
 }
 
+function isCaptchaChallengeUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    const u = rawUrl.toLowerCase();
+    return (
+        u.includes('challenges.cloudflare.com') ||
+        u.includes('/cdn-cgi/challenge-platform') ||
+        u.includes('/cdn-cgi/turnstile') ||
+        u.includes('cloudflare.com') ||
+        u.includes('hcaptcha.com') ||
+        u.includes('recaptcha.net') ||
+        ((u.includes('google.com') || u.includes('gstatic.com')) && u.includes('/recaptcha')) ||
+        u.includes('arkoselabs.com') ||
+        u.includes('funcaptcha.com') ||
+        u.includes('geetest.com') ||
+        u.includes('mtcaptcha.com') ||
+        u.includes('captcha-delivery.com') ||
+        u.includes('datadome.co') ||
+        u.includes('kasada.io') ||
+        u.includes('perimeterx.net') ||
+        u.includes('px-cdn.net')
+    );
+}
+
 function isThirdPartyCookieRequest(requestUrl, referrerUrl, mainFrameUrl, initiatorUrl = '') {
     if (!requestUrl) return false;
     try {
+        if (
+            isCaptchaChallengeUrl(requestUrl) ||
+            isCaptchaChallengeUrl(referrerUrl) ||
+            isCaptchaChallengeUrl(initiatorUrl)
+        ) {
+            return false;
+        }
         const reqHost = extractHostname(requestUrl);
         if (!reqHost) return false;
 
@@ -106,7 +136,16 @@ function isThirdPartyCookieRequest(requestUrl, referrerUrl, mainFrameUrl, initia
             reqHost.includes('challenges.cloudflare.com') ||
             reqHost.includes('hcaptcha.com') ||
             reqHost.includes('recaptcha.net') ||
-            reqHost.includes('turnstile')
+            reqHost.includes('turnstile') ||
+            reqHost.includes('arkoselabs.com') ||
+            reqHost.includes('funcaptcha.com') ||
+            reqHost.includes('geetest.com') ||
+            reqHost.includes('mtcaptcha.com') ||
+            reqHost.includes('captcha-delivery.com') ||
+            reqHost.includes('datadome.co') ||
+            reqHost.includes('kasada.io') ||
+            reqHost.includes('perimeterx.net') ||
+            reqHost.includes('px-cdn.net')
         ) {
             return false;
         }
@@ -244,6 +283,13 @@ function createHeadersPrivacy(ctx) {
         if (!ctx.settingsStore.block3rdParty) return false;
         if (!details || details.resourceType === 'mainFrame') return false;
         if (context.isGoogleAuth) return false;
+        if (
+            isCaptchaChallengeUrl(details.url) ||
+            isCaptchaChallengeUrl(details.referrer) ||
+            isCaptchaChallengeUrl(details.initiator)
+        ) {
+            return false;
+        }
 
         const { ownerUrl } = context;
         if (
@@ -303,7 +349,7 @@ function createHeadersPrivacy(ctx) {
             const reqUrl = String(details.url || '');
             const isTrustworthyOrigin = reqUrl.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(reqUrl);
             const existingChUa = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua');
-            if (existingChUa.key || isTrustworthyOrigin) {
+            if (existingChUa.key || (isTrustworthyOrigin && details.method !== 'OPTIONS')) {
                 const existingMobile = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-mobile');
                 const existingPlatform = getHeaderCaseInsensitive(details.requestHeaders, 'sec-ch-ua-platform');
                 setHeaderCaseInsensitive(
@@ -362,8 +408,8 @@ function createHeadersPrivacy(ctx) {
                 deleteHeadersCaseInsensitive(responseHeaders, 'set-cookie');
             }
 
-            const isCloudflare = details.url && (details.url.includes('cloudflare.com') || details.url.includes('challenges.cloudflare.com'));
-            if (ctx.localDialogPort && !cookieCtx.isGoogleAuth && !isCloudflare) {
+            const isChallenge = isCaptchaChallengeUrl(details.url);
+            if (ctx.localDialogPort && !cookieCtx.isGoogleAuth && !isChallenge) {
                 for (const headerKey of Object.keys(responseHeaders)) {
                     const lowerKey = headerKey.toLowerCase();
                     if (lowerKey === 'content-security-policy' || lowerKey === 'content-security-policy-report-only') {
@@ -405,6 +451,7 @@ module.exports = {
     getBaseDomain,
     areRelatedFirstPartyDomains,
     isAuthOrSsoFlowUrl,
+    isCaptchaChallengeUrl,
     isThirdPartyCookieRequest,
     isYouTubeOrigin,
     deleteHeadersCaseInsensitive,

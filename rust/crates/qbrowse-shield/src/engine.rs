@@ -234,6 +234,21 @@ fn is_host_in_set(host: &str, domain_set: &HashSet<String>) -> bool {
     false
 }
 
+fn is_captcha_challenge_url(s: &str) -> bool {
+    s.contains("challenges.cloudflare.com")
+        || s.contains("/cdn-cgi/challenge-platform")
+        || s.contains("/cdn-cgi/turnstile")
+        || s.contains("cloudflareinsights.com")
+        || s.contains("hcaptcha.com")
+        || s.contains("recaptcha")
+        || s.contains("arkoselabs.com")
+        || s.contains("funcaptcha.com")
+        || s.contains("geetest.com")
+        || s.contains("mtcaptcha.com")
+        || s.contains("captcha-delivery.com")
+        || s.contains("datadome.co")
+}
+
 fn is_essential_auth_or_security_bypass(url_lower: &str, ref_lower: &str) -> bool {
     let is_gmail = url_lower.contains("mail.google.com")
         || url_lower.contains("googleusercontent.com")
@@ -254,10 +269,8 @@ fn is_essential_auth_or_security_bypass(url_lower: &str, ref_lower: &str) -> boo
         || url_lower.contains("/signin")
         || url_lower.contains("/webauthn")
         || url_lower.contains("/passkey")
-        || url_lower.contains("challenges.cloudflare.com")
-        || url_lower.contains("/cdn-cgi/challenge-platform")
-        || url_lower.contains("hcaptcha.com")
-        || url_lower.contains("recaptcha")
+        || is_captcha_challenge_url(url_lower)
+        || is_captcha_challenge_url(ref_lower)
 }
 
 pub struct ShieldEngine {
