@@ -560,10 +560,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openTabSwitcher() {
-        val tab = _uiState.value.activeTab
-        if (tab != null && !tab.isNewTab) {
-            _webCommands.tryEmit(WebViewCommand.CaptureThumbnail(tab.id))
-        }
         _uiState.update { it.copy(isTabSwitcherOpen = true, activeSheet = ActiveSheet.NONE, isOmniboxOpen = false) }
     }
 

@@ -24,6 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -79,6 +80,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         com.qbrowse.android.data.CrashReportStore.install(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) {
+            com.qbrowse.android.data.CrashReportStore.captureHistoricalProcessExit(applicationContext)
+        }
         super.onCreate(savedInstanceState)
         if (isCustomTabIntent(intent)) {
             launchCustomTab(intent)

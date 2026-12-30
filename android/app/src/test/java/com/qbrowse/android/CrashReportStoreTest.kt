@@ -42,4 +42,20 @@ class CrashReportStoreTest {
         assertTrue(report.length <= 220)
         assertTrue(report.endsWith("[truncated]"))
     }
+
+    @Test
+    fun formatsNativeExitReasonsSignalsAndBinaryTombstone() {
+        assertTrue(CrashReportStore.formatExitReasonName(5).contains("CRASH_NATIVE"))
+        assertTrue(CrashReportStore.formatSignalStatus(11).contains("SIGSEGV"))
+        assertTrue(CrashReportStore.formatSignalStatus(6).contains("SIGABRT"))
+
+        val binaryPayload = byteArrayOf(0x00, 0x0A, 0x00) +
+            "libxul.so".toByteArray() +
+            byteArrayOf(0x00, 0x01, 0x02, 0x00) +
+            "MOZ_CRASH(Compositor)".toByteArray() +
+            byteArrayOf(0x00, 0x00)
+        val extracted = CrashReportStore.extractReadableTrace(binaryPayload, maxChars = 500)
+        assertTrue(extracted.contains("libxul.so"))
+        assertTrue(extracted.contains("MOZ_CRASH(Compositor)"))
+    }
 }

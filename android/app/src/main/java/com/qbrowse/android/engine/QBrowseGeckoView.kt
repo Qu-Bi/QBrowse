@@ -100,6 +100,7 @@ class QBrowseGeckoView(
     private var boundDisplayW: Int = 0
     private var boundDisplayH: Int = 0
     private var surfaceUsedByPreviousSession: Boolean = false
+    private var pendingGeckoSurfaceRecreate: Boolean = false
     private var surfaceW = 0
     private var surfaceH = 0
     private var windowSurfaceValid = false
@@ -161,7 +162,16 @@ class QBrowseGeckoView(
             val oy = originScratch[1]
             if (liveGlassRequested && !glFailed) {
                 val renderer = ensureGlRenderer()
-                renderer.onWindowSurfaceChanged(holder.surface, width, height, ox, oy)
+                val shouldRecreate = pendingGeckoSurfaceRecreate || surfaceUsedByPreviousSession
+                pendingGeckoSurfaceRecreate = false
+                renderer.onWindowSurfaceChanged(
+                    holder.surface,
+                    width,
+                    height,
+                    ox,
+                    oy,
+                    forceRecreateGeckoSurface = shouldRecreate,
+                )
                 notifyLiveGlState()
             } else {
                 currentSurface = holder.surface
@@ -177,18 +187,20 @@ class QBrowseGeckoView(
             windowSurfaceValid = false
             windowSurfaceW = 0
             windowSurfaceH = 0
+            currentSurface = null
+            currentSurfaceControl = null
+            boundDisplaySurface = null
+            boundDisplayW = 0
+            boundDisplayH = 0
+            surfaceW = 0
+            surfaceH = 0
+            // Always pause Gecko's compositor BEFORE destroying the window EGLSurface so
+            // Gecko never pushes frames into an unconsumed SurfaceTexture BufferQueue.
+            runCatching { geckoDisplay?.surfaceDestroyed() }
             val renderer = glRenderer
             if (renderer != null && liveGlassRequested && !glFailed) {
+                pendingGeckoSurfaceRecreate = true
                 renderer.onWindowSurfaceDestroyed()
-            } else {
-                currentSurface = null
-                currentSurfaceControl = null
-                boundDisplaySurface = null
-                boundDisplayW = 0
-                boundDisplayH = 0
-                surfaceW = 0
-                surfaceH = 0
-                runCatching { geckoDisplay?.surfaceDestroyed() }
             }
         }
     }
@@ -354,12 +366,26 @@ class QBrowseGeckoView(
         boundDisplaySurface = null
         boundDisplayW = 0
         boundDisplayH = 0
-        if ((hadPreviousSession || surfaceUsedByPreviousSession) && liveGlassRequested && !glFailed && glRenderer?.isReady == true) {
-            // Recreate the Gecko SurfaceTexture/Surface/OES texture so the new session never races the old
-            // session's compositor disconnecting from the same ANativeWindow BufferQueue.
-            currentSurface = null
-            currentSurfaceControl = null
-            glRenderer?.recreateGeckoSurface()
+        if (liveGlassRequested && !glFailed && glRenderer?.isReady == true) {
+            if (!windowSurfaceValid) {
+                pendingGeckoSurfaceRecreate = true
+                currentSurface = null
+                currentSurfaceControl = null
+            } else if (hadPreviousSession || surfaceUsedByPreviousSession) {
+                // Recreate the Gecko SurfaceTexture/Surface/OES texture so the new session never races the old
+                // session's compositor disconnecting from the same ANativeWindow BufferQueue.
+                pendingGeckoSurfaceRecreate = false
+                currentSurface = null
+                currentSurfaceControl = null
+                glRenderer?.recreateGeckoSurface()
+            } else if (currentSurface != null && surfaceW > 0 && surfaceH > 0) {
+                pushSurfaceInfoToDisplay()
+                notifyOriginAndInsets()
+                runCatching {
+                    geckoDisplay?.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
+                    geckoDisplay?.setVerticalClipping(lastVerticalClippingPx)
+                }
+            }
         } else if (currentSurface != null && surfaceW > 0 && surfaceH > 0) {
             pushSurfaceInfoToDisplay()
             notifyOriginAndInsets()
@@ -384,6 +410,13 @@ class QBrowseGeckoView(
             surfaceUsedByPreviousSession = true
         }
         touchGestureSeq++
+        // Match GeckoView$Display.release() teardown order:
+        // 1) synchronously pause compositor via surfaceDestroyed()
+        // 2) deactivate/unfocus session
+        // 3) releaseDisplay()
+        if (disp != null) {
+            runCatching { disp.surfaceDestroyed() }
+        }
         if (old.isOpen) {
             runCatching { old.setFocused(false) }
             if (!com.qbrowse.android.media.MediaPlaybackController.isSessionPlaying(old)) {
@@ -391,7 +424,6 @@ class QBrowseGeckoView(
             }
         }
         if (disp != null) {
-            runCatching { disp.surfaceDestroyed() }
             runCatching { old.releaseDisplay(disp) }
         }
         runCatching { old.compositorController.setFirstPaintCallback(null) }
@@ -641,6 +673,7 @@ class QBrowseGeckoView(
     }
 
     private fun pushSurfaceInfoToDisplay() {
+        if (liveGlassRequested && !glFailed && !windowSurfaceValid) return
         val sess = session
         if (sess == null || !sess.isOpen) return
         val disp = geckoDisplay ?: return

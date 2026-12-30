@@ -1827,7 +1827,9 @@ fun WebViewPane(
                 }
                 is WebViewCommand.CaptureThumbnail -> {
                     geckoViewRef?.let { gv ->
-                        if (gv.session === sess) captureGeckoThumbnail(cmd.tabId, gv)
+                        if (latestIsVisible && gv.visibility == View.VISIBLE && gv.isAttachedToWindow && gv.session === sess) {
+                            captureGeckoThumbnail(cmd.tabId, gv)
+                        }
                     }
                 }
                 is WebViewCommand.InspectSiteData -> {
@@ -2228,7 +2230,7 @@ private fun attachGeckoTouchListener(
 }
 
 private fun captureGeckoThumbnail(tabId: Long, gv: QBrowseGeckoView) {
-    if (gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow) return
+    if (gv.visibility != View.VISIBLE || gv.width <= 0 || gv.height <= 0 || !gv.isAttachedToWindow) return
     val tv = findTextureView(gv)
     if (tv != null && tv.isAvailable) {
         val maxW = 540f

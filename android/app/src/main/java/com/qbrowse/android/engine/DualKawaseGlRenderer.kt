@@ -354,6 +354,7 @@ class DualKawaseGlRenderer(
         height: Int,
         originX: Int,
         originY: Int,
+        forceRecreateGeckoSurface: Boolean = false,
     ) {
         if (released.get() || width <= 0 || height <= 0) return
         start()
@@ -384,15 +385,49 @@ class DualKawaseGlRenderer(
                 failGl("eglMakeCurrent(windowSurface) failed: ${EGL14.eglGetError()}")
                 return@post
             }
-            geckoSurfaceTexture?.setDefaultBufferSize(width, height)
             allocateFbos(width, height)
             blurDirty.set(true)
             overlayDirty.set(true)
-            val gs = geckoSurface
-            val gen = surfaceGeneration.get()
-            if (gs != null && gs.isValid) {
+            val existingSurf = geckoSurface
+            val needFresh = forceRecreateGeckoSurface || existingSurf == null || !existingSurf.isValid
+            if (needFresh) {
+                val oldSurface = geckoSurface
+                val oldSt = geckoSurfaceTexture
+                val oldTexId = oesTexId
+                geckoSurface = null
+                geckoSurfaceTexture = null
+                oesTexId = 0
+                scheduleRetireGeckoSurface(oldSurface, oldSt, oldTexId)
+                hasGeckoFrame = false
+                blurTexValid = false
+                val newTexId = createFreshOesTexture()
+                val st = SurfaceTexture(newTexId)
+                st.setDefaultBufferSize(width, height)
+                val gen = surfaceGeneration.incrementAndGet()
+                st.setOnFrameAvailableListener(
+                    {
+                        if (!released.get() && surfaceGeneration.get() == gen) {
+                            geckoFramePending.set(true)
+                            scheduleFrame()
+                        }
+                    },
+                    glHandler,
+                )
+                val newSurf = Surface(st)
+                oesTexId = newTexId
+                geckoSurfaceTexture = st
+                geckoSurface = newSurf
                 mainHandler.post {
-                    if (!released.get()) {
+                    if (!released.get() && newSurf.isValid) {
+                        onGeckoSurfaceReady(newSurf, width, height, gen)
+                    }
+                }
+            } else {
+                geckoSurfaceTexture?.setDefaultBufferSize(width, height)
+                val gs = existingSurf
+                val gen = surfaceGeneration.get()
+                mainHandler.post {
+                    if (!released.get() && gs.isValid) {
                         onGeckoSurfaceReady(gs, width, height, gen)
                     }
                 }
@@ -542,9 +577,11 @@ class DualKawaseGlRenderer(
                 geckoSurface = newSurf
                 val w = viewportW
                 val h = viewportH
-                mainHandler.post {
-                    if (!released.get() && newSurf.isValid) {
-                        onGeckoSurfaceReady(newSurf, w, h, gen)
+                if (windowSurface != EGL14.EGL_NO_SURFACE) {
+                    mainHandler.post {
+                        if (!released.get() && newSurf.isValid) {
+                            onGeckoSurfaceReady(newSurf, w, h, gen)
+                        }
                     }
                 }
             }
