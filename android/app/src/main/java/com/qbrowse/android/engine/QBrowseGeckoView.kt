@@ -99,6 +99,8 @@ class QBrowseGeckoView(
     private var boundDisplaySurface: Surface? = null
     private var boundDisplayW: Int = 0
     private var boundDisplayH: Int = 0
+    private var displaySurfaceAttached: Boolean = false
+    private var desiredSessionActive: Boolean = false
     private var surfaceUsedByPreviousSession: Boolean = false
     private var pendingGeckoSurfaceRecreate: Boolean = false
     private var surfaceW = 0
@@ -196,7 +198,7 @@ class QBrowseGeckoView(
             surfaceH = 0
             // Always pause Gecko's compositor BEFORE destroying the window EGLSurface so
             // Gecko never pushes frames into an unconsumed SurfaceTexture BufferQueue.
-            runCatching { geckoDisplay?.surfaceDestroyed() }
+            pauseDisplaySurfaceIfAttached()
             val renderer = glRenderer
             if (renderer != null && liveGlassRequested && !glFailed) {
                 pendingGeckoSurfaceRecreate = true
@@ -230,6 +232,35 @@ class QBrowseGeckoView(
     }
 
     fun isLiveGlGlassActive(): Boolean = liveGlassRequested && !glFailed && glRenderer?.isReady == true
+
+    fun isDisplaySurfaceAttached(): Boolean = displaySurfaceAttached
+
+    private fun pauseDisplaySurfaceIfAttached(disp: GeckoDisplay? = geckoDisplay) {
+        if (disp != null && displaySurfaceAttached) {
+            displaySurfaceAttached = false
+            runCatching { disp.surfaceDestroyed() }
+        }
+    }
+
+    fun setDesiredSessionActive(active: Boolean) {
+        desiredSessionActive = active
+        val sess = session?.takeIf { it.isOpen } ?: return
+        val mediaPlaying = com.qbrowse.android.media.MediaPlaybackController.isSessionPlaying(sess)
+        if (active) {
+            if (displaySurfaceAttached || mediaPlaying) {
+                runCatching {
+                    sess.setActive(true)
+                    sess.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                }
+            }
+        } else if (!mediaPlaying) {
+            runCatching {
+                sess.setActive(false)
+                sess.setFocused(false)
+                sess.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
+            }
+        }
+    }
 
     fun setOnLiveGlStateChanged(cb: ((Boolean) -> Unit)?) {
         onLiveGlStateChanged = cb
@@ -280,7 +311,7 @@ class QBrowseGeckoView(
                 boundDisplayH = 0
                 surfaceW = 0
                 surfaceH = 0
-                runCatching { geckoDisplay?.surfaceDestroyed() }
+                pauseDisplaySurfaceIfAttached()
             }
         }
         notifyLiveGlState()
@@ -315,6 +346,18 @@ class QBrowseGeckoView(
             }
         }
 
+        val acquired = runCatching { newSession.acquireDisplay() }.getOrNull()
+        if (acquired == null) {
+            runCatching { newSession.compositorController.setFirstPaintCallback(null) }
+            session = null
+            return
+        }
+        geckoDisplay = acquired
+        displaySurfaceAttached = false
+        boundDisplaySurface = null
+        boundDisplayW = 0
+        boundDisplayH = 0
+
         val dm = context.resources.displayMetrics
         val tv = TypedValue()
         val scrollFactor = if (context.theme.resolveAttribute(android.R.attr.listPreferredItemHeight, tv, true)) {
@@ -323,15 +366,13 @@ class QBrowseGeckoView(
             0.075f * dm.densityDpi
         }
         runCatching {
-            newSession.panZoomController.setScrollFactor(scrollFactor)
-            newSession.panZoomController.setIsLongpressEnabled(true)
-        }
-
-        runCatching {
             newSession.overscrollEdgeEffect.setTheme(context)
             newSession.overscrollEdgeEffect.setInvalidationCallback { postInvalidateOnAnimation() }
         }
-
+        runCatching {
+            newSession.panZoomController.setScrollFactor(scrollFactor)
+            newSession.panZoomController.setIsLongpressEnabled(true)
+        }
         runCatching {
             if (newSession.textInput.view == null) {
                 newSession.textInput.setView(this)
@@ -345,27 +386,6 @@ class QBrowseGeckoView(
                 }
             }
         }
-
-        val acquired = runCatching { newSession.acquireDisplay() }.getOrNull()
-        if (acquired == null) {
-            runCatching { newSession.compositorController.setFirstPaintCallback(null) }
-            runCatching { newSession.overscrollEdgeEffect.setInvalidationCallback(null) }
-            if (newSession.textInput.view === this) {
-                runCatching { newSession.textInput.setView(null) }
-            }
-            if (newSession.accessibility.view === this) {
-                runCatching { newSession.accessibility.setView(null) }
-            }
-            if (selectionDelegate != null && newSession.selectionActionDelegate === selectionDelegate) {
-                runCatching { newSession.selectionActionDelegate = null }
-            }
-            session = null
-            return
-        }
-        geckoDisplay = acquired
-        boundDisplaySurface = null
-        boundDisplayW = 0
-        boundDisplayH = 0
         if (liveGlassRequested && !glFailed && glRenderer?.isReady == true) {
             if (!windowSurfaceValid) {
                 pendingGeckoSurfaceRecreate = true
@@ -410,17 +430,19 @@ class QBrowseGeckoView(
             surfaceUsedByPreviousSession = true
         }
         touchGestureSeq++
-        // Match GeckoView$Display.release() teardown order:
-        // 1) synchronously pause compositor via surfaceDestroyed()
+        // Match GeckoView$Display.release() + GeckoView.releaseSession() teardown order:
+        // 1) synchronously pause compositor via surfaceDestroyed() (single-shot if attached)
         // 2) deactivate/unfocus session
         // 3) releaseDisplay()
-        if (disp != null) {
-            runCatching { disp.surfaceDestroyed() }
-        }
+        // 4) detach callbacks & view references
+        pauseDisplaySurfaceIfAttached(disp)
         if (old.isOpen) {
             runCatching { old.setFocused(false) }
             if (!com.qbrowse.android.media.MediaPlaybackController.isSessionPlaying(old)) {
-                runCatching { old.setActive(false) }
+                runCatching {
+                    old.setActive(false)
+                    old.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
+                }
             }
         }
         if (disp != null) {
@@ -429,13 +451,13 @@ class QBrowseGeckoView(
         runCatching { old.compositorController.setFirstPaintCallback(null) }
         runCatching { old.overscrollEdgeEffect.setInvalidationCallback(null) }
         runCatching {
-            if (old.textInput.view === this) {
-                old.textInput.setView(null)
+            if (old.accessibility.view === this) {
+                old.accessibility.setView(null)
             }
         }
         runCatching {
-            if (old.accessibility.view === this) {
-                old.accessibility.setView(null)
+            if (old.textInput.view === this) {
+                old.textInput.setView(null)
             }
         }
         runCatching {
@@ -527,6 +549,11 @@ class QBrowseGeckoView(
         }
         notifyOriginAndInsets()
         ViewCompat.requestApplyInsets(this)
+    }
+
+    override fun onDetachedFromWindow() {
+        pauseDisplaySurfaceIfAttached()
+        super.onDetachedFromWindow()
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
@@ -692,12 +719,20 @@ class QBrowseGeckoView(
         currentSurfaceControl?.let { builder.surfaceControl(it) }
         runCatching {
             disp.surfaceChanged(builder.build())
+            displaySurfaceAttached = true
             boundDisplaySurface = surf
             boundDisplayW = surfaceW
             boundDisplayH = surfaceH
             surfaceUsedByPreviousSession = true
             disp.setDynamicToolbarMaxHeight(lastMaxToolbarHeightPx)
             disp.setVerticalClipping(lastVerticalClippingPx)
+            if (desiredSessionActive && sess.isOpen) {
+                sess.setActive(true)
+                sess.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                if (hasWindowFocus() && isFocused) {
+                    sess.setFocused(true)
+                }
+            }
         }
     }
 

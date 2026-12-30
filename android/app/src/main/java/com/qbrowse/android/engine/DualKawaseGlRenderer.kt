@@ -418,7 +418,7 @@ class DualKawaseGlRenderer(
                 geckoSurfaceTexture = st
                 geckoSurface = newSurf
                 mainHandler.post {
-                    if (!released.get() && newSurf.isValid) {
+                    if (!released.get() && surfaceGeneration.get() == gen && newSurf.isValid) {
                         onGeckoSurfaceReady(newSurf, width, height, gen)
                     }
                 }
@@ -427,7 +427,7 @@ class DualKawaseGlRenderer(
                 val gs = existingSurf
                 val gen = surfaceGeneration.get()
                 mainHandler.post {
-                    if (!released.get() && gs.isValid) {
+                    if (!released.get() && surfaceGeneration.get() == gen && gs.isValid) {
                         onGeckoSurfaceReady(gs, width, height, gen)
                     }
                 }
@@ -438,6 +438,9 @@ class DualKawaseGlRenderer(
 
     fun onWindowSurfaceDestroyed() {
         if (!started.get() || released.get()) return
+        // Invalidate any in-flight mainHandler onGeckoSurfaceReady callback posted before destroy.
+        surfaceGeneration.incrementAndGet()
+        geckoFramePending.set(false)
         val latch = CountDownLatch(1)
         val posted = glHandler.post {
             try {
@@ -579,7 +582,7 @@ class DualKawaseGlRenderer(
                 val h = viewportH
                 if (windowSurface != EGL14.EGL_NO_SURFACE) {
                     mainHandler.post {
-                        if (!released.get() && newSurf.isValid) {
+                        if (!released.get() && surfaceGeneration.get() == gen && newSurf.isValid) {
                             onGeckoSurfaceReady(newSurf, w, h, gen)
                         }
                     }

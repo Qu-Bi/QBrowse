@@ -79,13 +79,18 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -283,8 +288,22 @@ fun SettingsSheet(
     var showClearAllConfirm by remember { mutableStateOf(false) }
     var spacePendingDelete by remember { mutableStateOf<com.qbrowse.android.model.CustomSpace?>(null) }
     val ctx = LocalContext.current
+    val diagScope = rememberCoroutineScope()
     var showCrashLogDialog by remember { mutableStateOf(false) }
     var lastCrashReport by remember { mutableStateOf(com.qbrowse.android.data.CrashReportStore.readLastReport(ctx)) }
+    var recentExitsReport by remember { mutableStateOf<String?>(null) }
+    var isRefreshingCrashLog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            com.qbrowse.android.data.CrashReportStore.captureHistoricalProcessExit(ctx)
+            val saved = com.qbrowse.android.data.CrashReportStore.readLastReport(ctx)
+            val recent = com.qbrowse.android.data.CrashReportStore.readRecentProcessExits(ctx)
+            withContext(Dispatchers.Main) {
+                lastCrashReport = saved
+                recentExitsReport = recent
+            }
+        }
+    }
     val dialogHazeState = dev.chrisbanes.haze.rememberHazeState()
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -847,8 +866,18 @@ fun SettingsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        lastCrashReport = com.qbrowse.android.data.CrashReportStore.readLastReport(ctx)
                                         showCrashLogDialog = true
+                                        isRefreshingCrashLog = true
+                                        diagScope.launch(Dispatchers.IO) {
+                                            com.qbrowse.android.data.CrashReportStore.captureHistoricalProcessExit(ctx)
+                                            val saved = com.qbrowse.android.data.CrashReportStore.readLastReport(ctx)
+                                            val recent = com.qbrowse.android.data.CrashReportStore.readRecentProcessExits(ctx)
+                                            withContext(Dispatchers.Main) {
+                                                lastCrashReport = saved
+                                                recentExitsReport = recent
+                                                isRefreshingCrashLog = false
+                                            }
+                                        }
                                     }
                                     .padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2326,17 +2355,18 @@ fun SettingsSheet(
 
     if (showCrashLogDialog) {
         val report = lastCrashReport
+        val displayReport = report ?: recentExitsReport
         GlassModalDialog(
             title = "Crash Diagnostics",
             onDismiss = { showCrashLogDialog = false },
             hazeState = dialogHazeState,
             confirmLabel = "Copy Report",
             dismissLabel = "Close",
-            showConfirmButton = report != null,
+            showConfirmButton = displayReport != null,
             onConfirm = {
-                if (report != null) {
+                if (displayReport != null) {
                     val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("QBrowse Crash Report", report))
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("QBrowse Crash Report", displayReport))
                 }
                 showCrashLogDialog = false
             },
@@ -2345,14 +2375,26 @@ fun SettingsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (report == null) {
+                if (displayReport == null) {
                     Text(
-                        text = "No crashes recorded on this device. Reports stay 100% local and never include browsing URLs, cookies, or credentials.",
+                        text = if (isRefreshingCrashLog) {
+                            "Checking local Android process exit logs…"
+                        } else {
+                            "No crashes recorded on this device. Reports stay 100% local and never include browsing URLs, cookies, or credentials."
+                        },
                         color = qColors.textSecondary,
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
                     )
                 } else {
+                    if (report == null) {
+                        Text(
+                            text = "No saved crash report matched the latest timestamp — showing recent OS process exits:",
+                            color = qColors.textSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2366,7 +2408,7 @@ fun SettingsSheet(
                             .padding(10.dp),
                     ) {
                         Text(
-                            text = report,
+                            text = displayReport,
                             color = qColors.textPrimary,
                             fontSize = 10.sp,
                             lineHeight = 14.sp,
@@ -2389,7 +2431,7 @@ fun SettingsSheet(
                                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                         type = "text/plain"
                                         putExtra(android.content.Intent.EXTRA_SUBJECT, "QBrowse Android Crash Report")
-                                        putExtra(android.content.Intent.EXTRA_TEXT, report)
+                                        putExtra(android.content.Intent.EXTRA_TEXT, displayReport)
                                     }
                                     runCatching {
                                         ctx.startActivity(android.content.Intent.createChooser(send, "Share Crash Report"))
@@ -2400,24 +2442,62 @@ fun SettingsSheet(
                         ) {
                             Text("Share", color = qColors.spaceAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .glassCard(
-                                    shape = RoundedCornerShape(12.dp),
-                                    backgroundColor = qColors.dangerRed.copy(alpha = 0.14f),
-                                    borderColor = qColors.dangerRed.copy(alpha = 0.42f),
-                                )
-                                .bounceClick {
-                                    com.qbrowse.android.data.CrashReportStore.clearReport(ctx)
-                                    lastCrashReport = null
-                                }
-                                .padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("Clear", color = qColors.dangerRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        if (report != null) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .glassCard(
+                                        shape = RoundedCornerShape(12.dp),
+                                        backgroundColor = qColors.dangerRed.copy(alpha = 0.14f),
+                                        borderColor = qColors.dangerRed.copy(alpha = 0.42f),
+                                    )
+                                    .bounceClick {
+                                        com.qbrowse.android.data.CrashReportStore.clearReport(ctx)
+                                        lastCrashReport = null
+                                    }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("Clear", color = qColors.dangerRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glassCard(
+                            shape = RoundedCornerShape(12.dp),
+                            backgroundColor = qColors.surfaceCard,
+                            borderColor = qColors.uniformBorder,
+                        )
+                        .bounceClick {
+                            if (!isRefreshingCrashLog) {
+                                isRefreshingCrashLog = true
+                                diagScope.launch(Dispatchers.IO) {
+                                    com.qbrowse.android.data.CrashReportStore.captureHistoricalProcessExit(
+                                        ctx,
+                                        ignoreLastTimestamp = true,
+                                    )
+                                    val saved = com.qbrowse.android.data.CrashReportStore.readLastReport(ctx)
+                                    val recent = com.qbrowse.android.data.CrashReportStore.readRecentProcessExits(ctx)
+                                    withContext(Dispatchers.Main) {
+                                        lastCrashReport = saved
+                                        recentExitsReport = recent
+                                        isRefreshingCrashLog = false
+                                    }
+                                }
+                            }
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isRefreshingCrashLog) "Loading…" else "Load Latest Crash",
+                        color = qColors.spaceAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }

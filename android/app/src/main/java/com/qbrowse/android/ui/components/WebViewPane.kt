@@ -270,21 +270,34 @@ fun WebViewPane(
         val port = holder.port
         holder.port = null
         runCatching { port?.disconnect() }
-        runCatching {
-            if (holder.session.isOpen) {
-                holder.session.setActive(false)
-                holder.session.setFocused(false)
-                holder.session.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
-            }
-        }
         GeckoEngine.clearSessionIfActive(context, holder.session)
         if (geckoViewRef?.session === holder.session) {
+            // Release through QBrowseGeckoView so surfaceDestroyed() runs BEFORE setActive(false).
             runCatching { geckoViewRef?.releaseSession() }
+        } else {
+            runCatching {
+                if (holder.session.isOpen) {
+                    holder.session.setActive(false)
+                    holder.session.setFocused(false)
+                    holder.session.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
+                }
+            }
         }
         if (activeHolder === holder) {
             activeHolder = null
         }
         mainHandler.postDelayed({
+            runCatching {
+                holder.session.navigationDelegate = null
+                holder.session.contentDelegate = null
+                holder.session.progressDelegate = null
+                holder.session.scrollDelegate = null
+                holder.session.promptDelegate = null
+                holder.session.permissionDelegate = null
+                holder.session.mediaDelegate = null
+                holder.session.historyDelegate = null
+                holder.session.selectionActionDelegate = null
+            }
             runCatching {
                 if (holder.session.isOpen) holder.session.close()
             }
@@ -1902,13 +1915,6 @@ fun WebViewPane(
                 val oldSess = hostGv.session
                 val oldHolder = oldSess?.let { s -> sessionCache.values.firstOrNull { it.session === s } }
                 oldHolder?.lastActiveSent = false
-                if (oldSess != null && oldSess.isOpen && !MediaPlaybackController.isSessionPlaying(oldSess)) {
-                    runCatching {
-                        oldSess.setActive(false)
-                        oldSess.setFocused(false)
-                        oldSess.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
-                    }
-                }
                 if (curHolder != null) {
                     hostGv.setSession(curHolder.session)
                     lastMaxToolbarPx = -1
@@ -1935,9 +1941,14 @@ fun WebViewPane(
             if (targetSess != null) {
                 if (curHolder == null || curHolder.lastActiveSent != wantActive) {
                     curHolder?.lastActiveSent = wantActive
-                    runCatching {
-                        targetSess.setActive(wantActive)
-                        targetSess.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+                    if (targetSess === hostGv.session) {
+                        hostGv.setDesiredSessionActive(wantActive)
+                    } else if (!wantActive && !MediaPlaybackController.isSessionPlaying(targetSess)) {
+                        runCatching {
+                            targetSess.setActive(false)
+                            targetSess.setFocused(false)
+                            targetSess.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
+                        }
                     }
                 }
             }
@@ -1978,13 +1989,6 @@ fun WebViewPane(
                     val oldSess = gv.session
                     val oldHolder = oldSess?.let { s -> sessionCache.values.firstOrNull { it.session === s } }
                     oldHolder?.lastActiveSent = false
-                    if (oldSess != null && oldSess.isOpen && !MediaPlaybackController.isSessionPlaying(oldSess)) {
-                        runCatching {
-                            oldSess.setActive(false)
-                            oldSess.setFocused(false)
-                            oldSess.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
-                        }
-                    }
                     if (curHolder != null) {
                         gv.setSession(curHolder.session)
                         lastMaxToolbarPx = -1
@@ -2011,9 +2015,14 @@ fun WebViewPane(
                 if (targetSess != null) {
                     if (curHolder == null || curHolder.lastActiveSent != wantActive) {
                         curHolder?.lastActiveSent = wantActive
-                        runCatching {
-                            targetSess.setActive(wantActive)
-                            targetSess.setPriorityHint(if (wantActive) GeckoSession.PRIORITY_HIGH else GeckoSession.PRIORITY_DEFAULT)
+                        if (targetSess === gv.session) {
+                            gv.setDesiredSessionActive(wantActive)
+                        } else if (!wantActive && !MediaPlaybackController.isSessionPlaying(targetSess)) {
+                            runCatching {
+                                targetSess.setActive(false)
+                                targetSess.setFocused(false)
+                                targetSess.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
+                            }
                         }
                     }
                 }

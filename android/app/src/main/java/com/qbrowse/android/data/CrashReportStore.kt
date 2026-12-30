@@ -139,24 +139,29 @@ object CrashReportStore {
      * crashes (SIGSEGV / SIGABRT / MOZ_CRASH / ANR / LMK) that bypass JVM uncaught
      * exception handlers are captured into the local-only Crash Diagnostics viewer.
      */
-    fun captureHistoricalProcessExit(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        runCatching {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+    fun captureHistoricalProcessExit(
+        context: Context,
+        ignoreLastTimestamp: Boolean = false,
+    ): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val lastTs = prefs.getLong(KEY_LAST_EXIT_TS, 0L)
-            val exits = am.getHistoricalProcessExitReasons(context.packageName, 0, 5)
-            val abnormal = exits
-                .filter { it.timestamp > lastTs && isAbnormalExitReason(it.reason, it.status) }
+            val exits = am.getHistoricalProcessExitReasons(context.packageName, 0, 32)
+            val candidates = exits.filter { (ignoreLastTimestamp || it.timestamp > lastTs) && isAbnormalExitReason(it.reason, it.status) }
+            val abnormal = candidates
+                .filter { it.processName == context.packageName }
                 .maxByOrNull { it.timestamp }
-                ?: return
+                ?: candidates.maxByOrNull { it.timestamp }
+                ?: return null
 
             val traceBytes = runCatching {
                 abnormal.traceInputStream?.use { input ->
                     val out = ByteArrayOutputStream()
                     val buf = ByteArray(4096)
                     var total = 0
-                    val cap = 1024 * 1024
+                    val cap = 4 * 1024 * 1024
                     while (total < cap) {
                         val r = input.read(buf, 0, minOf(buf.size, cap - total))
                         if (r <= 0) break
@@ -186,6 +191,7 @@ object CrashReportStore {
                 appendLine("Time (UTC): ${df.format(Date(abnormal.timestamp))}")
                 appendLine("App: v${BuildConfig.VERSION_NAME} (build #${BuildConfig.VERSION_CODE})")
                 appendLine("Device: $device (API ${Build.VERSION.SDK_INT})")
+                appendLine("Process: ${abnormal.processName.orEmpty().ifBlank { context.packageName }}")
                 appendLine("Reason: ${formatExitReasonName(abnormal.reason)}")
                 appendLine("Signal/Status: ${formatSignalStatus(abnormal.status)}")
                 appendLine("Memory: PSS ${abnormal.pss / 1024L} MB • RSS ${abnormal.rss / 1024L} MB")
@@ -200,8 +206,46 @@ object CrashReportStore {
             }.take(MAX_REPORT_CHARS)
 
             writeReport(context.applicationContext, report)
-            prefs.edit().putLong(KEY_LAST_EXIT_TS, abnormal.timestamp).apply()
-        }
+            if (abnormal.timestamp > lastTs) {
+                prefs.edit().putLong(KEY_LAST_EXIT_TS, abnormal.timestamp).apply()
+            }
+            report
+        }.getOrNull()
+    }
+
+    /**
+     * Returns a formatted local-only summary of recent OS process exits across the main
+     * process and GeckoView child processes so diagnostics remain useful even when no
+     * tombstone matched the stored timestamp.
+     */
+    fun readRecentProcessExits(context: Context, limit: Int = 10): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
+            val exits = am.getHistoricalProcessExitReasons(context.packageName, 0, 32)
+            if (exits.isEmpty()) return null
+            val df = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val device = listOf(Build.MANUFACTURER.orEmpty().trim(), Build.MODEL.orEmpty().trim())
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { "Unknown" }
+            buildString {
+                appendLine("QBrowse Recent OS Process Exits (Local Only)")
+                appendLine("App: v${BuildConfig.VERSION_NAME} (build #${BuildConfig.VERSION_CODE})")
+                appendLine("Device: $device (API ${Build.VERSION.SDK_INT})")
+                appendLine()
+                exits.take(limit.coerceAtLeast(1)).forEach { info ->
+                    val hasTrace = runCatching { info.traceInputStream?.use { it.available() > 0 || it.read() >= 0 } == true }.getOrDefault(false)
+                    appendLine("${df.format(Date(info.timestamp))}  ${info.processName}")
+                    appendLine("  reason=${formatExitReasonName(info.reason)}  status=${formatSignalStatus(info.status)}  rss=${info.rss / 1024L}MB  trace=${if (hasTrace) "yes" else "no"}")
+                    if (!info.description.isNullOrBlank()) {
+                        appendLine("  desc=${info.description}")
+                    }
+                }
+            }.trimEnd().take(MAX_REPORT_CHARS)
+        }.getOrNull()
     }
 
     internal fun isAbnormalExitReason(reason: Int, status: Int): Boolean = when (reason) {
@@ -217,13 +261,22 @@ object CrashReportStore {
     }
 
     internal fun formatExitReasonName(reason: Int): String = when (reason) {
-        5 -> "CRASH_NATIVE (5)"
-        4 -> "CRASH (4)"
-        6 -> "ANR (6)"
-        3 -> "LOW_MEMORY (3)"
-        9 -> "EXCESSIVE_RESOURCE_USAGE (9)"
+        1 -> "EXIT_SELF (1)"
         2 -> "SIGNALED (2)"
+        3 -> "LOW_MEMORY (3)"
+        4 -> "CRASH (4)"
+        5 -> "CRASH_NATIVE (5)"
+        6 -> "ANR (6)"
+        7 -> "INITIALIZATION_FAILURE (7)"
+        8 -> "PERMISSION_CHANGE (8)"
+        9 -> "EXCESSIVE_RESOURCE_USAGE (9)"
+        10 -> "USER_REQUESTED (10)"
+        11 -> "USER_STOPPED (11)"
+        12 -> "DEPENDENCY_DIED (12)"
         13 -> "OTHER (13)"
+        14 -> "FREEZER (14)"
+        15 -> "PACKAGE_STATE_CHANGE (15)"
+        16 -> "PACKAGE_UPDATED (16)"
         else -> "REASON_$reason"
     }
 
@@ -369,6 +422,7 @@ object CrashReportStore {
             val causes = mutableListOf<String>()
             var crashingThread: ProtoThread? = null
             var firstThreadWithFrames: ProtoThread? = null
+            var parsedThreadCount = 0
 
             while (reader.hasRemaining()) {
                 val tag = reader.readVarint()
@@ -377,9 +431,9 @@ object CrashReportStore {
                 if (field <= 0) break
                 when (field) {
                     1 -> if (wire == 2) fingerprint = reader.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!reader.skipField(wire)) break
-                    4 -> if (wire == 0) pid = reader.readVarint().toInt() else if (!reader.skipField(wire)) break
-                    5 -> if (wire == 0) tid = reader.readVarint().toInt() else if (!reader.skipField(wire)) break
-                    6 -> if (wire == 2) timestamp = reader.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!reader.skipField(wire)) break
+                    4 -> if (wire == 2) timestamp = reader.readBytesSlice()?.toString(Charsets.UTF_8).orEmpty() else if (!reader.skipField(wire)) break
+                    5 -> if (wire == 0) pid = reader.readVarint().toInt() else if (!reader.skipField(wire)) break
+                    6 -> if (wire == 0) tid = reader.readVarint().toInt() else if (!reader.skipField(wire)) break
                     10 -> if (wire == 2) {
                         val sub = reader.readBytesSlice() ?: break
                         val sr = ProtoReader(sub)
@@ -426,6 +480,7 @@ object CrashReportStore {
                             }
                         }
                         if (threadBytes != null) {
+                            parsedThreadCount++
                             val parsedThread = parseProtoThread(entryKey, threadBytes)
                             if (tid != 0 && (entryKey == tid || parsedThread.id == tid)) {
                                 crashingThread = parsedThread
@@ -457,6 +512,9 @@ object CrashReportStore {
                 val target = crashingThread ?: firstThreadWithFrames
                 if (target != null) {
                     appendLine()
+                    if (crashingThread == null && tid != 0) {
+                        appendLine("Note: tid $tid not found in $parsedThreadCount parsed threads; showing fallback thread.")
+                    }
                     val header = if (crashingThread != null) "Crashing thread" else "Thread"
                     appendLine("$header: ${target.name.ifBlank { "unknown" }} (tid ${target.id})")
                     target.frames.take(48).forEachIndexed { idx, f ->

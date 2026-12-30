@@ -46,6 +46,11 @@ class CrashReportStoreTest {
     @Test
     fun formatsNativeExitReasonsSignalsAndBinaryTombstone() {
         assertTrue(CrashReportStore.formatExitReasonName(5).contains("CRASH_NATIVE"))
+        assertTrue(CrashReportStore.formatExitReasonName(10).contains("USER_REQUESTED"))
+        assertTrue(CrashReportStore.formatExitReasonName(12).contains("DEPENDENCY_DIED"))
+        assertTrue(CrashReportStore.isAbnormalExitReason(5, 11))
+        assertTrue(CrashReportStore.isAbnormalExitReason(13, 1))
+        assertTrue(!CrashReportStore.isAbnormalExitReason(10, 0))
         assertTrue(CrashReportStore.formatSignalStatus(11).contains("SIGSEGV"))
         assertTrue(CrashReportStore.formatSignalStatus(6).contains("SIGABRT"))
 
@@ -88,14 +93,18 @@ class CrashReportStoreTest {
         val crashFrame = fieldVarint(1, 0xABCD) + fieldStr(4, "GeckoCompositorCrash") + fieldStr(6, "/data/base.apk!libxul.so")
         val crashThread = fieldVarint(1, 200) + fieldStr(2, "Compositor") + fieldMsg(4, crashFrame)
 
-        val proto = fieldVarint(4, 100) +
-            fieldVarint(5, 200) +
+        // Real AOSP tombstone.proto field numbers: 4 = timestamp (string), 5 = pid (varint), 6 = tid (varint)
+        val proto = fieldStr(4, "2026-12-30 19:07:59+0100") +
+            fieldVarint(5, 100) +
+            fieldVarint(6, 200) +
             fieldMsg(10, sigMsg) +
             fieldMsg(15, causeMsg) +
             fieldMsg(16, fieldVarint(1, 100) + fieldMsg(2, idleThread)) +
             fieldMsg(16, fieldVarint(1, 200) + fieldMsg(2, crashThread))
 
         val out = CrashReportStore.extractReadableTrace(proto, maxChars = 4000)
+        assertTrue(out.contains("Tombstone time: 2026-12-30 19:07:59+0100"))
+        assertTrue(out.contains("pid: 100, tid: 200"))
         assertTrue(out.contains("SIGSEGV (SEGV_MAPERR)"))
         assertTrue(out.contains("null pointer dereference"))
         assertTrue(out.contains("Crashing thread: Compositor (tid 200)"))

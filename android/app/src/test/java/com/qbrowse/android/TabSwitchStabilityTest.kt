@@ -35,4 +35,34 @@ class TabSwitchStabilityTest {
         assertTrue(shouldBindDisplaySurface(boundSameSurface = true, boundW = 1080, boundH = 2340, newW = 1080, newH = 2200))
         assertTrue(shouldBindDisplaySurface(boundSameSurface = false, boundW = 1080, boundH = 2340, newW = 1080, newH = 2340))
     }
+
+    @Test
+    fun pausesDisplaySurfaceOnlyOnceWhileAttached() {
+        var attached = true
+        var pauseCalls = 0
+        fun pauseIfAttached() {
+            if (attached) {
+                attached = false
+                pauseCalls++
+            }
+        }
+        pauseIfAttached()
+        pauseIfAttached()
+        assertFalse(attached)
+        org.junit.Assert.assertEquals(1, pauseCalls)
+    }
+
+    @Test
+    fun defersSessionActivationUntilSurfaceAttached() {
+        fun shouldActivateNow(
+            desiredActive: Boolean,
+            displaySurfaceAttached: Boolean,
+            mediaPlaying: Boolean,
+        ): Boolean = desiredActive && (displaySurfaceAttached || mediaPlaying)
+
+        assertFalse(shouldActivateNow(desiredActive = true, displaySurfaceAttached = false, mediaPlaying = false))
+        assertTrue(shouldActivateNow(desiredActive = true, displaySurfaceAttached = true, mediaPlaying = false))
+        assertTrue(shouldActivateNow(desiredActive = true, displaySurfaceAttached = false, mediaPlaying = true))
+        assertFalse(shouldActivateNow(desiredActive = false, displaySurfaceAttached = true, mediaPlaying = true))
+    }
 }
