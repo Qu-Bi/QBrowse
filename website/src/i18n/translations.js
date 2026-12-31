@@ -13,7 +13,7 @@ export const TRANSLATIONS = {
       titleLine1: 'More than a browser.',
       titleLine2: 'Built for your flow.',
       subtitle:
-        'Liquid Glass workspace with isolated Spaces, built-in Tor, Rust Shield, Local AI, QVault & QSync E2EE — on desktop and Android.',
+        'Liquid Glass workspace with organized Spaces, ephemeral Ghost & Tor sessions, Rust Shield, Local AI, QVault & QSync E2EE — on desktop and Android.',
       ctaForOs: {
         windows: 'Download for Windows',
         macos: 'Download for macOS',
@@ -29,9 +29,9 @@ export const TRANSLATIONS = {
       steps: [
         {
           num: '01',
-          title: 'Spaces that stay truly apart',
-          desc: 'Dedicated Chromium partitions for Personal, Work, and custom Spaces — plus ephemeral Ghost and Tor Spaces that leave zero history or cookies on disk.',
-          badge: 'ISOLATED PARTITIONS',
+          title: 'Spaces for focus, Ghost & Tor for isolation',
+          desc: 'Separate tabs, folders, pinned apps, notes, and GitHub Work Mode across Personal, Work, and custom Spaces (sharing your profile session). Switch to Ghost or Tor when you need truly isolated, RAM-only partitions that leave zero history or cookies on disk.',
+          badge: 'SPACES & EPHEMERAL',
           file: 'spaces-tabmap.png'
         },
         {
@@ -55,8 +55,11 @@ export const TRANSLATIONS = {
       heading: 'Try the architecture live',
       tabs: {
         spaces: 'Spaces & Split View',
+        spacesShort: 'Spaces',
         shield: 'Rust Shield & Tor',
-        ai: 'Local AI & Tool Hub'
+        shieldShort: 'Shield & Tor',
+        ai: 'Local AI & Tool Hub',
+        aiShort: 'Local AI'
       },
       spaces: {
         hint: 'Switch Space or Split layout',
@@ -65,9 +68,12 @@ export const TRANSLATIONS = {
         ghost: 'Ghost',
         tor: 'Tor',
         single: 'Single',
+        singleShort: '1 Pane',
         split2: '2-Column',
+        split2Short: '2-Col',
         quad: '2×2 Quad',
-        caption: 'Each Space owns its own cookies, cache, storage, notes, and accent tone.'
+        quadShort: '2×2',
+        caption: 'Personal & Work organize tabs, folders, pinned apps, and notes in your shared profile session; Ghost and Tor run in separate, ephemeral Chromium partitions (zero cookies or history written to disk).'
       },
       shield: {
         blockedLabel: 'Trackers & nags blocked this session',
@@ -89,7 +95,7 @@ export const TRANSLATIONS = {
         },
         responses: {
           gemma:
-            '1. On-device quantization achieves sub-40ms token latency with GPU offload.\n2. Isolated browser partitions prevent cross-site profiling by default.\n3. Local AES-256-GCM sync keeps user data unreadable to cloud storage.',
+            '1. On-device quantization achieves sub-40ms token latency with GPU offload.\n2. Ephemeral Ghost and Tor partitions keep sensitive sessions off disk by default.\n3. Local AES-256-GCM sync keeps user data unreadable to cloud storage.',
           bielik:
             '1. Runs 100% locally via llama.cpp with GPU offload (-ngl).\n2. Tuned for both English and Polish without sending a single byte to the cloud.\n3. Ideal for summarizing articles, PDFs, and notes right inside Tool Hub.',
           qwen:
@@ -284,7 +290,7 @@ export const TRANSLATIONS = {
       titleLine1: 'Więcej niż przeglądarka.',
       titleLine2: 'Zaprojektowana pod Twój flow.',
       subtitle:
-        'Workspace Liquid Glass z izolowanymi Spaces, wbudowanym Tor, Rust Shield, Local AI, QVault oraz QSync E2EE — na Desktop i Androida.',
+        'Workspace Liquid Glass z uporządkowanymi Spaces, efemerycznymi sesjami Ghost i Tor, Rust Shield, Local AI, QVault oraz QSync E2EE — na Desktop i Androida.',
       ctaForOs: {
         windows: 'Pobierz na Windows',
         macos: 'Pobierz na macOS',
@@ -300,9 +306,9 @@ export const TRANSLATIONS = {
       steps: [
         {
           num: '01',
-          title: 'Spaces naprawdę od siebie oddzielone',
-          desc: 'Osobne partycje Chromium dla Personal, Work i własnych przestrzeni — oraz efemeryczne Ghost i Tor bez zapisu historii czy ciasteczek na dysku.',
-          badge: 'IZOLOWANE PARTYCJE',
+          title: 'Spaces do porządku, Ghost i Tor do pełnej izolacji',
+          desc: 'Rozdzielaj karty, foldery, przypięte aplikacje, notatki i tryb GitHub Work Mode między Personal, Work i własnymi Spaces (we wspólnej sesji profilu). Gdy potrzebujesz pełnej izolacji, przełącz się na Ghost lub Tor — to osobne, efemeryczne partycje bez zapisu historii czy ciasteczek na dysku.',
+          badge: 'SPACES & EPHEMERAL',
           file: 'spaces-tabmap.png'
         },
         {
@@ -326,8 +332,11 @@ export const TRANSLATIONS = {
       heading: 'Sprawdź architekturę na żywo',
       tabs: {
         spaces: 'Spaces & Split View',
+        spacesShort: 'Spaces',
         shield: 'Rust Shield & Tor',
-        ai: 'Local AI & Tool Hub'
+        shieldShort: 'Shield & Tor',
+        ai: 'Local AI & Tool Hub',
+        aiShort: 'Lokalne AI'
       },
       spaces: {
         hint: 'Przełącz Space lub układ Split',
@@ -336,9 +345,12 @@ export const TRANSLATIONS = {
         ghost: 'Ghost',
         tor: 'Tor',
         single: 'Jedna karta',
+        singleShort: '1 karta',
         split2: '2 kolumny',
+        split2Short: '2 kol.',
         quad: '2×2 Quad',
-        caption: 'Każdy Space ma osobne ciasteczka, cache, notatki, schowek i kolor akcentu.'
+        quadShort: '2×2',
+        caption: 'Personal i Work porządkują karty, foldery, przypięte aplikacje i notatki we wspólnej sesji profilu; Ghost i Tor działają w osobnych, efemerycznych partycjach Chromium (zero ciasteczek i historii na dysku).'
       },
       shield: {
         blockedLabel: 'Zablokowane trackery i nagi w tej sesji',
@@ -360,7 +372,7 @@ export const TRANSLATIONS = {
         },
         responses: {
           gemma:
-            '1. Kwantyzacja lokalna daje czas reakcji poniżej 40 ms z offloadem na GPU.\n2. Izolowane partycje blokują profilowanie między witrynami domyślnie.\n3. Szyfrowanie AES-256-GCM przed wysyłką chroni dane w chmurze QSync.',
+            '1. Kwantyzacja lokalna daje czas reakcji poniżej 40 ms z offloadem na GPU.\n2. Efemeryczne partycje Ghost i Tor trzymają wrażliwe sesje poza dyskiem.\n3. Szyfrowanie AES-256-GCM przed wysyłką chroni dane w chmurze QSync.',
           bielik:
             '1. Model działa w 100% lokalnie przez llama.cpp z akceleracją GPU (-ngl).\n2. Świetnie rozumie polski i angielski bez wysyłania żadnego tekstu w chmurę.\n3. Idealny do podsumowań artykułów, PDF-ów i notatek w Tool Hubie.',
           qwen:

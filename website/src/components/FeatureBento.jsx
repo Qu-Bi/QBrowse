@@ -45,8 +45,9 @@ export default function FeatureBento({ t }) {
               key={card.badge}
               initial={{ opacity: 0, y: 26, scale: 0.985 }}
               whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              whileHover={{ y: -3 }}
               viewport={{ once: false, amount: 0.14 }}
-              transition={{ duration: 0.55, delay: (idx % 2) * 0.08, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.45, delay: (idx % 2) * 0.08, ease: [0.16, 1, 0.3, 1] }}
               className="glass-card rounded-[1.5rem] p-5 sm:p-7 flex flex-col justify-between gap-5"
             >
               <div>

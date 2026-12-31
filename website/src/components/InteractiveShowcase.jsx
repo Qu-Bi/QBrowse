@@ -246,16 +246,18 @@ export default function InteractiveShowcase({ t }) {
           </h2>
         </div>
 
-        <div className="overflow-x-auto no-scrollbar pb-1 max-w-full">
+        <div className="w-full lg:w-auto max-w-full">
           <SpacePillSwitcher
             idPrefix="interactive-main-tabs"
             size="sm"
+            fullWidth
+            className="w-full lg:w-auto"
             value={activeTab}
             onChange={setActiveTab}
             options={[
-              { id: 'spaces', label: t.interactive.tabs.spaces, icon: Layers },
-              { id: 'shield', label: t.interactive.tabs.shield, icon: Shield },
-              { id: 'ai', label: t.interactive.tabs.ai, icon: Sparkles }
+              { id: 'spaces', label: t.interactive.tabs.spaces, shortLabel: t.interactive.tabs.spacesShort, icon: Layers },
+              { id: 'shield', label: t.interactive.tabs.shield, shortLabel: t.interactive.tabs.shieldShort, icon: Shield },
+              { id: 'ai', label: t.interactive.tabs.ai, shortLabel: t.interactive.tabs.aiShort, icon: Sparkles }
             ]}
           />
         </div>
@@ -272,11 +274,13 @@ export default function InteractiveShowcase({ t }) {
               transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
               className="space-y-5"
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="overflow-x-auto no-scrollbar pb-0.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+                <div className="w-full sm:w-auto">
                   <SpacePillSwitcher
                     idPrefix="interactive-space-select"
                     size="sm"
+                    fullWidth
+                    className="w-full sm:w-auto"
                     value={selectedSpace}
                     onChange={setSelectedSpace}
                     options={Object.entries(spacePalette).map(([id, meta]) => ({
@@ -288,16 +292,18 @@ export default function InteractiveShowcase({ t }) {
                   />
                 </div>
 
-                <div className="overflow-x-auto no-scrollbar pb-0.5 self-start sm:self-auto">
+                <div className="w-full sm:w-auto self-start sm:self-auto">
                   <SpacePillSwitcher
                     idPrefix="interactive-split-mode"
                     size="xs"
+                    fullWidth
+                    className="w-full sm:w-auto"
                     value={splitMode}
                     onChange={setSplitMode}
                     options={[
-                      { id: 'single', label: t.interactive.spaces.single, icon: Square },
-                      { id: 'split2', label: t.interactive.spaces.split2, icon: Columns2 },
-                      { id: 'quad', label: t.interactive.spaces.quad, icon: Grid2x2 }
+                      { id: 'single', label: t.interactive.spaces.single, shortLabel: t.interactive.spaces.singleShort, icon: Square },
+                      { id: 'split2', label: t.interactive.spaces.split2, shortLabel: t.interactive.spaces.split2Short, icon: Columns2 },
+                      { id: 'quad', label: t.interactive.spaces.quad, shortLabel: t.interactive.spaces.quadShort, icon: Grid2x2 }
                     ]}
                   />
                 </div>
@@ -439,10 +445,12 @@ export default function InteractiveShowcase({ t }) {
                   {t.interactive.ai.promptLabel}
                 </div>
 
-                <div className="overflow-x-auto no-scrollbar pb-0.5">
+                <div className="w-full sm:w-auto">
                   <SpacePillSwitcher
                     idPrefix="interactive-ai-model"
                     size="xs"
+                    fullWidth
+                    className="w-full sm:w-auto"
                     value={selectedModel}
                     onChange={setSelectedModel}
                     options={Object.entries(t.interactive.ai.models).map(([id, label]) => ({

@@ -16,9 +16,15 @@ export default function PrivacySection({ t, repoUrl }) {
         className="glass-frame relative rounded-[2rem] border border-dashed border-[var(--border-strong)] px-4 sm:px-8 py-14 md:py-20 text-center overflow-hidden"
       >
         <div className="flex justify-center mb-6">
-          <div className="glass-pill w-12 h-12 rounded-2xl flex items-center justify-center text-accent">
+          <motion.div
+            initial={{ scale: 0.78, opacity: 0 }}
+            whileInView={{ scale: 1, opacity: 1 }}
+            viewport={{ once: false, amount: 0.3 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+            className="glass-pill w-12 h-12 rounded-2xl flex items-center justify-center text-accent"
+          >
             <Lock size={19} />
-          </div>
+          </motion.div>
         </div>
 
         <h2 className="font-serif-display text-4xl sm:text-5xl md:text-6xl leading-[1.02]">

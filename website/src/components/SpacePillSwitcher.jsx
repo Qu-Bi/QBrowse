@@ -7,7 +7,7 @@ import { motion } from 'framer-motion';
  * - Subtle hover preview pill
  * - Spring-animated Liquid Glass active sliding pill with top specular highlight
  * - Per-option optional accent color (ideal for Personal / Work / Ghost / Tor)
- * - Accessible full labels even on mobile
+ * - Optional shortLabel for crisp mobile fit without horizontal overflow
  */
 export default function SpacePillSwitcher({
   options = [],
@@ -24,19 +24,19 @@ export default function SpacePillSwitcher({
 
   const isXs = size === 'xs';
   const isSm = size === 'sm';
-  const paddingClass = isXs ? 'p-0.5' : isSm ? 'p-1' : 'p-1';
+  const paddingClass = isXs ? 'p-0.5' : isSm ? 'p-0.5 sm:p-1' : 'p-1';
   const btnClass = isXs
     ? 'px-2 py-1 text-[10px] gap-1'
     : isSm
-      ? 'px-3 py-1.5 text-[11px] gap-1.5'
-      : 'px-3.5 py-2 text-xs gap-1.5';
+      ? 'px-2 sm:px-3 py-1.5 text-[10.5px] sm:text-[11px] gap-1 sm:gap-1.5'
+      : 'px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs gap-1 sm:gap-1.5';
   const iconSize = isXs ? 11 : isSm ? 12 : 13;
 
   return (
     <div
       role="tablist"
       onMouseLeave={() => setHoveredId(null)}
-      className={`relative ${
+      className={`relative max-w-full ${
         fullWidth ? 'flex w-full' : 'inline-flex'
       } items-center rounded-full border border-[var(--border)] ${paddingClass} backdrop-blur-2xl ${className}`}
       style={{
@@ -62,7 +62,7 @@ export default function SpacePillSwitcher({
               e.stopPropagation();
               onChange?.(opt.id);
             }}
-            className={`relative ${fullWidth ? 'flex-1' : ''} inline-flex items-center justify-center rounded-full font-semibold transition-colors duration-200 cursor-pointer select-none whitespace-nowrap active:scale-95 ${btnClass}`}
+            className={`relative min-w-0 ${fullWidth ? 'flex-1' : ''} inline-flex items-center justify-center rounded-full font-semibold transition-colors duration-200 cursor-pointer select-none whitespace-nowrap active:scale-95 ${btnClass}`}
             style={{
               color: isActive
                 ? accentHex || 'var(--accent-ink)'
@@ -106,7 +106,14 @@ export default function SpacePillSwitcher({
               />
             )}
             {Icon && <Icon size={iconSize} className="relative z-10 shrink-0" />}
-            {opt.label && <span className="relative z-10">{opt.label}</span>}
+            {opt.label && opt.shortLabel ? (
+              <>
+                <span className="relative z-10 sm:hidden truncate">{opt.shortLabel}</span>
+                <span className="relative z-10 hidden sm:inline">{opt.label}</span>
+              </>
+            ) : (
+              opt.label && <span className="relative z-10 truncate">{opt.label}</span>
+            )}
           </button>
         );
       })}

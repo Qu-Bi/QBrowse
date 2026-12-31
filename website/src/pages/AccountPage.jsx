@@ -869,10 +869,10 @@ export default function AccountPage({ lang = 'en', onBack }) {
   ];
 
   const dashboardTabs = [
-    { id: 'overview', label: c.tabs.overview, icon: User },
-    { id: 'devices', label: c.tabs.devices, icon: Smartphone },
-    { id: 'security', label: c.tabs.security, icon: KeyRound },
-    { id: 'danger', label: c.tabs.danger, icon: Trash2, color: '#fb7185' }
+    { id: 'overview', label: c.tabs.overview, shortLabel: lang === 'pl' ? 'Przegląd' : 'Overview', icon: User },
+    { id: 'devices', label: c.tabs.devices, shortLabel: 'Sync', icon: Smartphone },
+    { id: 'security', label: c.tabs.security, shortLabel: lang === 'pl' ? 'Hasło' : 'Security', icon: KeyRound },
+    { id: 'danger', label: c.tabs.danger, shortLabel: lang === 'pl' ? 'Usuń' : 'Danger', icon: Trash2, color: '#fb7185' }
   ];
 
   // Focused centered Liquid Glass card for incoming Firebase email action links

@@ -12,19 +12,19 @@ export function StorySpaceMockup() {
         onError={(e) => { e.currentTarget.style.display = 'none'; }}
         className="absolute inset-0 w-full h-full object-cover opacity-55"
       />
-      <div className="relative z-10 flex items-center justify-between">
+      <div className="relative z-10 flex items-center justify-between gap-2">
         <span className="px-2.5 py-1 rounded-full bg-black/35 border border-white/15 backdrop-blur-xl text-[10px] font-mono-meta text-accent flex items-center gap-1.5">
-          <Layers size={11} /> 4 ISOLATED PARTITIONS
+          <Layers size={11} /> ORGANIZED SPACES
         </span>
-        <span className="text-[10px] font-mono-meta text-white/60">cookies · cache · storage</span>
+        <span className="text-[10px] font-mono-meta text-white/60">tabs · notes · ephemeral</span>
       </div>
 
-      {/* Layered Floating Glass Partition Cards */}
+      {/* Layered Floating Glass Space Cards */}
       <div className="relative z-10 grid grid-cols-2 gap-3 my-auto pt-4">
         {[
-          { name: 'Personal', jar: 'persist:personal', tag: 'QSync E2EE', color: '#d4bc94', icon: Globe },
-          { name: 'Work', jar: 'persist:work', tag: 'GitHub Mode', color: '#38bdf8', icon: Layers },
-          { name: 'Ghost', jar: 'memory:ephemeral', tag: 'Wiped on close', color: '#a78bfa', icon: Lock },
+          { name: 'Personal', jar: 'Tabs · Folders · Notes', tag: 'QSync E2EE', color: '#d4bc94', icon: Globe },
+          { name: 'Work', jar: 'GitHub Work Mode', tag: 'Shared profile', color: '#38bdf8', icon: Layers },
+          { name: 'Ghost', jar: 'memory:ghost', tag: 'Wiped on close', color: '#a78bfa', icon: Lock },
           { name: 'Tor', jar: 'socks5h://tor', tag: '3-hop Onion', color: '#34d399', icon: Shield }
         ].map((card, i) => {
           const Icon = card.icon;

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { Download, Copy, Check, ArrowUpRight, Monitor, Terminal, Laptop, Smartphone } from 'lucide-react';
 
 const PLATFORM_ICONS = {
@@ -62,8 +62,9 @@ export default function DownloadSection({ t, version, urls, detectedOS, releaseU
               key={p.id}
               initial={{ opacity: 0, y: 24 }}
               whileInView={{ opacity: 1, y: 0 }}
+              whileHover={{ y: -4 }}
               viewport={{ once: false, amount: 0.16 }}
-              transition={{ duration: 0.5, delay: idx * 0.06, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.45, delay: idx * 0.06, ease: [0.16, 1, 0.3, 1] }}
               className={`glass-card rounded-[1.5rem] p-5 flex flex-col justify-between gap-5 ${
                 isCurrent ? 'border-accent ring-1 ring-[var(--accent)]/35' : ''
               }`}
@@ -93,11 +94,31 @@ export default function DownloadSection({ t, version, urls, detectedOS, releaseU
                     title={t.download.copy}
                   >
                     <span className="truncate">{p.cmd}</span>
-                    {copiedId === p.id ? (
-                      <Check size={12} className="text-emerald-400 shrink-0" />
-                    ) : (
-                      <Copy size={12} className="shrink-0 opacity-70" />
-                    )}
+                    <AnimatePresence mode="wait" initial={false}>
+                      {copiedId === p.id ? (
+                        <motion.span
+                          key="copied"
+                          initial={{ scale: 0.5, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.5, opacity: 0 }}
+                          transition={{ duration: 0.16 }}
+                          className="shrink-0"
+                        >
+                          <Check size={12} className="text-emerald-400" />
+                        </motion.span>
+                      ) : (
+                        <motion.span
+                          key="copy"
+                          initial={{ scale: 0.5, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.5, opacity: 0 }}
+                          transition={{ duration: 0.16 }}
+                          className="shrink-0 opacity-70"
+                        >
+                          <Copy size={12} />
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
                   </button>
                 )}
 
