@@ -33,7 +33,7 @@ export default function StickyStory({ t, lang }) {
       </motion.div>
 
       {/* Mobile Flagship Pill Switcher (clean UX instead of wall of text) */}
-      <div className="lg:hidden mb-5 overflow-x-auto no-scrollbar pb-1">
+      <div className="lg:hidden mb-5">
         <SpacePillSwitcher
           idPrefix="story-mobile-switcher"
           size="sm"

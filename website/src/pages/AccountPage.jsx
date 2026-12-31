@@ -863,9 +863,9 @@ export default function AccountPage({ lang = 'en', onBack }) {
     .toUpperCase();
 
   const authModeOptions = [
-    { id: 'signin', label: c.authModes.signin, icon: LogIn },
-    { id: 'signup', label: c.authModes.signup, icon: UserPlus },
-    { id: 'reset', label: c.authModes.reset, icon: RotateCcw }
+    { id: 'signin', label: c.authModes.signin, shortLabel: lang === 'pl' ? 'Zaloguj' : 'Sign In', icon: LogIn },
+    { id: 'signup', label: c.authModes.signup, shortLabel: lang === 'pl' ? 'Rejestracja' : 'Sign Up', icon: UserPlus },
+    { id: 'reset', label: c.authModes.reset, shortLabel: 'Reset', icon: RotateCcw }
   ];
 
   const dashboardTabs = [
@@ -1078,11 +1078,11 @@ export default function AccountPage({ lang = 'en', onBack }) {
   }
 
   return (
-    <main className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 pt-28 pb-24">
+    <main className="relative z-10 max-w-4xl mx-auto px-3.5 sm:px-6 pt-24 sm:pt-28 pb-16 sm:pb-24">
       <button
         type="button"
         onClick={onBack}
-        className="glass-pill rounded-full px-4 py-2 text-xs font-medium inline-flex items-center gap-2 mb-8 hover:border-accent transition-colors cursor-pointer"
+        className="glass-pill rounded-full px-4 py-2 text-xs font-medium inline-flex items-center gap-2 mb-6 sm:mb-8 hover:border-accent transition-colors cursor-pointer"
       >
         <ArrowLeft size={13} className="text-accent" />
         <span>{c.back}</span>
@@ -1092,24 +1092,24 @@ export default function AccountPage({ lang = 'en', onBack }) {
         initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        className="space-y-6"
+        className="flex flex-col gap-5 sm:gap-6"
       >
         <div>
-          <p className="font-mono-meta text-[11px] uppercase tracking-[0.2em] text-accent mb-3">
+          <p className="font-mono-meta text-[10.5px] sm:text-[11px] uppercase tracking-[0.2em] text-accent mb-2.5 sm:mb-3">
             {c.eyebrow}
           </p>
-          <h1 className="font-serif-display text-4xl sm:text-5xl md:text-6xl leading-[1.03]">
+          <h1 className="font-serif-display text-[2.25rem] sm:text-5xl md:text-6xl leading-[1.04]">
             {c.title}
           </h1>
-          <p className="mt-3 text-sm sm:text-base text-[var(--ink-muted)] max-w-2xl leading-relaxed">
+          <p className="mt-2.5 sm:mt-3 text-[13.5px] sm:text-base text-[var(--ink-muted)] max-w-2xl leading-relaxed">
             {c.subtitle}
           </p>
         </div>
 
-        {/* Always-visible Google Play Data Safety Disclosure */}
-        <section className="glass-card rounded-[1.5rem] p-6 space-y-4">
+        {/* Always-visible Google Play Data Safety Disclosure (below auth card on mobile, above on desktop) */}
+        <section className="order-3 sm:order-1 glass-card rounded-[1.5rem] p-4 sm:p-6 space-y-3.5 sm:space-y-4">
           <div className="flex items-center gap-2.5 text-sm font-semibold">
-            <ShieldCheck size={17} className="text-accent" />
+            <ShieldCheck size={17} className="text-accent shrink-0" />
             <span>{c.disclosureTitle}</span>
           </div>
           <ul className="space-y-2 text-xs sm:text-sm text-[var(--ink-muted)] list-disc pl-5 leading-relaxed">
@@ -1117,50 +1117,54 @@ export default function AccountPage({ lang = 'en', onBack }) {
               <li key={item}>{item}</li>
             ))}
           </ul>
-          <p className="text-xs font-mono-meta text-[var(--ink-subtle)] pt-2 border-t border-[var(--border)] leading-relaxed">
+          <p className="text-[11px] sm:text-xs font-mono-meta text-[var(--ink-subtle)] pt-2 border-t border-[var(--border)] leading-relaxed">
             {c.retention}
           </p>
         </section>
 
-        <AnimatePresence>
-          {error && (
-            <motion.div
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-300 flex items-center gap-2"
-            >
-              <AlertTriangle size={14} className="shrink-0" />
-              <span>{error}</span>
-            </motion.div>
-          )}
-          {notice && (
-            <motion.div
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300 flex items-center gap-2"
-            >
-              <CheckCircle2 size={14} className="shrink-0" />
-              <span>{notice}</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <div className="order-2 empty:hidden">
+          <AnimatePresence>
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-300 flex items-center gap-2"
+              >
+                <AlertTriangle size={14} className="shrink-0" />
+                <span>{error}</span>
+              </motion.div>
+            )}
+            {notice && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300 flex items-center gap-2"
+              >
+                <CheckCircle2 size={14} className="shrink-0" />
+                <span>{notice}</span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
 
-        {/* Auth / Account Management Frame */}
-        <section className="glass-frame rounded-[1.75rem] p-5 sm:p-8">
+        {/* Auth / Account Management Frame (first on mobile so Sign In / Dashboard is above the fold) */}
+        <section className="order-1 sm:order-3 glass-frame rounded-[1.5rem] sm:rounded-[1.75rem] p-4 sm:p-8">
           {!isFirebaseConfigured ? (
             <div className="space-y-4">
-              <div className="flex justify-center overflow-x-auto pb-1">
+              <div className="w-full flex justify-center">
                 <SpacePillSwitcher
                   options={authModeOptions}
                   value={authMode}
                   onChange={(id) => setAuthMode(id)}
                   size="sm"
+                  fullWidth
+                  className="w-full sm:w-auto"
                   idPrefix="account-auth-preview"
                 />
               </div>
-              <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] p-5 text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed flex items-start gap-3">
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-elevated)] p-4 sm:p-5 text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed flex items-start gap-3">
                 <AlertTriangle size={18} className="text-accent shrink-0 mt-0.5" />
                 <div className="space-y-2">
                   <p>{c.notConfigured}</p>
@@ -1174,8 +1178,8 @@ export default function AccountPage({ lang = 'en', onBack }) {
               <span>Loading…</span>
             </div>
           ) : !user ? (
-            <div className="max-w-md mx-auto space-y-6">
-              <div className="flex justify-center overflow-x-auto">
+            <div className="max-w-md mx-auto space-y-5 sm:space-y-6">
+              <div className="w-full flex justify-center">
                 <SpacePillSwitcher
                   options={authModeOptions}
                   value={authMode}
@@ -1184,6 +1188,8 @@ export default function AccountPage({ lang = 'en', onBack }) {
                     setAuthMode(id);
                   }}
                   size="sm"
+                  fullWidth
+                  className="w-full sm:w-auto"
                   idPrefix="account-auth-mode"
                 />
               </div>
@@ -1393,12 +1399,12 @@ export default function AccountPage({ lang = 'en', onBack }) {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
                   <button
                     type="button"
                     onClick={handleRefresh}
                     disabled={loadingSync}
-                    className="glass-pill rounded-full px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:border-accent cursor-pointer disabled:opacity-60"
+                    className="glass-pill flex-1 sm:flex-initial justify-center rounded-full px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:border-accent cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw size={13} className={loadingSync ? 'animate-spin' : ''} />
                     <span>{c.refresh}</span>
@@ -1406,7 +1412,7 @@ export default function AccountPage({ lang = 'en', onBack }) {
                   <button
                     type="button"
                     onClick={() => signOut(auth)}
-                    className="glass-pill rounded-full px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:border-accent cursor-pointer"
+                    className="glass-pill flex-1 sm:flex-initial justify-center rounded-full px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 hover:border-accent cursor-pointer"
                   >
                     <LogOut size={13} />
                     <span>{c.signOut}</span>
@@ -1414,8 +1420,8 @@ export default function AccountPage({ lang = 'en', onBack }) {
                 </div>
               </div>
 
-              {/* 4-Tab Dashboard Switcher */}
-              <div className="overflow-x-auto pb-1">
+              {/* 4-Tab Dashboard Switcher (unclipped so active pill glow is never cut) */}
+              <div className="w-full">
                 <SpacePillSwitcher
                   options={dashboardTabs}
                   value={activeTab}
@@ -1424,6 +1430,8 @@ export default function AccountPage({ lang = 'en', onBack }) {
                     setActiveTab(id);
                   }}
                   size="sm"
+                  fullWidth
+                  className="w-full sm:w-auto"
                   idPrefix="account-dashboard-tabs"
                 />
               </div>
@@ -1437,30 +1445,30 @@ export default function AccountPage({ lang = 'en', onBack }) {
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
                     transition={{ duration: 0.22 }}
-                    className="space-y-5"
+                    className="space-y-4 sm:space-y-5"
                   >
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="glass-card rounded-2xl p-4">
-                        <div className="text-[10px] font-mono-meta text-[var(--ink-subtle)] flex items-center gap-1.5">
-                          <Smartphone size={11} /> {c.pairedDevices}
+                    <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                      <div className="glass-card rounded-2xl p-3 sm:p-4">
+                        <div className="text-[9.5px] sm:text-[10px] font-mono-meta text-[var(--ink-subtle)] flex items-center gap-1 truncate">
+                          <Smartphone size={11} className="shrink-0" /> <span className="truncate">{c.pairedDevices}</span>
                         </div>
-                        <div className="text-2xl font-serif-display text-accent mt-1">
+                        <div className="text-xl sm:text-2xl font-serif-display text-accent mt-1">
                           {parsedDevices.length}
                         </div>
                       </div>
-                      <div className="glass-card rounded-2xl p-4">
-                        <div className="text-[10px] font-mono-meta text-[var(--ink-subtle)] flex items-center gap-1.5">
-                          <Layers size={11} /> {c.encryptedCategories}
+                      <div className="glass-card rounded-2xl p-3 sm:p-4">
+                        <div className="text-[9.5px] sm:text-[10px] font-mono-meta text-[var(--ink-subtle)] flex items-center gap-1 truncate">
+                          <Layers size={11} className="shrink-0" /> <span className="truncate">{c.encryptedCategories}</span>
                         </div>
-                        <div className="text-2xl font-serif-display text-accent mt-1">
+                        <div className="text-xl sm:text-2xl font-serif-display text-accent mt-1">
                           {activeCategoryCount} / {QSYNC_CATEGORIES.length}
                         </div>
                       </div>
-                      <div className="glass-card rounded-2xl p-4">
-                        <div className="text-[10px] font-mono-meta text-[var(--ink-subtle)] flex items-center gap-1.5">
-                          <HardDrive size={11} /> {c.cloudFootprint}
+                      <div className="glass-card rounded-2xl p-3 sm:p-4">
+                        <div className="text-[9.5px] sm:text-[10px] font-mono-meta text-[var(--ink-subtle)] flex items-center gap-1 truncate">
+                          <HardDrive size={11} className="shrink-0" /> <span className="truncate">{c.cloudFootprint}</span>
                         </div>
-                        <div className="text-2xl font-serif-display text-accent mt-1">
+                        <div className="text-xl sm:text-2xl font-serif-display text-accent mt-1 truncate">
                           {syncDocExists ? formatSize(totalSize) : '0 B'}
                         </div>
                       </div>

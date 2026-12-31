@@ -93,8 +93,8 @@ export default function SpacePillSwitcher({
                   backgroundColor: accentHex ? `${accentHex}26` : 'var(--switcher-pill-bg)',
                   border: `1px solid ${accentHex ? `${accentHex}88` : 'var(--switcher-pill-border)'}`,
                   boxShadow: accentHex
-                    ? `0 2px 14px ${accentHex}38, inset 0 1px 0 rgba(255, 255, 255, 0.24)`
-                    : '0 2px 14px rgba(var(--accent-rgb), 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22)'
+                    ? `0 0 14px ${accentHex}34, inset 0 1px 0 rgba(255, 255, 255, 0.24)`
+                    : '0 0 14px rgba(var(--accent-rgb), 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22)'
                 }}
               />
             )}
