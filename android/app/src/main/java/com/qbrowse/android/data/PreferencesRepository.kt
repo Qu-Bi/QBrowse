@@ -62,6 +62,7 @@ data class StoredPreferences(
     val glassBlurDp: Float = 22f,
     val glassTintOpacity: Float = 0.46f,
     val collapsePillOnScroll: Boolean = true,
+    val floatBottomPillOverPages: Boolean = false,
     val defaultDesktopMode: Boolean = false,
     val use24HourClock: Boolean = true,
     val restoreTabsOnStartup: Boolean = true,
@@ -126,6 +127,7 @@ data class StoredPreferences(
         UpdateChannel.STABLE
     },
     val lastUpdateCheckMs: Long = 0L,
+    val mobileSettingsUpdatedMs: Long = 0L,
     val hasCompletedOnboarding: Boolean = true,
 )
 
@@ -146,6 +148,7 @@ class PreferencesRepository(private val context: Context) {
         val LAST_ACTIVE_SPACE_ID = stringPreferencesKey("last_active_space_id")
         val LAST_ACTIVE_TAB_IDS = stringPreferencesKey("last_active_tab_ids_json")
         val COLLAPSE_PILL_ON_SCROLL = booleanPreferencesKey("collapse_pill_on_scroll")
+        val FLOAT_BOTTOM_PILL = booleanPreferencesKey("float_bottom_pill")
         val DEFAULT_DESKTOP_MODE = booleanPreferencesKey("default_desktop_mode")
         val USE_24H_CLOCK = booleanPreferencesKey("use_24h_clock")
         val RESTORE_TABS_STARTUP = booleanPreferencesKey("restore_tabs_startup")
@@ -202,6 +205,7 @@ class PreferencesRepository(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val MOBILE_SETTINGS_UPDATED_MS = longPreferencesKey("mobile_settings_updated_ms")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
@@ -379,6 +383,7 @@ class PreferencesRepository(private val context: Context) {
             glassBlurDp = (prefs[Keys.GLASS_BLUR_DP] ?: 22f).coerceIn(8f, 36f),
             glassTintOpacity = (prefs[Keys.GLASS_TINT_OPACITY] ?: 0.46f).coerceIn(0.22f, 0.85f),
             collapsePillOnScroll = prefs[Keys.COLLAPSE_PILL_ON_SCROLL] ?: true,
+            floatBottomPillOverPages = prefs[Keys.FLOAT_BOTTOM_PILL] ?: false,
             defaultDesktopMode = prefs[Keys.DEFAULT_DESKTOP_MODE] ?: false,
             use24HourClock = prefs[Keys.USE_24H_CLOCK] ?: true,
             restoreTabsOnStartup = prefs[Keys.RESTORE_TABS_STARTUP] ?: true,
@@ -445,6 +450,7 @@ class PreferencesRepository(private val context: Context) {
                 UpdateChannel.STABLE
             },
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            mobileSettingsUpdatedMs = prefs[Keys.MOBILE_SETTINGS_UPDATED_MS] ?: 0L,
             hasCompletedOnboarding = prefs[Keys.ONBOARDING_COMPLETED] ?: (savedTabs.isNotEmpty() || history.isNotEmpty()),
         )
     }
@@ -487,6 +493,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setCollapsePillOnScroll(enabled: Boolean) {
         context.qbrowseDataStore.edit { it[Keys.COLLAPSE_PILL_ON_SCROLL] = enabled }
+    }
+
+    suspend fun setFloatBottomPillOverPages(enabled: Boolean) {
+        context.qbrowseDataStore.edit { it[Keys.FLOAT_BOTTOM_PILL] = enabled }
+    }
+
+    suspend fun setMobileSettingsUpdatedMs(timestampMs: Long) {
+        context.qbrowseDataStore.edit { it[Keys.MOBILE_SETTINGS_UPDATED_MS] = timestampMs }
     }
 
     suspend fun setDefaultDesktopMode(enabled: Boolean) {

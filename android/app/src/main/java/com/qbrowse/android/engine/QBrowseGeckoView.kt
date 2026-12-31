@@ -77,6 +77,14 @@ class QBrowseGeckoView(
     private var powerSaveMode = false
     private var touchGestureSeq = 0L
     private var lastSelectionHapticMs = 0L
+    @Volatile
+    private var pageClearColor: Int = BASE_BG_COLOR
+    @Volatile
+    var lastTouchWindowX: Float = -1f
+        private set
+    @Volatile
+    var lastTouchWindowY: Float = -1f
+        private set
 
     private val vibrator: Vibrator? by lazy {
         runCatching {
@@ -321,12 +329,23 @@ class QBrowseGeckoView(
         powerSaveMode = isPowerSave
         glRenderer?.setLowPowerMode(isPowerSave)
         if (Build.VERSION.SDK_INT >= 35) {
-            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
-            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            val category = if (isPowerSave) {
+                View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+            } else {
+                View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            }
+            requestedFrameRate = category
+            surfaceView.requestedFrameRate = category
         }
         if (windowSurfaceValid) {
             applySurfaceFrameRate(surfaceView.holder.surface)
         }
+    }
+
+    fun setPageClearColor(colorInt: Int) {
+        pageClearColor = colorInt
+        runCatching { session?.takeIf { it.isOpen }?.compositorController?.setClearColor(colorInt) }
+        glRenderer?.setClearColor(colorInt)
     }
 
     fun setSession(newSession: GeckoSession) {
@@ -335,7 +354,9 @@ class QBrowseGeckoView(
         val hadPreviousSession = session != null
         releaseSession()
         session = newSession
-        runCatching { newSession.compositorController.setClearColor(BASE_BG_COLOR) }
+        pageClearColor = BASE_BG_COLOR
+        glRenderer?.setClearColor(BASE_BG_COLOR)
+        runCatching { newSession.compositorController.setClearColor(pageClearColor) }
         runCatching {
             newSession.compositorController.setFirstPaintCallback {
                 post {
@@ -546,8 +567,13 @@ class QBrowseGeckoView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (Build.VERSION.SDK_INT >= 35) {
-            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
-            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            val category = if (powerSaveMode) {
+                View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+            } else {
+                View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            }
+            requestedFrameRate = category
+            surfaceView.requestedFrameRate = category
         }
         notifyOriginAndInsets()
         ViewCompat.requestApplyInsets(this)
@@ -574,6 +600,10 @@ class QBrowseGeckoView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) {
+            lastTouchWindowX = event.rawX
+            lastTouchWindowY = event.rawY
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             touchGestureSeq++
             requestFocus()
@@ -581,10 +611,7 @@ class QBrowseGeckoView(
         val sess = session?.takeIf { it.isOpen } ?: return false
         if (!displaySurfaceAttached) return false
         val cb = onApzInputResult
-        val queryDetail = cb != null && (
-            event.actionMasked == MotionEvent.ACTION_DOWN ||
-                (event.actionMasked == MotionEvent.ACTION_MOVE && (shouldQueryApzDetail?.invoke() == true))
-            )
+        val queryDetail = cb != null && (shouldQueryApzDetail?.invoke() == true)
         runCatching {
             if (queryDetail) {
                 val seq = touchGestureSeq
@@ -770,7 +797,10 @@ class QBrowseGeckoView(
     private fun applySurfaceFrameRate(surface: Surface?) {
         if (surface == null || !surface.isValid) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val targetRate = if (powerSaveMode) 60f else 0f
+            val maxHz = runCatching {
+                (display ?: context.display)?.supportedModes?.maxOfOrNull { it.refreshRate }
+            }.getOrNull()?.takeIf { it >= 60f } ?: 120f
+            val targetRate = if (powerSaveMode) 60f else maxHz
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     surface.setFrameRate(

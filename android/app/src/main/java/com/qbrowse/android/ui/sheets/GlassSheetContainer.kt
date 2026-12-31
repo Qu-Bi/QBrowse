@@ -94,6 +94,7 @@ fun GlassSheetContainer(
 ) {
     val qColors = LocalQBrowseColors.current
     val haptics = rememberQBrowseHaptics()
+    androidx.compose.runtime.LaunchedEffect(Unit) { haptics.sheetOpen() }
     var isExpanded by remember { mutableStateOf(false) }
     var rawDragY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
@@ -309,9 +310,16 @@ fun GlassModalDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val qColors = LocalQBrowseColors.current
-    BackHandler(onBack = onDismiss)
+    val haptics = rememberQBrowseHaptics()
+    BackHandler(onBack = {
+        haptics.tap()
+        onDismiss()
+    })
     var entered by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { entered = true }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        haptics.tap()
+        entered = true
+    }
     val dialogAlpha by animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
         animationSpec = tween(QBrowseMotion.FastMs, easing = QBrowseMotion.EaseOutExpo),
@@ -464,7 +472,10 @@ fun GlassModalDialog(
                                     backgroundColor = qColors.spaceAccent.copy(alpha = 0.20f),
                                     borderColor = qColors.spaceAccent.copy(alpha = 0.52f),
                                 )
-                                .bounceClick(enabled = confirmEnabled) { onConfirm() }
+                                .bounceClick(enabled = confirmEnabled) {
+                                    haptics.confirm()
+                                    onConfirm()
+                                }
                                 .padding(horizontal = 18.dp, vertical = 9.dp),
                             contentAlignment = Alignment.Center,
                         ) {

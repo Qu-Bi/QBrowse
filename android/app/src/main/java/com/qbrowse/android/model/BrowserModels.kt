@@ -409,6 +409,8 @@ sealed class WebPromptRequest {
         val items: List<WebChoiceItem>,
         val onConfirm: (List<String>) -> Unit,
         val onDismiss: () -> Unit,
+        val anchorX: Float = -1f,
+        val anchorY: Float = -1f,
     ) : WebPromptRequest()
 
     data class DateTime(
@@ -952,6 +954,7 @@ data class BrowserUiState(
     val glassBlurDp: Float = 22f,
     val glassTintOpacity: Float = 0.46f,
     val collapsePillOnScroll: Boolean = true,
+    val floatBottomPillOverPages: Boolean = false,
     val defaultDesktopMode: Boolean = false,
     val use24HourClock: Boolean = true,
     val restoreTabsOnStartup: Boolean = true,

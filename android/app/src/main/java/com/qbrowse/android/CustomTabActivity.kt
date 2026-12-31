@@ -82,7 +82,10 @@ import com.qbrowse.android.theme.bounceClick
 import com.qbrowse.android.theme.glassCard
 import com.qbrowse.android.theme.liquidGlassSurface
 import com.qbrowse.android.ui.components.LiveGlassRegistry
+import com.qbrowse.android.ui.components.WebPromptOverlay
 import com.qbrowse.android.ui.sheets.GlassModalDialog
+import com.qbrowse.android.model.WebChoiceItem
+import com.qbrowse.android.model.WebPromptRequest
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -114,6 +117,7 @@ class CustomTabActivity : FragmentActivity() {
     private var prefsState by mutableStateOf(StoredPreferences())
     private var pendingGeoPrompt by mutableStateOf<Pair<String, (Boolean) -> Unit>?>(null)
     private var pendingDownloadState by mutableStateOf<PendingDownloadRequest?>(null)
+    private var activeWebPrompt by mutableStateOf<WebPromptRequest?>(null)
 
     private var pendingFileCallback: ((Array<Uri>) -> Unit)? = null
     private var pendingPermCallback: ((Boolean) -> Unit)? = null
@@ -180,6 +184,17 @@ class CustomTabActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(defaultBg),
         )
+        runCatching {
+            val isPowerSave = (getSystemService(POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
+            if (Build.VERSION.SDK_INT >= 35) {
+                window.setFrameRateBoostOnTouchEnabled(!isPowerSave)
+                window.decorView.requestedFrameRate = if (isPowerSave) {
+                    android.view.View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+                } else {
+                    android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                }
+            }
+        }
 
         lifecycleScope.launch {
             PreferencesRepository(applicationContext).preferencesFlow.collect { stored ->
@@ -413,6 +428,13 @@ class CustomTabActivity : FragmentActivity() {
                             }
                         }
 
+                        activeWebPrompt?.let { prompt ->
+                            WebPromptOverlay(
+                                prompt = prompt,
+                                onDismissPrompt = { activeWebPrompt = null },
+                            )
+                        }
+
                         pendingDownloadState?.let { req ->
                             var fileNameInput by remember(req.url, req.fileName) {
                                 mutableStateOf(req.fileName)
@@ -530,6 +552,26 @@ class CustomTabActivity : FragmentActivity() {
                     object : WebExtension.MessageDelegate {
                         override fun onConnect(port: WebExtension.Port) {
                             extPort = port
+                            port.setDelegate(
+                                object : WebExtension.PortDelegate {
+                                    override fun onPortMessage(message: Any, p: WebExtension.Port) {
+                                        val obj = message as? JSONObject ?: return
+                                        if (obj.optString("type") == "pageBottomColor") {
+                                            val raw = obj.optString("color").trim()
+                                            if (raw.startsWith("#")) {
+                                                runCatching {
+                                                    val c = android.graphics.Color.parseColor(raw)
+                                                    runOnUiThread { geckoView?.setPageClearColor(c) }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    override fun onDisconnect(p: WebExtension.Port) {
+                                        if (extPort === p) extPort = null
+                                    }
+                                },
+                            )
                             pushStylesToTab()
                         }
                     },
@@ -636,6 +678,219 @@ class CustomTabActivity : FragmentActivity() {
         }
 
         s.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val host = extractHost(currentUrlState).ifBlank { "Website" }
+                runOnUiThread {
+                    activeWebPrompt = WebPromptRequest.Alert(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: host,
+                        message = prompt.message.orEmpty(),
+                        onDismiss = {
+                            if (done.compareAndSet(false, true)) runCatching { res.complete(prompt.dismiss()) }
+                        },
+                    )
+                }
+                return res
+            }
+
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val host = extractHost(currentUrlState).ifBlank { "Website" }
+                runOnUiThread {
+                    activeWebPrompt = WebPromptRequest.Confirm(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: host,
+                        message = prompt.message.orEmpty(),
+                        onResult = { ok ->
+                            if (done.compareAndSet(false, true)) {
+                                val btn = if (ok) {
+                                    GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE
+                                } else {
+                                    GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE
+                                }
+                                runCatching { res.complete(prompt.confirm(btn)) }
+                            }
+                        },
+                    )
+                }
+                return res
+            }
+
+            override fun onBeforeUnloadPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                runOnUiThread {
+                    activeWebPrompt = WebPromptRequest.Confirm(
+                        title = "Leave this page?",
+                        message = "Changes you made may not be saved.",
+                        positiveLabel = "Leave",
+                        negativeLabel = "Stay",
+                        onResult = { leave ->
+                            if (done.compareAndSet(false, true)) {
+                                val ans = if (leave) AllowOrDeny.ALLOW else AllowOrDeny.DENY
+                                runCatching { res.complete(prompt.confirm(ans)) }
+                            }
+                        },
+                    )
+                }
+                return res
+            }
+
+            override fun onTextPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.TextPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val host = extractHost(currentUrlState).ifBlank { "Website" }
+                runOnUiThread {
+                    activeWebPrompt = WebPromptRequest.TextInput(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: host,
+                        message = prompt.message.orEmpty(),
+                        defaultValue = prompt.defaultValue.orEmpty(),
+                        onResult = { text ->
+                            if (done.compareAndSet(false, true)) {
+                                runCatching {
+                                    res.complete(if (text != null) prompt.confirm(text) else prompt.dismiss())
+                                }
+                            }
+                        },
+                    )
+                }
+                return res
+            }
+
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val isMultiple = prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE
+                val flattened = mutableListOf<WebChoiceItem>()
+                fun collectChoices(arr: Array<GeckoSession.PromptDelegate.ChoicePrompt.Choice>?, prefix: String = "") {
+                    arr?.forEach { c ->
+                        if (c.separator) {
+                            flattened.add(WebChoiceItem(id = c.id.orEmpty(), label = "", isSeparator = true, disabled = true))
+                        } else if (!c.items.isNullOrEmpty()) {
+                            flattened.add(WebChoiceItem(id = "", label = c.label.orEmpty(), disabled = true))
+                            collectChoices(c.items, "  ")
+                        } else {
+                            flattened.add(
+                                WebChoiceItem(
+                                    id = c.id.orEmpty(),
+                                    label = "$prefix${c.label.orEmpty()}",
+                                    selected = c.selected,
+                                    disabled = c.disabled,
+                                ),
+                            )
+                        }
+                    }
+                }
+                collectChoices(prompt.choices)
+                runOnUiThread {
+                    activeWebPrompt = WebPromptRequest.Choice(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: "",
+                        message = prompt.message.orEmpty(),
+                        isMultiple = isMultiple,
+                        items = flattened,
+                        onConfirm = { ids ->
+                            if (done.compareAndSet(false, true)) {
+                                runCatching {
+                                    if (isMultiple) {
+                                        res.complete(prompt.confirm(ids.toTypedArray()))
+                                    } else {
+                                        val first = ids.firstOrNull()
+                                        res.complete(if (first != null) prompt.confirm(first) else prompt.dismiss())
+                                    }
+                                }
+                            }
+                        },
+                        onDismiss = {
+                            if (done.compareAndSet(false, true)) {
+                                runCatching { res.complete(prompt.dismiss()) }
+                            }
+                        },
+                        anchorX = geckoView?.lastTouchWindowX ?: -1f,
+                        anchorY = geckoView?.lastTouchWindowY ?: -1f,
+                    )
+                }
+                return res
+            }
+
+            override fun onDateTimePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.DateTimePrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val hint = when (prompt.type) {
+                    GeckoSession.PromptDelegate.DateTimePrompt.Type.TIME -> "HH:mm"
+                    GeckoSession.PromptDelegate.DateTimePrompt.Type.DATETIME_LOCAL -> "YYYY-MM-DDTHH:mm"
+                    GeckoSession.PromptDelegate.DateTimePrompt.Type.MONTH -> "YYYY-MM"
+                    GeckoSession.PromptDelegate.DateTimePrompt.Type.WEEK -> "YYYY-Www"
+                    else -> "YYYY-MM-DD"
+                }
+                runOnUiThread {
+                    activeWebPrompt = WebPromptRequest.DateTime(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: "Select Date / Time",
+                        defaultValue = prompt.defaultValue.orEmpty(),
+                        typeHint = hint,
+                        onResult = { value ->
+                            if (done.compareAndSet(false, true)) {
+                                runCatching {
+                                    res.complete(if (!value.isNullOrBlank()) prompt.confirm(value) else prompt.dismiss())
+                                }
+                            }
+                        },
+                    )
+                }
+                return res
+            }
+
+            override fun onAuthPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AuthPrompt,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val done = AtomicBoolean(false)
+                val opts = prompt.authOptions
+                val onlyPass = (opts.flags and GeckoSession.PromptDelegate.AuthPrompt.AuthOptions.Flags.ONLY_PASSWORD) != 0
+                val host = opts.uri?.let { extractHost(it) }?.ifBlank { null } ?: extractHost(currentUrlState).ifBlank { "Website" }
+                runOnUiThread {
+                    activeWebPrompt = WebPromptRequest.Auth(
+                        title = prompt.title?.takeIf { it.isNotBlank() } ?: "Sign in to $host",
+                        message = prompt.message.orEmpty(),
+                        defaultUsername = opts.username.orEmpty(),
+                        onlyPassword = onlyPass,
+                        onResult = { user, pass ->
+                            if (done.compareAndSet(false, true)) {
+                                runCatching {
+                                    if (pass == null) {
+                                        res.complete(prompt.dismiss())
+                                    } else if (onlyPass) {
+                                        res.complete(prompt.confirm(pass))
+                                    } else {
+                                        res.complete(prompt.confirm(user.orEmpty(), pass))
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+                return res
+            }
+
             override fun onFilePrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.FilePrompt,

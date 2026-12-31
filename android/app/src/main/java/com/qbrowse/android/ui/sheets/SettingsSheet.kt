@@ -199,6 +199,7 @@ fun SettingsSheet(
     glassBlurDp: Float = 22f,
     glassTintOpacity: Float = 0.46f,
     collapsePillOnScroll: Boolean = true,
+    floatBottomPillOverPages: Boolean = false,
     defaultDesktopMode: Boolean = false,
     use24HourClock: Boolean = true,
     restoreTabsOnStartup: Boolean = true,
@@ -234,6 +235,7 @@ fun SettingsSheet(
     onSetGlassBlurDp: (Float) -> Unit = {},
     onSetGlassTintOpacity: (Float) -> Unit = {},
     onSetCollapsePillOnScroll: (Boolean) -> Unit = {},
+    onSetFloatBottomPillOverPages: (Boolean) -> Unit = {},
     onSetDefaultDesktopMode: (Boolean) -> Unit = {},
     onSetUse24HourClock: (Boolean) -> Unit = {},
     onSetRestoreTabsOnStartup: (Boolean) -> Unit = {},
@@ -2118,6 +2120,30 @@ fun SettingsSheet(
                                 checked = collapsePillOnScroll,
                                 onCheckedChange = onSetCollapsePillOnScroll,
                             )
+                            GroupedGlassDivider()
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column {
+                                    Text("Bottom Pill Mode", color = qColors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = "Reserve Space keeps site nav bars above the pill (auto-matched color) • Float Over Page lets pages & images blur edge-to-edge",
+                                        color = qColors.textSecondary,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 14.sp,
+                                    )
+                                }
+                                SlidingPillSwitcher(
+                                    items = listOf(false to "Reserve Space", true to "Float Over Page"),
+                                    selected = floatBottomPillOverPages,
+                                    onSelect = onSetFloatBottomPillOverPages,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    heightDp = 34,
+                                )
+                            }
                             GroupedGlassDivider()
                             SettingsToggleRow(
                                 icon = Icons.Rounded.Fullscreen,

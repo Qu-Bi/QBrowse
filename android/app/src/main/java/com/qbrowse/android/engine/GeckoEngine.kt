@@ -6,6 +6,7 @@ import android.os.Looper
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
+import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -98,6 +99,7 @@ object GeckoEngine {
             .build()
 
         val rt = GeckoRuntime.create(appCtx, settings)
+        applySmoothScrollingPrefs()
         rt.webNotificationDelegate = com.qbrowse.android.data.WebNotificationManager.createDelegate(appCtx)
         rt.webPushController.setDelegate(com.qbrowse.android.data.WebPushManager.createDelegate(appCtx))
         rt.settings.setFetchPriorityEnabled(true)
@@ -192,6 +194,24 @@ object GeckoEngine {
             {},
         )
         return rt
+    }
+
+    private fun applySmoothScrollingPrefs() {
+        runCatching {
+            val branch = GeckoPreferenceController.PREF_BRANCH_USER
+            GeckoPreferenceController.setGeckoPrefs(
+                listOf(
+                    GeckoPreferenceController.SetGeckoPreference.setStringPref("apz.fling_friction", "0.0020", branch),
+                    GeckoPreferenceController.SetGeckoPreference.setStringPref("apz.max_velocity_inches_per_ms", "0.14", branch),
+                    GeckoPreferenceController.SetGeckoPreference.setStringPref("apz.touch_start_tolerance", "0.035", branch),
+                    GeckoPreferenceController.SetGeckoPreference.setStringPref("apz.touch_move_tolerance", "0.015", branch),
+                    GeckoPreferenceController.SetGeckoPreference.setStringPref("apz.fling_accel_base_mult", "1.15", branch),
+                    GeckoPreferenceController.SetGeckoPreference.setStringPref("apz.fling_accel_supplemental_mult", "1.05", branch),
+                    GeckoPreferenceController.SetGeckoPreference.setStringPref("apz.android.chrome_fling_physics.friction", "0.015", branch),
+                    GeckoPreferenceController.SetGeckoPreference.setBoolPref("apz.wr.activate_all_scroll_frames", true, branch),
+                ),
+            )
+        }
     }
 
     private fun ensureExtensionInstalled(rt: GeckoRuntime) {

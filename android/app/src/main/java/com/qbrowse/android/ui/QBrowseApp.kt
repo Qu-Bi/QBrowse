@@ -559,6 +559,7 @@ fun QBrowseApp(
         val hibernatedTabIds = remember(state.tabs) { state.tabs.filter { it.isHibernated }.map { it.id }.toSet() }
         val webBackdropState = remember { mutableStateOf<BackdropSnapshot?>(null) }
         val activeWebScrollYState = remember(activeTab?.id, activeTab?.url) { mutableIntStateOf(0) }
+        val webScrollMetricsState = remember(activeTab?.id, activeTab?.url) { mutableStateOf(Triple(0, 0, 0)) }
         val pullRefreshProgress = remember { mutableFloatStateOf(0f) }
         var pullRefreshTriggered by remember { mutableStateOf(false) }
         LaunchedEffect(activeTab?.isLoading, pullRefreshTriggered) {
@@ -775,6 +776,14 @@ fun QBrowseApp(
                     else -> steadyMaxToolbarPx
                 }
                 val bottomToolbarHiddenPx = (steadyMaxToolbarPx - visibleBottomPx).coerceIn(0, steadyMaxToolbarPx)
+                val effectiveMaxToolbarPx = if (state.floatBottomPillOverPages || isImeVisible) {
+                    0
+                } else if (isBottomBarShowingOnWeb || steadyMaxToolbarPx > 0) {
+                    steadyMaxToolbarPx
+                } else {
+                    0
+                }
+                val effectiveBottomHiddenPx = if (state.floatBottomPillOverPages || isImeVisible) 0 else bottomToolbarHiddenPx
                 // Layer 1: New Tab Wallpaper (hazeSource for GPU Liquid Glass blur) + Persistent WebViewPane (BFCache preserved)
                 if (isInternalComposePage) {
                     if (isVideoWallpaper) {
@@ -814,8 +823,12 @@ fun QBrowseApp(
                         captureBackdropEnabled = qColors.isLiquidGlass,
                         useTextureViewBackend = false,
                         nativeGeckoHost = nativeGeckoHost,
-                        dynamicToolbarMaxHeightPx = if (!isImeVisible && (isBottomBarShowingOnWeb || steadyMaxToolbarPx > 0)) steadyMaxToolbarPx else 0,
-                        bottomToolbarHiddenPx = if (isImeVisible) 0 else bottomToolbarHiddenPx,
+                        dynamicToolbarMaxHeightPx = effectiveMaxToolbarPx,
+                        bottomToolbarHiddenPx = effectiveBottomHiddenPx,
+                        floatBottomPillOverPages = state.floatBottomPillOverPages,
+                        onScrollMetricsChanged = { sy, sh, vh ->
+                            webScrollMetricsState.value = Triple(sy, sh, vh)
+                        },
                         onThreeFingerTap = {
                             if (
                                 !isNewTab &&
@@ -1122,6 +1135,19 @@ fun QBrowseApp(
                     scrollYState = activeWebScrollYState,
                     webBackdrop = null,
                     modifier = Modifier.align(Alignment.TopCenter),
+                )
+
+                // Draggable right-edge Liquid Glass fast scrollbar for websites
+                val scrollMetrics = webScrollMetricsState.value
+                com.qbrowse.android.ui.components.WebFastScrollbar(
+                    visible = !isInternalComposePage && !state.isTabSwitcherOpen && !state.isReaderOpen && !isWebFullScreen && !state.isOmniboxOpen && activePageError == null && state.activeSheet == ActiveSheet.NONE,
+                    scrollY = scrollMetrics.first,
+                    scrollHeight = scrollMetrics.second,
+                    viewportHeight = scrollMetrics.third,
+                    topInsetDp = if (state.hideStatusBar) 8.dp else statusTopDp + (if (isTopAddressBar) 56.dp else 0.dp),
+                    bottomInsetDp = if (isBottomBarShowingOnWeb) with(density) { visibleBottomPx.toDp() } + 8.dp else 20.dp,
+                    onScrollToFraction = { frac -> viewModel.scrollActiveTabToFraction(frac) },
+                    modifier = Modifier.align(Alignment.CenterEnd),
                 )
 
                 // Flagship Desktop-Parity Find in Page Floating Bar
@@ -1896,6 +1922,7 @@ fun QBrowseApp(
                             glassBlurDp = state.glassBlurDp,
                             glassTintOpacity = state.glassTintOpacity,
                             collapsePillOnScroll = state.collapsePillOnScroll,
+                            floatBottomPillOverPages = state.floatBottomPillOverPages,
                             defaultDesktopMode = state.defaultDesktopMode,
                             use24HourClock = state.use24HourClock,
                             restoreTabsOnStartup = state.restoreTabsOnStartup,
@@ -1925,6 +1952,7 @@ fun QBrowseApp(
                             onSetGlassBlurDp = { viewModel.setGlassBlurDp(it) },
                             onSetGlassTintOpacity = { viewModel.setGlassTintOpacity(it) },
                             onSetCollapsePillOnScroll = { viewModel.setCollapsePillOnScroll(it) },
+                            onSetFloatBottomPillOverPages = { viewModel.setFloatBottomPillOverPages(it) },
                             onSetDefaultDesktopMode = { viewModel.setDefaultDesktopMode(it) },
                             onSetUse24HourClock = { viewModel.setUse24HourClock(it) },
                             onSetRestoreTabsOnStartup = { viewModel.setRestoreTabsOnStartup(it) },
@@ -2202,257 +2230,12 @@ fun QBrowseApp(
                 }
                 }
 
-                // GeckoView Web Prompts (<select>, alert, confirm, prompt, date/time, HTTP Basic Auth)
+                // GeckoView Web Prompts (Safari-style localized <select> popover + GlassModalDialogs)
                 activeWebPrompt?.let { prompt ->
-                    val qColors = LocalQBrowseColors.current
-            val strings = com.qbrowse.android.i18n.LocalQStrings.current
-                    when (prompt) {
-                        is com.qbrowse.android.model.WebPromptRequest.Alert -> {
-                            com.qbrowse.android.ui.sheets.GlassModalDialog(
-                                title = prompt.title,
-                                confirmLabel = "OK",
-                                dismissLabel = "Close",
-                                onDismiss = {
-                                    activeWebPrompt = null
-                                    prompt.onDismiss()
-                                },
-                                onConfirm = {
-                                    activeWebPrompt = null
-                                    prompt.onDismiss()
-                                },
-                            ) {
-                                Text(prompt.message, color = qColors.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
-                            }
-                        }
-                        is com.qbrowse.android.model.WebPromptRequest.Confirm -> {
-                            com.qbrowse.android.ui.sheets.GlassModalDialog(
-                                title = prompt.title,
-                                confirmLabel = prompt.positiveLabel,
-                                dismissLabel = prompt.negativeLabel,
-                                onDismiss = {
-                                    activeWebPrompt = null
-                                    prompt.onResult(false)
-                                },
-                                onConfirm = {
-                                    activeWebPrompt = null
-                                    prompt.onResult(true)
-                                },
-                            ) {
-                                Text(prompt.message, color = qColors.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
-                            }
-                        }
-                        is com.qbrowse.android.model.WebPromptRequest.TextInput -> {
-                            var input by remember(prompt) { mutableStateOf(prompt.defaultValue) }
-                            com.qbrowse.android.ui.sheets.GlassModalDialog(
-                                title = prompt.title,
-                                confirmLabel = "OK",
-                                onDismiss = {
-                                    activeWebPrompt = null
-                                    prompt.onResult(null)
-                                },
-                                onConfirm = {
-                                    activeWebPrompt = null
-                                    prompt.onResult(input)
-                                },
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (prompt.message.isNotBlank()) {
-                                        Text(prompt.message, color = qColors.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
-                                    }
-                                    BasicTextField(
-                                        value = input,
-                                        onValueChange = { input = it },
-                                        singleLine = true,
-                                        textStyle = androidx.compose.ui.text.TextStyle(color = qColors.textPrimary, fontSize = 13.5.sp),
-                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(qColors.spaceAccent),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(onDone = {
-                                            activeWebPrompt = null
-                                            prompt.onResult(input)
-                                        }),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .glassCard(shape = RoundedCornerShape(12.dp), backgroundColor = qColors.surfaceCard)
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    )
-                                }
-                            }
-                        }
-                        is com.qbrowse.android.model.WebPromptRequest.DateTime -> {
-                            var input by remember(prompt) { mutableStateOf(prompt.defaultValue) }
-                            com.qbrowse.android.ui.sheets.GlassModalDialog(
-                                title = prompt.title,
-                                confirmLabel = "Set",
-                                onDismiss = {
-                                    activeWebPrompt = null
-                                    prompt.onResult(null)
-                                },
-                                onConfirm = {
-                                    activeWebPrompt = null
-                                    prompt.onResult(input)
-                                },
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Format: ${prompt.typeHint}", color = qColors.textSecondary, fontSize = 11.5.sp)
-                                    BasicTextField(
-                                        value = input,
-                                        onValueChange = { input = it },
-                                        singleLine = true,
-                                        textStyle = androidx.compose.ui.text.TextStyle(color = qColors.textPrimary, fontSize = 14.sp),
-                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(qColors.spaceAccent),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(onDone = {
-                                            activeWebPrompt = null
-                                            prompt.onResult(input)
-                                        }),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .glassCard(shape = RoundedCornerShape(12.dp), backgroundColor = qColors.surfaceCard)
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    )
-                                }
-                            }
-                        }
-                        is com.qbrowse.android.model.WebPromptRequest.Auth -> {
-                            var user by remember(prompt) { mutableStateOf(prompt.defaultUsername) }
-                            var pass by remember(prompt) { mutableStateOf("") }
-                            com.qbrowse.android.ui.sheets.GlassModalDialog(
-                                title = prompt.title,
-                                confirmLabel = "Sign In",
-                                onDismiss = {
-                                    activeWebPrompt = null
-                                    prompt.onResult(null, null)
-                                },
-                                onConfirm = {
-                                    activeWebPrompt = null
-                                    prompt.onResult(user, pass)
-                                },
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (prompt.message.isNotBlank()) {
-                                        Text(prompt.message, color = qColors.textSecondary, fontSize = 12.5.sp)
-                                    }
-                                    if (!prompt.onlyPassword) {
-                                        BasicTextField(
-                                            value = user,
-                                            onValueChange = { user = it },
-                                            singleLine = true,
-                                            textStyle = androidx.compose.ui.text.TextStyle(color = qColors.textPrimary, fontSize = 13.5.sp),
-                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(qColors.spaceAccent),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .glassCard(shape = RoundedCornerShape(12.dp), backgroundColor = qColors.surfaceCard)
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            decorationBox = { inner ->
-                                                if (user.isEmpty()) Text("Username", color = qColors.textSecondary, fontSize = 13.sp)
-                                                inner()
-                                            },
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = pass,
-                                        onValueChange = { pass = it },
-                                        singleLine = true,
-                                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                                        textStyle = androidx.compose.ui.text.TextStyle(color = qColors.textPrimary, fontSize = 13.5.sp),
-                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(qColors.spaceAccent),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(onDone = {
-                                            activeWebPrompt = null
-                                            prompt.onResult(user, pass)
-                                        }),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .glassCard(shape = RoundedCornerShape(12.dp), backgroundColor = qColors.surfaceCard)
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        decorationBox = { inner ->
-                                            if (pass.isEmpty()) Text("Password", color = qColors.textSecondary, fontSize = 13.sp)
-                                            inner()
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        is com.qbrowse.android.model.WebPromptRequest.Choice -> {
-                            val selectedIds = remember(prompt) {
-                                androidx.compose.runtime.mutableStateListOf<String>().apply {
-                                    addAll(prompt.items.filter { it.selected && !it.disabled }.map { it.id })
-                                }
-                            }
-                            com.qbrowse.android.ui.sheets.GlassModalDialog(
-                                title = prompt.title,
-                                confirmLabel = "Done",
-                                showConfirmButton = prompt.isMultiple,
-                                onDismiss = {
-                                    activeWebPrompt = null
-                                    prompt.onDismiss()
-                                },
-                                onConfirm = {
-                                    activeWebPrompt = null
-                                    prompt.onConfirm(selectedIds.toList())
-                                },
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 320.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    if (prompt.message.isNotBlank()) {
-                                        Text(prompt.message, color = qColors.textSecondary, fontSize = 12.sp)
-                                    }
-                                    prompt.items.forEach { item ->
-                                        if (item.isSeparator) {
-                                            Spacer(Modifier.height(4.dp))
-                                        } else {
-                                            val isSelected = selectedIds.contains(item.id)
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .glassCard(
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        backgroundColor = if (isSelected) qColors.spaceAccent.copy(alpha = 0.20f) else qColors.surfaceCard,
-                                                        borderColor = if (isSelected) qColors.spaceAccent else qColors.uniformBorder,
-                                                    )
-                                                    .bounceClick(enabled = !item.disabled) {
-                                                        if (prompt.isMultiple) {
-                                                            if (isSelected) selectedIds.remove(item.id) else selectedIds.add(item.id)
-                                                        } else {
-                                                            activeWebPrompt = null
-                                                            prompt.onConfirm(listOf(item.id))
-                                                        }
-                                                    }
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Text(
-                                                    text = item.label,
-                                                    color = when {
-                                                        item.disabled -> qColors.textSecondary.copy(alpha = 0.55f)
-                                                        isSelected -> qColors.spaceAccent
-                                                        else -> qColors.textPrimary
-                                                    },
-                                                    fontSize = 13.sp,
-                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                if (isSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = qColors.spaceAccent,
-                                                        modifier = Modifier.size(16.dp),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    com.qbrowse.android.ui.components.WebPromptOverlay(
+                        prompt = prompt,
+                        onDismissPrompt = { activeWebPrompt = null },
+                    )
                 }
 
                 // In-App Auto-Updater Modal (GitHub Releases + SHA-256 verification)

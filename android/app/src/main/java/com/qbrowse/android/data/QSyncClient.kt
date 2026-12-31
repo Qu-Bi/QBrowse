@@ -68,6 +68,29 @@ data class SyncedDesktopSettings(
     val customSpaces: List<CustomSpace>? = null,
 )
 
+@kotlinx.serialization.Serializable
+data class SyncedMobileSettings(
+    val dockActions: List<String>? = null,
+    val addressBarPosition: String? = null,
+    val collapsePillOnScroll: Boolean? = null,
+    val floatBottomPillOverPages: Boolean? = null,
+    val swipePillTabs: Boolean? = null,
+    val surfaceMode: String? = null,
+    val preset: String? = null,
+    val hapticsEnabled: Boolean? = null,
+    val hideStatusBar: Boolean? = null,
+    val tabSwitcherLayout: String? = null,
+    val use24HourClock: Boolean? = null,
+    val restoreTabsOnStartup: Boolean? = null,
+    val defaultDesktopMode: Boolean? = null,
+    val pageZoomPercent: Int? = null,
+    val clipboardLinkSuggestions: Boolean? = null,
+    val recentSearchesEnabled: Boolean? = null,
+    val wifiOnlyTorrents: Boolean? = null,
+    val stopSeedingOnComplete: Boolean? = null,
+    val updatedAtMs: Long = 0L,
+)
+
 data class QSyncPullResult(
     val ok: Boolean,
     val error: String? = null,
@@ -82,6 +105,7 @@ data class QSyncPullResult(
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val siteNotes: Map<String, String> = emptyMap(),
     val syncedSettings: SyncedDesktopSettings? = null,
+    val syncedMobileSettings: SyncedMobileSettings? = null,
     val syncedProfile: QSyncProfile? = null,
     val customSpaces: List<CustomSpace>? = null,
 )
@@ -744,6 +768,10 @@ object QSyncClient {
                 // 8. Pushed tabs (per-device deviceInbox + broadcast pushedTabs)
                 val pushedTabsList = parseAllPushedTabsFromFields(fields, passphrase, ownDevKey, currentAndroidDeviceId)
 
+                // 9. Mobile-specific settings (dock, pill mode, haptics, layout, etc.)
+                val mobileSettingsPlain = decryptEncryptedContainer(fields.optJSONObject("mobileSettings"), passphrase)
+                val syncedMobileSettings = mobileSettingsPlain?.let { parseMobileSettingsJson(it) }
+
                 QSyncPullResult(
                     ok = true,
                     desktopTabs = desktopTabs.distinctBy { "${it.deviceId}|${it.url}" },
@@ -757,6 +785,7 @@ object QSyncClient {
                     bookmarks = bookmarksList,
                     siteNotes = pulledSiteNotes,
                     syncedSettings = syncedSettings,
+                    syncedMobileSettings = syncedMobileSettings,
                     syncedProfile = syncedProfile,
                     customSpaces = resolvedCustomSpaces,
                 )
@@ -1335,6 +1364,38 @@ object QSyncClient {
         existingObj.put("_syncSpaceOrder", orderArr)
         existingObj.put("spaceOrder", orderArr)
         patchEncryptedContainer(uid, idToken, passphrase, "settings", existingObj.toString())
+    }
+
+    private val mobileSettingsJson = kotlinx.serialization.json.Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        encodeDefaults = true
+    }
+
+    internal fun serializeMobileSettingsJson(settings: SyncedMobileSettings): String =
+        mobileSettingsJson.encodeToString(SyncedMobileSettings.serializer(), settings)
+
+    internal fun parseMobileSettingsJson(raw: String): SyncedMobileSettings? {
+        val trimmed = raw.trimStart()
+        if (!trimmed.startsWith("{")) return null
+        return runCatching {
+            mobileSettingsJson.decodeFromString(SyncedMobileSettings.serializer(), trimmed)
+        }.getOrNull()?.let { parsed ->
+            parsed.copy(
+                dockActions = parsed.dockActions?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() },
+                pageZoomPercent = parsed.pageZoomPercent?.coerceIn(50, 200),
+            )
+        }
+    }
+
+    suspend fun pushMobileSettings(
+        uid: String,
+        idToken: String,
+        passphrase: String,
+        settings: SyncedMobileSettings,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured || uid.isBlank() || idToken.isBlank() || passphrase.isBlank()) return@withContext false
+        patchEncryptedContainer(uid, idToken, passphrase, "mobileSettings", serializeMobileSettingsJson(settings))
     }
 
     private fun patchEncryptedContainer(

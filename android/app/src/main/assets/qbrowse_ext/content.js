@@ -548,7 +548,102 @@
         window.dispatchEvent(new CustomEvent("qb_wa_rps_" + waToken, { detail: clonedRps }));
       } catch (_) {}
     }
+
+    const canPadFloatPill = Boolean(msg.floatBottomPill) &&
+      document.documentElement &&
+      document.documentElement.scrollHeight > (window.innerHeight || 0) + 24;
+    ensureStyleTag(
+      "qbrowse-float-pill-pad",
+      canPadFloatPill ? `body { padding-bottom: max(env(safe-area-inset-bottom, 0px), 84px); }` : ""
+    );
+
+    sampleAndReportBottomColor();
+    scheduleScrollMetricsReport();
   }
+
+  let lastBottomColorHex = "";
+  function rgbToHex(r, g, b) {
+    const h = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+    return "#" + h(r) + h(g) + h(b);
+  }
+  function parseHexColor(raw) {
+    const s = String(raw || "").trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return ("#" + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toLowerCase();
+    }
+    return "";
+  }
+  function samplePageBottomColor() {
+    try {
+      const vh = window.innerHeight || 0;
+      const vw = window.innerWidth || 0;
+      if (vh > 0 && vw > 0 && document.body) {
+        const fixedEls = document.querySelectorAll("nav, footer, header, [role='navigation'], [role='tablist'], div");
+        const limit = Math.min(fixedEls.length, 160);
+        for (let i = 0; i < limit; i++) {
+          const el = fixedEls[i];
+          const cs = getComputedStyle(el);
+          if (cs.position !== "fixed" && cs.position !== "sticky") continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.bottom >= vh - 8 && rect.height >= 24 && rect.height <= 140 && rect.width >= vw * 0.6) {
+            const rgba = parseRgb(cs.backgroundColor);
+            if (rgba && rgba[3] >= 0.75) return rgbToHex(rgba[0], rgba[1], rgba[2]);
+          }
+        }
+      }
+      for (const el of [document.body, document.documentElement]) {
+        if (!el) continue;
+        const rgba = parseRgb(getComputedStyle(el).backgroundColor);
+        if (rgba && rgba[3] >= 0.5) return rgbToHex(rgba[0], rgba[1], rgba[2]);
+      }
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      const metaHex = metaTheme ? parseHexColor(metaTheme.getAttribute("content")) : "";
+      if (metaHex) return metaHex;
+    } catch (_) {}
+    return "";
+  }
+  function sampleAndReportBottomColor() {
+    const hex = samplePageBottomColor();
+    if (hex && hex !== lastBottomColorHex) {
+      lastBottomColorHex = hex;
+      try { port.postMessage({ type: "pageBottomColor", color: hex }); } catch (_) {}
+    }
+  }
+
+  let scrollMetricsRaf = 0;
+  let lastScrollSig = "";
+  function reportScrollMetrics() {
+    scrollMetricsRaf = 0;
+    try {
+      const docEl = document.documentElement;
+      const body = document.body;
+      const viewportHeight = Math.max(1, Math.round(window.innerHeight || 1));
+      const scrollHeight = Math.max(
+        docEl ? docEl.scrollHeight : 0,
+        body ? body.scrollHeight : 0,
+        viewportHeight
+      );
+      const scrollY = Math.max(0, Math.round(window.scrollY || (docEl && docEl.scrollTop) || 0));
+      const sig = `${scrollY}|${scrollHeight}|${viewportHeight}`;
+      if (sig === lastScrollSig) return;
+      lastScrollSig = sig;
+      port.postMessage({ type: "scrollMetrics", scrollY, scrollHeight, viewportHeight });
+    } catch (_) {}
+  }
+  function scheduleScrollMetricsReport() {
+    if (scrollMetricsRaf) return;
+    scrollMetricsRaf = requestAnimationFrame(reportScrollMetrics);
+  }
+  window.addEventListener("scroll", scheduleScrollMetricsReport, { passive: true });
+  window.addEventListener("resize", () => {
+    scheduleScrollMetricsReport();
+    sampleAndReportBottomColor();
+  }, { passive: true });
+  window.addEventListener("load", () => {
+    scheduleScrollMetricsReport();
+    sampleAndReportBottomColor();
+  }, { once: true });
 
   function cssPath(el) {
     if (!el || el.nodeType !== 1) return "";
@@ -959,6 +1054,17 @@
       case "detectPwa":
         detectWebAppManifest();
         break;
+      case "scrollToFraction": {
+        const docEl = document.documentElement;
+        const body = document.body;
+        const vh = Math.max(1, window.innerHeight || 1);
+        const sh = Math.max(docEl ? docEl.scrollHeight : 0, body ? body.scrollHeight : 0, vh);
+        const maxScroll = Math.max(0, sh - vh);
+        const frac = Math.max(0, Math.min(1, Number(msg.fraction) || 0));
+        window.scrollTo({ top: Math.round(frac * maxScroll), left: 0, behavior: "instant" });
+        reportScrollMetrics();
+        break;
+      }
     }
   });
 

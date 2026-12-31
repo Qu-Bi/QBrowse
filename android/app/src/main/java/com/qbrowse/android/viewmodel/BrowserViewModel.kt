@@ -128,6 +128,7 @@ sealed interface WebViewCommand {
         val bottomFrac: Float,
     ) : WebViewCommand
     data class CaptureThumbnail(val tabId: Long) : WebViewCommand
+    data class ScrollToFraction(val tabId: Long, val fraction: Float) : WebViewCommand
     data class InspectSiteData(val tabId: Long) : WebViewCommand
     data class ClearSiteStorage(val tabId: Long) : WebViewCommand
     data object ClearCache : WebViewCommand
@@ -143,6 +144,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var restoredTabsOnce = false
     private var userChangedSpaceBeforeRestore = false
     private var saveExtractedHtmlOffline = false
+    private var mobileSettingsPushJob: Job? = null
+    @Volatile
+    private var localMobileSettingsUpdatedMs: Long = 0L
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -293,6 +297,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         glassBlurDp = stored.glassBlurDp,
                         glassTintOpacity = stored.glassTintOpacity,
                         collapsePillOnScroll = stored.collapsePillOnScroll,
+                        floatBottomPillOverPages = stored.floatBottomPillOverPages,
                         defaultDesktopMode = stored.defaultDesktopMode,
                         use24HourClock = stored.use24HourClock,
                         restoreTabsOnStartup = stored.restoreTabsOnStartup,
@@ -2564,30 +2569,95 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setCollapsePillOnScroll(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setCollapsePillOnScroll(enabled) }
+        scheduleMobileSettingsPush()
+    }
+
+    fun setFloatBottomPillOverPages(enabled: Boolean) {
+        _uiState.update { it.copy(floatBottomPillOverPages = enabled) }
+        viewModelScope.launch { prefsRepo.setFloatBottomPillOverPages(enabled) }
+        scheduleMobileSettingsPush()
+    }
+
+    fun scrollActiveTabToFraction(fraction: Float) {
+        val tab = _uiState.value.activeTab ?: return
+        if (tab.isNewTab) return
+        _webCommands.tryEmit(WebViewCommand.ScrollToFraction(tab.id, fraction.coerceIn(0f, 1f)))
+    }
+
+    private fun buildCurrentMobileSettings(updatedAtMs: Long): com.qbrowse.android.data.SyncedMobileSettings {
+        val s = _uiState.value
+        return com.qbrowse.android.data.SyncedMobileSettings(
+            dockActions = s.dockActions.map { it.name },
+            addressBarPosition = s.addressBarPosition.name,
+            collapsePillOnScroll = s.collapsePillOnScroll,
+            floatBottomPillOverPages = s.floatBottomPillOverPages,
+            swipePillTabs = s.swipePillTabs,
+            surfaceMode = s.surfaceMode.name,
+            preset = s.preset.name,
+            hapticsEnabled = s.hapticsEnabled,
+            hideStatusBar = s.hideStatusBar,
+            tabSwitcherLayout = s.tabSwitcherLayout.name,
+            use24HourClock = s.use24HourClock,
+            restoreTabsOnStartup = s.restoreTabsOnStartup,
+            defaultDesktopMode = s.defaultDesktopMode,
+            pageZoomPercent = s.pageZoomPercent,
+            clipboardLinkSuggestions = s.clipboardLinkSuggestions,
+            recentSearchesEnabled = s.recentSearchesEnabled,
+            wifiOnlyTorrents = s.wifiOnlyTorrents,
+            stopSeedingOnComplete = s.stopSeedingOnComplete,
+            updatedAtMs = updatedAtMs,
+        )
+    }
+
+    private fun scheduleMobileSettingsPush() {
+        val nowMs = System.currentTimeMillis()
+        localMobileSettingsUpdatedMs = nowMs
+        viewModelScope.launch { prefsRepo.setMobileSettingsUpdatedMs(nowMs) }
+        val session = qSyncSession
+        if (session.uid.isBlank() || session.refreshToken.isBlank() || session.passphrase.isBlank()) return
+        mobileSettingsPushJob?.cancel()
+        mobileSettingsPushJob = viewModelScope.launch {
+            delay(1_200L)
+            val tok = QSyncClient.refreshIdToken(session.refreshToken)
+            if (tok.ok && tok.idToken.isNotBlank()) {
+                QSyncClient.pushMobileSettings(
+                    uid = session.uid,
+                    idToken = tok.idToken,
+                    passphrase = session.passphrase,
+                    settings = buildCurrentMobileSettings(nowMs),
+                )
+            }
+        }
     }
 
     fun setDefaultDesktopMode(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setDefaultDesktopMode(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     fun setUse24HourClock(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setUse24HourClock(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     fun setRestoreTabsOnStartup(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setRestoreTabsOnStartup(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     fun setSwipePillTabs(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setSwipePillTabs(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     fun setClipboardLinkSuggestions(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setClipboardLinkSuggestions(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     fun setHideStatusBar(hidden: Boolean) {
         viewModelScope.launch { prefsRepo.setHideStatusBar(hidden) }
+        scheduleMobileSettingsPush()
     }
 
     fun setAppIconStyle(style: AppIconStyle) {
@@ -2603,6 +2673,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setRecentSearchesEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setRecentSearchesEnabled(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     private fun isSearchQueryInput(input: String): Boolean {
@@ -3131,6 +3202,46 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             prefsRepo.setCustomSpaces(merged)
             merged
         } ?: _uiState.value.customSpaces
+
+        // Bidirectional sync for mobile-specific settings (dock, pill mode, haptics, layout, etc.)
+        val localMobileTs = maxOf(
+            localMobileSettingsUpdatedMs,
+            runCatching { prefsRepo.preferencesFlow.first().mobileSettingsUpdatedMs }.getOrDefault(0L),
+        )
+        val remoteMobile = pull.syncedMobileSettings
+        if (remoteMobile != null && remoteMobile.updatedAtMs > localMobileTs) {
+            localMobileSettingsUpdatedMs = remoteMobile.updatedAtMs
+            prefsRepo.setMobileSettingsUpdatedMs(remoteMobile.updatedAtMs)
+            remoteMobile.dockActions?.mapNotNull { runCatching { DockAction.valueOf(it) }.getOrNull() }
+                ?.distinct()?.take(7)?.takeIf { it.size >= 3 }
+                ?.let { prefsRepo.setDockActions(it) }
+            remoteMobile.addressBarPosition?.let { runCatching { AddressBarPosition.valueOf(it) }.getOrNull() }
+                ?.let { prefsRepo.setAddressBarPosition(it) }
+            remoteMobile.collapsePillOnScroll?.let { prefsRepo.setCollapsePillOnScroll(it) }
+            remoteMobile.floatBottomPillOverPages?.let { prefsRepo.setFloatBottomPillOverPages(it) }
+            remoteMobile.swipePillTabs?.let { prefsRepo.setSwipePillTabs(it) }
+            remoteMobile.surfaceMode?.let { runCatching { SurfaceMode.valueOf(it) }.getOrNull() }
+                ?.let { prefsRepo.setSurfaceMode(it) }
+            remoteMobile.preset?.let { runCatching { ExperiencePreset.valueOf(it) }.getOrNull() }
+                ?.let { prefsRepo.setPreset(it) }
+            remoteMobile.hapticsEnabled?.let { prefsRepo.setHapticsEnabled(it) }
+            remoteMobile.hideStatusBar?.let { prefsRepo.setHideStatusBar(it) }
+            remoteMobile.tabSwitcherLayout?.let { runCatching { TabSwitcherLayout.valueOf(it) }.getOrNull() }
+                ?.let { prefsRepo.setTabLayout(it) }
+            remoteMobile.use24HourClock?.let { prefsRepo.setUse24HourClock(it) }
+            remoteMobile.restoreTabsOnStartup?.let { prefsRepo.setRestoreTabsOnStartup(it) }
+            remoteMobile.defaultDesktopMode?.let { prefsRepo.setDefaultDesktopMode(it) }
+            remoteMobile.pageZoomPercent?.let { prefsRepo.setPageZoomPercent(it.coerceIn(50, 200)) }
+            remoteMobile.clipboardLinkSuggestions?.let { prefsRepo.setClipboardLinkSuggestions(it) }
+            remoteMobile.recentSearchesEnabled?.let { prefsRepo.setRecentSearchesEnabled(it) }
+            remoteMobile.wifiOnlyTorrents?.let { prefsRepo.setWifiOnlyTorrents(it) }
+            remoteMobile.stopSeedingOnComplete?.let { prefsRepo.setStopSeedingOnComplete(it) }
+        } else {
+            val pushTs = if (localMobileTs > 0L) localMobileTs else System.currentTimeMillis()
+            localMobileSettingsUpdatedMs = pushTs
+            prefsRepo.setMobileSettingsUpdatedMs(pushTs)
+            QSyncClient.pushMobileSettings(uid, idToken, passphrase, buildCurrentMobileSettings(pushTs))
+        }
 
         var clampedActiveSpaceToPersonal = false
         _uiState.update { state ->
@@ -3751,14 +3862,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun applyPreset(preset: ExperiencePreset) {
         viewModelScope.launch { prefsRepo.setPreset(preset) }
+        scheduleMobileSettingsPush()
     }
 
     fun setSurfaceMode(mode: SurfaceMode) {
         viewModelScope.launch { prefsRepo.setSurfaceMode(mode) }
+        scheduleMobileSettingsPush()
     }
 
     fun setTabSwitcherLayout(layout: TabSwitcherLayout) {
         viewModelScope.launch { prefsRepo.setTabLayout(layout) }
+        scheduleMobileSettingsPush()
     }
 
     fun setWallpaperConfig(config: WallpaperConfig) {
@@ -3898,10 +4012,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setHapticsEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setHapticsEnabled(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     fun setPageZoomPercent(percent: Int) {
         viewModelScope.launch { prefsRepo.setPageZoomPercent(percent.coerceIn(50, 200)) }
+        scheduleMobileSettingsPush()
     }
 
     fun updateActiveTlsInfo(info: SiteTlsInfo?) {
@@ -3924,6 +4040,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setAddressBarPosition(position: AddressBarPosition) {
         _uiState.update { it.copy(addressBarPosition = position) }
         viewModelScope.launch { prefsRepo.setAddressBarPosition(position) }
+        scheduleMobileSettingsPush()
     }
 
     fun dismissRemoteDevice(deviceId: String) {
@@ -4222,6 +4339,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             if (current.size < 7) current.add(action)
         }
         viewModelScope.launch { prefsRepo.setDockActions(current) }
+        scheduleMobileSettingsPush()
     }
 
     fun moveDockAction(action: DockAction, delta: Int) {
@@ -4233,6 +4351,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         current.removeAt(idx)
         current.add(target, action)
         viewModelScope.launch { prefsRepo.setDockActions(current) }
+        scheduleMobileSettingsPush()
     }
 
     fun reorderDockAction(fromIndex: Int, toIndex: Int) {
@@ -4240,6 +4359,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (current == _uiState.value.dockActions) return
         _uiState.update { it.copy(dockActions = current) }
         viewModelScope.launch { prefsRepo.setDockActions(current) }
+        scheduleMobileSettingsPush()
     }
 
     fun setShieldEnabled(enabled: Boolean) {
@@ -4389,10 +4509,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun setWifiOnlyTorrents(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setWifiOnlyTorrents(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     fun setStopSeedingOnComplete(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setStopSeedingOnComplete(enabled) }
+        scheduleMobileSettingsPush()
     }
 
     private fun refreshGeminiNanoStatus() {

@@ -145,6 +145,7 @@ class DualKawaseGlRenderer(
             uniform vec2 uParam4;
             uniform vec2 uParam5;
             uniform float uTintOpacity;
+            uniform vec3 uClearColor;
             varying vec2 vUv;
 
             float sdRoundedBox4(vec2 p, vec2 b, vec4 r) {
@@ -175,7 +176,7 @@ class DualKawaseGlRenderer(
 
             void main() {
                 if (uHasGeckoFrame < 0.5) {
-                    gl_FragColor = vec4(0.031, 0.043, 0.063, 1.0);
+                    gl_FragColor = vec4(uClearColor, 1.0);
                     return;
                 }
                 vec2 sharpUv = (uTexMatrix * vec4(vUv, 0.0, 1.0)).xy;
@@ -224,10 +225,17 @@ class DualKawaseGlRenderer(
         private set
 
     private val geckoFramePending = AtomicBoolean(false)
+    private val immediateFramePosted = AtomicBoolean(false)
     private val overlayDirty = AtomicBoolean(false)
     private val blurDirty = AtomicBoolean(true)
     private var blurTexValid = false
     private val frameScheduled = AtomicBoolean(false)
+    @Volatile
+    private var clearR = 0.031f
+    @Volatile
+    private var clearG = 0.043f
+    @Volatile
+    private var clearB = 0.063f
     @Volatile
     private var lowPowerMode = false
     private var lastBlurRebuildNs = 0L
@@ -242,6 +250,14 @@ class DualKawaseGlRenderer(
 
     fun setLowPowerMode(enabled: Boolean) {
         lowPowerMode = enabled
+    }
+
+    fun setClearColor(colorInt: Int) {
+        clearR = android.graphics.Color.red(colorInt) / 255f
+        clearG = android.graphics.Color.green(colorInt) / 255f
+        clearB = android.graphics.Color.blue(colorInt) / 255f
+        overlayDirty.set(true)
+        if (!hasGeckoFrame) scheduleFrame()
     }
 
     @Volatile
@@ -318,6 +334,7 @@ class DualKawaseGlRenderer(
     private val compRadLocs = IntArray(MAX_REGIONS) { -1 }
     private val compParamLocs = IntArray(MAX_REGIONS) { -1 }
     private var compTintLoc = -1
+    private var compClearColorLoc = -1
 
     private var choreographer: Choreographer? = null
     private val frameCallback = Choreographer.FrameCallback {
@@ -408,7 +425,7 @@ class DualKawaseGlRenderer(
                     {
                         if (!released.get() && surfaceGeneration.get() == gen) {
                             geckoFramePending.set(true)
-                            scheduleFrame()
+                            scheduleImmediateGeckoFrame()
                         }
                     },
                     glHandler,
@@ -569,7 +586,7 @@ class DualKawaseGlRenderer(
                     {
                         if (!released.get() && surfaceGeneration.get() == gen) {
                             geckoFramePending.set(true)
-                            scheduleFrame()
+                            scheduleImmediateGeckoFrame()
                         }
                     },
                     glHandler,
@@ -608,6 +625,17 @@ class DualKawaseGlRenderer(
             runCatching { latch.await(500L, TimeUnit.MILLISECONDS) }
         }
         glThread.quitSafely()
+    }
+
+    private fun scheduleImmediateGeckoFrame() {
+        if (released.get() || !started.get()) return
+        if (!immediateFramePosted.compareAndSet(false, true)) return
+        glHandler.post {
+            immediateFramePosted.set(false)
+            if (!released.get() && isReady && windowSurface != EGL14.EGL_NO_SURFACE) {
+                renderFrame()
+            }
+        }
     }
 
     private fun scheduleFrame() {
@@ -736,6 +764,7 @@ class DualKawaseGlRenderer(
                 compParamLocs[i] = GLES20.glGetUniformLocation(compositeProgram, "uParam$i")
             }
             compTintLoc = GLES20.glGetUniformLocation(compositeProgram, "uTintOpacity")
+            compClearColorLoc = GLES20.glGetUniformLocation(compositeProgram, "uClearColor")
 
             oesTexId = createFreshOesTexture()
 
@@ -778,7 +807,7 @@ class DualKawaseGlRenderer(
 
         val gotNewFrame = geckoFramePending.getAndSet(false)
         val explicitBlurDirty = blurDirty.getAndSet(false)
-        val minBlurIntervalNs = if (lowPowerMode) 33_000_000L else 16_000_000L
+        val minBlurIntervalNs = if (lowPowerMode) 40_000_000L else 28_000_000L
         if (explicitBlurDirty || !blurTexValid) {
             blurTexValid = false
         } else if (gotNewFrame) {
@@ -901,6 +930,7 @@ class DualKawaseGlRenderer(
             )
         }
         GLES20.glUniform1f(compTintLoc, registry.tintOpacity.coerceIn(0.22f, 0.85f))
+        GLES20.glUniform3f(compClearColorLoc, clearR, clearG, clearB)
         drawQuad(compPosLoc, compUvLoc)
 
         runCatching { EGL14.eglSwapBuffers(eglDisplay, windowSurface) }

@@ -133,6 +133,8 @@ fun WebViewPane(
     nativeGeckoHost: com.qbrowse.android.NativeGeckoHost? = null,
     dynamicToolbarMaxHeightPx: Int = 0,
     bottomToolbarHiddenPx: Int = 0,
+    floatBottomPillOverPages: Boolean = false,
+    onScrollMetricsChanged: (scrollY: Int, scrollHeight: Int, viewportHeight: Int) -> Unit = { _, _, _ -> },
     onThreeFingerTap: () -> Unit = {},
     textHighlightHex: String = "#D4BC94",
     javaScriptEnabled: Boolean = true,
@@ -219,6 +221,8 @@ fun WebViewPane(
     val latestOnDownload by rememberUpdatedState(onDownloadRequested)
     val latestOnNav by rememberUpdatedState(onNavigationChanged)
     val latestOnScroll by rememberUpdatedState(onScrollDelta)
+    val latestOnScrollMetrics by rememberUpdatedState(onScrollMetricsChanged)
+    val latestFloatBottomPill by rememberUpdatedState(floatBottomPillOverPages)
     val latestOnFindResult by rememberUpdatedState(onFindResult)
     val latestOnReaderHtml by rememberUpdatedState(onReaderHtmlReady)
     val latestOnAiHtml by rememberUpdatedState(onAiHtmlReady)
@@ -323,7 +327,7 @@ fun WebViewPane(
         val ytAds = sh.enabled && !shieldPaused && sh.blockYoutubeAds
         val erased = latestErasedSelectors
         val passkeyRps = latestQVaultPasskeyRps
-        val sig = "$smartDarkActive|${siteMode.name}|${sd.engine.name}|${sd.oledTrueBlack}|${sd.excludeMedia}|${sd.brightness}|${sd.contrast}|$cosmetic|$annoyances|$ytAds|$latestHighlightHex|$latestPageZoom|${erased.joinToString(",")}|${passkeyRps.joinToString(",")}"
+        val sig = "$smartDarkActive|${siteMode.name}|${sd.engine.name}|${sd.oledTrueBlack}|${sd.excludeMedia}|${sd.brightness}|${sd.contrast}|$cosmetic|$annoyances|$ytAds|$latestHighlightHex|$latestPageZoom|${erased.joinToString(",")}|${passkeyRps.joinToString(",")}|$latestFloatBottomPill"
         if (!force && holder.lastStyleSig == sig) return
         holder.lastStyleSig = sig
 
@@ -343,6 +347,7 @@ fun WebViewPane(
             .put("zoomPercent", latestPageZoom)
             .put("erasedSelectors", JSONArray(erased))
             .put("qvaultPasskeyRps", JSONArray(passkeyRps))
+            .put("floatBottomPill", latestFloatBottomPill)
         runCatching { port.postMessage(msg) }
     }
 
@@ -962,6 +967,8 @@ fun WebViewPane(
                                 runCatching { res.complete(prompt.dismiss()) }
                             }
                         },
+                        anchorX = geckoViewRef?.lastTouchWindowX ?: -1f,
+                        anchorY = geckoViewRef?.lastTouchWindowY ?: -1f,
                     ),
                 )
                 return res
@@ -1372,6 +1379,26 @@ fun WebViewPane(
                                         "findResult" -> {
                                             latestOnFindResult(obj.optInt("activeOrdinal", 0), obj.optInt("count", 0))
                                         }
+                                        "scrollMetrics" -> {
+                                            if (holder.tabId == latestActiveTab?.id) {
+                                                latestOnScrollMetrics(
+                                                    obj.optInt("scrollY", 0),
+                                                    obj.optInt("scrollHeight", 0),
+                                                    obj.optInt("viewportHeight", 0),
+                                                )
+                                            }
+                                        }
+                                        "pageBottomColor" -> {
+                                            if (holder.tabId == latestActiveTab?.id) {
+                                                val rawColor = obj.optString("color").trim()
+                                                if (rawColor.startsWith("#")) {
+                                                    runCatching {
+                                                        val c = android.graphics.Color.parseColor(rawColor)
+                                                        geckoViewRef?.setPageClearColor(c)
+                                                    }
+                                                }
+                                            }
+                                        }
                                         "scrollshotInitResult", "scrollshotStepReady" -> {
                                             val reqId = obj.optString("reqId")
                                             if (reqId.isNotBlank()) {
@@ -1653,6 +1680,7 @@ fun WebViewPane(
         pageZoomPercent,
         erasedSelectors,
         qvaultPasskeyRps,
+        floatBottomPillOverPages,
         javaScriptEnabled,
     ) {
         val holder = activeHolder ?: return@LaunchedEffect
@@ -1729,6 +1757,7 @@ fun WebViewPane(
                 is WebViewCommand.CaptureFullPageScreenshot -> cmd.tabId
                 is WebViewCommand.CaptureRegionScreenshot -> cmd.tabId
                 is WebViewCommand.CaptureThumbnail -> cmd.tabId
+                is WebViewCommand.ScrollToFraction -> cmd.tabId
                 is WebViewCommand.InspectSiteData -> cmd.tabId
                 is WebViewCommand.ClearSiteStorage -> cmd.tabId
                 WebViewCommand.ClearCache -> return@collect
@@ -1852,6 +1881,15 @@ fun WebViewPane(
                     targetHolder.port?.postMessage(JSONObject().put("type", "clearSiteStorage"))
                 }
                 WebViewCommand.ClearCache -> Unit
+                is WebViewCommand.ScrollToFraction -> {
+                    runCatching {
+                        targetHolder.port?.postMessage(
+                            JSONObject()
+                                .put("type", "scrollToFraction")
+                                .put("fraction", cmd.fraction.coerceIn(0f, 1f).toDouble()),
+                        )
+                    }
+                }
             }
         }
     }
@@ -2051,6 +2089,7 @@ private fun attachGeckoTouchListener(
     var ptrTracking = false
     var ptrActive = false
     var ptrProgress = 0f
+    var ptrCrossedThreshold = false
     var ptrDraggedDown = false
     var apzAllowsPullDown = false
     var apzBlockedThisGesture = false
@@ -2169,6 +2208,12 @@ private fun attachGeckoTouchListener(
                                 onPullToRefreshProgress(0f, false)
                             } else {
                                 ptrProgress = ((dy - startSlopPx) / triggerDistPx).coerceIn(0f, 1.15f)
+                                if (!ptrCrossedThreshold && ptrProgress >= 1.0f) {
+                                    ptrCrossedThreshold = true
+                                    gv.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+                                } else if (ptrCrossedThreshold && ptrProgress < 0.92f) {
+                                    ptrCrossedThreshold = false
+                                }
                                 onPullToRefreshProgress(ptrProgress, false)
                             }
                         } else if (dy < -cancelUpPx || kotlin.math.abs(dx) > cancelHorizPx) {
@@ -2209,6 +2254,7 @@ private fun attachGeckoTouchListener(
                 ptrTracking = false
                 ptrActive = false
                 ptrProgress = 0f
+                ptrCrossedThreshold = false
                 ptrDraggedDown = false
                 apzAllowsPullDown = false
                 apzBlockedThisGesture = false
@@ -2225,6 +2271,7 @@ private fun attachGeckoTouchListener(
                 ptrTracking = false
                 ptrActive = false
                 ptrProgress = 0f
+                ptrCrossedThreshold = false
                 ptrDraggedDown = false
                 apzAllowsPullDown = false
                 apzBlockedThisGesture = false

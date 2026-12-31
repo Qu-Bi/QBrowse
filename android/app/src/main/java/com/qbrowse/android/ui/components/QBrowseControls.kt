@@ -20,8 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,6 +118,8 @@ fun QBrowseSlider(
     val span = (valueRange.endInclusive - valueRange.start).takeIf { it > 0f } ?: 1f
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     val latestOnChange by rememberUpdatedState(onValueChange)
+    val haptics = rememberQBrowseHaptics()
+    var lastStepBucket by remember { mutableIntStateOf((fraction * 24f).toInt()) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -129,8 +133,16 @@ fun QBrowseSlider(
         val thumbPx = with(density) { thumbSize.toPx() }
         val usableWidth = (maxWidth - thumbSize).coerceAtLeast(0.dp)
 
-        fun updateFromPx(x: Float) {
+        fun updateFromPx(x: Float, isDragStartOrTap: Boolean = false) {
             val f = (x / maxWidthPx).coerceIn(0f, 1f)
+            val bucket = (f * 24f).toInt()
+            if (isDragStartOrTap) {
+                haptics.tap()
+                lastStepBucket = bucket
+            } else if (bucket != lastStepBucket) {
+                lastStepBucket = bucket
+                if (f <= 0.001f || f >= 0.999f) haptics.edgeBump() else haptics.lightTick()
+            }
             latestOnChange(valueRange.start + f * span)
         }
 
@@ -146,10 +158,12 @@ fun QBrowseSlider(
                     }
                 }
                 .pointerInput(valueRange) {
-                    detectTapGestures { offset -> updateFromPx(offset.x) }
+                    detectTapGestures { offset -> updateFromPx(offset.x, isDragStartOrTap = true) }
                 }
                 .pointerInput(valueRange) {
-                    detectHorizontalDragGestures { change, _ ->
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> updateFromPx(offset.x, isDragStartOrTap = true) },
+                    ) { change, _ ->
                         change.consume()
                         updateFromPx(change.position.x)
                     }
