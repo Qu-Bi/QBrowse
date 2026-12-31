@@ -247,11 +247,7 @@ class MainActivity : FragmentActivity() {
             }
             if (Build.VERSION.SDK_INT >= 35) {
                 window.setFrameRateBoostOnTouchEnabled(!isPowerSave)
-                window.decorView.requestedFrameRate = if (isPowerSave) {
-                    View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
-                } else {
-                    View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-                }
+                window.decorView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
             }
             hostGeckoView?.applyAdaptiveRefreshRate(isPowerSave)
         }

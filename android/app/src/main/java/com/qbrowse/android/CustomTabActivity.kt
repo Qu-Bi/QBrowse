@@ -188,11 +188,7 @@ class CustomTabActivity : FragmentActivity() {
             val isPowerSave = (getSystemService(POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode == true
             if (Build.VERSION.SDK_INT >= 35) {
                 window.setFrameRateBoostOnTouchEnabled(!isPowerSave)
-                window.decorView.requestedFrameRate = if (isPowerSave) {
-                    android.view.View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
-                } else {
-                    android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-                }
+                window.decorView.requestedFrameRate = android.view.View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
             }
         }
 

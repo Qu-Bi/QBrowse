@@ -329,13 +329,8 @@ class QBrowseGeckoView(
         powerSaveMode = isPowerSave
         glRenderer?.setLowPowerMode(isPowerSave)
         if (Build.VERSION.SDK_INT >= 35) {
-            val category = if (isPowerSave) {
-                View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
-            } else {
-                View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-            }
-            requestedFrameRate = category
-            surfaceView.requestedFrameRate = category
+            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
         }
         if (windowSurfaceValid) {
             applySurfaceFrameRate(surfaceView.holder.surface)
@@ -567,13 +562,8 @@ class QBrowseGeckoView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (Build.VERSION.SDK_INT >= 35) {
-            val category = if (powerSaveMode) {
-                View.REQUESTED_FRAME_RATE_CATEGORY_NORMAL
-            } else {
-                View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-            }
-            requestedFrameRate = category
-            surfaceView.requestedFrameRate = category
+            requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            surfaceView.requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
         }
         notifyOriginAndInsets()
         ViewCompat.requestApplyInsets(this)
@@ -797,10 +787,7 @@ class QBrowseGeckoView(
     private fun applySurfaceFrameRate(surface: Surface?) {
         if (surface == null || !surface.isValid) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val maxHz = runCatching {
-                (display ?: context.display)?.supportedModes?.maxOfOrNull { it.refreshRate }
-            }.getOrNull()?.takeIf { it >= 60f } ?: 120f
-            val targetRate = if (powerSaveMode) 60f else maxHz
+            val targetRate = if (powerSaveMode) 60f else 0f
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     surface.setFrameRate(
